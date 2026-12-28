@@ -57,6 +57,9 @@ public final class NativeBridge {
     String takePairingLink();
     boolean canShowSystemUi();
     String networkState();
+    boolean launchSafeMode();
+    void openNormalLaunch();
+    boolean canReadShares();
     boolean backgroundConnectionEnabled();
     void setBackgroundConnectionEnabled(boolean enabled);
     void setDesktopConnectionActive(boolean active);
@@ -81,14 +84,20 @@ public final class NativeBridge {
     }
   };
 
+  // 同一对话的提醒与撤下必须按发起顺序执行，不能让慢的 show 覆盖稍后的 cancel。
+  private static final ExecutorService NOTIFICATION_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
   // 按请求顺序读写同一份 Hub 登录，即使 WebView 在请求过程中重建也保持顺序。
   private static final ExecutorService HUB_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
+  // 账户密钥的生成、删除和签名要按顺序执行；逐条验签名单时也不必为每条开一个线程。
+  private static final ExecutorService ACCOUNT_KEY_EXECUTOR = Executors.newSingleThreadExecutor(THREAD_FACTORY);
 
   private final Activity activity;
+  private final WebPreview preview = new WebPreview();
   private final Context appContext;
   private final Callback callback;
   private final ActivityRequests activityRequests;
   private final NativeInputs inputs;
+  private final ShareInbox shares;
   private final ProjectDownloads downloads;
   private final AppUpdates updates;
   private final SecureStorage storage;
@@ -105,6 +114,9 @@ public final class NativeBridge {
   // 每次接入都有新编号，回放只写入当前页面流；后台保活服务无编号。
   private final String eventClientPrefix = newEventClientId();
   private volatile String eventClient;
+  // 切换电脑后原来的流会保留片刻，请求须带上所连电脑那条流的编号。键为证书指纹和令牌。
+  private final ConcurrentHashMap<String, String> eventClients = new ConcurrentHashMap<>();
+  private final ConcurrentHashMap<String, DesktopConnectionService.Endpoint> streamEndpoints = new ConcurrentHashMap<>();
   // 页面执行积压超过上限的流：之后的帧全部丢弃并断开，由页面按游标回放补齐，避免越过缺口推进游标。
   private final java.util.Set<String> overflowedStreams = ConcurrentHashMap.newKeySet();
   private static final long MAX_PENDING_DELIVERY_CHARS = 24L * 1024 * 1024;
@@ -130,19 +142,20 @@ public final class NativeBridge {
       deliver("{\"stream\":" + Json.quote(stream) + ",\"events\":" + Json.stringify(events) + "}");
     }
 
-    @Override public void closed(String stream, String error) {
+    @Override public void closed(String stream, String error, String reason) {
       streams.remove(stream);
       boolean overflowed = overflowedStreams.remove(stream);
       if (overflowed && error == null) error = "页面处理事件积压，已断开重连";
       deliver("{\"stream\":" + Json.quote(stream) + ",\"closed\":true,\"error\":"
-        + (error == null ? "null" : Json.quote(error)) + "}");
+        + (error == null ? "null" : Json.quote(error)) + ",\"reason\":" + Json.quote(reason) + "}");
     }
   };
 
-  NativeBridge(Activity activity, Callback callback) {
+  NativeBridge(Activity activity, Callback callback, ShareInbox shares) {
     this.activity = activity;
     this.appContext = activity.getApplicationContext();
     this.callback = callback;
+    this.shares = shares;
     this.activityRequests = new ActivityRequests(activity, callback::canShowSystemUi);
     this.inputs = new NativeInputs(appContext, activityRequests);
     this.downloads = new ProjectDownloads(appContext, activityRequests);
@@ -198,13 +211,37 @@ public final class NativeBridge {
       return ack(requestId, false, error.getMessage());
     }
     final JSONObject finalParams = params;
+    if ("preview.show".equals(method) || "preview.html".equals(method) || "preview.close".equals(method)) {
+      activity.runOnUiThread(() -> {
+        try {
+          if ("preview.close".equals(method)) {
+            preview.close(finalParams.getString("id"));
+            replySuccess(requestId, true);
+          } else if (closed.get() || !callback.canShowSystemUi()) {
+            replyFailure(requestId, "preview", "Preview unavailable");
+          } else if ("preview.html".equals(method)) {
+            preview.showHtml(activity, finalParams, action -> replySuccess(requestId, action));
+          } else {
+            preview.show(activity, finalParams, () -> replySuccess(requestId, true));
+          }
+        } catch (Exception error) {
+          replyGenericFailure(requestId, error);
+        }
+      });
+      return ack(requestId, true, null);
+    }
     final EventDial dial = "events.open".equals(method) ? beginEventDial(params.optString("attempt", "")) : null;
-    final boolean hubMethod = method.startsWith("hub.");
+    // 与拨号登记一样同步执行，保证先后顺序与页面调用一致。
+    final boolean resumed = "events.resume".equals(method) && resumeEvents(params.optString("stream", ""));
+    final ExecutorService target = method.startsWith("notifications.") ? NOTIFICATION_EXECUTOR
+      : method.startsWith("hub.") ? HUB_EXECUTOR
+      : method.startsWith("account.") && !"account.request".equals(method) ? ACCOUNT_KEY_EXECUTOR : executor;
     try {
-      (hubMethod ? HUB_EXECUTOR : executor).execute(new Runnable() {
+      target.execute(new Runnable() {
         @Override public void run() {
           try {
             if (dial != null) openEvents(requestId, finalParams, dial);
+            else if ("events.resume".equals(method)) replySuccess(requestId, resumed);
             else replySuccess(requestId, dispatch(method, finalParams));
           } catch (BridgeException error) {
             replyFailure(requestId, error.code, error.getMessage());
@@ -220,6 +257,19 @@ public final class NativeBridge {
     }
     return ack(requestId, true, null);
   }
+
+  @JavascriptInterface
+  public int notificationVersion() {
+    return 4;
+  }
+
+  @JavascriptInterface
+  public boolean launchSafeMode() {
+    return callback.launchSafeMode();
+  }
+
+  @JavascriptInterface
+  public int shareVersion() { return 1; }
 
   @JavascriptInterface
   public String networkState() {
@@ -238,6 +288,7 @@ public final class NativeBridge {
     if (!closed.compareAndSet(false, true)) return;
     DesktopConnectionService.clearEndpoint(this);
     abortLatestDial();
+    activity.runOnUiThread(() -> preview.close(null));
     activityRequests.close();
     for (EventStream stream : streams.values()) stream.stop(null, false);
     streams.clear();
@@ -308,7 +359,10 @@ public final class NativeBridge {
   }
 
   private Object dispatch(String method, JSONObject params) throws Exception {
-    if ("probe".equals(method)) return PinnedHttps.probe(PinnedHttps.url(params, "/probe"));
+    if ("probe".equals(method)) {
+      return PinnedHttps.probe(PinnedHttps.url(params, "/probe"),
+        params.has("fp") ? requireFingerprint(params) : null, params.optBoolean("measure", false));
+    }
     if ("pair".equals(method)) return pair(params);
     if ("camera.request".equals(method)) return requestCamera();
     if ("pair.pending".equals(method)) {
@@ -333,7 +387,8 @@ public final class NativeBridge {
       if (setting) callback.setBackgroundConnectionEnabled((Boolean) value);
       else {
         if (!(Boolean) value) DesktopConnectionService.clearEndpoint(this);
-        callback.setDesktopConnectionActive((Boolean) value);
+        // 暂停常驻服务时保留当前事件流端点，重新开启后仍可接管断线恢复。
+        callback.setDesktopConnectionActive((Boolean) value && params.optBoolean("enabled", true));
       }
       return value;
     }
@@ -343,8 +398,35 @@ public final class NativeBridge {
       requestNotifications(true);
       return true;
     }
+    if ("notifications.settings".equals(method)) {
+      String channel = "connection".equals(params.optString("channel"))
+        ? DesktopConnectionService.ensureChannel(appContext) : CHAT_CHANNEL;
+      return openNotificationSettings(channel);
+    }
     if ("notifications.allowed".equals(method)) return chatNotificationsAllowed();
-    if ("notifications.show".equals(method)) return showChatNotification(requireString(params, "body"));
+    if ("notifications.show".equals(method)) return showChatNotification(params, requireString(params, "body"));
+    if ("notifications.pending".equals(method)) return ChatNotificationActivity.take(appContext);
+    if ("notifications.cancel".equals(method)) {
+      NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+      boolean all = params.optBoolean("all");
+      String category = params.optString("category");
+      if (!all && "reminder".equals(category)) {
+        manager.cancel(CHAT_CHANNEL, REMINDER_ID);
+      } else if (all || !category.isEmpty()) {
+        for (android.service.notification.StatusBarNotification entry : manager.getActiveNotifications()) {
+          Notification notification = entry.getNotification();
+          if (CHAT_CHANNEL.equals(notification.getChannelId()) &&
+              (all || category.equals(notification.extras.getString(CHAT_CATEGORY)))) {
+            manager.cancel(entry.getTag(), entry.getId());
+          }
+        }
+      } else manager.cancel(ChatNotificationActivity.tag(params.getJSONObject("address")), 1);
+      return true;
+    }
+    if ("notifications.activity".equals(method)) {
+      DesktopConnectionService.updateActivity(params.optInt("running"), params.optInt("pending"), params.optJSONObject("address"));
+      return true;
+    }
     if ("screen.get".equals(method)) return callback.keepScreenOn();
     if ("screen.set".equals(method)) {
       Object enabled = params.opt("enabled");
@@ -365,9 +447,27 @@ public final class NativeBridge {
         hasBackground ? 0xFF000000 | Integer.parseInt(((String) background).substring(1), 16) : null);
       return light;
     }
+    if ("launch.openNormally".equals(method)) {
+      callback.openNormalLaunch();
+      return true;
+    }
+    if ("share.list".equals(method) || "share.read".equals(method) || "share.remove".equals(method)) {
+      if (!callback.canReadShares()) throw new BridgeException("background", "请解锁后处理分享");
+      if ("share.list".equals(method)) return shares.summaries();
+      String id = params.optString("id");
+      if ("share.remove".equals(method)) return shares.remove(id);
+      JSONObject item = shares.pending(id);
+      if (!callback.canReadShares()) throw new BridgeException("background", "请解锁后处理分享");
+      return item == null ? JSONObject.NULL : item;
+    }
     if ("clipboard.read".equals(method)) return readClipboard();
     if ("clipboard.write".equals(method)) return writeClipboard(params);
     if ("table.saveCsv".equals(method)) return saveTableCsv(params);
+    if ("image.save".equals(method)) {
+      String mime = params.optString("mime");
+      byte[] bytes = NativeFileRules.decodePreviewImage(params.optString("base64"), mime);
+      return saveDocument(NativeFileRules.fileName(params.optString("name"), "image"), mime, bytes);
+    }
     if ("images.pick".equals(method)) return inputs.pickImages(params);
     if ("keyboard.show".equals(method)) return showKeyboard();
     if ("download.start".equals(method)) {
@@ -390,6 +490,7 @@ public final class NativeBridge {
     if ("storage.get".equals(method)) return storageGet(params);
     if ("storage.set".equals(method)) return storageSet(params);
     if (method.startsWith("hub.")) return dispatchHub(method, params);
+    if (method.startsWith("account.")) return dispatchAccount(method, params);
     throw new BridgeException("unsupported", "不支持的原生方法");
   }
 
@@ -401,6 +502,18 @@ public final class NativeBridge {
       case "hub.logout": return hub.logout();
       case "hub.devices": return hub.devices();
       case "hub.revoke": return hub.revoke(params.opt("id"));
+      case "hub.proof": return hub.proof(params.opt("data"));
+      default: throw new BridgeException("unsupported", "不支持的原生方法");
+    }
+  }
+
+  private Object dispatchAccount(String method, JSONObject params) throws Exception {
+    switch (method) {
+      case "account.identity": return NativeAccount.identity();
+      case "account.sign": return NativeAccount.sign(params);
+      case "account.verify": return NativeAccount.verify(params);
+      case "account.request": return NativeAccount.request(params);
+      case "account.reset": return NativeAccount.reset();
       default: throw new BridgeException("unsupported", "不支持的原生方法");
     }
   }
@@ -420,6 +533,8 @@ public final class NativeBridge {
   }
 
   private static final String CHAT_CHANNEL = "chat_notifications";
+  private static final String CHAT_CATEGORY = "com.qingcode.next.chatCategory";
+  private static final int REMINDER_ID = -1;
   private static final AtomicInteger chatNotificationId = new AtomicInteger();
 
   private boolean chatNotificationsAllowed() {
@@ -429,21 +544,30 @@ public final class NativeBridge {
     return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
   }
 
-  private boolean showChatNotification(String body) {
+  private boolean showChatNotification(JSONObject params, String body) {
     if (body.length() > 160 || !chatNotificationsAllowed()) return false;
     NotificationManager manager = appContext.getSystemService(NotificationManager.class);
     manager.createNotificationChannel(new NotificationChannel(CHAT_CHANNEL,
       NativeLocale.string(appContext, R.string.chat_notification_channel), NotificationManager.IMPORTANCE_HIGH));
-    PendingIntent openApp = PendingIntent.getActivity(appContext, 0, new Intent(appContext, MainActivity.class),
-      PendingIntent.FLAG_IMMUTABLE);
-    Notification notification = new Notification.Builder(appContext, CHAT_CHANNEL)
+    JSONObject address = params.optJSONObject("address");
+    PendingIntent openApp = ChatNotificationActivity.open(appContext, address);
+    Notification.Builder builder = new Notification.Builder(appContext, CHAT_CHANNEL)
       .setSmallIcon(R.drawable.ic_connection_notification)
       .setContentTitle(NativeLocale.string(appContext, R.string.app_name))
       .setContentText(body)
       .setContentIntent(openApp)
-      .setAutoCancel(true)
-      .build();
-    manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), notification);
+      .setAutoCancel(true);
+    String category = params.optString("category");
+    builder.getExtras().putString(CHAT_CATEGORY, category);
+    ChatNotificationActivity.actions(appContext, builder, address, params);
+    if (address == null && "test".equals(category)) {
+      manager.notify(CHAT_CHANNEL, 0, builder.setTimeoutAfter(60_000).build());
+    } else if (address == null && "reminder".equals(category)) {
+      // 同一批后台提醒共用一条通知，具体内容在应用内逐条展示。
+      manager.notify(CHAT_CHANNEL, REMINDER_ID, builder.setOnlyAlertOnce(true).build());
+    } else if (address == null) manager.notify(CHAT_CHANNEL, chatNotificationId.incrementAndGet(), builder.build());
+    // 相同对话沿用同一标签，审批、提问和结果互相替换。角标样式由桌面决定。
+    else manager.notify(ChatNotificationActivity.tag(address), 1, builder.setNumber(1).build());
     return true;
   }
 
@@ -501,13 +625,27 @@ public final class NativeBridge {
       agent = ((JSONObject) inner).opt("agent");
     }
     if (agent != null && agent != JSONObject.NULL) body.put("agent", agent);
-    return PinnedHttps.exchangeJson(target, fingerprint, token, body, eventClient);
+    String client = eventClients.get(eventClientKey(fingerprint, token));
+    return PinnedHttps.exchangeJson(target, fingerprint, token, body, client == null ? eventClient : client);
   }
 
   private synchronized EventDial beginEventDial(String attempt) {
     EventDial dial = new EventDial(eventGeneration.get(), attempt);
     disconnectDial(eventDial.getAndSet(dial));
     return dial;
+  }
+
+  private static String eventClientKey(String fingerprint, String token) {
+    return fingerprint + "\n" + token;
+  }
+
+  /** 切回仍开着的流：作废未完成的拨号，后台保活也改回这台电脑。 */
+  private synchronized boolean resumeEvents(String id) {
+    DesktopConnectionService.Endpoint source = streamEndpoints.get(id);
+    if (source == null || !streams.containsKey(id)) return false;
+    abortLatestDial();
+    DesktopConnectionService.bridgeResumed(source);
+    return true;
   }
 
   private void abortLatestDial() {
@@ -549,18 +687,20 @@ public final class NativeBridge {
   private void openEvents(Object requestId, JSONObject params, EventDial dial) throws Exception {
     DesktopConnectionService.Endpoint source = null;
     HttpsURLConnection connection = null;
+    String id = "s" + streamSequence.incrementAndGet();
+    String clientKey = null;
     try {
       checkEventDial(dial);
       String fingerprint = requireFingerprint(params);
       String token = requireToken(params);
       URL target = PinnedHttps.url(params, "/events");
       source = startEventDial(dial, target, fingerprint, token);
-      String id = "s" + streamSequence.incrementAndGet();
       String clientId = eventClientPrefix + "-" + id;
       connection = PinnedHttps.prepareEvents(target, fingerprint, token, clientId);
       dial.connection = connection;
       checkEventDial(dial);
-      PinnedHttps.ensureSuccess(connection);
+      PinnedHttps.connectEvents(connection, target, fingerprint);
+      String route = connection.getHeaderField("X-QingCode-Link-Route");
       checkEventDial(dial);
       EventStream stream = new EventStream(id, connection, streamSink, watchdog);
       streams.put(id, stream);
@@ -571,11 +711,18 @@ public final class NativeBridge {
         stream.stop(null, false);
         throw new BridgeException("network", "事件流已断开");
       }
+      clientKey = eventClientKey(fingerprint, token);
+      eventClients.put(clientKey, clientId);
+      streamEndpoints.put(id, source);
       // 用同一工作线程先投递编号，WebView 才能识别紧随其后的首帧或断开回调。
-      replySuccess(requestId, id);
+      if (params.optBoolean("linkRoute") && ("lan".equals(route) || "hub".equals(route))) {
+        replySuccess(requestId, new JSONObject().put("stream", id).put("route", route));
+      } else replySuccess(requestId, id);
       stream.run();
     } finally {
       eventDial.compareAndSet(dial, null);
+      streamEndpoints.remove(id);
+      if (clientKey != null) eventClients.remove(clientKey, eventClientPrefix + "-" + id);
       if (source != null) DesktopConnectionService.bridgeClosed(source);
       if (connection != null) connection.disconnect();
     }
@@ -600,11 +747,27 @@ public final class NativeBridge {
   /** 打开系统的电池优化豁免页；不同厂商可能缺少直达页，依次退到列表页和应用详情页。 */
   private JSONObject requestBatteryExemption() throws Exception {
     final Uri packageUri = Uri.parse("package:" + appContext.getPackageName());
-    final Intent[] candidates = new Intent[] {
+    return openSystemSettings("系统未提供电池优化设置",
       new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri),
       new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-      new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri),
-    };
+      new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, packageUri));
+  }
+
+  private JSONObject openNotificationSettings(String channelId) throws Exception {
+    String name = appContext.getPackageName();
+    NotificationManager manager = appContext.getSystemService(NotificationManager.class);
+    Intent app = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, name);
+    Intent details = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + name));
+    // 总权限被拒时，单独打开渠道页无法恢复通知。
+    if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channelId) == null) {
+      return openSystemSettings("系统未提供通知设置", app, details);
+    }
+    Intent channel = new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+      .putExtra(Settings.EXTRA_APP_PACKAGE, name).putExtra(Settings.EXTRA_CHANNEL_ID, channelId);
+    return openSystemSettings("系统未提供通知设置", channel, app, details);
+  }
+
+  private JSONObject openSystemSettings(String unavailable, Intent... candidates) throws Exception {
     final AtomicBoolean opened = new AtomicBoolean(false);
     final AtomicBoolean foreground = new AtomicBoolean(true);
     final CountDownLatch latch = new CountDownLatch(1);
@@ -638,10 +801,8 @@ public final class NativeBridge {
       throw new BridgeException("internal", "打开系统设置被中断");
     }
     if (!foreground.get()) throw new BridgeException("background", "请在应用前台打开系统设置");
-    if (!opened.get()) throw new BridgeException("unsupported", "系统未提供电池优化设置");
-    JSONObject result = new JSONObject();
-    result.put("opened", true);
-    return result;
+    if (!opened.get()) throw new BridgeException("unsupported", unavailable);
+    return new JSONObject().put("opened", true);
   }
 
   private String readClipboard() throws BridgeException {
@@ -663,7 +824,7 @@ public final class NativeBridge {
     return clipboardOnUi(() -> {
       ClipboardManager clipboard = (ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
       if (clipboard == null) throw new BridgeException("clipboard", "系统剪贴板不可用");
-      ClipData clip = ClipData.newPlainText("QingCode Next", (String) raw);
+      ClipData clip = ClipData.newPlainText("QingCode", (String) raw);
       PersistableBundle extras = new PersistableBundle();
       extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
       clip.getDescription().setExtras(extras);
@@ -677,10 +838,14 @@ public final class NativeBridge {
     if (!(raw instanceof String csv) || csv.length() > 16 * 1024 * 1024) {
       throw new BridgeException("bad_request", "表格内容过长或格式不正确");
     }
+    return saveDocument("table.csv", "text/csv", csv.getBytes(StandardCharsets.UTF_8));
+  }
+
+  private boolean saveDocument(String name, String mime, byte[] bytes) throws Exception {
     Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
-      .setType("text/csv")
+      .setType(mime)
       .addCategory(Intent.CATEGORY_OPENABLE)
-      .putExtra(Intent.EXTRA_TITLE, "table.csv");
+      .putExtra(Intent.EXTRA_TITLE, name);
     Intent result = activityRequests.choose(intent, "download", "当前设备无法打开系统文件保存界面");
     if (result == null) return false;
     Uri destination = result.getData();
@@ -689,7 +854,7 @@ public final class NativeBridge {
     }
     try (OutputStream output = appContext.getContentResolver().openOutputStream(destination, "wt")) {
       if (output == null) throw new IOException();
-      output.write(csv.getBytes(StandardCharsets.UTF_8));
+      output.write(bytes);
     } catch (IOException | RuntimeException error) {
       ProjectDownloads.deleteDocument(appContext, destination);
       throw new BridgeException("download", "下载失败");
@@ -792,13 +957,13 @@ public final class NativeBridge {
     return value;
   }
 
-  private static String requireFingerprint(JSONObject params) throws BridgeException {
+  static String requireFingerprint(JSONObject params) throws BridgeException {
     String fingerprint = Fingerprints.normalize(params.optString("fp", ""));
     if (fingerprint == null) throw new BridgeException("bad_request", "证书指纹格式不正确");
     return fingerprint;
   }
 
-  private static String requireToken(JSONObject params) throws BridgeException {
+  static String requireToken(JSONObject params) throws BridgeException {
     String token = params.optString("token", "").trim();
     if (token.isEmpty()) throw new BridgeException("bad_request", "缺少连接令牌");
     for (int i = 0; i < token.length(); i++) {

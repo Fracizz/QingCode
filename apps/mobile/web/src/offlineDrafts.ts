@@ -1,4 +1,4 @@
-import { parseModelPrefs, sanitizeAgentPresets, type AgentPreset, type SessionAccessSelection, type TurnOverrides } from '@qn/codex-client'
+import { parseModelPrefs, sanitizeAgentPresets, type AccessSelection, type AgentPreset, type SessionAccessSelection, type TurnOverrides } from '@qn/codex-client'
 import { isAgentKind } from './agents'
 import { isRecord, parseProjects, parseStoredRecord } from './state'
 import type { ModelPrefs } from './models'
@@ -15,6 +15,8 @@ type Dispatch = 'tracked' | 'legacy'
 export type PendingDraftSend = DraftMessage & {
   createId: string
   sendId: string
+  /** 点发送的时间，用于列表排序；旧数据没有此字段。 */
+  sentAt?: number
   pairingId?: string
   prefs: ModelPrefs
   images?: readonly DraftImage[]
@@ -33,6 +35,8 @@ export type LocalConversationDraft = {
   preset?: AgentPreset
   prefs?: ModelPrefs
   access?: SessionAccessSelection
+  /** access 为 plan 时，退出或计划获批后恢复的选择。 */
+  planReturn?: AccessSelection
   pending?: PendingDraftSend
 }
 
@@ -47,12 +51,15 @@ export function restoreLocalDrafts(raw: string | null, connections: readonly Con
     const pending = entry.pending
     if (pending !== undefined && (!isRecord(pending) || typeof pending.createId !== 'string' || typeof pending.sendId !== 'string' ||
       typeof pending.text !== 'string' || !Array.isArray(pending.annotations) || !Array.isArray(pending.attachments) ||
-      !isRecord(pending.prefs) || typeof pending.delegate !== 'boolean' || (pending.threadId !== undefined && typeof pending.threadId !== 'string'))) continue
-    const access = entry.access
+      !isRecord(pending.prefs) || typeof pending.delegate !== 'boolean' ||
+      (pending.sentAt !== undefined && typeof pending.sentAt !== 'number') || (pending.threadId !== undefined && typeof pending.threadId !== 'string'))) continue
+    const { access, planReturn } = entry
     drafts[id] = { id, desktopId: entry.desktopId, fp: entry.fp, project, agent: entry.agent, preset,
       ...(isRecord(entry.prefs) ? { prefs: parseModelPrefs(JSON.stringify({ [entry.agent]: entry.prefs }))[entry.agent] } : {}),
       ...(access === 'inherit' || access === 'default' || access === 'auto' || access === 'fullAccess' || access === 'plan'
         ? { access } : {}),
+      ...(access === 'plan' && (planReturn === 'inherit' || planReturn === 'default' || planReturn === 'auto' || planReturn === 'fullAccess')
+        ? { planReturn } : {}),
       ...(pending ? { pending: { ...pending, images: Array.isArray(pending.images) ? pending.images.filter(isDraftImage) : undefined } as PendingDraftSend } : {}) }
   }
   return drafts

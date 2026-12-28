@@ -11,40 +11,41 @@ export type TerminalKeySender = {
 }
 
 export function createTerminalKeySender(options: {
-  write: (text: string) => void
+  write: (text: string) => Promise<boolean>
   canWrite: () => boolean
   enterDelayMs: number
-  setTimer?: (fn: () => void, ms: number) => unknown
-  clearTimer?: (timer: unknown) => void
 }): TerminalKeySender {
-  const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
-  const clearTimer = options.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>))
-  let queue: TerminalKeyInput[] = []
-  let timer: unknown
+  const queue: TerminalKeyInput[] = []
+  let timer: ReturnType<typeof setTimeout> | undefined
   let waiting = false
+  let generation = 0
 
   const cancel = () => {
-    queue = []
-    if (waiting) clearTimer(timer)
+    ++generation
+    queue.length = 0
+    clearTimeout(timer)
     waiting = false
   }
 
-  const flush = () => {
+  const flush = async () => {
+    const current = generation
+    waiting = true
     while (queue.length) {
       if (!options.canWrite()) return cancel()
       const item = queue.shift()!
-      options.write(item.text)
+      // 目标拒绝正文时不能再单独写入回车；重连前的迟到回执也不能驱动新队列。
+      const accepted = await options.write(item.text)
+      if (current !== generation) return
+      if (!accepted) return cancel()
       if (item.enter) {
-        waiting = true
-        timer = setTimer(() => {
-          waiting = false
-          if (!options.canWrite()) return cancel()
-          options.write('\r')
-          flush()
+        timer = setTimeout(() => {
+          queue.unshift({ text: '\r', enter: false })
+          void flush()
         }, options.enterDelayMs)
         return
       }
     }
+    waiting = false
   }
 
   return {
@@ -52,7 +53,7 @@ export function createTerminalKeySender(options: {
       if (!input.text || !options.canWrite()) return false
       queue.push(input)
       // 前一个键的回车还在等待时只入队，由回车发出后继续。
-      if (!waiting) flush()
+      if (!waiting) void flush()
       return true
     },
     cancel,

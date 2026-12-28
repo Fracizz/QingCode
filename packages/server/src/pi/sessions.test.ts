@@ -23,6 +23,13 @@ describe('会话目录名与 cwd 过滤', () => {
     )
     expect(sameCwd('/work', '/work/')).toBe(true)
   })
+
+  it('Windows 会话可匹配 SFTP 项目路径，保留 POSIX 路径原义', () => {
+    expect(sameCwd('/D:/Code/demo', 'd:\\code\\demo', 'win32')).toBe(true)
+    expect(sameCwd('D:\\Code\\demo', '/d:/code/demo/', 'win32')).toBe(true)
+    expect(sameCwd('/D:/Code/demo', 'D:\\code\\other', 'win32')).toBe(false)
+    expect(sameCwd('/D:/Code/demo', 'D:/Code/demo', 'linux')).toBe(false)
+  })
 })
 
 describe('session-format 头部解析', () => {

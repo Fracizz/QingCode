@@ -174,6 +174,7 @@ it('状态胶囊提供后台任务详情，确认后才停止，任务结束时�
     // 无操作几秒后收成单个图标，点一下重新展开。
     await act(() => vi.advanceTimersByTime(DOCK_COLLAPSE_MS))
     expect(dock()?.querySelectorAll('button')).toHaveLength(1)
+    expect(dock()?.querySelector('button .lucide-layers')).toBeTruthy()
     await open('对话状态')
     expect(dock()?.querySelectorAll('button')).toHaveLength(2)
     await open('后台任务（1）')

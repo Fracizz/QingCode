@@ -44,7 +44,7 @@ function toolItem(tool: Tool, result: ToolResult | undefined, end?: TerminalTask
   }
   return {
     kind: 'other', id: tool.id, type: 'dynamicToolCall', summary: tool.name, status,
-    toolDetails: { name: tool.name, result: result?.text ?? '' },
+    toolDetails: { name: tool.name, result: result?.text ?? '', ...(tool.target ? { target: tool.target } : {}) },
     ...toolTiming(tool, result),
   }
 }
@@ -149,6 +149,9 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         if (item.status === 'inProgress') pending.push(item)
         break
       }
+      case 'recap':
+        items.push({ kind: 'notice', id: entry.id, text: t('回顾：{text}', { text: entry.text }), persistent: true, recap: true })
+        break
       case 'modelSwitch':
       case 'effortSwitch':
         items.push({

@@ -6,6 +6,7 @@ import * as client from '../client'
 import { useApp, type ViewerState } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { FileViewer } from './FileViewer'
+import { FileActionsContext, Markdown } from './MessageMarkdown'
 
 const content = '# 标题\n\n正文 **加粗**\n'
 const viewer = (path: string, line: number | null = null): ViewerState => ({
@@ -111,10 +112,10 @@ it('预览只保留安全的排版，脚本、事件和危险地址不生效，�
   }
 })
 
-it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', async () => {
-  const path = '/repo/report.html'
+it('手机点流式回复中的 Windows 临时 HTML 链接，分块加载完整后预览', async () => {
+  const path = 'C:/Users/me/AppData/Local/Temp/compare.html'
   const head = '<h1>Q4</h1>'.padEnd(1024 * 1024)
-  const tail = '<p>end</p>'
+  const tail = '<p>end</p><script>document.body.dataset.loaded = 1</script>'.padEnd(400 * 1024)
   const base = { path, size: head.length + tail.length, mtimeMs: 2, encoding: 'utf8', binary: false }
   const read = vi.spyOn(client, 'serverRpc')
     .mockResolvedValueOnce({ ...base, content: head, offset: 0, length: head.length, truncated: true })
@@ -122,13 +123,26 @@ it('手机分块读取超过 1 MiB 的 HTML，完整加载后显示预览', asyn
   useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
     host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
   useApp.setState({ selectedTargetId: 't' })
-  await useApp.getState().openFile({ path })
-  expect(read).toHaveBeenLastCalledWith(expect.anything(), {
-    targetId: 't', method: 'fs.read', params: { path, offset: head.length, length: 1024 * 1024 },
-  })
-  const { host, root } = await mount(useApp.getState().viewer!)
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const actions = { cwd: 'C:/repo', openFile: useApp.getState().openFile, openDiff: vi.fn() }
   try {
-    expect(host.querySelector('iframe')!.srcdoc).toContain('<p>end</p>')
+    await act(() => root.render(<>
+      <FileActionsContext.Provider value={actions}>
+        <Markdown text={`[查看对比](file:///${path})`} streaming />
+      </FileActionsContext.Provider>
+      <FileViewer />
+    </>))
+    await act(() => host.querySelector<HTMLElement>('[role="link"]')!.click())
+    expect(read).toHaveBeenNthCalledWith(1, expect.anything(), {
+      targetId: 't', method: 'fs.read', params: { path, length: 1024 * 1024, searchWorktrees: true },
+    })
+    expect(read).toHaveBeenNthCalledWith(2, expect.anything(), {
+      targetId: 't', method: 'fs.read', params: { path, offset: head.length, length: 1024 * 1024 },
+    })
+    expect(host.querySelector('iframe')!.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(host.querySelector('iframe')!.srcdoc).toContain('<p>end</p><script>document.body.dataset.loaded = 1</script>')
     expect(host.textContent).not.toContain('加载更多')
   } finally {
     await act(() => root.unmount())
@@ -150,7 +164,7 @@ it('文件开头的元数据显示为代码块，表格保留列对齐', async (
   }
 })
 
-it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可切回完整源码', async () => {
+it('含脚本的 HTML 在独立源运行，保留页面交互、折叠与原始布局，可切回完整源码', async () => {
   const state = viewer('/repo/preview.html')
   const html = `<style>summary { color: purple }</style><div class="viz-carousel">
     <section data-variant="手机"><details open><summary>分支</summary>main</details></section>
@@ -166,16 +180,18 @@ it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可�
   const { host, root } = await mount({ ...state, file: { ...state.file!, content: html, size: html.length, length: html.length } })
   try {
     const iframe = host.querySelector('iframe')!
-    expect(iframe.getAttribute('sandbox')).toBe('')
+    expect(iframe.getAttribute('sandbox')).toBe('allow-scripts')
     const preview = new DOMParser().parseFromString(iframe.srcdoc, 'text/html')
     expect(preview.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content')).toContain("default-src 'none'")
-    expect(preview.querySelector('[data-variant="平板"]')?.hasAttribute('hidden')).toBe(false)
+    expect(preview.querySelector('[data-variant="平板"]')?.hasAttribute('hidden')).toBe(true)
     expect(preview.querySelector('details[open] summary')?.textContent).toBe('分支')
     expect([...preview.querySelectorAll('style')].some((style) => style.textContent?.includes('summary { color: purple }'))).toBe(true)
-    expect(host.textContent).toContain('页面脚本已停用')
+    expect(host.textContent).not.toContain('页面脚本已停用')
+    expect(preview.querySelector('script')?.textContent).toContain('window.QnNative')
+    expect(preview.querySelector('a')?.getAttribute('onclick')).toBe('shouldNotRun()')
     expect(preview.querySelector('img[alt="本地图"]')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
-    expect(preview.querySelector('script, iframe, link, meta[http-equiv="refresh"], input, [srcset], [onclick], [onerror], [href], [ping]')).toBeNull()
-    expect(preview.querySelector('img[src^="http"]')).toBeNull()
+    expect(preview.querySelector('iframe, link, meta[http-equiv="refresh"], input, [href], [ping]')).toBeNull()
+    expect(preview.querySelector('meta[http-equiv]')?.getAttribute('content')).toContain("img-src data: blob:")
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
     expect(host.querySelector('iframe')).toBeNull()
     expect(host.querySelector('.qn-code')?.textContent).toContain("window.QnNative.postMessage('should not run')")
@@ -183,6 +199,140 @@ it('HTML 在禁用脚本的隔离框中预览，保留折叠和各布局，可�
     expect(host.querySelector('iframe')).not.toBeNull()
     await act(() => useApp.setState({ viewer: { ...state, file: { ...state.file!, truncated: true } } }))
     expect(host.querySelector('iframe')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('Android 完成资源加载后才打开独立窗口，可切换源码并关闭，主页面不嵌入脚本', async () => {
+  vi.stubGlobal('QnNative', { request: vi.fn() })
+  vi.useFakeTimers()
+  const state = viewer('/repo/page.html')
+  state.file!.content = '<img src="pic.png"><button onclick="this.textContent=1">试试</button>'
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  let finish!: (value: unknown) => void
+  const image = new Promise((resolve) => { finish = resolve })
+  vi.spyOn(client, 'serverRpc').mockReturnValue(image)
+  let dismiss!: (value: string) => void
+  const native = vi.spyOn(client, 'callDevice').mockImplementation(async (method) =>
+    method === 'preview.html' ? new Promise<string>((resolve) => { dismiss = resolve }) : true)
+  const { host, root } = await mount(state)
+  try {
+    await act(() => vi.advanceTimersByTime(850))
+    expect(host.querySelector('iframe')!.getAttribute('sandbox')).toBe('')
+    expect(native).not.toHaveBeenCalled()
+    await act(() => finish({ encoding: 'base64', content: 'AA==', truncated: false }))
+    expect(host.querySelector('iframe')).toBeNull()
+    expect(native).toHaveBeenCalledTimes(1)
+    expect(native).toHaveBeenCalledWith('preview.html', expect.objectContaining({
+      html: expect.stringContaining('data:image/png;base64,AA=='), title: 'page.html',
+    }), 0)
+    const { id, html } = native.mock.calls[0]![1] as { id: string; html: string }
+    expect(html).toContain('onclick="this.textContent=1"')
+    await act(() => dismiss('source'))
+    expect(host.querySelector('.qn-code')?.textContent).toContain('pic.png')
+    expect(native).toHaveBeenCalledWith('preview.close', { id })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="HTML 预览"]')!.click())
+    await act(() => dismiss('close'))
+    expect(useApp.getState().viewer).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('Android 带行号先看源码，独立窗口不可用时只显示无脚本的静态页', async () => {
+  vi.stubGlobal('QnNative', { request: vi.fn() })
+  const native = vi.spyOn(client, 'callDevice').mockRejectedValue(new Error('unavailable'))
+  const state = viewer('/repo/page.html', 1)
+  state.file!.content = '<p>正文</p><script>alert(1)</script>'
+  const { host, root } = await mount(state)
+  try {
+    expect(native).not.toHaveBeenCalled()
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="HTML 预览"]')!.click())
+    expect(host.textContent).toContain('已显示静态页面')
+    expect(host.querySelector('iframe')!.getAttribute('sandbox')).toBe('')
+    expect(host.querySelector('iframe')!.srcdoc).not.toContain('alert(1)')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('Windows 临时 HTML 经当前电脑读取相邻图片和样式，CSS 图片相对于样式表，重复引用只读一次', async () => {
+  const dir = 'C:\\Users\\me\\AppData\\Local\\Temp\\preview'
+  const state = viewer(dir + '\\preview.html')
+  state.file!.content = `<link rel="stylesheet" href="./styles/page.css?v=1" media="screen">
+    <style>p{background:url(./bg.webp)}</style>
+    <h1 style="background-image:url('bg.webp')">预览</h1>
+    <img src="./机器%201.png?size=1#top" alt="机器"><img src="机器 1.png">
+    <img src="../private.png"><img src="%2e%2e%5cprivate.png"><img src="D:/private.png">
+    <img src="//other/a.png"><img src="https://example.invalid/b.png">
+    <link rel="stylesheet" href="file:///private.css"><img src="auth.json">`
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc').mockImplementation(async (_conn, request) => {
+    if (request.method !== 'fs.read') throw new Error('unexpected')
+    const { path, encoding } = request.params
+    const content = path.endsWith('.css')
+      ? '/* </STYLE><img id="injected"> */ body { background: url("../bg.webp") }'
+      : 'AA=='
+    return { path, encoding, content, truncated: false }
+  })
+  const { host, root } = await mount(state)
+  try {
+    expect(read).toHaveBeenCalledTimes(3)
+    for (const [path, encoding] of [['styles\\page.css', 'utf8'], ['机器 1.png', 'base64'], ['bg.webp', 'base64']]) {
+      expect(read).toHaveBeenCalledWith(expect.objectContaining({ id: 'pc' }), {
+        targetId: 't', method: 'fs.read', params: expect.objectContaining({
+          path: dir + '\\' + path, encoding, ...(encoding === 'utf8' ? { htmlPath: state.path } : {}),
+        }),
+      })
+    }
+    const frame = host.querySelector('iframe')!
+    expect(frame.getAttribute('sandbox')).toBe('')
+    const doc = new DOMParser().parseFromString(frame.srcdoc, 'text/html')
+    expect(doc.querySelector('style[media="screen"]')?.textContent).toContain('data:image/webp;base64,AA==')
+    expect(doc.querySelector('h1')?.getAttribute('style')).toContain('data:image/webp;base64,AA==')
+    expect(doc.querySelectorAll('img[src]')).toHaveLength(2)
+    expect(doc.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
+    expect(doc.querySelector('link, #injected')).toBeNull()
+    expect(host.textContent).not.toContain('未能加载')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="查看源码"]')!.click())
+    expect(host.querySelector('.qn-code')?.textContent).toContain('机器%201.png')
+  } finally {
+    await act(() => root.unmount())
+  }
+})
+
+it('HTML 的图片缺失或被截断时保留其他内容，切换文件后忽略旧结果', async () => {
+  const state = viewer('/repo/page.html')
+  state.file!.content = '<img src="missing.png" alt="图片"><img src="large.jpg"><img src="ok.png">'
+  useApp.setState({ activeId: 'pc', connections: [{ id: 'pc', name: 'PC', desktopName: 'PC', createdAt: 0,
+    host: 'pc.example', port: 38500, fp: 'a'.repeat(64), token: 'test-token' }] })
+  const read = vi.spyOn(client, 'serverRpc').mockRejectedValueOnce(new Error('missing'))
+    .mockResolvedValueOnce({ content: 'AA==', encoding: 'base64', truncated: true })
+    .mockResolvedValueOnce({ content: 'AQ==', encoding: 'base64' })
+  const { host, root } = await mount(state)
+  try {
+    const doc = new DOMParser().parseFromString(host.querySelector('iframe')!.srcdoc, 'text/html')
+    expect(doc.querySelector('img[alt="图片"]')?.hasAttribute('src')).toBe(false)
+    expect(doc.querySelectorAll('img[src]')).toHaveLength(1)
+    expect(host.textContent).toContain('部分本地图片或样式未能加载')
+    vi.useFakeTimers()
+    let finish!: (value: unknown) => void
+    read.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await act(() => useApp.setState({ viewer: { ...state, path: '/repo/slow.html',
+      file: { ...state.file!, content: '<h1>先看正文</h1>' + '<img src="slow.png">'.repeat(8) } } }))
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(host.querySelector('iframe')!.srcdoc).toContain('先看正文')
+    expect(host.textContent).toContain('正在加载本地图片和样式')
+    const next = viewer('/repo/new.html')
+    next.file!.content = '<h1>新文件</h1>'
+    await act(() => useApp.setState({ viewer: next }))
+    await act(() => finish({ content: 'AA==', encoding: 'base64' }))
+    expect(host.querySelector('iframe')!.srcdoc).toContain('新文件')
+    expect(host.textContent).not.toContain('未能加载')
+    expect(read).toHaveBeenCalledTimes(4)
   } finally {
     await act(() => root.unmount())
   }
@@ -198,16 +348,16 @@ it('HTML 原型保留根元素主题和自定义变量，无脚本时不提示',
     const preview = new DOMParser().parseFromString(host.querySelector('iframe')!.srcdoc, 'text/html')
     expect(preview.documentElement.getAttribute('class')).toBe('light')
     expect(preview.documentElement.getAttribute('lang')).toBe('zh-CN')
-    expect(preview.documentElement.hasAttribute('onload')).toBe(false)
+    expect(preview.documentElement.getAttribute('onload')).toBe('x()')
     expect(preview.body.getAttribute('class')).toBe('dark')
     expect(preview.body.dataset.theme).toBe('dark')
-    expect(preview.querySelector('title')).toBeNull()
+    expect(preview.querySelector('title')?.textContent).toBe('原型')
     // 预览默认变量放在层里，页面同名变量不再被覆盖。
     const styles = [...preview.querySelectorAll('head style')].map((style) => style.textContent)
     expect(styles[0]).toMatch(/^@layer qn-preview \{/)
     expect(styles[1]).toContain('.dark { --muted: #a1a1aa }')
-    // onload 属于脚本，仍提示。
-    expect(host.textContent).toContain('页面脚本已停用')
+    expect(host.querySelector('iframe')!.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(host.textContent).not.toContain('页面脚本已停用')
   } finally {
     await act(() => root.unmount())
   }
@@ -300,10 +450,14 @@ it('截断的二进制文件从预览启动完整下载，关闭预览后仍提�
     expect(callDevice).toHaveBeenCalledWith('download.start', {
       ...address, projectId: 'p', targetId: 't', path, name: 'app.apk', size,
     }, 300_000)
+    expect(useToasts.getState().items).toContainEqual(expect.objectContaining({
+      message: '正在下载 app.apk · 0%', actionLabel: '取消下载',
+    }))
 
     await act(() => useApp.getState().closeViewer())
     await act(() => vi.advanceTimersByTimeAsync(1000))
-    expect(callDevice).toHaveBeenCalledWith('download.status', { id: 'apk' })
+    expect(callDevice).toHaveBeenCalledWith('download.status', { id: 'apk' }, 2_000)
+    expect(useToasts.getState().items.some((item) => item.actionLabel === '取消下载')).toBe(false)
     expect(useToasts.getState().items.map((item) => item.message)).toContain('已下载 app.apk，保存在 下载/QingCode')
   } finally {
     await act(() => root.unmount())
@@ -408,5 +562,33 @@ it('VitePress 容器和 GitHub 提示显示为提示框', async () => {
     expect(host.querySelector('.qn-markdown-file')!.textContent).not.toMatch(/:::|\[!/)
   } finally {
     await act(() => root.unmount())
+  }
+})
+
+it('长文件仅为首屏和目标块生成行，跨块复制按原文保留空行和换行', async () => {
+  vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} })
+  const state = viewer('/repo/log.txt', 4950)
+  const lines = Array.from({ length: 5000 }, (_, i) => i % 9 ? 'line-' + i : '')
+  const value = lines.join('\n')
+  const { host, root } = await mount({ ...state, file: { ...state.file!, content: value, size: value.length, length: value.length } })
+  document.body.append(host)
+  try {
+    expect(host.querySelectorAll('.qn-code-row').length).toBeLessThan(200)
+    expect(host.querySelector('.qn-code-row-hit')?.getAttribute('data-line')).toBe('4950')
+    const region = host.querySelector('.qn-code')!
+    const range = document.createRange()
+    range.setStart(region.querySelector('[data-index="67"] .qn-code-text')!.firstChild!, 2)
+    range.setEnd(region.querySelector('.qn-code-plain')!.firstChild!, 5)
+    window.getSelection()!.removeAllRanges()
+    window.getSelection()!.addRange(range)
+    const copy = new Event('copy', { bubbles: true, cancelable: true })
+    const setData = vi.fn()
+    Object.defineProperty(copy, 'clipboardData', { value: { setData } })
+    region.dispatchEvent(copy)
+    expect(setData).toHaveBeenCalledWith('text/plain', lines.slice(67, 72).join('\n').slice(2) + '\n\nlin')
+  } finally {
+    window.getSelection()?.removeAllRanges()
+    await act(() => root.unmount())
+    host.remove()
   }
 })

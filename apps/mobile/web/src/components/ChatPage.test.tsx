@@ -19,7 +19,10 @@ import { ACCESS_PREFS_STORAGE_KEY } from '../accessPrefs'
 import { clearToasts, useToasts } from '../toast'
 import { MobileCodexTransport } from '../transport'
 import { closeTopSheet } from '../workspace'
+import type { LocalConversationDraft } from '../offlineDrafts'
 import { ChatPage } from './ChatPage'
+import { Toaster } from './Toaster'
+import { NativeRequestError } from '../native'
 
 function stubDialogs() {
   const dialogMethods = Object.entries({
@@ -37,6 +40,49 @@ function stubDialogs() {
     }
   }
 }
+
+it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显示，点开可选择不同任务', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const key = `${agent}:local`
+  const thread: ThreadView = {
+    id: 'bg', status: 'idle', activity: 'completed', activeTurnId: null, pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'reply', text: '已提交', streaming: false }],
+    backgroundTasks: [{ id: 'build', type: 'local_bash', description: '编译' },
+      { id: 'check', type: agent === 'claude' ? 'local_agent' : 'local_bash', description: '检查' }],
+  }
+  const session: AgentSession = {
+    key, agent, targetId: 'local', rpc, transport, opened: true, opening: false, openError: null, lastSeq: null,
+    backgroundTasksSupported: true, resumedCodexThreads: new Set(), loadedThreads: new Set(),
+    queueHistoryPending: new Set(), state: { threads: { bg: thread } },
+  }
+  try {
+    await act(() => {
+      useApp.setState({ selectedTargetId: 'local', selectedThreadId: thread.id, selectedAgent: agent,
+        eventsConnected: true, sessions: { [key]: session }, refreshBackgroundTasks: vi.fn() })
+      root.render(<ChatPage />)
+    })
+    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    expect(host.querySelector('.qn-run-strip')).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-status-dock [aria-label="后台任务（2）"]')!.click())
+    expect(host.querySelectorAll('dialog[open] [aria-label^="查看任务 "]')).toHaveLength(2)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看任务 检查"]')!.click())
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('检查')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial)
+    rpc.dispose()
+    restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
 
 it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与回显之间持续可见', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -78,6 +124,7 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     })
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).not.toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(progress()).toBeNull()
     expect(host.textContent).not.toContain('正在提交首条消息')
 
@@ -85,12 +132,14 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
       localDrafts: { draft: { ...state.localDrafts.draft!, pending } } })))
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).not.toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(progress()).toBeNull()
 
     await act(() => useApp.setState({ selectedThreadId: 'thread', selectedLocalDraftId: null,
       sendPreviews: { [threadKey]: { ...optimistic, awaitingFirstEcho: true } } }))
     expect(bubble()?.textContent).toBe('首条消息')
     expect(spinner()).toBeNull()
+    expect(host.querySelector('.qn-queue')).toBeNull()
     expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
 
     const echo: ServerNotification = { method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', completedAtMs: 123,
@@ -128,6 +177,119 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     host.remove()
     useApp.setState(initial, true)
     rpc.dispose()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  ['codex', 0], ['claude', 0], ['pi', 0],
+  ['codex', 240], ['claude', 240], ['pi', 240],
+] as const)('手机 %s 在有 %i 条历史消息的空闲对话发送时，只显示气泡，不闪现排队卡片', async (agent, historySize) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const conn = { id: `preview-${agent}-${historySize}`, fp: 'fp', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0 }
+  const targetId = 'local'
+  const threadId = 'long'
+  const key = agent + ':local'
+  const text = historySize ? '这是新发出的长消息。'.repeat(2000) : '首条消息'
+  const transport = new MobileCodexTransport(targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const thread: ThreadView = { id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: Array.from({ length: historySize }, (_, i) => ({ kind: 'user', id: 'old-' + i, text: '之前的消息' })) }
+  const session: AgentSession = {
+    key, agent, targetId, rpc, transport, opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
+    claudeSdk: agent === 'claude', resumedCodexThreads: new Set(), loadedThreads: new Set([threadId]), queueHistoryPending: new Set(),
+    state: { threads: { [threadId]: thread } },
+  }
+  let saved!: () => void
+  const writing = new Promise<void>(resolve => { saved = resolve })
+  let resumed!: () => void
+  const resuming = new Promise<void>(resolve => { resumed = resolve })
+  vi.spyOn(rpc, 'request').mockImplementation(async (method) => {
+    if (method !== 'thread/resume') return { data: [], nextCursor: null }
+    await resuming
+    return { thread: { id: threadId, status: { type: 'idle' }, turns: [] } } as Awaited<ReturnType<typeof rpc.request>>
+  })
+  const gateway = client.createGateway()
+  const put = vi.spyOn(gateway, 'rpc').mockResolvedValue({ ok: true })
+  const storage = vi.spyOn(gateway, 'storageSet').mockImplementation(async key => {
+    if (key === 'queuedSends') await writing
+  })
+  client.setGateway(gateway)
+  const bubbles = () => [...host.querySelectorAll('.qn-user-bubble .qn-sent-text')].filter(node => node.textContent === text)
+  const receipt = (sentIds: string[], remaining: number, error?: string) => useApp.getState().handleGatewayEvent({ name: 'mobile.queue',
+    payload: { targetId, threadId, agent, session: 'desktop', sentIds, remaining, error } })
+  try {
+    await act(() => {
+      useApp.setState({ page: 'chat', activeId: conn.id, connections: [conn], eventsConnected: true,
+        selectedAgent: agent, selectedTargetId: targetId, selectedThreadId: threadId, sessions: { [key]: session },
+        agentSettings: parseMobileAgents({ backgroundQueue: true, queueStatus: true, queueSession: 'desktop', claudeDefaultView: 'sdk' }),
+        draftText: text })
+      root.render(<ChatPage />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click())
+    expect(host.querySelector('textarea')?.value).toBe('')
+    expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-queue')).toBeNull()
+    expect(put.mock.calls.some(([, method]) => method === 'mobile.queue.put')).toBe(false)
+    await act(() => saved())
+    if (agent === 'codex') {
+      expect(vi.mocked(rpc.request).mock.calls.some(([method]) => method === 'thread/resume')).toBe(true)
+      expect(bubbles()).toHaveLength(1)
+      expect(host.querySelector('.qn-queue')).toBeNull()
+      await act(() => resumed())
+    }
+    const request = put.mock.calls.find(([, method]) => method === 'mobile.queue.put')?.[2] as { id: string }
+    expect(request?.id).toBeTruthy()
+    expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-queue')).toBeNull()
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeTruthy()
+    if (agent === 'pi') {
+      await act(() => useApp.setState({ eventsConnected: false }))
+      expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)
+      await act(() => useApp.setState({ eventsConnected: true }))
+      expect(host.querySelector('.qn-queue')).toBeNull()
+      await act(() => receipt([], 1, '代发暂停'))
+      expect(bubbles()).toHaveLength(0)
+      expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)
+      expect(host.textContent).toContain('代发暂停')
+      return
+    }
+    if (agent === 'codex') {
+      // 回执未到时又发一条相同正文，只有后一条在等待，不能让它越过队首。
+      await act(async () => { await useApp.getState().send(text) })
+      expect(host.querySelector('.qn-queue summary')?.textContent).toContain('1 条消息排队')
+      expect(host.querySelectorAll('.qn-queue-item')).toHaveLength(1)
+      expect(host.querySelector('.qn-queue')?.textContent).not.toContain('立即发送')
+      expect(bubbles()).toHaveLength(1)
+      await act(() => receipt([request.id], 1))
+    }
+    expect(bubbles()).toHaveLength(1)
+    await act(() => useApp.setState(({ sessions }) => ({ sessions: { [key]: { ...session,
+      state: applyNotification(sessions[key]!.state, { method: 'item/completed', params: { threadId, turnId: 'turn', completedAtMs: 123,
+        item: { type: 'userMessage', id: 'remote', clientId: request.id, content: [{ type: 'text', text, text_elements: [] }] } } }),
+    } } })))
+    if (agent === 'claude') {
+      expect(host.querySelector('.qn-queue')).toBeNull()
+      await act(() => receipt([request.id], 0))
+    } else {
+      expect(host.querySelector('.qn-queue summary')?.textContent).toContain('1 条消息排队')
+    }
+    expect(bubbles()).toHaveLength(1)
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeNull()
+  } finally {
+    saved()
+    resumed()
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    storage.mockRestore()
+    put.mockRestore()
+    client.setGateway(null)
     vi.unstubAllGlobals()
   }
 })
@@ -401,6 +563,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
     await append('front')
     expect(render).toHaveBeenCalled()
     expect(host.querySelector('.qn-body')?.textContent).toContain('输出继续')
+    expect(host.querySelector('.qn-streaming')).toBeNull()
     await act(() => useApp.setState(({ sessions }) => ({
       sessions: { [session.key]: { ...sessions[session.key]!, openError: '连接失败' } },
     })))
@@ -420,11 +583,7 @@ it.each(['codex', 'claude', 'pi'] as const)('同目标的后台 %s 对话输出�
   }
 })
 
-it.each([
-  { agent: 'codex', storagePath: ['复制对话存储路径'] },
-  { agent: 'claude', storagePath: ['复制对话存储路径'] },
-  { agent: 'pi', storagePath: ['复制对话存储路径'] },
-] as const)('手机版 $agent 的对话菜单保留项目工具和复制操作', async ({ agent, storagePath }) => {
+it.each(['codex', 'claude', 'pi'] as const)('手机版 %s 从对话菜单预览开发服务并保留复制操作', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
@@ -432,7 +591,16 @@ it.each([
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const project = { id: 'project', targetId: 'local', name: 'QingCode', path: '/work/QingCode', lastOpenedAt: 0 }
-  const copyActions = ['复制完整对话为 Markdown', ...storagePath]
+  const transport = new MobileCodexTransport(project.targetId, async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const thread: ThreadView = { id: 'menu-chat', status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    items: [{ id: 'command', kind: 'command', command: 'pnpm dev', output: 'Local: http://localhost:5173/\n', status: 'inProgress' }] }
+  const session: AgentSession = {
+    key: `${agent}:${project.targetId}`, agent, targetId: project.targetId, rpc, transport,
+    opened: true, opening: false, openError: null, lastSeq: null, claudeSdk: agent === 'claude',
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { [thread.id]: thread } },
+  }
+  const conversationActions = ['创建分支对话', '复制完整对话为 Markdown', '复制对话存储路径']
   const openMenu = async (label: string) => {
     await act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click())
     return [...host.querySelectorAll('dialog .qn-sheet-action-label')].map((item) => item.textContent)
@@ -440,19 +608,30 @@ it.each([
   try {
     await act(() => {
       useApp.setState({ activeId: 'menu-desktop', selectedAgent: agent, selectedTargetId: project.targetId,
-        selectedThreadId: 'menu-chat', selectedProjectId: project.id, projects: [project] })
+        selectedThreadId: thread.id, selectedProjectId: project.id, projects: [project], sessions: { [session.key]: session },
+        agentSettings: parseMobileAgents({ webPreview: true, claudeDefaultView: 'sdk' }) })
       root.render(<ChatPage />)
     })
+    expect(host.querySelector('.qn-chat-header button[aria-label="预览开发服务"]')).toBeNull()
     expect(await openMenu('QingCode 的项目工具')).toEqual([
-      '置顶（仅此手机）', '浏览项目文件', '打开项目终端', '已归档对话', ...copyActions,
+      '复制项目路径', '置顶（仅此手机）', '浏览项目文件', '预览开发服务', '打开项目终端', '已归档对话', ...conversationActions,
     ])
+    const previewAction = [...host.querySelectorAll<HTMLButtonElement>('dialog .qn-sheet-action')]
+      .find((button) => button.textContent === '预览开发服务')!
+    await act(() => previewAction.click())
+    expect(host.querySelectorAll('dialog')).toHaveLength(1)
+    const picker = host.querySelector('dialog[aria-label="预览开发服务"]')!
+    expect(picker.querySelector('input[aria-label="端口"]')).not.toBeNull()
+    expect(picker.querySelector('.qn-sheet-action')?.textContent).toContain('5173')
+    await act(() => picker.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
 
     await act(() => useApp.setState({ selectedProjectId: null }))
-    expect(await openMenu('对话操作')).toEqual(copyActions)
+    expect(await openMenu('对话操作')).toEqual(conversationActions)
   } finally {
     await act(() => root.unmount())
     host.remove()
     useApp.setState(initial, true)
+    rpc.dispose()
     restoreDialogs()
     vi.unstubAllGlobals()
   }
@@ -522,6 +701,88 @@ it('Claude 从 /plan 进入计划模式并恢复权限，弹层只显示三档',
     if (saved === null) localStorage.removeItem(ACCESS_PREFS_STORAGE_KEY)
     else localStorage.setItem(ACCESS_PREFS_STORAGE_KEY, saved)
     restoreDialogs()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Claude 新对话草稿按当前项目信任判断是否允许进入计划模式', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const restoreDialogs = stubDialogs()
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const agent = 'claude'
+  const transport = new MobileCodexTransport('local', async () => undefined, agent)
+  const rpc = new CodexRpc(transport)
+  const project = { id: 'project', targetId: 'local', name: '项目', path: '/project', lastOpenedAt: 0 }
+  const session: AgentSession = {
+    key: 'claude:local', agent, targetId: 'local', rpc, transport, state: emptyState(),
+    opened: true, opening: false, openError: null, lastSeq: null, accessSupported: true,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+  }
+  const draft = { id: 'draft', desktopId: 'desktop', fp: 'test', project: { ...project, trusted: false }, agent, access: 'auto' } as const
+  const setAccessMode = vi.fn()
+  const show = (value: LocalConversationDraft) => act(() => useApp.setState({ localDrafts: { draft: value } }))
+  try {
+    await act(() => {
+      useApp.setState({
+        page: 'chat', activeId: 'desktop', connections: [{ id: 'desktop', name: '电脑', host: 'local', port: 38500,
+          fp: 'test', desktopName: '电脑', createdAt: 0 }],
+        agentSettings: parseMobileAgents({ projectTrustOnEdit: true }),
+        projects: [draft.project], selectedProjectId: project.id, selectedAgent: agent, selectedTargetId: 'local',
+        selectedThreadId: null, selectedLocalDraftId: 'draft', localDrafts: { draft }, eventsConnected: true,
+        sessions: { [session.key]: session }, draftText: '', setAccessMode,
+        setDraftText: (draftText) => useApp.setState({ draftText }),
+      })
+      root.render(<ChatPage />)
+    })
+    const input = host.querySelector('textarea')!
+    const submitPlan = async () => {
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, '/plan 保留任务')
+        input.setSelectionRange(input.value.length, input.value.length)
+        input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      })
+      await act(() => host.querySelector<HTMLButtonElement>('.qn-send-button')!.click())
+    }
+    const shield = () => host.querySelector<HTMLButtonElement>('.qn-access-chip')!
+    await act(() => shield().click())
+    expect(host.querySelector('dialog')?.textContent).toContain('信任此项目？')
+    expect(host.querySelector('dialog')?.textContent).toContain(project.path)
+    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '取消')!.click())
+    await submitPlan()
+    expect(setAccessMode).not.toHaveBeenCalled()
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: true }] }))
+    await act(() => shield().click())
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="请求批准"]')!.click())
+    expect(setAccessMode).toHaveBeenCalledTimes(1)
+    setAccessMode.mockClear()
+    await submitPlan()
+    expect(setAccessMode).toHaveBeenCalledExactlyOnceWith('plan')
+    expect(input.value).toBe('保留任务')
+
+    await show({ ...draft, access: 'plan', planReturn: 'auto' })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="退出计划模式"]')!.click())
+    expect(setAccessMode).toHaveBeenLastCalledWith('auto')
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: false }] }))
+    setAccessMode.mockClear()
+    await submitPlan()
+    expect(setAccessMode).not.toHaveBeenCalled()
+    await act(() => shield().click())
+    expect(host.querySelector('dialog')?.textContent).toContain('信任此项目？')
+    await act(() => useApp.setState({ projects: [{ ...project, path: '/different', trusted: false }] }))
+    expect(host.querySelector('dialog')).toBeNull()
+    expect(shield().disabled).toBe(true)
+    await act(() => useApp.setState({ projects: [{ ...project, trusted: false }] }))
+    expect(host.querySelector('dialog')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    restoreDialogs()
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useApp.setState(initial, true)
     vi.unstubAllGlobals()
   }
 })
@@ -605,6 +866,23 @@ it('宽屏左栏拖动时限制宽度，松手保存，窄屏继续使用抽屉'
     const layoutWidth = vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(980)
     restoreLayoutWidth = () => layoutWidth.mockRestore()
     await act(() => { stopViewport = startBrowserViewport() })
+    expect(handle()).toBeNull()
+    layoutWidth.mockReturnValue(1280)
+    // 触屏浏览器采用桌面布局宽度时，依据实际窗口切换。键盘只影响高度，搜索框不应重建。
+    const resize = (width: number, height: number) => act(() => {
+      Object.assign(phoneViewport, { width: 1280, height: height * 1280 / width, scale: width / 1280 })
+      phoneViewport.dispatchEvent(new Event('resize'))
+    })
+    await resize(768, 1024)
+    expect(handle()).toBeNull()
+    await resize(1024, 768)
+    const search = host.querySelector<HTMLInputElement>('.qn-session-sidebar input')!
+    search.focus()
+    await resize(1024, 384)
+    expect(document.activeElement).toBe(search)
+    expect(document.documentElement.style.getPropertyValue('--qn-viewport-height')).toBe('384px')
+    expect(width()).toBe('400px')
+    await resize(540, 768)
     expect(handle()).toBeNull()
     expect(host.querySelector('[aria-label="切换对话"]')).not.toBeNull()
   } finally {
@@ -922,6 +1200,7 @@ it('最终回复所在分页保留工作用时和回复时间，展开后显示�
 })
 
 it('Android 点安装包链接先显示文件名和大小，取消不下载，确认后仅下载所选文件', async () => {
+  clearToasts()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const restoreDialogs = stubDialogs()
@@ -949,7 +1228,7 @@ it('Android 点安装包链接先显示文件名和大小，取消不下载，�
     await act(() => {
       useApp.setState({ page: 'chat', connections: [conn], activeId: conn.id, selectedTargetId: 'local',
         selectedAgent: 'codex', selectedThreadId: thread.id, sessions: { [session.key]: session } })
-      root.render(<ChatPage />)
+      root.render(<><ChatPage /><Toaster /></>)
     })
     const [exe, apk] = host.querySelectorAll<HTMLElement>('[role="link"]')
     await act(() => exe!.click())
@@ -961,17 +1240,51 @@ it('Android 点安装包链接先显示文件名和大小，取消不下载，�
     // 先点的 EXE 回包较晚时，不能替换已经选中的 APK。
     let finish!: () => void
     read.mockReturnValueOnce(new Promise((resolve) => { finish = () => resolve({ size: 200 * 1024 * 1024 }) }))
-    await act(() => { exe!.click(); apk!.click() })
+    await act(() => exe!.click())
+    await act(() => apk!.click())
     await act(() => finish())
     expect(dialog()?.textContent).toContain('app.apk')
     expect(device).not.toHaveBeenCalledWith('download.start', expect.anything(), expect.anything())
+    // 确认期间另一个下载占位，开始时还没有可读的快照，随后恢复进度。
+    vi.useFakeTimers()
+    const active = { id: 'existing', state: 'running', path: 'old.apk', name: 'old.apk', size: 100, written: 30, auto: true }
+    device.mockRejectedValueOnce(new NativeRequestError('请先完成或取消当前下载', 'download_busy'))
+      .mockResolvedValueOnce(null).mockResolvedValueOnce(active)
     await act(() => action('下载').click())
+    await act(() => vi.advanceTimersByTimeAsync(250))
     expect(dialog()).toBeNull()
     expect(device.mock.calls.filter(([method]) => method === 'download.start')).toEqual([
       ['download.start', expect.objectContaining({ targetId: 'local', projectId: 'qn-sandbox-download', path: 'app.apk', name: 'app.apk' }), 300_000],
     ])
+    const notice = () => host.querySelector('.qn-toast')
+    expect(notice()?.textContent).toContain('正在下载 old.apk · 30%')
+    expect(notice()?.textContent).not.toContain('请先完成或取消')
+    await act(() => notice()!.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    device.mockResolvedValueOnce({ ...active, written: 50 })
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(notice()).toBeNull()
+    // 重新点附件无需再访问电脑，取消只针对实际在下载的任务。
+    read.mockClear()
+    device.mockResolvedValueOnce({ ...active, written: 60 })
+    await act(() => apk!.click())
+    expect(read).not.toHaveBeenCalled()
+    expect(notice()?.textContent).toContain('60%')
+    expect(dialog()).toBeNull()
+    await act(() => notice()!.querySelector<HTMLButtonElement>('.qn-note-action')!.click())
+    expect(device).toHaveBeenCalledWith('download.cancel', { id: 'existing' }, 5_000)
+    expect(notice()?.textContent).toContain('正在取消下载 old.apk')
+    device.mockResolvedValueOnce({ ...active, state: 'cancelled' })
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(notice()).toBeNull()
+    await act(() => apk!.click())
+    expect(dialog()?.textContent).toContain('app.apk')
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toHaveLength(1)
+    await act(() => action('下载').click())
+    expect(device.mock.calls.filter(([method]) => method === 'download.start')).toHaveLength(2)
   } finally {
     await act(() => root.unmount())
+    vi.useRealTimers()
+    clearToasts()
     host.remove()
     read.mockRestore()
     device.mockRestore()
@@ -1255,14 +1568,40 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => useApp.setState({ selectedAgent: 'claude', selectedThreadId: first.id, draftText: '另一条草稿',
       sessions: { 'claude:local': { ...session, agent: 'claude', key: 'claude:local', state: { threads: { [first.id]: first } } } },
     }))
+    const firstWithReply: ThreadView = { ...first,
+      items: [...first.items, { kind: 'agent', id: 'reply', text: '已执行命令', streaming: false }],
+      turns: [{ id: 'first-turn', ...stopped, itemIds: ['first', 'reply'] }],
+    }
+    const showFirst = (thread: ThreadView) => useApp.setState({ sessions: { 'claude:local': {
+      ...useApp.getState().sessions['claude:local']!, state: { threads: { [first.id]: thread } },
+    } } })
+    await act(() => showFirst(firstWithReply))
+    await act(() => continueButton()!.parentElement!.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('当前目标的 Claude SDK 无法回退')
+    const blockedSubmit = host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+    expect(blockedSubmit.disabled).toBe(true)
+    sendRevision.mockClear()
+    await act(() => blockedSubmit.click())
+    expect(sendRevision).not.toHaveBeenCalled()
+    await act(() => showFirst({ ...firstWithReply, claudeFirstTurnReset: true }))
+    expect(host.querySelector('dialog')?.textContent).toContain('将在当前对话中从头开始')
+    expect(host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')?.disabled).toBe(false)
+    await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
+    expect(sendRevision).toHaveBeenCalledExactlyOnceWith('first', '拉取代码', [image], 'restart')
+    await act(() => showFirst(first))
     const firstEdit = continueButton()?.parentElement?.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')
     expect(firstEdit).toBeDefined()
     await act(() => firstEdit?.click())
-    expect(host.querySelector('dialog')?.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')?.disabled).toBe(false)
+    expect(host.querySelector('dialog')?.textContent).toContain('仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。')
     expect(host.querySelector<HTMLTextAreaElement>('dialog textarea')?.value).toBe('拉取代码')
     await act(() => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!.click())
-    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'append')
+    expect(sendRevision).toHaveBeenLastCalledWith('first', '拉取代码', [image], 'replace')
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer textarea')?.value).toBe('另一条草稿')
+    // Claude 没有输出就中断时，原消息可能没有保存，继续会连同图片重发。
+    await act(() => useApp.setState({ sending: false }))
+    await act(() => continueButton()?.click())
+    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true })
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())
@@ -1539,6 +1878,15 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可以从对话菜单或已结�
     await act(() => buttons().find((button) => button.textContent === '创建分支对话')!.click())
     expect(forkConversation).toHaveBeenCalledTimes(2)
     expect(forkConversation).toHaveBeenLastCalledWith(agent === 'codex' ? undefined : 'done')
+    // 再回复另一条时替换，输入框获得焦点。
+    await act(() => useApp.setState({ page: 'chat', activeId: 'reply-desktop',
+      connections: [{ id: 'reply-desktop', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0, fp: 'fp' }] }))
+    for (const [index, text] of ['第一答', '第二答'].entries()) {
+      await act(() => triggers()[index]!.click())
+      await act(() => buttons().find((button) => button.textContent === '回复')!.click())
+      expect([...host.querySelectorAll('button[aria-label="取消回复"]')].map((button) => button.parentElement!.textContent)).toEqual(['回复' + text])
+    }
+    expect(document.activeElement).toBe(host.querySelector('.qn-composer textarea'))
   } finally {
     await act(() => root.unmount())
     host.remove()

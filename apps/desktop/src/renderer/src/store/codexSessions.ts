@@ -1,3 +1,4 @@
+import { threadTools, toolsKey } from '@qn/codex-client'
 import {
   applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
   interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
@@ -21,8 +22,9 @@ import { useModels } from './models'
 import { skillsKey, useSkills } from './skills'
 import { restoreTargetConnection, useTargets } from './targets'
 import { useThreadPrefs } from './threadPrefs'
+import { readingThread } from '../features/agentctl/viewingConversation'
 import { markThreadUnread, parseUnreadChange, pullThreadUnread } from './unreadSync'
-import { failureFor, isOpeningChat, viewingThread, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
+import { failureFor, isOpeningChat, type ChatAddress, type CodexStore, type TargetSession } from './codexState'
 
 const AUTO_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000
 // 自动探测失败后的冷却时间；用户手动"重新检测"或链路重连时不受限制。
@@ -179,7 +181,11 @@ export function createCodexSessions({ get, set }: CodexStore, {
 
     const task = (async () => {
       try {
-        const open = () => call('server.req', { targetId, method: 'codex.open', params })
+        // 断线期间切到终端模式时，目标上的新连接不知道之前用过 SDK，要明确告知才会撤销定时发送的授权。
+        const leavesSdk = session.openedConfig?.claudeSdk && !params.claudeSdk
+        const open = () => call('server.req', {
+          targetId, method: 'codex.open', params: leavesSdk ? { ...params, claudeSdk: false } : params,
+        })
         const previousTarget = useTargets.getState().states[targetId]
         const opened = await open().catch(async (err: unknown) => {
           if ((err as { code?: unknown })?.code !== 'not_connected') throw err
@@ -553,10 +559,11 @@ export function createCodexSessions({ get, set }: CodexStore, {
         if (state.states.local?.state === 'ready' && previous.states.local?.state !== 'ready') checkArchive()
       }),
       on('server.evt', (payload) => {
+        if (payload.name === 'thread.tools') threadTools.update(toolsKey(null, payload.targetId), payload.payload)
         if (payload.name === 'thread.unread') {
           const change = parseUnreadChange(payload.payload)
           if (!change) return
-          if (change.unread && viewingThread(get(), { targetId: payload.targetId, agent: change.agent, threadId: change.threadId })) {
+          if (change.unread && readingThread(get(), { targetId: payload.targetId, agent: change.agent, threadId: change.threadId })) {
             markThreadUnread(payload.targetId, change.agent, change.threadId, false, change.failedAt)
           } else {
             useThreadPrefs.getState().setUnread(payload.targetId, threadKey(change.agent, change.threadId), change.unread)
@@ -615,6 +622,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
           set({ notice: t('{agent} 进程已退出，请重试', { agent: agentLabel(exitedAgent) }) })
         }
       }),
+      on('target.receiving', ({ targetId }) => {
+        for (const session of Object.values(get().sessions)) if (session.targetId === targetId) session.rpc.extendPending()
+      }),
       on('target.state', (payload) => {
         if (payload.state !== 'ready') {
           resetThreadLists(payload.id)
@@ -632,7 +642,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
             patchSession(session.key, (value) => ({ ...value, openError: null, openFailure: null, openFailedAt: null }))
           }
         }
-        void pullThreadUnread(payload.id, (agent, threadId) => viewingThread(get(), { targetId: payload.id, agent, threadId }))
+        void pullThreadUnread(payload.id, (agent, threadId) => readingThread(get(), { targetId: payload.id, agent, threadId }))
         // 启动时项目可能先于连接恢复，就绪后才能查到这个目录的历史会话。
         if (get().currentTargetId === payload.id && get().currentCwd) void get().refreshThreads(undefined, { quiet: true, navigation: true })
         else void get().probeAgents(payload.id)
@@ -640,7 +650,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
     ]
     checkArchive()
     for (const [targetId, value] of Object.entries(useTargets.getState().states)) {
-      if (value?.state === 'ready') void pullThreadUnread(targetId, (agent, threadId) => viewingThread(get(), { targetId, agent, threadId }))
+      if (value?.state === 'ready') void pullThreadUnread(targetId, (agent, threadId) => readingThread(get(), { targetId, agent, threadId }))
     }
     return () => {
       stopped = true

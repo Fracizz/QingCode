@@ -138,6 +138,29 @@ describe('config.export', () => {
   })
 })
 
+describe('config.export 挑选连接和项目', () => {
+  it('未选连接的地址、指纹、密码、设置和报表都不写入文件', async () => {
+    const { text, overview } = await exportFrom(source, {
+      connectionIds: ['direct-b'], projectIds: ['p-local'], password: PASSWORD,
+    })
+    expect(overview).toMatchObject({ hostKeys: 0, agentTargets: 0, usageReports: 0, secrets: 2 })
+    expect(overview.connections.map(({ id }) => id)).toEqual(['direct-b'])
+    expect(overview.projects.map(({ id }) => id)).toEqual(['p-local'])
+    for (const hidden of ['ssh-a', 'a.example.com:22', '/srv/app']) expect(text).not.toContain(hidden)
+    expect(await importTo(destination, text, { password: PASSWORD })).toMatchObject({
+      connections: { added: 1 }, projects: { added: 1 }, secrets: 2, skipped: [],
+    })
+  })
+
+  it('所选连接的指纹、设置、报表和项目一起导出', async () => {
+    await writeKnownHosts(source, { 'a.example.com:22': HOST_KEY, 'other.example.com:22': OTHER_KEY })
+    const { overview, text } = await exportFrom(source, { connectionIds: ['ssh-a'], projectIds: ['p-member', 'p-group'] })
+    expect(overview).toMatchObject({ hostKeys: 1, agentTargets: 1, usageReports: 1 })
+    expect(text).not.toContain('other.example.com')
+    expect((await importTo(destination, text)).projects.added).toBe(2)
+  })
+})
+
 describe('config.import', () => {
   it('在新电脑上恢复全部内容，默认不沿用信任与权限', async () => {
     const { text } = await exportFrom(source, { password: PASSWORD, preferences: { 'qn.locale': 'en' } })
@@ -270,9 +293,9 @@ describe('config.describe', () => {
   })
 
   it.each([
-    ['不是 JSON', 'hello', '这不是 QingCode Next 配置文件'],
-    ['其他 JSON', '{"a":1}', '这不是 QingCode Next 配置文件'],
-    ['更高版本', '{"format":"qingcode-next-config","version":2}', '配置文件来自其他版本，请升级 QingCode Next 后重试'],
+    ['不是 JSON', 'hello', '这不是 QingCode 配置文件'],
+    ['其他 JSON', '{"a":1}', '这不是 QingCode 配置文件'],
+    ['更高版本', '{"format":"qingcode-next-config","version":2}', '配置文件来自其他版本，请升级 QingCode 后重试'],
   ])('%s：给出明确错误', async (_name, text, message) => {
     backendConfig.userData = destination
     await expect(createRouter().invoke('config.describe', { text })).rejects.toThrow(message)

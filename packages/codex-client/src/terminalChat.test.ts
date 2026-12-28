@@ -1285,6 +1285,43 @@ describe('Claude 终端投递核对', () => {
     expect(state().delivery).toBeUndefined()
     chat.dispose()
   })
+  it.each(['正文一致', '正文不符', '回车未获目标确认'])('高延迟下提交 Hook 丢失，%s时按转录核对', async (scenario) => {
+    const { chat, page, read, input, state } = await setup()
+    const original = read.getMockImplementation()!
+    const write = input.getMockImplementation()!
+    const network = () => new Promise<void>(resolve => setTimeout(resolve, 1000))
+    read.mockImplementation(async params => {
+      const result = await original(params)
+      await network()
+      return result
+    })
+    input.mockImplementation(async params => {
+      const result = await write(params)
+      if (params.action === 'submit') {
+        // CLI 已收下消息，但 Hook 没有送达 daemon。
+        page.submitted = undefined
+        page.entries = [{ ...user, text: scenario === '正文不符' ? '另一条' : user.text }]
+        page.after = 'new'
+        if (scenario === '回车未获目标确认') throw new Error('结果未知')
+      }
+      await network()
+      return result
+    })
+    const clear = vi.fn()
+    let sent: boolean | undefined
+    void chat.send(user.text, [], clear).then(result => { sent = result })
+    await vi.advanceTimersByTimeAsync(5000)
+    // 先给 Hook 留出到达时间，不凭刚读到的增量立即确认。
+    expect(sent).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(sent).toBe(scenario === '正文一致')
+    if (scenario === '正文一致') expect(state()).toMatchObject({ sending: false, error: null, submission: undefined })
+    else expect(state().error).toBeTruthy()
+    expect(clear).not.toHaveBeenCalled()
+    expect(input.mock.calls.map(([p]) => p.action)).toEqual(['paste', 'submit'])
+    chat.dispose()
+  })
+
   it('回执晚于转录时保留首条核对结果，不把增量本身当成发送成功', async () => {
     const { chat, page, state } = await setup()
     const result = chat.send('继续')
@@ -3890,6 +3927,18 @@ describe('编辑终端聊天的历史消息', () => {
     await vi.advanceTimersByTimeAsync(4000)
     expect(f.texts()).toEqual(['甲', '回复 0', '改后'])
     expect(f.state().error).toBeNull()
+    f.chat.dispose()
+  })
+
+  it('首轮已有回复时，原生回退只恢复对话，重发后移除首轮旧内容', async () => {
+    vi.useFakeTimers()
+    const f = rewinding(['原问题'])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(await finish(f.chat.resend!('u0', '修改后的问题'))).toBe(true)
+    expect(f.keys).toEqual(['submit /rewind', 'rewindUp', 'rewindOpen', 'rewindDown', 'rewindRestore',
+      'Restore conversation', 'rewindClear', 'submit 修改后的问题'])
+    await vi.advanceTimersByTimeAsync(4000)
+    expect(f.texts()).toEqual(['修改后的问题'])
     f.chat.dispose()
   })
 

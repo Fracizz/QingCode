@@ -5,8 +5,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import packageConfig from './package-config.mjs'
+import { findRuntimeCandidate, runtimeFile } from '../src/backend/sshRuntimeAssets'
 import { pruneReleaseVersions } from './release-retention.mjs'
-import { androidVersionCode } from '../../../scripts/qn-release-version.mjs'
+import { androidVersionCode, releasePackages } from '../../../scripts/qn-release-version.mjs'
+
+// 打包测试不访问网络，使用与模拟 ZIP 一致的归档摘要。生产摘要由独立的运行时测试覆盖。
+vi.mock('../src/shared/nodeRuntimes.json', async (importOriginal) => {
+  const { default: pins } = await importOriginal<typeof import('../src/shared/nodeRuntimes.json')>()
+  const archiveSha256 = createHash('sha256').update('test-zip').digest('hex')
+  return { default: { ...pins, 'win-x64': { ...pins['win-x64'], archiveSha256 } } }
+})
 
 let root: string
 let projectDir: string
@@ -21,11 +29,15 @@ beforeEach(() => {
   mkdirSync(projectDir, { recursive: true })
   writeFileSync(join(projectDir, 'package.json'), JSON.stringify({ version: '0.0.1' }))
   execFileSync('git', ['init', '--quiet', root])
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('打包测试禁止联网') }))
+  vi.stubEnv('QINGCODE_WINDOWS_NODE_ZIP', undefined)
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', undefined)
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', undefined)
   vi.stubEnv('QINGCODE_PACKAGE_BASE_VERSION', undefined)
 })
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   rmSync(root, { recursive: true, force: true })
 })
@@ -56,7 +68,9 @@ test('明确选择 stable 时使用正式版本和当前 fork', () => {
   vi.stubEnv('QINGCODE_PACKAGE_CHANNEL', 'stable')
 
   expect(packageConfig({ projectDir })).toEqual({
-    extraMetadata: { version: '0.0.3' },
+    extraMetadata: { version: '0.0.3', qnPackageVariant: 'standard' },
+    artifactName: 'QingCode-Next-${version}-${arch}.${ext}',
+    mac: { artifactName: 'QingCode-Next-${version}-macos-${arch}.${ext}' },
     directories: { output: join('..', '..', 'release', '0.0.3') },
     afterPack: expect.any(Function),
     afterAllArtifactBuild: expect.any(Function),
@@ -83,6 +97,8 @@ test('内置 Server 使用安装包的最终发行版本并保留构建哈希', 
     },
   })
 
+  expect(existsSync(join(resources, 'node-runtime'))).toBe(false)
+  expect(fetch).not.toHaveBeenCalled()
   const bundle = join(resources, 'server', 'qn-server.cjs')
   const manifest = JSON.parse(readFileSync(join(resources, 'server', 'qn-server.json'), 'utf8'))
   expect(manifest.version).toBe(version)
@@ -189,7 +205,7 @@ test('同层产物和旧目录按版本一起计算，整组清理旧版', () =>
 test('清理本机旧版本时一并移除 Hub 部署包', () => {
   const release = join(root, 'release')
   mkdirSync(release)
-  const suffixes = ['x64.exe', 'android.apk', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
+  const suffixes = ['x64.exe', 'x64-offline.exe', 'android.apk', 'hub-linux-x64.tar.gz', 'hub-linux-arm64.tar.gz']
   const files = (version: string) => [...suffixes.map((suffix) => `QingCode-Next-${version}-${suffix}`), `SHA256SUMS-${version}.txt`]
     .map((name) => join(release, name))
   for (const beta of [1, 2, 3]) {
@@ -202,4 +218,62 @@ test('清理本机旧版本时一并移除 Hub 部署包', () => {
   expect(pruneReleaseVersions(release)).toEqual(['0.0.7-beta.1'])
   expect(files('0.0.7-beta.1').some((file) => existsSync(file))).toBe(false)
   expect(files('0.0.7-beta.2').every((file) => existsSync(file))).toBe(true)
+})
+
+test('只有离线版携带压缩运行时，标准版下载同一版本且共享远端缓存', async () => {
+  const target = { os: 'Linux', arch: 'x86_64', home: '/home/test', nodePath: '', nodeVersion: '', sha256sumPath: 'sha256sum' }
+  const online = await findRuntimeCandidate(join(root, 'standard'), target)
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', 'offline')
+  const config = packageConfig({ projectDir }, 'stable')
+  expect(config.extraMetadata.qnPackageVariant).toBe('offline')
+  expect(config.artifactName).toBe('QingCode-Next-${version}-${arch}-offline.${ext}')
+  expect(config.mac.artifactName).toBe('QingCode-Next-${version}-macos-${arch}-offline.${ext}')
+  const zip = join(root, 'test.zip')
+  writeFileSync(zip, 'test-zip')
+  vi.stubEnv('QINGCODE_WINDOWS_NODE_ZIP', zip)
+  const resources = join(root, 'offline')
+  await config.afterPack({ appOutDir: root, packager: { getResourcesDir: () => resources, appInfo: { version: '0.0.5' } } })
+  const offline = await findRuntimeCandidate(resources, target)
+  expect(offline).toMatchObject({ version: online?.version, sha256: online?.sha256 })
+  expect(offline?.url).toBeUndefined()
+  expect(offline?.file).toMatch(/linux-x64\.gz$/)
+  expect(existsSync(join(resources, 'node-runtime', 'LICENSE'))).toBe(true)
+  expect(online?.url).toContain(`node-${offline?.version}-linux-x64.tar.gz`)
+
+  const win = { ...target, os: 'Windows', arch: 'AMD64', home: 'C:/Users/test' }
+  const bundled = (await findRuntimeCandidate(resources, win))!
+  const standard = (await findRuntimeCandidate(join(root, 'standard'), win))!
+  expect(bundled).toMatchObject({ version: 'v24.22.3', sha256: standard.sha256, archiveSha256: standard.archiveSha256 })
+  expect(bundled.file).toBe(join(resources, 'node-runtime', standard.file))
+  expect(bundled.url).toBeUndefined()
+  expect(await runtimeFile(bundled, root, vi.fn())).toBe(bundled.file)
+  expect((await findRuntimeCandidate(resources, { ...win, arch: 'ARM64' }))?.url).toContain('win-arm64.zip')
+  expect(fetch).not.toHaveBeenCalled()
+}, 20000)
+
+test('集成版拒绝下载内容与固定摘要不符的 Windows 包，不生成完整清单', async () => {
+  const { prepareNodeRuntime } = await import('./prepare-node-runtime.mjs')
+  const resources = join(root, 'bad-zip')
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('corrupt')))
+  await expect(prepareNodeRuntime(resources)).rejects.toThrow('Windows x64 Node ZIP 校验失败')
+  expect(fetch).toHaveBeenCalledWith('https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip', expect.anything())
+  expect(existsSync(join(resources, 'manifest.json'))).toBe(false)
+  expect(existsSync(join(resources, 'node-v24.22.3-win-x64.zip'))).toBe(false)
+}, 20000)
+
+test('拒绝无效的打包类型', () => {
+  vi.stubEnv('QINGCODE_PACKAGE_VARIANT', 'typo')
+  expect(() => packageConfig({ projectDir })).toThrow('只支持 standard 或 offline')
+})
+
+test('云端 Beta 只构建标准版，正式版为四种桌面目标单独构建集成版', () => {
+  const beta = releasePackages('0.0.8-beta.1')
+  const stable = releasePackages('0.0.8')
+  expect(beta.map(({ suffix }) => suffix)).toEqual([
+    'x64.exe', 'linux-x64.tar.gz', 'macos-arm64.dmg', 'macos-x64.dmg', 'android.apk',
+  ])
+  expect(stable.filter(({ variant }) => variant === 'standard')).toEqual(beta)
+  expect(stable.filter(({ variant }) => variant === 'offline').map(({ suffix }) => suffix)).toEqual([
+    'x64-offline.exe', 'linux-x64-offline.tar.gz', 'macos-arm64-offline.dmg', 'macos-x64-offline.dmg',
+  ])
 })

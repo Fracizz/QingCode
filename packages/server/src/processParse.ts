@@ -53,6 +53,7 @@ export function parseProcStat(text: string, pageSize: number, ticksPerSecond = 1
     cpuMs: (utime + stime) * msPerTick,
     memory: Math.max(0, rssPages) * pageSize,
     startMs: starttime * msPerTick,
+    ...(rest[0] === 'Z' ? { zombie: true as const } : {}),
   }
 }
 

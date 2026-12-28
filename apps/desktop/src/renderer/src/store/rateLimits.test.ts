@@ -1,6 +1,7 @@
-import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS } from '@qn/codex-client'
+import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS, toModelOptions } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
+import { useModels } from './models'
 import { quotaReadingKey, useRateLimits } from './rateLimits'
 
 const backend = vi.hoisted(() => {
@@ -84,6 +85,10 @@ it('桌面重开时从本地恢复最后一次有效读数，Agent 退出后仍�
       backend.listeners.get('server.evt')?.({ targetId: 'cached-host', name: 'server.restarted' })
       expect(useRateLimits.getState().quotaReadings[cacheKey]).toEqual(reading)
       expect(useRateLimits.getState().byTarget['cached-host']?.snapshot).toBeNull()
+      backend.listeners.get('server.evt')?.({ targetId: 'cached-host', name: 'codex.exited',
+        payload: { agent: 'codex', restarting: true, accountChanged: true } })
+      expect(useRateLimits.getState().quotaReadings[cacheKey]).toBeUndefined()
+      expect(JSON.parse(storage.get('qn-quota-readings')!)[cacheKey]).toBeUndefined()
     } finally {
       dispose()
     }
@@ -175,5 +180,45 @@ it('Codex 总用量只读取已打开的目标，合并并发请求并对失败�
     store.reset(targetId, 'codex')
     delete backend.sessions[key]
     now.mockRestore()
+  }
+})
+
+it('Claude 累计费用按最新快照更新，重复通知不叠加', () => {
+  const { handleNotification } = useRateLimits.getState()
+  for (const estimatedCostUsd of [0.1, 0.3, 0.3]) {
+    handleNotification('usage-test', 'claude', { method: 'thread/tokenUsage/updated',
+      params: { threadId: 't', tokenUsage: { estimatedCostUsd } } })
+  }
+  expect(useRateLimits.getState().byAgent['claude:usage-test']?.costByThread.t).toBe(0.3)
+})
+
+it('桌面 Pi 未打开详情时也随目标活动刷新，空闲后停止', async () => {
+  vi.useFakeTimers()
+  const key = 'pi:go'
+  const request = vi.fn().mockResolvedValue({ windows: [] })
+  backend.sessions[key] = { opened: true, rpc: { request, onNotification: () => () => undefined } }
+  const previous = useModels.getState()
+  const model = 'opencode-go/model'
+  const models = toModelOptions([{ id: model, model, displayName: model }], 'pi')
+  useModels.setState({ lists: { [key]: { models, loading: false, error: null } } })
+  const store = useRateLimits.getState()
+  const dispose = store.init()
+  const observe = (active: boolean) => backend.listeners.get('server.evt')?.({
+    targetId: 'go', name: QUOTA_ACTIVITY_EVENT, payload: { agent: 'pi', active, idleForMs: 0, attached: false },
+  })
+  try {
+    expect(request).not.toHaveBeenCalled()
+    observe(true)
+    expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/pi/quota/read', { provider: 'opencode-go' })
+    await vi.advanceTimersByTimeAsync(useSettings.getState().settings.general.codexQuotaRefreshMinutes * 60_000)
+    expect(request).toHaveBeenCalledTimes(2)
+    observe(false)
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(request).toHaveBeenCalledTimes(2)
+  } finally {
+    dispose()
+    delete backend.sessions[key]
+    useModels.setState(previous, true)
+    vi.useRealTimers()
   }
 })

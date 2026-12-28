@@ -183,6 +183,11 @@ describe('Claude daemon 的元数据与结构化对话边界', () => {
       expect(listed).toMatchObject({ result: { data: [{ cwd, skills: [
         { name: 'deploy', scope: 'repo', enabled: true }, { name: 'notes', scope: 'user', enabled: true },
       ] }] } })
+      if (process.platform === 'win32') {
+        // SSH 项目保存的 SFTP 路径也要能列出项目技能。
+        const sftp = await client.rpc('skills/list', { cwds: [`/${cwd.replaceAll('\\', '/')}`] })
+        expect(sftp).toMatchObject({ result: { data: [{ cwd, skills: [{ name: 'deploy', scope: 'repo' }, { name: 'notes', scope: 'user' }] }] } })
+      }
     } finally {
       client.close()
     }

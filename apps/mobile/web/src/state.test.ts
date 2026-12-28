@@ -46,6 +46,12 @@ describe('parseTargets / parseProjects', () => {
     expect(parseTargets({ data: [] })).toEqual([])
   })
 
+  it('保留本机禁用状态，旧网关仍默认启用', () => {
+    const local = { id: 'local', kind: 'local', name: '本机' }
+    expect(parseTargets([{ ...local, enabled: false }])).toEqual([{ ...local, enabled: false }])
+    expect(parseTargets([local])).toEqual([local])
+  })
+
   it('透传电脑上是否已保存密码', () => {
     const targets = parseTargets([
       { id: 'a', kind: 'ssh', name: 'a', host: 'h', port: 22, username: 'u', auth: { kind: 'password' }, hasSavedSecret: true, enabled: false },
@@ -86,7 +92,11 @@ describe('parseTargets / parseProjects', () => {
       { id: 'p1', targetId: 'local', name: '', path: 'D:\\code\\a', lastOpenedAt: 1_700_000_000 },
       { id: 'p2', targetId: 'local', name: 'b', path: '/root/b', lastOpenedAt: 1_700_000_000_000 },
       { id: 'p3', targetId: 'ssh-1', name: 'c', path: '/c', lastOpenedAt: 0 },
+      { id: 'p4', targetId: 'ssh-1', name: 'd', path: '/d', lastOpenedAt: 0, trusted: true },
+      { id: 'p5', targetId: 'ssh-1', name: 'e', path: '/e', lastOpenedAt: 0, trusted: false },
     ])
+    // 新对话草稿据此决定能否选择更高的访问模式和计划模式，旧电脑没有该字段时保持未知。
+    expect(projects.map((item) => item.trusted)).toEqual([undefined, undefined, undefined, true, false])
     expect(projects[0]?.name).toBe('a')
     expect(projects[0]?.lastOpenedAt).toBe(1_700_000_000_000)
     expect(projectsForTarget(projects, 'local').map((item) => item.id)).toEqual(['p1', 'p2'])
@@ -124,6 +134,11 @@ describe('parseConnections', () => {
 })
 
 describe('toThreadSummaries / formatTime', () => {
+  it('标题用图片后面的正文，去掉附图说明', () => {
+    const [thread] = toThreadSummaries([{ id: 'a', preview: '[a.png] [b.png] 对齐\n\n附图编号（按本条消息中图片的先后顺序）：\n1. [a.png]\n2. [b.png]' }])
+    expect(thread).toMatchObject({ title: '对齐', preview: '对齐' })
+  })
+
   it('按更新时间倒序（与电脑侧栏一致），兼容秒级时间戳', () => {
     const summaries = toThreadSummaries({
       data: [

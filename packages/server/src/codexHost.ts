@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -21,9 +22,10 @@ import { projectCodexPluginInventory } from './codexPlugins'
 import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codexBackgroundTerminals'
 import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPrompts, withExtraWritableRoots } from './codexExtraDirs'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
-import { forceAgentProcess } from './forceAgentProcess'
+import { AgentStillRunningError, forceAgentProcess } from './forceAgentProcess'
 import { redact } from './log'
 import { withCompanionNode } from './nodePath'
+import type { ProcSample } from './processTree'
 import type { ProjectExtraDirs } from './projectDirs'
 
 interface InitDeferred {
@@ -35,6 +37,7 @@ interface InitDeferred {
 
 type AccessSettings = { approvalPolicy: unknown; approvalsReviewer?: string; sandboxPolicy: Record<string, unknown> }
 type StartingTurn = {
+  checkpoint?: import('./workspace/git/checkpoints').PendingCheckpoint
   threadId: unknown
   completed: Set<string>
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
@@ -87,8 +90,17 @@ export function quoteCmdToken(value: string): string {
 const INIT_TIMEOUT_MS = 10_000
 const MANAGED_REQUEST_TIMEOUT_MS = 25_000
 const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
+
+// 只保留官方账号展示字段的内存摘要。套餐变化不能说明换号，API key 之间也无法区分。
+export function codexAccountIdentity(response: unknown): string | undefined {
+  const account = asRecord(asRecord(response)?.account)
+  if (account?.type === 'apiKey') return 'apiKey'
+  if (account?.type !== 'chatgpt' || typeof account.email !== 'string' || !account.email.trim()) return
+  return createHash('sha256').update(account.email.trim().toLowerCase()).digest('hex')
+}
+
 /**
- * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
+ * 一个 daemon 只有一个常驻 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
  * 客户端只见 JSON-RPC 业务消息。
  */
 export class CodexHost extends JsonRpcAgentHost {
@@ -98,6 +110,8 @@ export class CodexHost extends JsonRpcAgentHost {
   private init: InitDeferred | null = null
   private initDone = false
   private initializeResult: unknown = null
+  /** 上次强制结束后仍存活的子进程。此时外壳可能已退出，重试时须继续结束它们。 */
+  private lingering: readonly ProcSample[] = []
   private initCounter = 0
   private readonly loadingThreads = new Set<string>()
   private readonly startingTurns = new Map<string, StartingTurn>()
@@ -109,12 +123,16 @@ export class CodexHost extends JsonRpcAgentHost {
   private managedRequestId = 0
   private codexHome: string | undefined
   private configuredPath: string | undefined
+  private initialAccount?: Promise<string | undefined>
+  private checkingAccount?: Promise<string | undefined>
+  private accountChange?: { identity: string; confirmation: string }
   private openQueue: Promise<unknown> = Promise.resolve()
   private replacingChild = false
   private shuttingDown = false
   private mcpReload: Promise<Record<string, never>> | null = null
   private experimentalSuggestions = false
   private experimentalBackgroundTerminals = false
+  private readonly activeGoals = new Set<string>()
   private readonly ephemeralThreads = new Set<string>()
   /** 对话 ID → 工作目录，用于给只带 threadId 的请求找到项目附加目录。 */
   private readonly threadCwds = new Map<string, string>()
@@ -128,6 +146,56 @@ export class CodexHost extends JsonRpcAgentHost {
     (method, params, timeout) => this.requestManaged(method, params, timeout),
     (message) => this.emit(message),
   )
+
+  get hasScheduledWork(): boolean { return this.activeGoals.size > 0 }
+
+  /** 定时任务也会启动进程，额度推送对应的配置可能与上次客户端连接不同。 */
+  get currentRuntime() { return { codexHome: this.codexHome, codexPath: this.configuredPath } }
+
+  get canRestartForAccount(): boolean {
+    return this.initDone && !this.replacingChild && !this.shuttingDown && !this.isClosed &&
+      !this.activeTurns && !this.hasPendingTurns && !this.hasScheduledWork && !this.backgroundTasks &&
+      !this.hasPendingActivity && !this.managedRequests.size
+  }
+
+  get restartOptions() {
+    return { ...this.currentRuntime, codexPromptSuggestions: this.experimentalSuggestions, codexBackgroundTasks: this.experimentalBackgroundTerminals }
+  }
+
+  /** 常驻进程可能仍持有旧登录态。用同一程序和目录短暂握手，不连接客户端或启动会话。 */
+  private async freshAccount(): Promise<string | undefined> {
+    const probe = new CodexHost({ send() {}, broadcastRecv() {}, broadcastEvt() {}, log() {} })
+    try {
+      await probe.open(this.currentRuntime)
+      return await probe.initialAccount
+    } catch {
+      return undefined
+    } finally {
+      probe.shutdown()
+    }
+  }
+
+  async checkAccount() {
+    const child = this.child
+    const initial = await this.initialAccount
+    if (!initial || !child || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
+    const check = this.checkingAccount ??= this.freshAccount()
+    const identity = await check
+    if (this.checkingAccount === check) this.checkingAccount = undefined
+    if (!identity || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
+    if (identity === initial) {
+      this.accountChange = undefined
+      return { state: 'unchanged' } as const
+    }
+    if (this.accountChange?.identity !== identity) this.accountChange = { identity, confirmation: randomUUID() }
+    return { state: 'changed', confirmation: this.accountChange.confirmation } as const
+  }
+
+  busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
+    const active = (id: unknown) => matches(typeof id === 'string' ? this.threadCwds.get(id) : undefined)
+    return !!this.backgroundTasks || [...this.startingTurns.values()].some((item) => active(item.threadId)) ||
+      [...this.acknowledgedTurns.values(), ...this.activeGoals].some(active)
+  }
 
   get hasPendingTurns(): boolean {
     return this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
@@ -278,6 +346,26 @@ export class CodexHost extends JsonRpcAgentHost {
     try {
       const outgoing = this.prepareRequest(msg)
       if (!outgoing) return
+      const starts = outgoing.method === 'turn/start' && typeof outgoing.id === 'string' ? this.startingTurns.get(outgoing.id) : undefined
+      if (this.hub.checkpoints && starts && typeof starts.threadId === 'string' && !this.ephemeralThreads.has(starts.threadId)) {
+        const threadId = starts.threadId
+        const cwd = asRecord(outgoing.params)?.cwd ?? this.threadCwds.get(threadId)
+        if (typeof cwd === 'string' && ![...this.acknowledgedTurns.values()].includes(threadId)) {
+          this.threadCwds.set(threadId, cwd)
+          const requestId = outgoing.id as string
+          // 绑定原始请求与原始子进程。等待期间重启绝不能向新进程发送旧输入。
+          void this.hub.checkpoints.prepare({ agent: 'codex', threadId, cwd }).then((checkpoint) => {
+            if (this.child?.stdin !== stdin || this.startingTurns.get(requestId) !== starts) return
+            starts.checkpoint = checkpoint
+            stdin.write(JSON.stringify(outgoing) + '\n')
+          }).catch(() => {
+            if (this.startingTurns.get(requestId) !== starts) return
+            this.startingTurns.delete(requestId)
+            this.emit({ id: requestId, error: { code: -32000, message: '工作区正在回滚，请稍后重试' } })
+          })
+          return
+        }
+      }
       const line = JSON.stringify(outgoing)
       if (typeof line === 'string') stdin.write(`${line}\n`)
     } catch {
@@ -322,14 +410,22 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
-  protected override async stopAgentForRestart(): Promise<void> {
+  protected override async stopAgentForRestart(): Promise<number[]> {
     this.shuttingDown = true
-    const child = this.child
-    if (!child?.pid) return
-    await forceAgentProcess(child, (onExit) => {
-      child.once('exit', onExit)
-      return () => child.removeListener('exit', onExit)
-    }, 'Codex 尚未退出，请稍后重试')
+    const child = this.child?.pid ? this.child : null
+    if (!child && this.lingering.length === 0) return []
+    const pids = child?.pid ? [child.pid] : this.lingering.map(({ pid }) => pid)
+    try {
+      await forceAgentProcess(child, (onExit) => {
+        child?.once('exit', onExit)
+        return () => child?.removeListener('exit', onExit)
+      }, 'Codex', this.lingering)
+      this.lingering = []
+      return pids
+    } catch (error) {
+      if (error instanceof AgentStillRunningError) this.lingering = error.remaining
+      throw error
+    }
   }
 
   private async replaceChild(child: ChildProcess): Promise<void> {
@@ -401,7 +497,7 @@ export class CodexHost extends JsonRpcAgentHost {
       method: 'initialize',
       params: {
         // 握手版本使用固定值，避免随 QingCode 发行版本和构建哈希变化。
-        clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+        clientInfo: { name: 'qingcode-next', title: 'QingCode', version: '0.0.0' },
         ...(this.experimentalSuggestions || this.experimentalBackgroundTerminals ? { capabilities: { experimentalApi: true } } : {}),
       },
     })
@@ -469,6 +565,8 @@ export class CodexHost extends JsonRpcAgentHost {
       this.initDone = true
       this.initializeResult = msg.result ?? null
       this.sendToAgent({ method: 'initialized' })
+      this.initialAccount = this.requestManaged('account/read', { refreshToken: false }, 3_000)
+        .then(codexAccountIdentity, () => undefined)
       init.resolve()
       return
     }
@@ -503,6 +601,7 @@ export class CodexHost extends JsonRpcAgentHost {
       if (pending) {
         this.startingTurns.delete(msg.id)
         const turn = isRecord(msg.result) && isRecord(msg.result.turn) ? msg.result.turn : null
+        if (typeof turn?.id === 'string') void pending.checkpoint?.bind(turn.id).catch(() => {})
         // RPC 响应可能先于 turn/started 通知抵达，配置目录切换也要保护这段间隔。
         if (turn?.status === 'inProgress' && typeof turn.id === 'string' && !pending.completed.has(turn.id)) {
           this.acknowledgedTurns.set(turn.id, pending.threadId)
@@ -530,9 +629,15 @@ export class CodexHost extends JsonRpcAgentHost {
         }
       }
     }
-    this.emit(msg)
     const params = asRecord(msg.params)
     const threadId = params?.threadId
+    // 只看本次进程的现场事件。读取历史目标不会启动执行，也不应阻止升级。
+    if (typeof threadId === 'string') {
+      if (msg.method === 'thread/goal/updated' && asRecord(params?.goal)?.status === 'active') this.activeGoals.add(threadId)
+      else if (msg.method === 'thread/goal/updated' || msg.method === 'thread/goal/cleared' ||
+        msg.method === 'thread/closed' || msg.method === 'thread/deleted' || msg.method === 'thread/archived') this.activeGoals.delete(threadId)
+    }
+    this.emit(msg)
     if (msg.method === 'turn/completed') {
       const turnId = asRecord(params?.turn)?.id
       for (const [id, pending] of this.pendingInterrupts) {
@@ -751,6 +856,9 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   private clearRequestState(): void {
+    this.initialAccount = undefined
+    this.checkingAccount = undefined
+    this.accountChange = undefined
     for (const pending of this.managedRequests.values()) {
       clearTimeout(pending.timer)
       pending.reject(new AgentHostError('agent_unavailable', 'Codex 已退出，请重新打开后重试'))
@@ -758,6 +866,7 @@ export class CodexHost extends JsonRpcAgentHost {
     this.managedRequests.clear()
     this.suggestions.clear()
     this.terminals.clear()
+    this.activeGoals.clear()
     this.ephemeralThreads.clear()
     this.loadingThreads.clear()
     this.startingTurns.clear()

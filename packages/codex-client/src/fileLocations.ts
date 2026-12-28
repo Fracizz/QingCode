@@ -335,7 +335,10 @@ export function findPathsInText(
   return matches
 }
 
-/** 选项目目录的起点：Windows 取 C 盘之外的第一个盘，没有时（含旧版 server 和非 Windows）用主目录。 */
+/**
+ * 选项目目录的起点：Windows 取 C 盘之外的第一个盘，Linux 的 root 用户取 /home，其他情况用主目录。
+ * /root 下通常只有配置文件，项目多在 /home；/home 读取失败时由调用方退回主目录。
+ */
 export function defaultBrowsePath(home: { path: string; drives?: readonly string[] }): string {
-  return home.drives?.find((drive) => !/^c:/i.test(drive)) ?? home.path
+  return home.drives?.find((drive) => !/^c:/i.test(drive)) ?? (home.path === '/root' ? '/home' : home.path)
 }

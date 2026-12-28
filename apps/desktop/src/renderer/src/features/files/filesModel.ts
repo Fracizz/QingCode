@@ -56,6 +56,7 @@ export type Tab = {
   error?: string
   errorCode?: string
   notice?: string
+  searchWorktrees?: boolean
 }
 
 /** 标签上显示的名称和所在目录。审阅标签的路径是项目目录。 */
@@ -121,6 +122,7 @@ export function createTab(req: OpenRequest, id: string): Tab {
       tab.locationRequestId = id
     }
     if (req.column !== undefined) tab.column = req.column
+    if (req.searchWorktrees) tab.searchWorktrees = true
     return tab
   }
   if (req.kind === 'review') {
@@ -189,6 +191,18 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
   const next = [...tabs]
   next[index] = merged
   return { tabs: next, id: existing.id, created: false, retry }
+}
+
+/** 读取改用另一个工作区的文件；该文件已有标签时合并过去。 */
+export function relocateTab(tabs: Tab[], id: string, path: string): UpsertResult | null {
+  const tab = tabs.find((item) => item.id === id)
+  if (!tab) return null
+  const moved: Tab = {
+    ...tab, path, cwd: dirname(path), title: basename(path) || path, busy: false, searchWorktrees: undefined,
+    notice: t('会话目录中没有该文件，已打开同一仓库另一个工作区中的文件：{path}', { path }),
+  }
+  const merged = upsertTab(tabs.filter((item) => item.id !== id), moved)
+  return merged.created ? { ...merged, tabs: tabs.map((item) => (item.id === id ? moved : item)) } : merged
 }
 
 export function closeTab(

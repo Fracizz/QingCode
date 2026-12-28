@@ -1,0 +1,116 @@
+@theme static {
+  --color-qn-flight-send: #3979e8;
+  --color-qn-flight-reply: #00a584;
+}
+
+/* 两端共用的设备图：卡片靠底色和短投影分层，手机多设备布局会调整底色。
+   品牌色只用来标出当前设备的图标，同一屏只突出一处。 */
+.qn-device-map {
+  --qn-map-bg: var(--color-qn-grouped);
+  --qn-map-card: var(--color-qn-card);
+  --qn-map-tint: var(--color-qn-accent);
+  isolation: isolate;
+}
+
+.qn-device-card {
+  --qn-device-face: var(--qn-map-card);
+  min-height: 64px;
+  border-radius: var(--qn-device-radius, 12px);
+  background: var(--qn-device-face);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+}
+.qn-device-card[data-offline] {
+  --qn-device-face: color-mix(in srgb, var(--qn-map-card) 45%, var(--qn-map-bg));
+  box-shadow: none;
+}
+
+.qn-device-icon {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--qn-device-icon-size, 34px);
+  height: var(--qn-device-icon-size, 34px);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--color-qn-text) 7%, var(--qn-device-face));
+  color: var(--color-qn-muted);
+}
+.qn-device-card[data-current] .qn-device-icon {
+  background: var(--qn-map-tint);
+  color: var(--qn-map-card);
+}
+.qn-device-name {
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--color-qn-text);
+}
+.qn-device-card[data-offline] .qn-device-name { color: var(--color-qn-muted); }
+
+.qn-device-map [data-flow="send"], .qn-flight-send { --qn-link: var(--color-qn-flight-send); }
+.qn-device-map [data-flow="reply"], .qn-flight-reply { --qn-link: var(--color-qn-flight-reply); }
+
+.qn-flow-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--qn-link) 62%, var(--color-qn-text));
+}
+
+.qn-device-route {
+  fill: none;
+  stroke: var(--qn-link);
+  stroke-opacity: 0.6;
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+}
+:is([data-flow="send"], [data-flow="reply"]) > .qn-device-route {
+  stroke-width: 2px;
+  stroke-opacity: 0.8;
+}
+.qn-device-port { fill: var(--qn-link); }
+/* 正在用的线路最深，在线待用的是浅实线，只有离线才用虚线。 */
+.qn-wire [data-state="online"]:not([data-flow]) .qn-device-route { stroke-opacity: 0.32; }
+.qn-wire [data-state="offline"] .qn-device-route { stroke-opacity: 0.4; stroke-dasharray: 1 5; }
+
+/* 让浏览器沿原曲线移动小图标，避免按帧测量、更新组件或重画整条虚线。 */
+.qn-device-head {
+  display: none;
+  offset-anchor: 0 0;
+  fill: var(--qn-link);
+  stroke: var(--qn-map-bg);
+  fill-rule: evenodd;
+  /* 图形缩小到 0.6，描边实际约 2.5px，同时填满气泡里镂空的点。 */
+  stroke-width: 4.2;
+  stroke-linejoin: round;
+  paint-order: stroke;
+  pointer-events: none;
+}
+[data-flow="reply"] .qn-device-head { offset-rotate: 0deg; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* 空闲时只改变整条线的明暗，不表示收发方向。 */
+  [data-flow="idle"] > .qn-device-route { animation: qn-link-breathe 3.6s ease-in-out infinite; }
+  [data-flow="idle"][data-state="connecting"] > .qn-device-route { animation-duration: 1.8s; }
+  .qn-device-head {
+    display: inline;
+    animation: qn-flight 3s linear infinite;
+  }
+  [data-flow="send"] .qn-device-head { animation-duration: 2.5s; }
+  [data-flow="reply"] .qn-device-head { animation-direction: reverse; }
+}
+
+:is([inert], [data-reduce-motion]) [data-flow="idle"] > .qn-device-route { animation: none; }
+:is([inert], [data-reduce-motion]) .qn-device-head { display: none; animation: none; }
+
+@keyframes qn-link-breathe {
+  0%, 100% { stroke-opacity: 0.42; }
+  50% { stroke-opacity: 0.88; }
+}
+
+@keyframes qn-flight {
+  0% { offset-distance: 6%; opacity: 0; }
+  16%, 84% { opacity: 1; }
+  100% { offset-distance: 94%; opacity: 0; }
+}

@@ -5,7 +5,8 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
-import { giteeReleaseClient } from './gitee-release-client.mjs'
+import { giteeReleaseClient, listGiteeReleaseItems } from './gitee-release-client.mjs'
+import { ensureGiteeReleaseCapacity } from './gitee-release-quota.mjs'
 
 const [tag, directory] = process.argv.slice(2)
 const repository = process.env.QINGCODE_GITEE_RELEASE_REPOSITORY?.trim()
@@ -59,21 +60,10 @@ async function main() {
   const staging = await mkdtemp(join(tmpdir(), 'qn-gitee-release-'))
   try {
     let release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true })
-    // 同一版本换提交重新发布时，旧附件与新包同名，先删除旧发行版，避免混用两次构建的分片。
-    if (Number.isSafeInteger(release?.id) && release.tag_name === tag &&
-        /^[0-9a-f]{40}$/.test(release.target_commitish) && release.target_commitish !== revision) {
-      console.log(`Replacing Gitee release ${tag} built from ${release.target_commitish.slice(0, 8)}`)
-      await request(`/releases/${release.id}`, { method: 'DELETE' })
-      release = undefined
-    }
-    release ??= await request('/releases', { json: {
-        tag_name: tag, name: `QingCode Next ${version}`, body: notes,
-        prerelease: version.includes('-beta.'), target_commitish: revision,
-      } })
-    if (release.tag_name !== tag || !Number.isSafeInteger(release.id) || release.id <= 0) throw new Error('Invalid Gitee release response')
-    const endpoint = `/releases/${release.id}/attach_files`
-    const existing = await request(`${endpoint}?per_page=100`)
-    if (!Array.isArray(existing)) throw new Error('Invalid Gitee attachment list')
+    const validRelease = (value) => value?.tag_name === tag && Number.isSafeInteger(value.id) && value.id > 0
+    if (release && !validRelease(release)) throw new Error('Invalid Gitee release response')
+    const replacement = release && /^[0-9a-f]{40}$/.test(release.target_commitish) && release.target_commitish !== revision
+    const existing = release && !replacement ? await listGiteeReleaseItems(request, `/releases/${release.id}/attach_files`) : []
     const files = []
     const windowsName = basename(windows)
     if (windowsSize <= attachmentLimit || existing.some((item) => item.name === windowsName)) files.push(windows)
@@ -90,18 +80,39 @@ async function main() {
         files.push(file)
       }
     }
-    // 最后上传清单。即使上传中止，客户端也只会提供已具备整包校验依据的 Windows 更新。
-    const publish = async (file) => {
+    const pending = new Map()
+    for (const file of [android, ...files, manifestFile]) {
       const name = basename(file)
       const { size } = await stat(file)
       const prior = existing.find((attachment) => attachment.name === name)
       if (prior && prior.size !== size) throw new Error(`Gitee already holds a different attachment named ${name}`)
-      if (!prior) {
+      if (!prior) pending.set(file, size)
+    }
+    await ensureGiteeReleaseCapacity(request, {
+      tag, additionalBytes: [...pending.values()].reduce((total, size) => total + size, 0),
+      replacedReleaseId: replacement ? release.id : undefined,
+    })
+    // 同一版本换提交重新发布时，删除旧发行版，避免混用两次构建的同名分片。
+    if (replacement) {
+      console.log(`Replacing Gitee release ${tag} built from ${release.target_commitish.slice(0, 8)}`)
+      await request(`/releases/${release.id}`, { method: 'DELETE' })
+      release = undefined
+    }
+    release ??= await request('/releases', { json: {
+      tag_name: tag, name: `QingCode Next ${version}`, body: notes,
+      prerelease: version.includes('-beta.'), target_commitish: revision,
+    } })
+    if (!validRelease(release)) throw new Error('Invalid Gitee release response')
+    const endpoint = `/releases/${release.id}/attach_files`
+    // 最后上传清单。即使上传中止，客户端也只会提供已具备整包校验依据的 Windows 更新。
+    const publish = async (file) => {
+      const name = basename(file)
+      const size = pending.get(file)
+      if (size !== undefined) {
         console.log(`Uploading ${name} to Gitee`)
         const uploaded = await upload(endpoint, file)
         if (uploaded.name !== name || uploaded.size !== size) throw new Error(`Gitee did not confirm upload of ${name}`)
       }
-      console.log(`Gitee: ${name} (${size} bytes)`)
     }
     await publish(android)
     const uploads = await Promise.allSettled(files.map(publish))

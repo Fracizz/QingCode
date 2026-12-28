@@ -6,7 +6,7 @@
 
 /* 主机卡片：与列表卡片同一层级，整卡可点。 */
 .qn-usage-host,
-.qn-usage-card {
+.qn-usage-card > .qn-usage-section {
   border-radius: var(--qn-card-radius);
   background: var(--color-qn-card);
 }
@@ -25,7 +25,7 @@
 .qn-usage-host-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -53,15 +53,22 @@
   outline-offset: -2px;
 }
 
-.qn-usage-host-connect.qn-button {
-  position: relative;
+.qn-usage-host-connect {
   z-index: 1;
-  flex-shrink: 0;
-  min-height: 44px;
-  padding-inline: 10px;
-  color: var(--color-qn-accent);
-  font-size: 13px;
+  min-width: 44px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 20px;
 }
+
+.qn-usage-host-connect:not(:active) {
+  background: color-mix(in srgb, var(--color-qn-accent) 10%, var(--color-qn-card));
+}
+
+/* 按钮与来源标签对齐，上下扩展触控区至 44px。 */
+.qn-usage-host-connect::before { inset: -10px 0; }
 
 .qn-usage-host-name {
   display: block;
@@ -121,33 +128,70 @@
 .qn-usage-meter-percent { color: var(--color-qn-text); font-weight: 600; text-align: end; }
 .qn-usage-meter-reset { font-size: 12px; text-align: end; white-space: nowrap; }
 
-/* 详情页 */
+/* 主机详情沿用底部弹层，标题和 Agent 切换留在滚动区上方。 */
+.qn-dialog.qn-usage-sheet[data-placement="bottom"] > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  max-width: 1000px;
+  max-height: min(90%, calc(100% - var(--qn-top) - 12px));
+  overflow: clip;
+  padding-inline: 0;
+  background: var(--color-qn-bg);
+}
+
+.qn-usage-sheet > .qn-dialog-panel::before { flex-shrink: 0; }
+.qn-usage-sheet > .qn-dialog-panel > :first-child { margin-inline: 16px; }
+
+.qn-usage-agents {
+  flex-shrink: 0;
+}
+
 .qn-usage-detail {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 12px;
   padding: 12px 16px 24px;
+  /* 让滚动中的卡片在切换栏前淡出，首尾留白保证停靠时内容完整。 */
+  mask-image: linear-gradient(transparent, currentColor 12px, currentColor calc(100% - 14px), transparent);
+  scroll-padding-block: 16px 24px;
 }
 
 .qn-usage-card {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  padding: 14px 14px 16px;
 }
 
 .qn-usage-section {
   display: grid;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   min-width: 0;
 }
 
-.qn-usage-section + .qn-usage-section {
-  padding-top: 12px;
-  border-top: 1px solid var(--color-qn-divider);
+.qn-usage-card > .qn-usage-section {
+  padding: 14px;
+}
+
+.qn-usage-detail .qn-quota-list {
+  border-radius: var(--radius-lg);
+  background: var(--qn-usage-surface, var(--color-qn-field));
+  box-shadow: none;
+}
+
+.qn-usage-detail .qn-quota-item {
+  padding: 12px;
+}
+
+.qn-usage-detail .qn-quota-sub:last-child {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .qn-usage-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-height: 24px;
@@ -159,7 +203,7 @@
 }
 
 .qn-usage-card-head h2 {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 620;
 }
 
@@ -186,7 +230,7 @@
   color: var(--color-qn-danger);
 }
 
-/* 额度窗口：内层用凹陷底色区分，圆角比卡片小 4px 保持同心。 */
+/* 额度窗口与重置卡使用相同的内层底色和圆角。 */
 .qn-usage-window {
   display: grid;
   gap: 8px;
@@ -203,8 +247,9 @@
 }
 
 .qn-usage-window-label {
-  color: var(--color-qn-muted);
-  font-size: 13px;
+  color: var(--color-qn-text);
+  font-size: 14px;
+  font-weight: 500;
 }
 
 .qn-usage-window-value {
@@ -240,16 +285,17 @@
 
 .qn-usage-stats {
   display: grid;
+  container-type: inline-size;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
 .qn-usage-stat {
   display: grid;
-  align-content: start;
-  gap: 4px;
+  align-content: space-between;
+  gap: 6px;
   min-width: 0;
-  padding: 10px 12px;
+  padding: 10px;
   border-radius: var(--radius-lg);
   background: var(--qn-usage-surface, var(--color-qn-field));
 }
@@ -269,10 +315,11 @@
 }
 
 .qn-usage-stat dd strong {
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 600;
-  line-height: 1.1;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .qn-usage-stat dd span {
@@ -287,17 +334,64 @@
 
 .qn-usage-stat-today {
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: baseline;
+  align-items: center;
   column-gap: 12px;
+  padding: 12px;
+  background: color-mix(in srgb, var(--color-qn-accent) 9%, var(--color-qn-card));
 }
 
 .qn-usage-stat-today dt {
   color: var(--color-qn-text);
+  font-size: 13px;
   font-weight: 500;
 }
 
 .qn-usage-stat-today dd:first-of-type { justify-content: flex-end; }
-.qn-usage-stat-today .qn-usage-note { grid-column: 1 / -1; }
+.qn-usage-stat-today dd strong { font-size: 22px; }
+.qn-usage-stat-today dd strong:only-child { font-size: 14px; font-weight: 500; }
+
+@container (max-width: 318px) {
+  .qn-usage-stat dd strong { font-size: 16px; }
+  .qn-usage-stat-today dd strong { font-size: 18px; }
+}
+
+/* 双列过窄时两侧的单位统一放到下一行，避免只有一张卡的单位被挤下去。 */
+@container (max-width: 286px) {
+  .qn-usage-stat:not(.qn-usage-stat-today) dd { flex-direction: column; gap: 0; }
+}
+
+.qn-usage-range {
+  display: grid;
+  gap: 6px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-range .qn-segment {
+  --qn-segment-inset: 3px;
+  --qn-segment-height: 38px;
+}
+
+.qn-usage-range .qn-segment > button { font-size: 13px; }
+
+.qn-usage-metadata {
+  display: grid;
+  gap: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-qn-divider);
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-usage-metadata > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.qn-usage-metadata dd { overflow-wrap: anywhere; }
 
 .qn-usage-chart {
   display: grid;
@@ -417,7 +511,8 @@
       padding-inline: max(16px, calc((100% - var(--qn-column)) / 2));
     }
 
-    /* 独立队列卡与输入框跟随同一阅读列。 */
+    /* 运行状态条和队列卡与输入框跟随同一阅读列。 */
+    .qn-run-strip,
     .qn-queue {
       margin-inline: max(12px, calc((100% - var(--qn-column)) / 2));
     }
@@ -441,38 +536,56 @@
       width: 560px;
       height: calc(var(--qn-top) + 654px);
     }
-
-    /* 底部弹层在宽屏上收成居中卡片，四角圆角并离开屏幕底边，不再像手机那样贴底铺满。 */
-    .qn-dialog[open]:is(:not([data-placement]), [data-placement="bottom"]) {
-      align-items: center;
-    }
-
-    .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel {
-      max-height: 80%;
-      border-radius: var(--qn-sheet-radius);
-      padding-bottom: 16px;
-    }
-
-    .qn-dialog:is(:not([data-placement]), [data-placement="bottom"]) .qn-dialog-panel::before {
-      display: none;
-    }
   }
 }
 
 /* ===== 会话用量弹层：上下文进度 + 分组数值 + 压缩按钮，与设置页同一套分组卡片 ===== */
 .qn-dialog[data-placement="bottom"] > .qn-dialog-panel:has(> .qn-ctx-sheet) {
   max-width: 440px;
-  max-height: min(78dvh, 520px);
 }
+
+/* 标题与数据靠近一些，常见内容在一屏内放完。 */
+.qn-dialog-panel:has(> .qn-ctx-sheet) > :first-child { margin-bottom: 4px; }
 
 .qn-ctx-sheet {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+  /* 被截断的一行在底部渐隐，不和下方输入框混在一起；留白让最后一行滚到底时完整显示。 */
+  padding-bottom: 16px;
+  mask-image: linear-gradient(#000 calc(100% - 16px), transparent);
+}
+
+.qn-ctx-footer {
+  display: grid;
+  gap: 8px;
+}
+
+.qn-ctx-footer .qn-ctx-note { text-align: start; }
+
+/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变青。 */
+.qn-ctx-footer .qn-textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 106px;
+  border: 0;
+  background: var(--color-qn-choice);
+  field-sizing: content;
+}
+
+.qn-ctx-footer .qn-textarea:focus { background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-choice)); }
+.qn-ctx-footer .qn-textarea::placeholder { color: var(--color-qn-muted); }
+
+/* 输入框也是填充色块，按钮用浅青底区分。 */
+.qn-ctx-footer .qn-button {
+  min-height: 44px;
+  background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
+  color: var(--color-qn-accent);
+  font-weight: 600;
 }
 
 .qn-ctx {
   display: grid;
-  gap: 7px;
+  gap: 6px;
 }
 
 .qn-ctx-head {
@@ -483,6 +596,32 @@
   font-size: 15px;
   font-weight: 500;
 }
+
+/* 整行可点，触控高度 44px。 */
+.qn-ctx-toggle {
+  min-height: 44px;
+  align-items: center;
+  list-style: none;
+}
+
+.qn-ctx-toggle::-webkit-details-marker { display: none; }
+
+/* 展开后的分组比外层标题低一级。 */
+.qn-ctx-more .qn-ctx-head { font-size: 14px; font-weight: 400; }
+
+/* 读数排成一行，放不下时换行。 */
+.qn-ctx-stats {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.qn-ctx-stats > div { display: flex; gap: 6px; }
+.qn-ctx-stats dd { color: var(--color-qn-text); }
 
 .qn-ctx-note {
   margin: 0;

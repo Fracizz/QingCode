@@ -128,6 +128,17 @@ describe('后台任务', () => {
     expect(sessionDisplayStatus(snapshot(running, []).threads.t)).toBe('completed')
   })
 
+  it('唤醒摘要在两端显示本地时间，重连和刷新结果一致，旧目标没有此字段', async () => {
+    const params = { threadId: 't', tasks: [], wakeup: { id: 'wake-1', count: 2, nextAt: Date.now() + 2400_000 } }
+    const state = notify(emptyState(), 'qingcode/backgroundTasks/updated', params)
+    const label = state.threads.t?.backgroundTasks?.[0]?.description
+    expect(label).toMatch(/^等待下次唤醒 · 预计 .+/)
+    const snapshot = notify(emptyState(), 'qingcode/backgroundTasks/snapshot', { threads: [params] })
+    expect(snapshot.threads.t?.backgroundTasks?.[0]?.description).toBe(label)
+    expect(await listBackgroundTasks(rpcWith(params).rpc, 't')).toEqual(state.threads.t?.backgroundTasks)
+    expect(updated(state, []).threads.t?.backgroundTasks?.[0]?.description).toBeUndefined()
+  })
+
   it('列表回包比期间收到的通知旧时丢弃', () => {
     const state = loadThread(emptyState(), { id: 't', turns: [] })
     expect(applyBackgroundTaskList(state, 't', [], undefined)).toBe(state)

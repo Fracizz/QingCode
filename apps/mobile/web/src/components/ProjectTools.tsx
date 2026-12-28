@@ -1,18 +1,23 @@
+import { PreviewContext } from '../previewContext'
+import { useDisplayTargets } from '../devices'
 import { getLocale, t, THREAD_LIST_PAGE_SIZE } from '@qn/codex-client'
-import { Archive, ArrowUp, Check, ChevronRight, Download, Ellipsis, Eye, EyeOff, FileText, Folder, Pin, PinOff, RotateCw, Terminal, X, type LucideIcon } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Globe, Archive, ArrowUp, Check, ChevronRight, Copy, Download, Ellipsis, Eye, EyeOff, FileText, Folder, FolderMinus, Pin, PinOff, RotateCw, ShieldCheck, Terminal, X, type LucideIcon } from 'lucide-react'
+import type { MobileProjectAction } from '@qn/protocol'
+import { useContext, useEffect, useMemo, useState } from 'react'
 import { mergeThreadSummaries } from '../agents'
 import { browserBuild } from '../browserGateway'
-import { callDevice } from '../client'
-import { startProjectDownload, subscribeDownload } from '../downloads'
+import { getGateway } from '../client'
+import { copyWithFeedback } from '../clipboard'
+import { cancelProjectDownload, currentDownload, startProjectDownload, subscribeDownload } from '../downloads'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
-import { friendlyError } from '../state'
+import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
+import { gatewayAvailable } from '../targetConnection'
 import { launchTerminal } from '../terminalLaunch'
 import type { Project } from '../types'
 import { formatBytes } from '../viewer'
-import { threadPreferenceKey, toggleProjectPin, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
+import { displayPath, threadPreferenceKey, toggleProjectPin, updateWorkspaceProjects, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
 import { AgentTag, Button, Dialog, Empty, Loading, LoadingIcon, Note, SheetAction } from './ui'
@@ -26,16 +31,20 @@ export interface ProjectToolAction {
   disabled?: boolean
 }
 
-export function ProjectTools({ project, compact = false, sortable = false, terminalShortcut = false, className = 'qn-list-action', actions = [] }: {
+export function ProjectTools({ project, compact = false, sortable = false, manage = false, terminalShortcut = false, className = 'qn-list-action', actions = [] }: {
   project: Project
   compact?: boolean
   sortable?: boolean
+  manage?: boolean
   terminalShortcut?: boolean
   /** 菜单按钮样式：列表行用默认值，页面顶栏传顶栏图标样式。 */
   className?: string
   actions?: readonly ProjectToolAction[]
 }) {
-  const [tool, setTool] = useState<'files' | 'menu' | 'archive' | null>(null)
+  const preview = useContext(PreviewContext)
+  const [tool, setTool] = useState<'files' | 'menu' | 'archive' | MobileProjectAction | null>(null)
+  const online = useApp(gatewayAvailable)
+  const canTrust = useApp((s) => s.agentSettings?.projectTrustOnEdit === true)
   const desktopId = useApp((s) => s.activeId)
   const openTerminal = () => {
     setTool(null)
@@ -59,16 +68,28 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
       </Button>
       {tool === 'menu' && (
         <Dialog title={project.name} onClose={() => setTool(null)}>
-          <p className="qn-mono -mt-1 mb-2 break-all text-xs text-qn-muted">{project.path}</p>
+          <p className="qn-mono -mt-1 mb-2 break-all text-xs text-qn-muted">{displayPath(project.path)}</p>
           <div className="qn-sheet-actions">
+            <SheetAction icon={Copy} onClick={async ({ currentTarget }) => {
+              if (await copyWithFeedback(displayPath(project.path), { from: currentTarget, success: t('已复制路径') })) {
+                setTool((current) => current === 'menu' ? null : current)
+              }
+            }}>{t('复制项目路径')}</SheetAction>
             {desktopId && (
               <SheetAction icon={pinned ? PinOff : Pin} onClick={() => { toggleProjectPin(desktopId, project); setTool(null) }}>
                 {pinned ? t('取消置顶（仅此手机）') : t('置顶（仅此手机）')}
               </SheetAction>
             )}
             {compact && <SheetAction icon={Folder} onClick={() => setTool('files')}>{t('浏览项目文件')}</SheetAction>}
+            {preview && compact && <SheetAction icon={Globe} onClick={() => { setTool(null); preview() }}>{t('预览开发服务')}</SheetAction>}
             <SheetAction icon={Terminal} onClick={openTerminal}>{t('打开项目终端')}</SheetAction>
             <SheetAction icon={Archive} onClick={() => setTool('archive')}>{t('已归档对话')}</SheetAction>
+            {online && canTrust && project.trusted === false &&
+              <SheetAction icon={ShieldCheck} onClick={() => setTool('trust')}>{t('信任项目')}</SheetAction>}
+            {manage && online && <>
+              <SheetAction icon={EyeOff} onClick={() => setTool('hide')}>{t('隐藏项目')}</SheetAction>
+              <SheetAction icon={FolderMinus} danger onClick={() => setTool('remove')}>{t('移除项目')}</SheetAction>
+            </>}
             {actions.map(({ icon, label, onClick, disabled }) => (
               <SheetAction key={label} icon={icon} disabled={disabled} onClick={() => { setTool(null); onClick() }}>{label}</SheetAction>
             ))}
@@ -76,9 +97,63 @@ export function ProjectTools({ project, compact = false, sortable = false, termi
           {sortable && <p className="qn-hint mt-2">{t('长按项目行可拖动排序（仅此手机）')}</p>}
         </Dialog>
       )}
+      {(tool === 'hide' || tool === 'remove' || tool === 'trust') && desktopId &&
+        <ConfirmProjectChange desktopId={desktopId} project={project} action={tool} onClose={() => setTool(null)} />}
       {tool === 'files' && <ProjectFileBrowser key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
       {tool === 'archive' && desktopId && <ArchivedConversations key={`${desktopId}:${project.id}`} desktopId={desktopId} project={project} onClose={() => setTool(null)} />}
     </>
+  )
+}
+
+export function ConfirmProjectChange({ desktopId, project, action, onClose }: {
+  desktopId: string; project: Project; action: MobileProjectAction; onClose: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const online = useApp(gatewayAvailable)
+  const { id, targetId, path } = project
+  const host = useDisplayTargets().find((item) => item.id === targetId)?.name
+  const remove = action === 'remove'
+  const trust = action === 'trust'
+
+  async function confirm() {
+    const app = useApp.getState()
+    const conn = app.connections.find((item) => item.id === desktopId)
+    if (busy || !conn || app.activeId !== desktopId || !gatewayAvailable(app)) return
+    setBusy(true)
+    setError('')
+    try {
+      await getGateway().rpc(conn, 'mobile.projects.manage', { targetId, id, path, action })
+      updateWorkspaceProjects(conn, trust ? [{ ...project, trusted: true }] : [], project)
+      const current = useApp.getState()
+      if (current.activeId !== desktopId || !current.connections.includes(conn)) return
+      useApp.setState({ projects: current.projects.flatMap((item) => item.targetId !== targetId || item.id !== id || item.path !== path
+        ? [item] : trust ? [{ ...item, trusted: true }] : []) })
+      toast(trust ? t('已信任项目') : remove ? t('已移除项目') : t('已隐藏项目'), { tone: 'ok' })
+      onClose()
+    } catch (err) {
+      setBusy(false)
+      setError(['forbidden', 'unknown_method', 'method_not_found'].includes(errorCode(err))
+        ? t('当前电脑版本不支持此操作，请更新电脑端。') : friendlyError(err, t('项目操作失败')))
+    }
+  }
+
+  return (
+    <Dialog title={trust ? t('信任此项目？') : remove ? t('移除项目') : t('隐藏项目')} onClose={() => { if (!busy) onClose() }}>
+      <p className="wrap-anywhere font-medium">{project.name}</p>
+      <p className="qn-mono mt-1 mb-3 break-all text-xs text-qn-muted">{host ?? targetId} · {path}</p>
+      <p className="mb-4 text-sm">{trust
+        ? t('只信任你了解来源的项目。信任后，可在支持的对话中选择访问模式。') : remove
+        ? t('将从电脑和手机的项目列表中移除，撤销项目信任，并可能暂停相关定时任务。磁盘文件和对话记录会保留。')
+        : t('电脑和手机的项目及对话列表将隐藏此项目，保留项目信任。重新添加同一目录即可恢复显示。')}</p>
+      {error && <Note tone="error" message={error} />}
+      <div className="flex gap-2">
+        <Button className="flex-1" disabled={busy} onClick={onClose}>{t('取消')}</Button>
+        <Button className="flex-1" variant={remove ? 'danger' : 'primary'} disabled={busy || !online} onClick={() => void confirm()}>
+          {busy ? t('正在处理') : trust ? t('信任') : remove ? t('确认移除') : t('确认隐藏')}
+        </Button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -236,9 +311,9 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
     if (!fileAvailable) return
     if (jobId) return subscribeDownload(jobId, setJob)
     let current = true
-    void callDevice<DeviceDownload | null>('download.status', {}).then((next) => {
-      if (current && next?.state === 'running') setJob(next)
-    }, () => undefined)
+    void currentDownload().then((next) => {
+      if (current && next) setJob(next)
+    })
     return () => { current = false }
   }, [fileAvailable, jobId])
 
@@ -273,7 +348,7 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   }
 
   function cancelDownload() {
-    if (job) void callDevice('download.cancel', { id: job.id }).catch(() => undefined)
+    if (job) void cancelProjectDownload(job.id)
   }
 
   function fileState(file: ProjectFile): FileState {

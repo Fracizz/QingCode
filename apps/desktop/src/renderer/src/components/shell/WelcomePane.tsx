@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Folder, FolderPlus, PlugZap, ServerCog } from 'lucide-react'
 import { getLocale, isTargetDisabled, t } from '@qn/codex-client'
 import { useMemo } from 'react'
+import { openSettings } from '../../features/settings/dialogState'
 import { openListedThread } from '../../features/terminal/openListedThread'
 import { cn } from '../../lib/cn'
 import { isTargetActive, targetStateLabel } from '../../lib/targetStatus'
@@ -47,6 +48,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
 
   const target = targets.find((item) => item.id === selectedId)
   const project = projects.find((item) => item.id === projectId)
+  const disabled = isTargetDisabled(target)
   const active = isTargetActive(state)
   const targetName = target ? targetDisplayName(target) : t('本机')
 
@@ -107,16 +109,15 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
           <p className="text-ui-lg text-qn-muted">
             {targetName}
             <span className="mx-1.5 text-qn-dim">·</span>
-            <span>{isTargetDisabled(target) ? t('已禁用') : targetStateLabel[state]}</span>
+            <span>{disabled ? t('已禁用') : targetStateLabel[state]}</span>
           </p>
           <button
             type="button"
             className="qn-button qn-button-lg inline-flex items-center gap-2"
-            disabled={isTargetDisabled(target)}
-            onClick={() => onConnect(selectedId)}
+            onClick={() => disabled ? openSettings('connections') : onConnect(selectedId)}
           >
-            <PlugZap size={16} />
-            {needsSshPassword(target)
+            {disabled ? <ServerCog size={16} /> : <PlugZap size={16} />}
+            {disabled ? t('连接设置') : needsSshPassword(target)
               ? t('输入 SSH 密码')
               // 不用占位模板：过短的模板会让 translateMessage 误匹配其他以“连接”开头的提示。
               : [t('连接'), targetName].join(getLocale() === 'en' ? ' ' : '')}

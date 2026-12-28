@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { readBetaPreference, saveBetaPreference } from '../updates/betaUpdates'
+import { useEffect, useState } from 'react'
 import { readUpdateChecks, saveUpdateCheck, t, updateIntervalOptions } from '@qn/codex-client'
 import { ErrorNote } from '../../components/ui'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
@@ -8,6 +9,13 @@ import { settingText } from './settingsModel'
 
 /** 「关于」分类里的软件更新设置：手动检查与自动检查开关。 */
 export function UpdateSettings({ visible }: { visible: (id: string) => boolean }) {
+  const [beta, setBeta] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (window.qn?.platform !== 'win32' || isWebWorkbench()) return
+    void window.qn.updates?.betaDefault().then((value) => {
+      if (value !== null) setBeta(readBetaPreference() ?? value)
+    }).catch(() => setError(t('检查更新失败，请稍后重试。')))
+  }, [])
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState<string | null>(null)
   const change = (...args: Parameters<typeof saveUpdateCheck>) => {
@@ -18,7 +26,7 @@ export function UpdateSettings({ visible }: { visible: (id: string) => boolean }
 
   if (isWebWorkbench()) return null
   if (window.qn?.platform !== 'win32') {
-    if (!['softwareUpdate', 'startup', 'periodic', 'intervalDays'].some(visible)) return null
+    if (!['softwareUpdate', 'allowBeta', 'startup', 'periodic', 'intervalDays'].some(visible)) return null
     return (
       <SettingRow title={settingText('softwareUpdate').title} description={t('目前仅 Windows 安装版支持在桌面端检查更新。')}>{null}</SettingRow>
     )
@@ -31,6 +39,15 @@ export function UpdateSettings({ visible }: { visible: (id: string) => boolean }
           {window.qn.updates && (
             <button type="button" className="qn-button-subtle" onClick={checkForAppUpdates}>{t('检查更新')}</button>
           )}
+        </SettingRow>
+      )}
+      {visible('allowBeta') && beta !== null && (
+        <SettingRow {...settingText('allowBeta')} controlClassName="sm:w-auto">
+          <Switch label={settingText('allowBeta').title} checked={beta} onChange={(value) => {
+            if (!saveBetaPreference(value)) return setError(t('无法保存更新检查设置，请重试。'))
+            setBeta(value)
+            setError(null)
+          }} />
         </SettingRow>
       )}
       {(['startup', 'periodic'] as const).map((kind) => {

@@ -1,13 +1,14 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { t, threadTools, toolsKey } from '@qn/codex-client'
+import { useSyncExternalStore, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArrowUpDown, CalendarClock, ChevronsDownUp, ChevronsUpDown, Clock, Ellipsis, FolderCog, List, ListTree, Network, Plus, Search, Settings, Smartphone, SquarePen } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
-import { t } from '@qn/codex-client'
 import type { Project } from '../../../../shared/backendApi'
 import { HelpMenu } from '../../features/help/HelpMenu'
 import { attentionCount } from '../../features/schedule/scheduleApi'
 import { useScheduleSeen } from '../../features/schedule/scheduleSeen'
 import { openScheduleCenter, useSchedules } from '../../features/schedule/scheduleStore'
 import { Segmented } from '../../features/settings/fields'
+import { CONNECTIONS_LABEL } from '../../features/settings/settingsModel'
 import { checkForAppUpdates } from '../../features/updates/AppUpdateDialog'
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from '../../lib/layout'
 import { orderByIds } from '../../lib/listOrder'
@@ -18,7 +19,6 @@ import { threadListFor, useCodex } from '../../store/codex'
 import { useDock } from '../../store/dock'
 import { mixedProjectsOf, projectListOf, useProjects, type WorkspaceLayout } from '../../store/projects'
 import { hasUnseenSshFailure, sidebarTargets, useTargets } from '../../store/targets'
-import { startThreadAttention } from '../../store/threadAttention'
 import { useUi } from '../../store/ui'
 import { Collapse } from '../Collapse'
 import { LegacyBanner } from '../LegacyImport'
@@ -29,9 +29,11 @@ import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, 
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton } from '../ui'
 import { ArchivedThreadsDialog } from './ArchivedThreadsDialog'
+import { AttentionButton } from './AttentionButton'
 import { Logo } from './Logo'
 import { ProjectManagerDialog } from './ProjectManagerDialog'
 import { MixedProjectTree, ProjectTree, ProjectTreeStatus } from './ProjectTree'
+import { SidebarNavItem } from './SidebarNavItem'
 import { TargetConnectError, TargetSectionHeader, type TargetActions } from './TargetSwitcher'
 import { WorkspaceSearchResults, type WorkspaceSearchScope } from './WorkspaceSearchResults'
 import { useSidebarSort } from './useSidebarSort'
@@ -112,12 +114,10 @@ export function Sidebar({
   const loadError = useTargets((s) => s.error)
   const serverUpdatePending = useTargets((s) => s.targets.some((target) => isServerUpdatePending(s.states[target.id])))
   const sshConnectionFailed = useTargets(hasUnseenSshFailure)
-  const connectionsLabel = [t('远程连接')]
+  const connectionsLabel = [CONNECTIONS_LABEL]
   if (sshConnectionFailed) connectionsLabel.push(t('连接失败'))
   if (serverUpdatePending) connectionsLabel.push(t('Server 待更新'))
   const shown = sidebarTargets(targets, sidebarIds, selectedId)
-  // 会话行的待处理角标从各连接同步。
-  useEffect(startThreadAttention, [])
   const listRef = useRef<HTMLDivElement>(null)
   const [collapsed, setCollapsed] = useState(readCollapsed)
   const setTargetCollapsed = (id: string, isCollapsed: boolean) =>
@@ -203,6 +203,8 @@ export function Sidebar({
   const [version, setVersion] = useState('')
   const [archiveOpen, setArchiveOpen] = useState(false)
   const [managerOpen, setManagerOpen] = useState(false)
+  const tools = useSyncExternalStore(threadTools.subscribe, threadTools.get)
+  const contentEnabled = shown.some(({ id }) => tools[toolsKey(null, id)]?.search)
   const [searchOpen, setSearchOpen] = useState(false)
   const [searchScope, setSearchScope] = useState<WorkspaceSearchScope>('projects')
   const [query, setQuery] = useState('')
@@ -224,7 +226,7 @@ export function Sidebar({
   )
   const keyword = searchOpen && !revealTargetId ? query.trim().toLowerCase() : ''
   const hostSort = useSidebarSort(grouped && !keyword ? orderedTargets.map(({ id }) => ({ id, group: 0 })) : [], moveSidebarTarget)
-  const searchLabel = searchScope === 'projects' ? t('搜索项目') : t('搜索对话标题')
+  const searchLabel = searchScope === 'content' ? t('搜索对话正文') : searchScope === 'projects' ? t('搜索项目') : t('搜索对话标题')
   const searchId = useId()
   const searchButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -284,45 +286,15 @@ export function Sidebar({
       style={{ width, ['--qn-enter-order' as string]: 1 }}
     >
       <div className="px-2 pt-2">
-        <button
-          type="button"
-          className="group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-          onClick={() => startConversation()}
-        >
-          <SquarePen size={16} className="text-qn-muted" aria-hidden="true" />
-          <span className="flex-1 text-left">{t('新对话')}</span>
+        <SidebarNavItem icon={SquarePen} label={t('新对话')} onClick={() => startConversation()}>
           <kbd className="hidden rounded-md bg-qn-inset px-1 font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] text-qn-dim group-hover:inline">
             Ctrl N
           </kbd>
-        </button>
-        <button
-          type="button"
-          className="flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
-          onClick={() => setArchiveOpen(true)}
-        >
-          <Archive size={16} className="text-qn-muted" aria-hidden="true" />
-          {t('已归档对话')}
-        </button>
-        <button
-          type="button"
-          aria-current={schedulesView ? 'page' : undefined}
-          className={`flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover ${
-            schedulesView ? 'bg-qn-nav-selected font-semibold text-qn-text' : 'text-qn-text hover:bg-qn-hover'
-          }`}
-          onClick={openScheduleCenter}
-        >
-          <CalendarClock size={16} className={schedulesView ? 'text-qn-brand' : 'text-qn-muted'} aria-hidden="true" />
-          <span className="flex-1">{t('定时任务')}</span>
-          {scheduleAttention > 0 && (
-            <span
-              className="min-w-5 rounded-full bg-qn-warn/15 px-1.5 text-center font-sans text-[length:var(--qn-sidebar-list-detail-font-size)] font-medium leading-5 text-qn-warn tabular-nums"
-              data-qn-tip={t('{count} 项定时任务需要处理', { count: scheduleAttention })}
-            >
-              <span aria-hidden="true">{scheduleAttention > 99 ? '99+' : scheduleAttention}</span>
-              <span className="sr-only">{t('{count} 项定时任务需要处理', { count: scheduleAttention })}</span>
-            </span>
-          )}
-        </button>
+        </SidebarNavItem>
+        <SidebarNavItem icon={Archive} label={t('已归档对话')} onClick={() => setArchiveOpen(true)} />
+        <SidebarNavItem icon={CalendarClock} label={t('定时任务')} active={schedulesView} onClick={openScheduleCenter}
+          badge={{ count: scheduleAttention, label: t('{count} 项定时任务需要处理', { count: scheduleAttention }) }} />
+        <AttentionButton onOpen={openSearchResult} />
       </div>
 
       <div className="pb-0.5 pl-4 pr-2 pt-3">
@@ -418,7 +390,7 @@ export function Sidebar({
             <Segmented<WorkspaceSearchScope>
               value={searchScope}
               ariaLabel={t('搜索范围')}
-              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('对话') }]}
+              options={[{ value: 'projects', label: t('项目') }, { value: 'sessions', label: t('对话') }, ...(contentEnabled ? [{ value: 'content' as const, label: t('正文') }] : [])]}
               className="shrink-0 gap-0.5 rounded-md p-0.5 whitespace-nowrap [&>button]:min-h-6 [&>button]:rounded-sm [&>button]:px-1.5 [&>button]:py-0 [&>button]:text-ui-xs"
               onChange={(scope) => {
                 setSearchScope(scope)
@@ -536,7 +508,7 @@ export function Sidebar({
 function BrandMark() {
   return (
     <>
-      <span className="flex h-6 shrink-0 items-center"><Logo size={14} /></span>
+      <span className="flex h-6 shrink-0 items-center"><Logo size={14} markOnly /></span>
       <span className="flex h-6 shrink-0 items-center">
         {/* 按大写字高居中：行框含上下伸部留白，直接居中会让文字比图标低约 1px。 */}
         <span className="[text-box:trim-both_cap_alphabetic]">QingCode</span>

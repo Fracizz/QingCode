@@ -20,7 +20,7 @@ import {
 } from '../lib/directory'
 import { friendlyError } from '../lib/errors'
 import { SearchField } from './SearchField'
-import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
+import { Checkbox, EmptyState, ErrorNote, IconButton, Modal, Spinner } from './ui'
 
 type DirectoryDraft = { name: string; original?: string }
 
@@ -64,14 +64,17 @@ export function DirectoryPicker({
   onClose,
   onCloseAutoFocus,
   onConfirm,
+  onConfirmMany,
 }: {
   targetId: string
   title?: string
-  /** 从这个目录开始浏览。省略时 Windows 从 C 盘之外的第一个盘开始，其他情况从主目录开始。 */
+  /** 从这个目录开始浏览。省略时使用 defaultBrowsePath 的起点。 */
   initialPath?: string
   onClose: () => void
   onCloseAutoFocus?: (event: Event) => void
   onConfirm: (path: string) => void
+  /** 提供时目录行显示复选框，可跨目录勾选多个；只勾选一个时仍走 onConfirm。 */
+  onConfirmMany?: (paths: string[]) => void
 }) {
   const [history, setHistory] = useState<PathHistory>({ entries: [], index: -1 })
   const [input, setInput] = useState('')
@@ -83,6 +86,7 @@ export function DirectoryPicker({
   const [draft, setDraft] = useState<DirectoryDraft | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<readonly string[]>([])
   const searchInput = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
 
@@ -104,9 +108,11 @@ export function DirectoryPicker({
         setListedPath(actual)
         setHistory((value) => navigateTo(value, actual))
         setInput(actual)
+        return true
       } catch (err) {
         setEntries([])
         setError(describeDirectoryReadError(err))
+        return false
       } finally {
         setLoading(false)
       }
@@ -119,6 +125,7 @@ export function DirectoryPicker({
     void (async () => {
       try {
         let path = initialPath
+        let homePath = ''
         if (path) {
           // 已有起点时盘符只用于切换，读取失败不影响浏览。
           void readHome(targetId).then((home) => {
@@ -128,12 +135,20 @@ export function DirectoryPicker({
           const home = await readHome(targetId)
           if (cancelled) return
           setDrives(home.drives)
+          homePath = home.path
           path = defaultBrowsePath(home)
         }
         setHistory(initHistory(path))
         setInput(path)
-        if (path) await loadDir(path)
-        else {
+        if (path) {
+          const loaded = await loadDir(path)
+          // 默认起点不可读时退回主目录。
+          if (!loaded && !cancelled && homePath && homePath !== path) {
+            setHistory(initHistory(homePath))
+            setInput(homePath)
+            await loadDir(homePath)
+          }
+        } else {
           setLoading(false)
           setError(t('未取得主目录，请直接输入完整路径'))
         }
@@ -171,6 +186,14 @@ export function DirectoryPicker({
   }
 
   const confirmDirectory = () => {
+    if (selected.length > 1 && onConfirmMany) {
+      onConfirmMany([...selected])
+      return
+    }
+    if (selected[0]) {
+      onConfirm(selected[0])
+      return
+    }
     const path = validateInputPath(input.trim() || currentPath(history))
     if (path) onConfirm(path)
   }
@@ -216,6 +239,9 @@ export function DirectoryPicker({
     try {
       if (original !== undefined) {
         await serverCall(targetId, 'fs.rename', { from: joinPath(listedPath, original), to })
+        // 改名后原路径（含其下已勾选的目录）失效，不再保留勾选。
+        const from = joinPath(listedPath, original)
+        setSelected((paths) => paths.filter((path) => path !== from && !(path.startsWith(from) && /[\\/]/.test(path.charAt(from.length)))))
         setDraft(null)
         await loadDir(listedPath)
       } else {
@@ -260,9 +286,20 @@ export function DirectoryPicker({
       onCloseAutoFocus={onCloseAutoFocus}
       footer={
         <div className="flex items-center justify-between gap-3">
-          <span className="min-w-0 truncate font-mono text-ui-sm text-qn-muted">
-            {currentPath(history) || input || t('（未选择）')}
-          </span>
+          {selected.length > 0 ? (
+            <div className="flex min-w-0 items-center gap-2 text-ui-sm text-qn-muted">
+              <span role="status" className="truncate tabular-nums" data-qn-tip={selected.join('\n')}>
+                {t('已选 {count} 项', { count: selected.length })}
+              </span>
+              <button className="qn-button-subtle shrink-0" type="button" disabled={saving} onClick={() => setSelected([])}>
+                {t('清空勾选')}
+              </button>
+            </div>
+          ) : (
+            <span className="min-w-0 truncate font-mono text-ui-sm text-qn-muted">
+              {currentPath(history) || input || t('（未选择）')}
+            </span>
+          )}
           <div className="flex shrink-0 gap-2">
             <button className="qn-button-subtle" type="button" disabled={saving} onClick={onClose}>
               {t('取消')}
@@ -270,10 +307,10 @@ export function DirectoryPicker({
             <button
               className="qn-button"
               type="button"
-              disabled={draft !== null || saving || (!input.trim() && !currentPath(history))}
+              disabled={draft !== null || saving || (!selected.length && !input.trim() && !currentPath(history))}
               onClick={confirmDirectory}
             >
-              {t('选择当前目录')}
+              {selected.length ? t('选择勾选的目录') : t('选择当前目录')}
             </button>
           </div>
         </div>
@@ -422,6 +459,19 @@ export function DirectoryPicker({
           )}
           {directories.map((entry) => (
             <div key={entry.name} className="group flex items-center rounded-lg pr-1 hover:bg-qn-fg/5">
+              {onConfirmMany && (
+                <Checkbox
+                  className="self-stretch pl-2 pr-1"
+                  checked={selected.includes(joinPath(listedPath, entry.name))}
+                  disabled={navigationDisabled}
+                  onChange={(checked) => {
+                    const path = joinPath(listedPath, entry.name)
+                    setSelected((paths) => checked ? [...paths, path] : paths.filter((item) => item !== path))
+                  }}
+                >
+                  <span className="sr-only">{t('勾选 {name}', { name: entry.name })}</span>
+                </Checkbox>
+              )}
               <button
                 type="button"
                 data-directory
@@ -448,7 +498,11 @@ export function DirectoryPicker({
             </div>
           ))}
         </div>
-        <p className="text-ui-sm text-qn-muted">{t('单击进入目录，也可直接在上方输入路径。')}</p>
+        <p className="text-ui-sm text-qn-muted">
+          {onConfirmMany
+            ? t('单击名称进入目录，勾选可一次添加多个项目。也可直接在上方输入路径。')
+            : t('单击进入目录，也可直接在上方输入路径。')}
+        </p>
       </div>
     </Modal>
   )

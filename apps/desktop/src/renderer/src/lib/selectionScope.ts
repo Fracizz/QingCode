@@ -49,7 +49,7 @@ export function confineTextSelection(document: Document): () => void {
   // 范围外的文字不可选，浏览器在那里不再更新选区。指针移出后取范围内离它最近的位置，滚动时同样跟随。
   const follow = () => {
     const selection = document.getSelection()
-    if (!scope || !selection?.rangeCount) return
+    if (!dragging || !scope?.isConnected || !selection?.rangeCount) return
     const { left, top, width, height } = scope.getBoundingClientRect()
     const minX = left + scope.clientLeft
     const minY = top + scope.clientTop
@@ -70,17 +70,19 @@ export function confineTextSelection(document: Document): () => void {
   const finish = () => {
     pressed = null
     started = false
-    if (!dragging) return
-    dragging = false
-    document.removeEventListener('scroll', follow, true)
-    if (scope) {
+    const panel = scope
+    scope = null
+    try {
+      if (!dragging) return
+      dragging = false
+      document.removeEventListener('scroll', follow, true)
       const selection = document.getSelection()
-      // 先收回选区再恢复其他区域，避免松手时闪出越界的高亮。
-      if (selection) clampSelection(selection, scope)
-      scope.removeAttribute(SCOPE)
-      scope = null
+      // 松手前面板可能已经卸载，跨 DOM 树比较会抛错，不能让全局禁选状态残留。
+      if (panel?.isConnected && selection) clampSelection(selection, panel)
+    } finally {
+      panel?.removeAttribute(SCOPE)
+      document.body.classList.remove(DRAGGING)
     }
-    document.body.classList.remove(DRAGGING)
   }
   const onPointerDown = (event: PointerEvent) => {
     finish()
@@ -90,15 +92,18 @@ export function confineTextSelection(document: Document): () => void {
   }
   // 单击也会触发 selectstart，等指针移动后再限定范围。拖动列表项、分隔条等操作没有这个事件，不受影响。
   const onSelectStart = () => {
-    started = pressed !== null
+    if (!pressed || started) return
+    // 流式消息可能在按下与首次移动之间换掉正文节点，先记住它所在的面板。
+    scope = selectionScope(pressed)
+    scope?.setAttribute(SCOPE, '')
+    started = true
   }
   const onPointerMove = (event: PointerEvent) => {
     if (!pressed || !started) return
+    if (scope && !scope.isConnected) return finish()
     pointer = { x: event.clientX, y: event.clientY }
     if (!dragging) {
       dragging = true
-      scope = selectionScope(pressed)
-      scope?.setAttribute(SCOPE, '')
       document.body.classList.add(DRAGGING)
       document.addEventListener('scroll', follow, true)
       // 浏览器处理完首次移动才确定这是选字。提前扩展选区会让起点落在选中文字上，被当成拖放文字。

@@ -1,8 +1,8 @@
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
+  backgroundTaskTypeLabel, subagentUsageLabel, t, type AgentKind, type BackgroundTaskView, type ItemView,
 } from '@qn/codex-client'
-import { ChevronLeft, ChevronRight, Layers, Square } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { useApp } from '../store'
@@ -19,15 +19,6 @@ export type BackgroundTasksSheetState = {
   /** 当前不能在这里停止时留空，改为提供 onTerminal 入口。 */
   stop?: (task: BackgroundTaskView) => Promise<void>
   onTerminal?: () => void
-}
-
-/** 终端聊天输入框上方的后台任务入口。 */
-export function BackgroundTasksStrip({ count, onOpen }: { count: number; onOpen: () => void }) {
-  return <button type="button" className="qn-run-strip" aria-haspopup="dialog" onClick={onOpen}>
-    <Layers size={16} className="shrink-0 text-qn-accent" aria-hidden />
-    <span className="min-w-0 flex-1">{t('后台任务（{count}）', { count })}</span>
-    <ChevronRight size={15} className="shrink-0 text-qn-muted" aria-hidden />
-  </button>
 }
 
 /** 当前会话里轮次外仍在运行的后台任务。弹层关着时也要保持读取，所以与列表分开。 */
@@ -105,7 +96,9 @@ export function BackgroundTasksSheet({ state, onClose }: {
               {state.ready && <LoadingIcon size={13} />}
               <span className="min-w-0 flex-1 py-1">
                 <span className="block truncate" dir="auto">{name}</span>
-                <span className="block truncate text-xs text-qn-muted">{status} · {backgroundTaskTypeLabel(task.type)}</span>
+                <span className="block truncate text-xs text-qn-muted">
+                  {[status, backgroundTaskTypeLabel(task.type), subagentUsageLabel(task.progress)].filter(Boolean).join(' · ')}
+                </span>
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
@@ -151,7 +144,7 @@ function BackgroundTaskDetails({ state, task, active }: {
       <div className="flex justify-end"><Button variant="ghost" onClick={onTerminal}>{t('前往终端')}</Button></div>
     </div>}
     {active && !finished && stop && <div className="space-y-2 border-t border-qn-divider pt-2">
-      {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
+      {showConfirmation && <p>{task.type === 'claude_wakeup' ? t('停止此对话的所有定时唤醒？') : t('停止这项后台任务？')}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {showConfirmation ? <>
           <Button autoFocus onClick={() => setConfirming(false)}>{t('取消')}</Button>

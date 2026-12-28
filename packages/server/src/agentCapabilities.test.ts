@@ -10,6 +10,7 @@ import { createPiHost } from './pi/host'
 
 const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {
   rateLimits: 'account/rateLimits/read',
+  openCodeGoQuota: 'qingcode/pi/quota/read',
   rename: 'thread/name/set',
   delete: 'thread/delete',
   fork: 'thread/fork',
@@ -22,6 +23,7 @@ const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {
   commandList: 'qingcode/commands/list',
   rewindFiles: 'qingcode/files/rewind',
   mcpStatus: 'qingcode/mcp/status',
+  contextBreakdown: 'qingcode/contextUsage/read',
 }
 
 async function errorCodes(create: (hub: AgentHostHub) => AgentHost): Promise<Map<string, unknown>> {

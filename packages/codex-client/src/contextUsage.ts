@@ -1,5 +1,6 @@
 import { getLocale, t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
+import type { ContextBreakdown } from './contextBreakdown'
 import type { ItemView, ThreadView } from './conversation'
 import type { TerminalChatState } from './terminalChat'
 
@@ -56,99 +57,143 @@ function usageRows(snapshot?: UsageReport) {
     ? [] : [{ label, count, included }])
 }
 
-export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView, terminal?: TerminalChatState) {
-  const usage = contextUsage(value)
+function cacheRate(snapshot?: UsageReport) {
+  const input = nonnegative(snapshot?.inputTokens)
+  const hit = nonnegative(snapshot?.cachedInputTokens)
+  return input && hit !== null && hit <= input ? `${(100 * hit / input).toFixed(1)}%` : null
+}
+
+function recentReport(value: unknown, agent: AgentKind, usage: ContextUsage | null) {
   const report = typeof value === 'object' && value !== null
-    ? value as { last?: UsageReport; total?: UsageReport; estimated?: unknown }
+    ? value as { last?: UsageReport; total?: UsageReport; sessionUsage?: UsageReport; estimated?: unknown }
     : undefined
   // pi 的窗口占用来自单独的读数，分项依然是整轮用量。
   const snapshot = agent === 'pi' && usage ? report?.total : report?.last
-  const rows = usageRows(snapshot)
+  return { report, snapshot }
+}
 
-  // pi 没有单轮统计时也会把窗口读数填到 total，仅有总数时不重复显示。
-  const tokens = !usage || (agent === 'pi' && rows.length > 0) ? nonnegative(snapshot?.totalTokens) : null
-  const recent = tokens === null && rows.length === 0 ? null : {
-    title: agent === 'pi' && usage ? t('最近一轮用量') : usage ? t('最近上报明细') : t('最近上报用量'),
-    tokens,
-    rows,
-  }
-  const session = agent === 'pi' && typeof thread?.sessionUsage === 'object' && thread.sessionUsage !== null
-    ? thread.sessionUsage as (UsageReport & { estimatedCostUsd?: unknown }) : undefined
-  const sessionTokens = nonnegative(session?.totalTokens)
-  const sessionCost = nonnegative(session?.estimatedCostUsd)
+/** 悬停只读已有用量，不请求分类，也不遍历会话历史。 */
+export function contextPreviewRows(value: unknown, agent: AgentKind) {
+  const { snapshot } = recentReport(value, agent, contextUsage(value))
+  return usageRows({
+    inputTokens: snapshot?.inputTokens, cachedInputTokens: snapshot?.cachedInputTokens, outputTokens: snapshot?.outputTokens,
+  })
+}
+
+/**
+ * 用量面板只列上下文概览、一组 Token 用量和一组工具调用。
+ * 逐次上报的明细在桌面圆环的悬停卡中查看。
+ */
+export function contextUsageDetails(value: unknown, agent: AgentKind, thread?: ThreadView, terminal?: TerminalChatState,
+  breakdown?: ContextBreakdown | null) {
+  const reported = contextUsage(value)
+  // 中断或刚恢复的对话可能只上报零值或缺少窗口，此时用占用构成的合计补上概览。
+  const measured = reported?.used ? null : breakdownUsage(breakdown)
+  const usage = measured ?? reported
+  const compactAt = breakdown?.compactAt
+  const { report, snapshot } = recentReport(value, agent, reported)
+  // 只有 Codex 的 total 是整段对话累计。Claude 和 pi 的 total 可能仅覆盖一轮。
+  const cumulative = agent === 'codex' ? report?.total : report?.sessionUsage ?? thread?.sessionUsage
+  const session = !terminal && cumulative && typeof cumulative === 'object' ? cumulative as UsageReport : undefined
+  const partial = terminal ? !!terminal.hasEarlier : !!thread?.historyCursor
   return {
     overview: usage && {
       ...usage,
-      stats: [
-        { label: t('已用'), count: usage.used },
-        { label: t('剩余'), count: Math.max(0, usage.window - usage.used) },
-        ...(usage.modelWindow === undefined ? [{ label: t('窗口上限'), count: usage.window }] : [
-          { label: t('自动压缩窗口'), count: usage.window },
-          { label: t('模型完整窗口'), count: usage.modelWindow },
-        ]),
-      ],
-      estimated: report?.estimated === true,
+      compactMark: !terminal && compactAt && compactAt.window === usage.window ? {
+        percent: compactAt.tokens / usage.window * 100,
+        label: t('自动压缩阈值 {count}', { count: formatContextWindowTokens(compactAt.tokens) }),
+      } : null,
+      estimated: !!measured || report?.estimated === true,
     },
-    recent,
-    session: sessionTokens === null ? null : { title: t('对话累计用量'), tokens: sessionTokens, rows: usageRows(session),
-      estimatedCost: sessionCost === null ? null : formatEstimatedUsd(sessionCost) },
-    tools: terminal ? terminalToolUsage(terminal) : thread ? turnToolUsage(thread) : null,
+    // 没有对话累计时退回最近一次上报，例如 Claude 终端聊天。只有总数且概览已显示时不重复列出。
+    tokens: tokenSection(t('对话累计用量'), session)
+      ?? (reported && !usageRows(snapshot).length ? null : tokenSection(agent === 'pi' ? t('最近一轮用量') : t('最近上报用量'), snapshot)),
+    // 历史可能只加载了最后几页，标题注明范围，不当作对话总数。
+    tools: toolUsage(terminal?.items ?? thread?.items ?? [], agent, partial ? t('工具调用（已加载部分）') : t('工具调用')),
   }
 }
 
-function formatEstimatedUsd(value: number): string {
-  return new Intl.NumberFormat(getLocale() === 'zh' ? 'zh-CN' : 'en-US', {
-    style: 'currency', currency: 'USD', maximumFractionDigits: 6,
-  }).format(value)
+function breakdownUsage(breakdown?: ContextBreakdown | null): ContextUsage | null {
+  const used = breakdown?.used.reduce((sum, { tokens }) => sum + tokens, 0)
+  if (!breakdown?.window || !used) return null
+  return { used, window: breakdown.window, percent: Math.min(100, Math.round(used / breakdown.window * 100)) }
 }
 
-function toolName(item: ItemView): string | undefined {
-  if (item.kind === 'command') return t('命令执行')
-  if (item.kind === 'fileChange') return t('文件修改')
-  if (item.kind === 'subagent' && item.toolCall) return t('子代理')
+/** 全为零的上报没有参考价值，不占一行。 */
+function tokenSection(title: string, report: UsageReport | undefined) {
+  const tokens = nonnegative(report?.totalTokens)
+  const rows = usageRows(report)
+  if (!tokens && !rows.some(({ count }) => count > 0)) return null
+  return { title, tokens, rows, cacheRate: cacheRate(report) }
+}
+
+type ToolGroup = 'command' | 'fileChange' | 'subagent' | 'builtin' | 'mcp' | 'other'
+
+// 动态调用也可能来自扩展。只认对应 Agent 的已知工具名，其他名称原样列出。
+const builtinNames: Record<AgentKind, ReadonlySet<string>> = {
+  codex: new Set(),
+  claude: new Set([
+    'Read', 'NotebookRead', 'Grep', 'Glob', 'LSP', 'ToolSearch', 'WebSearch', 'WebFetch', 'Skill',
+    'TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskGet', 'TaskList', 'TaskOutput', 'TaskStop',
+    'EnterPlanMode', 'ExitPlanMode', 'AskUserQuestion',
+  ]),
+  pi: new Set(['read', 'grep', 'ls', 'find']),
+}
+
+function toolCall(item: ItemView, agent: AgentKind): { group: ToolGroup; name?: string } | undefined {
+  if (item.kind === 'command' || item.kind === 'fileChange') return { group: item.kind }
+  if (item.kind === 'subagent' && item.toolCall) return { group: 'subagent' }
   if (item.kind !== 'other') return
   switch (item.type) {
-    case 'webSearch': return t('网页搜索')
-    case 'imageView': return t('查看图片')
-    case 'imageGeneration': return t('生成图片')
-    case 'mcpToolCall': return item.toolDetails?.name || t('MCP 工具')
-    case 'dynamicToolCall': return item.toolDetails?.name || item.summary || t('工具调用')
+    case 'webSearch': return { group: 'builtin', name: t('网页搜索') }
+    case 'imageView': return { group: 'builtin', name: t('查看图片') }
+    case 'imageGeneration': return { group: 'builtin', name: t('生成图片') }
+    case 'mcpToolCall':
+    case 'dynamicToolCall': {
+      const name = item.toolDetails?.name || item.summary
+      if (item.type === 'mcpToolCall' || name.startsWith('mcp__')) return { group: 'mcp', name }
+      if (agent === 'claude' && (name === 'Agent' || name === 'Task')) return { group: 'subagent', name }
+      return { group: builtinNames[agent].has(name) ? 'builtin' : 'other', name }
+    }
   }
 }
 
-function turnToolUsage(thread: ThreadView) {
-  const activeId = thread.activeTurnId
-  const turn = activeId ? thread.turns?.findLast(({ id }) => id === activeId) : thread.turns?.at(-1)
-  if (!turn?.itemIds.length) return null
-  // 只统计这一轮实际收到的调用条目，重放、结束通知与子代理状态更新不重复计数。
-  const ids = new Set(turn.itemIds)
-  return toolUsage(thread.items.filter((item) => ids.delete(item.id)), !!activeId)
-}
-
-function terminalToolUsage({ items, working, blocked }: TerminalChatState) {
-  // 终端没有结构化轮次 ID。历史页没有读到本轮提问时不显示不完整的计数。
-  const start = items.findLastIndex((item) => item.kind === 'user')
-  return start < 0 ? null : toolUsage(items.slice(start + 1), working || blocked)
-}
-
-function toolUsage(items: ItemView[], active: boolean) {
-  const counts = new Map<string, number>()
-  let total = 0
+/** 每条调用只归入一类。命令内的读写、修改的文件个数和回放的完成事件都不增加调用次数。 */
+function toolUsage(items: ItemView[], agent: AgentKind, title: string) {
+  // 回放里可能同时有开始和完成的条目，保留首次出现顺序和最后一次状态。
+  const calls = new Map<string, { group: ToolGroup; name?: string; status?: string }>()
   for (const item of items) {
-    const name = toolName(item)
-    if (!name) continue
-    counts.set(name, (counts.get(name) ?? 0) + 1)
-    total++
+    const call = toolCall(item, agent)
+    if (!call) continue
+    const status = item.kind === 'subagent' ? item.callOutcome : 'status' in item ? item.status : undefined
+    calls.set(item.id, { ...call, status })
   }
-  if (!total) return null
-  const rows = [...counts].sort(([, a], [, b]) => b - a).map(([label, count]) => ({ label, count }))
-  const limit = 6
-  const visible = rows.slice(0, rows.length > limit ? limit - 1 : limit)
-  if (rows.length > limit) {
-    const count = total - visible.reduce((shown, row) => shown + row.count, 0)
-    visible.push({ label: t('其余工具'), count })
+  if (!calls.size) return null
+  let failed = 0
+  let interrupted = 0
+  const groups = new Map<ToolGroup, { count: number; names: Map<string, number> }>()
+  for (const { group, name, status } of calls.values()) {
+    if (status === 'interrupted') interrupted++
+    else if (status === 'failed') failed++
+    const row = groups.get(group) ?? { count: 0, names: new Map<string, number>() }
+    row.count++
+    if (name) row.names.set(name, (row.names.get(name) ?? 0) + 1)
+    groups.set(group, row)
   }
-  return { title: active ? t('本轮工具调用') : t('最近一轮工具调用'), total, rows: visible }
+  const labels: Record<ToolGroup, string> = {
+    command: t('命令执行'), fileChange: t('文件修改'), subagent: t('子代理'),
+    builtin: t('内置工具'), mcp: t('MCP 工具'), other: t('其余工具'),
+  }
+  const rows = [...groups].map(([group, { count, names }]) => ({
+    label: labels[group], count,
+    details: [...names].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+  })).sort((a, b) => b.count - a.count)
+  const summary = [
+    formatTokenCount(calls.size),
+    failed && t('失败 {count}', { count: formatTokenCount(failed) }),
+    interrupted && t('中断 {count}', { count: formatTokenCount(interrupted) }),
+  ].filter(Boolean).join(' · ')
+  return { title, total: calls.size, summary, rows }
 }
 
 export function formatTokenCount(value: number): string {
@@ -160,7 +205,11 @@ const contextTokenFormatter = new Intl.NumberFormat('en-US', {
 })
 
 export function formatContextWindowTokens(value: number): string {
-  return `${contextTokenFormatter.format(value / 1000)} k`
+  // 对话用量统一从 K 起步，避免少量非零用量被舍入成零。
+  if (value > 0 && value < 5) return '<0.01 K'
+  if (value >= 1_000_000_000) return `${contextTokenFormatter.format(value / 1_000_000_000)} B`
+  if (value >= 1_000_000) return `${contextTokenFormatter.format(value / 1_000_000)} M`
+  return `${contextTokenFormatter.format(value / 1000)} K`
 }
 
 /** 缩写 token 数：中文按万、亿进位，英文按 K、M、B。 */

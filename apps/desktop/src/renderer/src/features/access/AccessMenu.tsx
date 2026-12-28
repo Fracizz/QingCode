@@ -5,6 +5,18 @@ import { Menu, MenuContent, MenuItem, MenuTrigger, Tip } from '../../components/
 import { Modal } from '../../components/ui'
 import { ACCESS_MODE_ICONS, AccessModeIcon, type AccessIconMode } from './accessIcons'
 
+export function AccessButton({ mode = 'default', ...props }: ComponentProps<'button'> & { mode?: AccessIconMode }) {
+  const Icon = ACCESS_MODE_ICONS[mode]
+  const tone = mode === 'fullAccess' ? 'danger' : mode === 'plan' ? 'accent'
+    : mode === 'auto' || mode === 'acceptEdits' ? 'warn' : 'muted'
+  return (
+    <button type="button" data-tone={tone} {...props}
+      className="qn-composer-control inline-flex size-8 shrink-0 items-center justify-center rounded-lg">
+      <Icon size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+    </button>
+  )
+}
+
 // 主聊、侧聊和终端共用外观。可选档位、确认和实际写入由各自会话决定。
 function AccessMenu({ mode, tip, label, trigger, disabled, onCloseAutoFocus, children }: {
   mode?: AccessIconMode
@@ -15,18 +27,11 @@ function AccessMenu({ mode, tip, label, trigger, disabled, onCloseAutoFocus, chi
   onCloseAutoFocus?: ComponentProps<typeof MenuContent>['onCloseAutoFocus']
   children: ReactNode
 }) {
-  const Icon = ACCESS_MODE_ICONS[mode ?? 'default']
-  const tone = mode === 'fullAccess' ? 'danger' : mode === 'plan' ? 'accent'
-    : mode === 'auto' || mode === 'acceptEdits' ? 'warn' : 'muted'
   return (
     <Menu>
       <Tip label={tip} align="start">
-        <MenuTrigger asChild>
-          <button ref={trigger} type="button" aria-label={label ?? tip} aria-description={label ? tip : undefined}
-            disabled={disabled} data-tone={tone}
-            className="qn-composer-control inline-flex size-8 shrink-0 items-center justify-center rounded-lg">
-            <Icon size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-          </button>
+        <MenuTrigger asChild disabled={disabled}>
+          <AccessButton ref={trigger} mode={mode} aria-label={label ?? tip} aria-description={label ? tip : undefined} />
         </MenuTrigger>
       </Tip>
       <MenuContent side="top" align="start" aria-label={label ?? t('访问模式')}
@@ -88,7 +93,7 @@ export function AccessOptionsMenu({ mode, tip, label, disabled, options, scope, 
         }}>
         {options.map((option) => (
           <AccessMenuItem key={option.mode} mode={option.mode} selected={mode === option.mode}
-            disabled={option.disabled} note={option.note}
+            disabled={disabled || option.disabled} note={option.note}
             onSelect={() => {
               if (option.warning) {
                 openingConfirmation.current = true

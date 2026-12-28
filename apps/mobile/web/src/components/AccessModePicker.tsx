@@ -1,6 +1,6 @@
 import { accessOptions, planAccessOption, terminalPermissionHint, terminalPermissionLabel, type AccessMode, type SessionAccessMode, type SessionAccessSelection, type TerminalPermissionMode, t } from '@qn/codex-client'
 import { Check, FilePenLine, ListTodo, Shield, ShieldCheck, ShieldOff, type LucideIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { AgentKind } from '../types'
 import { Button, Dialog } from './ui'
 
@@ -59,6 +59,7 @@ type AccessPickerProps = {
   supported: boolean
   disabled: boolean
   untrusted?: boolean
+  renderTrustDialog?: (close: () => void) => ReactNode
   /** 当前一轮仍在运行：修改从下一轮开始生效，弹窗里说明。 */
   deferred?: boolean
   onChange: (mode: SessionAccessSelection) => void
@@ -109,19 +110,20 @@ function pickerChoices(props: AccessPickerProps): AccessChoice[] {
 }
 
 export function AccessModePicker(props: AccessPickerProps) {
-  const disabled = props.disabled || (!props.terminal && !!props.untrusted)
+  const untrusted = !props.terminal && !!props.untrusted
+  const disabled = props.disabled || (untrusted && !props.renderTrustDialog)
   const deferred = !props.terminal && props.deferred
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState<IconMode | null>(null)
   const available = pickerChoices(props)
-  const mode = props.terminal ? props.mode : props.effectiveMode
+  const mode = props.terminal ? props.mode : untrusted ? 'default' : props.effectiveMode
   const current = mode === 'plan' ? planAccessOption : available.find((option) => option.mode === mode)
   const pending = available.find((option) => option.mode === confirm && option.warning)
   const close = () => {
     setOpen(false)
     setConfirm(null)
   }
-  useEffect(() => { if (disabled) close() }, [disabled])
+  useEffect(() => { close() }, [disabled, untrusted])
   if (!props.terminal && !current) return null
   const label = props.terminal ? t('权限设置') : t('访问模式：{label}', {
     label: props.untrusted ? t('项目未信任') : props.mode === 'inherit'
@@ -137,7 +139,7 @@ export function AccessModePicker(props: AccessPickerProps) {
       <AccessTrigger mode={mode} label={label} open={open && !disabled}
         description={props.terminal && props.mode ? terminalPermissionLabel(props.mode) : undefined}
         disabled={disabled} onClick={() => setOpen(true)} />
-      {open && !disabled && (
+      {open && !disabled && (untrusted ? props.renderTrustDialog?.(close) : (
         <Dialog title={pending ? t('启用{label}？', { label: pending.label }) : t('访问模式')} onClose={close}>
           {pending ? (
             <>
@@ -170,7 +172,7 @@ export function AccessModePicker(props: AccessPickerProps) {
             </div>
           )}
         </Dialog>
-      )}
+      ))}
     </>
   )
 }

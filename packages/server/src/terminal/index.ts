@@ -54,11 +54,11 @@ export const terminalHandlers: WorkspaceHandlers = {
   'term.prewarm': async (p) => terminalManager().prewarm(parsePrewarmParams(p)),
   'term.chatQueue': async (p) => terminalManager().chatQueue(parseQueue(p)),
   'term.chatRead': async (p) => terminalManager().chatRead(parseChatRead(p)),
-  'term.chatInput': async (p) => terminalManager().chatInput(parseChatInput(p)),
+  'term.chatInput': async (p) => terminalManager().submitChatInput(parseChatInput(p)),
   'term.chatRestart': async (p) => terminalManager().restartFullAccess(parseChatRestart(p)),
   'term.write': async (p) => {
-    const { termId, data } = parseWriteParams(p)
-    return terminalManager().write(termId, data)
+    const { termId, data, shortcut } = parseWriteParams(p)
+    return terminalManager().write(termId, data, shortcut)
   },
   'term.resize': async (p, ctx) => {
     const { termId, cols, rows } = parseResizeParams(p)

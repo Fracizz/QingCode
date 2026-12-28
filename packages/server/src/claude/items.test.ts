@@ -442,6 +442,22 @@ describe('result / rate_limit_event / turn 收尾', () => {
     expect(usage.estimated).toBe(true)
   })
 
+  it('子代理结束时带上 token、工具次数和用时，转入后台的由结束通知补上', () => {
+    const start = (id: string) => ({ type: 'assistant', message: { id: `m-${id}`, content: [{ type: 'tool_use', id, name: 'Agent', input: { description: '检查' } }] } })
+    const finish = (id: string, result: Json) => ({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: 'ok' }] }, tool_use_result: result })
+    const usageOf = (result: { notifications: { method: string; params: Json }[] }) =>
+      result.notifications.map(({ params }) => (params.item as Json | undefined)?.agentUsage).find(Boolean)
+    let result = mapSdkMessage(start('front'), ctx, emptyMapState())
+    result = mapSdkMessage(finish('front', { status: 'completed', totalTokens: 900, totalToolUseCount: 3, totalDurationMs: 4000 }), ctx, result.state)
+    expect(usageOf(result)).toEqual({ tokens: 900, toolCalls: 3, durationMs: 4000 })
+    result = mapSdkMessage(start('back'), ctx, result.state)
+    result = mapSdkMessage(finish('back', { status: 'async_launched' }), ctx, result.state)
+    expect(usageOf(result)).toBeUndefined()
+    result = mapSdkMessage({ type: 'system', subtype: 'task_notification', task_id: 't', tool_use_id: 'back', status: 'completed', summary: '完成',
+      usage: { total_tokens: 50, tool_uses: 1, duration_ms: 70 } }, ctx, result.state)
+    expect(usageOf(result)).toEqual({ tokens: 50, toolCalls: 1, durationMs: 70 })
+  })
+
   it('每次主代理调用实时上报上下文占用，result 带上窗口并跨轮保留', () => {
     const usage = (total: number) => ({ input_tokens: total - 100, output_tokens: 100, cache_read_input_tokens: 0 })
     const assistant = (total: number, extra: Json = {}) => ({

@@ -20,6 +20,8 @@ import { useCodex } from '../../store/codex'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useUi } from '../../store/ui'
+import { isDesktopWorkbench } from '../../lib/webWorkbench'
+import { workspaceShown } from '../agentctl/viewingConversation'
 import { useSettings } from '../settings/settingsStore'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { continueTerminalInChat, terminalAgentLaunch, terminalAgents, type TerminalAgentRequest } from './agentConversation'
@@ -460,7 +462,10 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const visibleKey = visibleIds.join(' ')
   const visibleDone = visibleIds.some((id) => termStatus?.[id]?.state === 'done')
   useEffect(() => {
-    if (visibleKey && visibleDone) useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
+    // 后台保留结果，回到窗口时再将可见终端标为已读。
+    if (visibleKey && visibleDone && (!isDesktopWorkbench() || workspaceShown())) {
+      useAgentTerminals.getState().markSeen(targetId, visibleKey.split(' '))
+    }
   }, [targetId, visibleKey, visibleDone])
   // 分屏跟随当前标签；普通 Shell 聚焦时继续显示同组 Agent 的工作目录。
   const footerTab = activeTab?.agent ? activeTab : tabs.find((tab) => tab.agent && activeGroup?.ids.includes(tab.termId))
@@ -469,6 +474,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   // 分屏共用一条底栏。单块由当前视图决定放置位置，聊天底栏始终跟随输入框。
   const renderStatus = (placement: 'chat' | 'shortcut' | 'bar') => {
     const items = <TargetStatusItems targetId={targetId} project={registered} cwd={footerTab?.agentCwd ?? footerTab?.cwd ?? cwd} active={open}
+      running={!!footerTab && isTerminalRunning(termStatus?.[footerTab.termId], agentBusy?.[footerTab.termId])}
       compact={placement === 'shortcut'} cliUpdates={expanded} />
     if (placement !== 'bar') return items
     return (

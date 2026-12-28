@@ -10,6 +10,7 @@ export { QUOTA_ACTIVITY_EVENT } from '../../protocol/src/quotaActivity'
 export const QUOTA_IDLE_MS = 15 * 60_000
 export const QUOTA_POLL_CHECK_MS = 60_000
 export const DEFAULT_CODEX_QUOTA_REFRESH_MINUTES = 30
+const CODEX_MANUAL_QUOTA_INTERVAL_MS = 5 * 60_000
 export const CODEX_QUOTA_REFRESH_OPTIONS = [5, 10, 15, 30, 45, 60, 90, 120, 180, 240, 360] as const
 const CLAUDE_CACHE_IDLE_MS = 10 * 60_000
 export type QuotaRefreshReason = 'automatic' | 'manual' | 'revalidate'
@@ -83,7 +84,7 @@ export class QuotaRefreshPolicy {
   observe(key: string, event: QuotaActivityEvent, now = Date.now()): void {
     this.reported.add(key)
     const age = event.idleForMs
-    const idleLimit = event.agent === 'codex' ? QUOTA_IDLE_MS : CLAUDE_CACHE_IDLE_MS
+    const idleLimit = event.agent === 'claude' ? CLAUDE_CACHE_IDLE_MS : QUOTA_IDLE_MS
     this.activity.set(key, event.active ? Infinity : age === null ? -Infinity : now + idleLimit - age)
   }
 
@@ -104,7 +105,7 @@ export class QuotaRefreshPolicy {
   }
 
   allows(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
-    if (!AGENT_CAPABILITIES[agent].rateLimits) return false
+    if (!AGENT_CAPABILITIES[agent].rateLimits && !(AGENT_CAPABILITIES[agent].openCodeGoQuota && reason === 'automatic')) return false
     if (reason === 'manual' || reason === 'revalidate') return true
     if (reason === 'detail') return agent === 'claude' && visible
     return visible && (this.activity.get(key) ?? -Infinity) > now
@@ -113,8 +114,8 @@ export class QuotaRefreshPolicy {
   begin(key: string, agent: AgentKind, reason: ClaudeQuotaRefreshReason, visible: boolean, now = Date.now()): boolean {
     if (!this.allows(key, agent, reason, visible, now)) return false
     const reads = reason === 'detail' ? this.lastDetailRead : this.lastRead
-    const interval = agent === 'codex' && reason === 'automatic'
-      ? this.codexRefreshMinutes() * 60_000
+    const interval = agent !== 'claude'
+      ? (reason === 'automatic' ? this.codexRefreshMinutes() * 60_000 : CODEX_MANUAL_QUOTA_INTERVAL_MS)
       : USAGE_MIN_INTERVAL_MS
     // 兑换或窗口重置后的确认需要立即读取；Claude 的手动探测由 daemon 统一节流。
     if (reason !== 'revalidate' && (agent === 'codex' || reason !== 'manual')

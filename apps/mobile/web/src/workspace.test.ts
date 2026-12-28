@@ -4,8 +4,9 @@ import { createGateway, setGateway } from './client'
 import { MOCK_FP } from './mock'
 import { NativeRequestError } from './native'
 import { useApp, type AgentSession } from './store'
+import { threadListStatus } from './threadRead'
 import type { Connection, Project, Target } from './types'
-import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
+import { applyGroupOrder, changeThreadPreference, closeTopSheet, displayPath, filterProjects, groupWorkspaceThreads, isWorkspaceTabDoubleTap, moveWorkspaceProject, orderWorkspaceProjects, placeWorkspaceGroup, orderWorkspaceThreads, placeWorkspaceThread, readCachedWorkspaceProject, recentThreadStatus, refreshWorkspaceProjectOrder, registerBackHandler, setWorkspaceSortByRecentUpdate, startWorkspaceObserver, stickyGroupOrder, workspaceGroupKey, pinnedFirst, toggleProjectCollapse, toggleProjectPin, workspaceProjectKey, threadPreviewLine, updateWorkspaceProjects, useWorkspace, visibleWorkspaceThreads, type WorkspaceThread } from './workspace'
 
 const laptop: Project = { id: 'laptop', targetId: 'local', name: 'sandbox', path: 'C:\\sandbox', lastOpenedAt: 1 }
 const remote: Project = { id: 'remote', targetId: 'ssh', name: 'sandbox', path: '/srv/sandbox', lastOpenedAt: 0 }
@@ -523,6 +524,94 @@ describe('最近会话的新结果标记', () => {
     }
   })
 
+  it.each(['切换电脑', '重连目标', '重连网关'])('%s 后立即核对未读，旧查询不能挡住新结果或覆盖实时事件', async (scenario) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const other = { ...conn, id: 'other' }
+    const old = Promise.withResolvers<unknown>()
+    const current = Promise.withResolvers<unknown>()
+    const read = vi.fn().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise)
+      .mockRejectedValue(new Error('network'))
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (connection, _, params) =>
+      connection === conn && (params as { method: string }).method === 'thread.unread.list' ? read() : {})
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, page: 'workspace', eventsConnected: false, targetStates: {} })
+    useWorkspace.setState({ threads: { [conn.id]: [thread(laptop)] } })
+    const stop = startWorkspaceObserver()
+    const row = () => useWorkspace.getState().threads[conn.id]![0]!
+    try {
+      useApp.setState({ eventsConnected: true })
+      if (scenario === '切换电脑') {
+        useApp.setState({ activeId: other.id })
+        useApp.setState({ activeId: conn.id })
+      } else if (scenario === '重连目标') {
+        useApp.setState({ targetStates: { local: { id: 'local', state: 'connecting' } } })
+        useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })
+      } else {
+        useApp.setState({ eventsConnected: false })
+        useApp.setState({ eventsConnected: true })
+      }
+      expect(read).toHaveBeenCalledTimes(2)
+      useApp.getState().handleGatewayEvent({ name: 'server.evt', payload: {
+        targetId: laptop.targetId, name: 'thread.unread', payload: { agent: 'codex', threadId: row().id, unread: true },
+      } })
+      expect(row().unread).toBe(true)
+      current.resolve({ threads: [] })
+      old.resolve({ threads: [] })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(row().unread).toBe(true)
+    } finally {
+      stop()
+      old.resolve({})
+      current.resolve({})
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it.each([true, 'reuse'] as const)('首次核对失败后补齐待审批、待回答、失败、中断和未读，已处理的状态可清除（设置刷新 %s）', async (refreshSettings) => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const ids = ['pending', 'input', 'failed', 'interrupted', 'unread']
+    const rows = ids.map((id) => thread(laptop, { id, activity: 'idle' }))
+    const attention = ids.slice(0, 4).map((threadId, at) => ({
+      agent: 'codex', threadId, at, approvals: Number(at === 0), questions: Number(at === 1), failed: at > 1, interrupted: at === 3,
+    }))
+    let phase = 'offline'
+    vi.spyOn(gateway, 'rpc').mockImplementation(async (_, method, params) => {
+      if (method === 'projects.list') return [laptop]
+      if (phase === 'offline') throw new Error('network')
+      if (phase === 'cleared') return { threads: [] }
+      return { threads: (params as { method: string }).method === 'thread.attention.list'
+        ? attention : [{ agent: 'codex', threadId: 'unread' }] }
+    })
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets, eventsConnected: false,
+      targetStates: { local: { id: 'local', state: 'ready' } }, sessions: {}, loadAgentSettings: async () => {},
+      discoverWorkspaceSessions: async () => [] })
+    useWorkspace.setState({ tab: 'sessions', threads: { [conn.id]: rows }, projects: {} })
+    const stop = startWorkspaceObserver()
+    const statuses = () => useWorkspace.getState().threads[conn.id]!.map((row) => threadListStatus(conn.id, row))
+    try {
+      useApp.setState({ eventsConnected: true })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      phase = 'ready'
+      await workspace.loadProjects(conn.id, { refreshSettings, targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(statuses()).toEqual(ids), { timeout: 300 })
+      phase = 'cleared'
+      await workspace.loadProjects(conn.id, { refreshSettings: true, targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(statuses()).toEqual(ids.map(() => 'idle')), { timeout: 300 })
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
   it('目标晚于首次查找才就绪时补查该目标的会话，各 Agent 分开返回', async () => {
     const gateway = createGateway()
     const app = useApp.getState()
@@ -548,6 +637,87 @@ describe('最近会话的新结果标记', () => {
       expect(discover).toHaveBeenCalledTimes(3)
     } finally {
       stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('切回同一台电脑立即重查，迟到的项目快照不能覆盖这次结果', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const first = Promise.withResolvers<Project[]>()
+    const other = { ...conn, id: 'other' }
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementationOnce(async () => await first.promise as never).mockResolvedValueOnce([remote])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn, other], activeId: conn.id, page: 'workspace', targets, eventsConnected: false })
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    const stop = startWorkspaceObserver()
+    try {
+      const pending = workspace.loadProjects(conn.id)
+      useApp.setState({ activeId: other.id })
+      useApp.setState({ activeId: conn.id })
+      await workspace.loadProjects(conn.id)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      first.resolve([laptop])
+      await pending
+      expect(useWorkspace.getState().projects[conn.id]).toMatchObject({ items: [remote], loading: false, error: false })
+    } finally {
+      stop()
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('切回时跳过项目缓存，按已有目录并行查三种 Agent，只为新增目录补查', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const projects = Promise.withResolvers<Project[]>()
+    const discover = vi.fn(async (_items: readonly Project[], _manual?: boolean, _agent?: string) => [])
+    const settings = vi.fn(async () => {})
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValueOnce([laptop])
+      .mockImplementationOnce(async () => await projects.promise as never)
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets, eventsConnected: true,
+      loadAgentSettings: settings, discoverWorkspaceSessions: discover })
+    useWorkspace.setState({ tab: 'projects', projects: {} })
+    try {
+      await workspace.loadProjects(conn.id)
+      useWorkspace.setState({ tab: 'sessions' })
+      const loading = workspace.loadProjects(conn.id, { refreshSettings: 'reuse', targetsReady: Promise.resolve() })
+      await vi.waitFor(() => expect(discover).toHaveBeenCalledTimes(3))
+      expect(settings).toHaveBeenCalledExactlyOnceWith('reuse')
+      expect(rpc).toHaveBeenCalledTimes(2)
+      projects.resolve([laptop, remote])
+      await loading
+      expect(discover.mock.calls.map(([items, manual, agent]) => [items.map(({ id }) => id), manual, agent]))
+        .toEqual([laptop, remote].flatMap((item) => ['codex', 'claude', 'pi'].map((agent) => [[item.id], true, agent])))
+    } finally {
+      projects.resolve([])
+      useApp.setState(app)
+      useWorkspace.setState(workspace)
+      setGateway(null)
+    }
+  })
+
+  it('读取项目时添加或移除目录，旧回包不会覆盖新列表', async () => {
+    const gateway = createGateway()
+    const app = useApp.getState()
+    const workspace = useWorkspace.getState()
+    const rpc = vi.spyOn(gateway, 'rpc').mockResolvedValueOnce([laptop]).mockResolvedValueOnce([remote])
+    setGateway(gateway)
+    useApp.setState({ connections: [conn], activeId: conn.id, page: 'workspace', targets })
+    useWorkspace.setState({ tab: 'projects', projects: { [conn.id]: { items: [laptop], loading: false, error: false, loaded: true } } })
+    try {
+      const loading = useWorkspace.getState().loadProjects(conn.id)
+      updateWorkspaceProjects(conn, [remote], laptop)
+      await loading
+      expect(rpc).toHaveBeenCalledTimes(2)
+      expect(useWorkspace.getState().projects[conn.id]?.items).toEqual([remote])
+    } finally {
       useApp.setState(app)
       useWorkspace.setState(workspace)
       setGateway(null)

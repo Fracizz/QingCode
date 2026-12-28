@@ -1,5 +1,5 @@
 import { Check, ChevronDown, SlidersHorizontal, SquareTerminal, Zap } from 'lucide-react'
-import { claudeFastModeNotice, modelPickerLabels, modelSpeedOptions, terminalModelChoices, terminalSpeedConfirmation, type TerminalModelSetting, t, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
+import { claudeFastModeNotice, modelPickerLabels, modelPickerName, modelSpeedOptions, terminalModelChoices, terminalSpeedConfirmation, type TerminalModelSetting, t, ULTRAFAST_BOLT_PATH, withoutHiddenModels } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { effortHint, effortLabel, pickModel, prefsFor, resolveSelection, visibleModels, type ModelPrefs } from '../models'
@@ -133,7 +133,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
   }
   const { name, effort } = choices
     ? { name: choices.label, effort: effortPending ? t('档位待确认') : effortLabel(currentEffort) }
-    : modelPickerLabels(selection.model, effortLabel(selection.effort))
+    : modelPickerLabels(selection.model, effortLabel(selection.effort), agent)
   const modelDescription = [choices?.tooltip ?? name, effort && `${t('推理强度')} · ${effort}`, selectedSpeed?.label]
     .filter(Boolean).join(' · ')
   const close = () => {
@@ -218,7 +218,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                 <Note message={query.trim() ? t('没有匹配的模型') : t('暂无可选模型')}
                   {...(models.length === 0 ? { actionLabel: t('重试'), onAction: retryModels } : {})} />
               )}
-              {/* 紧凑单行列表：只显示模型名。描述由关键词粗略翻译，常与模型不符，手机上不再展示。 */}
+              {/* 手机保留紧凑单行列表，pi 模型名称前标出提供方。 */}
               {options.length > 0 && (
                 <div className="mb-3 qn-surface divide-y divide-qn-divider overflow-hidden" role="listbox" aria-label={t('模型')}>
                   {options.map((model) => {
@@ -236,7 +236,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
                           else if (!locked && !selected) void terminal.send('/model ' + model.model)
                         }}
                       >
-                        <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{translateMessage(model.displayName)}</span>
+                        <span className={`min-w-0 flex-1 truncate text-[15px] ${selected ? 'font-medium' : ''}`}>{modelPickerName(model, agent)}</span>
                         <Check size={16} className={`shrink-0 text-qn-accent${selected ? '' : ' invisible'}`} aria-hidden />
                       </button>
                     )

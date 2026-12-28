@@ -66,7 +66,7 @@ export function todayAccountUsageMetric(usage: AccountUsage | null | undefined, 
   const source = targetTokens !== undefined && report ? usageReportSource(report) : undefined
   const tokens = accountTokens ?? targetTokens
   return {
-    label: source ? t('目标机今日用量') : t('今日用量'),
+    label: source ? t('目标机今日用量') : t('账号今日用量'),
     value: tokens === undefined ? '—' : formatTokens(tokens),
     unit: tokens === undefined ? '' : 'tokens',
     source,
@@ -76,7 +76,7 @@ export function todayAccountUsageMetric(usage: AccountUsage | null | undefined, 
 export function importedUsageMetrics(summary: ReturnType<typeof importedUsageSummary>) {
   const metric = (label: string, tokens?: number) => ({ label, value: tokens === undefined ? '—' : formatTokens(tokens), unit: tokens === undefined ? '' : 'tokens' })
   const { totals, rangeTotals, range, daily, today, first } = summary
-  const todayMetric = metric(t('今日用量'), today)
+  const todayMetric = metric(t('目标机今日用量'), today)
   return {
     tiles: [
       today === undefined ? { ...todayMetric, value: t('暂无记录') } : todayMetric,

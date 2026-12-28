@@ -112,17 +112,35 @@ final class NativeInputs {
 
   private Photo readPhoto(Uri uri, int limit, NativeFileRules.ImagePreset preset) throws IOException {
     if (limit <= 0) return null;
-    byte[] original = readAtMost(uri, limit);
+    return readPhoto(uri, readAtMost(uri, limit), limit, preset);
+  }
+
+  JSONObject readSharedImage(Uri uri, int index, int budget, String compression) throws IOException, org.json.JSONException, BridgeException {
+    // 先读进有限缓冲区，再用同一份字节校验和解码。分享提供方即使换内容也无法绕开限制。
+    byte[] original = readAtMost(uri, 16 * 1024 * 1024);
+    if (original == null) throw new BridgeException("size", "图片超过大小限制");
+    boolean heif = NativeFileRules.isHeif(java.util.Arrays.copyOf(original, Math.min(4096, original.length)), null);
+    if (NativeFileRules.imageMime(original) == null && !heif || heif && Build.VERSION.SDK_INT < 28) {
+      throw new BridgeException("format", "图片格式无法读取");
+    }
+    Photo photo = readPhoto(uri, original, budget, NativeFileRules.imagePreset(compression));
+    if (photo == null) throw new BridgeException("format_or_size", "图片损坏或压缩后仍超过大小限制");
+    String dataUrl = "data:" + photo.mime + ";base64," + Base64.getEncoder().encodeToString(photo.bytes);
+    return new JSONObject().put("name", fallbackName(index, photo.mime)).put("mime", photo.mime)
+      .put("dataUrl", dataUrl).put("bytes", photo.bytes.length);
+  }
+
+  private Photo readPhoto(Uri uri, byte[] original, int limit, NativeFileRules.ImagePreset preset) throws IOException {
     String mime = original == null ? null : NativeFileRules.imageMime(original);
     Photo kept = null;
     if (mime != null) {
       // 已经读入的截图可直接校验尺寸，无需再向相册提供方请求一遍。
       BitmapFactory.Options bounds = readBounds(uri, original);
       if (!validDimensions(bounds.outWidth, bounds.outHeight)) return null;
-      kept = new Photo(original, mime, false);
+      if (original.length <= limit) kept = new Photo(original, mime, false);
       // GIF 重新编码会丢动画；低压缩档位在体积允许时保留原图。
       boolean fits = Math.max(bounds.outWidth, bounds.outHeight) <= preset.maxEdge;
-      if ("image/gif".equals(mime) || (preset.keepOriginal && fits)) return kept;
+      if ("image/gif".equals(mime) || (kept != null && preset.keepOriginal && fits)) return kept;
       if (!fits) kept = null;
     }
 

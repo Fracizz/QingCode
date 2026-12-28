@@ -1,9 +1,11 @@
+import { useDisplayTargets } from '../devices'
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
-import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, Layers, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
+import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
 import { pageName } from '../names'
 import { useApp } from '../store'
+import { useThreadFilterChoice, useThreadFilters, type ThreadFilter } from '../threadFilter'
 import { toast } from '../toast'
 import type { Project, Target } from '../types'
 import {
@@ -32,11 +34,13 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
+import { MachineSwitcher } from './AccountMachines'
 import { Dialog, Empty, Loading, Note } from './ui'
 import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
 import { ProjectTools } from './ProjectTools'
 import { PullToRefresh, waitForListRefresh } from './PullToRefresh'
+import { ThreadContentResults, ThreadFilterButton, threadFilterEmpty, threadFilterLabel, useSearchTargets } from './ThreadSearch'
 import { SearchField } from './SearchField'
 import { SortableList } from './SortableList'
 import { ThreadListToggle } from './ThreadListToggle'
@@ -220,6 +224,26 @@ function WorkspaceProjectDetails({ id, targetId, target, threads }: {
   )
 }
 
+function AddProjectButton({ target }: { target: Target }) {
+  const state = useApp((s) => s.targetStates[target.id]?.state)
+  const ready = target.kind === 'local' || state === 'ready'
+  const busy = state === 'connecting' || state === 'deploying'
+  const Icon = ready ? FolderPlus : PlugZap
+  return (
+    <button type="button" className="qn-add-project" disabled={busy}
+      aria-label={ready ? t('在 {name} 添加项目', { name: target.name }) : t('连接 {name}', { name: target.name })}
+      onClick={() => {
+        const app = useApp.getState()
+        if (ready) {
+          app.cancelPendingNavigation()
+          void app.openDirectory(target.id)
+        } else app.requestConnect(target.id)
+      }}>
+      <span><Icon size={16} aria-hidden />{busy ? t('连接中…') : ready ? t('添加项目') : t('连接主机')}</span>
+    </button>
+  )
+}
+
 export function WorkspaceProjectRow({ project, target, onOpen, sortable = false, allowCached = false }: {
   project: Project
   target?: Target
@@ -238,7 +262,7 @@ export function WorkspaceProjectRow({ project, target, onOpen, sortable = false,
         </span>
       </button>
       {available && <NewSessionButton project={project} iconOnly className="qn-list-action qn-new-session" />}
-      <ProjectTools project={project} compact sortable={sortable} />
+      <ProjectTools project={project} compact sortable={sortable} manage />
     </div>
   )
 }
@@ -251,15 +275,18 @@ export function WorkspaceHome() {
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
   const beginRepair = useApp((s) => s.beginRepair)
-  const targets = useApp((s) => s.targets)
-  const cachedTargets = useApp((s) => s.cachedQuotaTargets)
+  const accountNode = useApp((s) => Boolean(s.connections.find((item) => item.id === s.activeId)?.accountNode))
+  const targets = useDisplayTargets()
+  const cachedTargets = useDisplayTargets('cached')
   const loadTargets = useApp((s) => s.loadTargets)
   const loadProjects = useWorkspace((s) => s.loadProjects)
+  const deviceRefresh = useWorkspace((s) => s.deviceRefresh)
   const projectList = useWorkspace((s) => desktopId ? s.projects[desktopId] : undefined)
   const threadList = useWorkspace((s) => desktopId ? s.threads[desktopId] : undefined) ?? emptyThreads
   const sortByRecentUpdate = useWorkspace((s) => desktopId ? s.sortByRecentUpdate[desktopId] ?? false : false)
   const appliedRecency = useWorkspace((s) => desktopId ? s.recentProjectRecency[desktopId] : undefined)
   const [query, setQuery] = useState('')
+  const [content, setContent] = useState(false)
   const [threadListExpanded, setThreadListExpanded] = useState(true)
   const threadListId = useId()
   const [projectTargetId, setProjectTargetId] = useState<string | null>(null)
@@ -268,19 +295,24 @@ export function WorkspaceHome() {
   const allowCached = !repairReason && (!connected || !targets.length)
   const knownTargets = targets.length ? targets : cachedTargets
   const displayTargets = useMemo(() => knownTargets.filter((target) => !isTargetDisabled(target)), [knownTargets])
+  const searchTargets = useSearchTargets()
+  const contentEnabled = isSessions && searchTargets.some((target) => target.supported)
+  const searchingContent = contentEnabled && content
   const selectedProjectTarget = displayTargets.find((target) => target.id === projectTargetId)
   const activeProjectTarget = selectedProjectTarget?.id ?? null
   const projects = useMemo(() => repairReason ? emptyProjects
     : excludeDisabledTargets(filterWorkspaceTargets(projectList?.items ?? emptyProjects, targets), knownTargets),
   [projectList?.items, repairReason, targets, knownTargets])
+  const loadingProjects = projectList?.loading && projects.length === 0
   const projectGroups = useMemo(() => {
     const matched = filterProjects(projects, displayTargets, query, activeProjectTarget)
     const byTarget = new Map<string, Target | undefined>(displayTargets.map((target) => [target.id, target]))
     if (allowCached) for (const { targetId } of matched) if (!byTarget.has(targetId)) byTarget.set(targetId, undefined)
     return [...byTarget].map(([targetId, target]) => ({ targetId, target, rows: pinnedFirst(orderWorkspaceProjects(
       matched.filter((item) => item.targetId === targetId), preferences?.projectOrders[targetId]), preferences?.pinnedProjects, workspaceProjectKey) }))
-      .filter(({ rows }) => rows.length > 0)
-  }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached])
+      .filter(({ rows, target }) => rows.length > 0 || (connected && !repairReason && !query.trim() && target &&
+        (activeProjectTarget ? target.id === activeProjectTarget : !projects.length && target === displayTargets[0])))
+  }, [projects, displayTargets, query, activeProjectTarget, preferences, allowCached, connected, repairReason])
   const visibleThreads = useVisibleWorkspaceThreads(threadList, projects, isSessions)
   const allGroups = useMemo(() => groupWorkspaceThreads(visibleThreads, projects, '', preferences), [visibleThreads, projects, preferences])
   // 记录完整列表的手动顺序，搜索时隐藏的项目也保留原位。
@@ -309,26 +341,56 @@ export function WorkspaceHome() {
   }, [appliedRecency, latestRecency, manualGroups, orderedGroups, pinned])
   const sortActionLabel = pendingRecency ? t('按最新活动重新排序') : sortByRecentUpdate ? t('切回手动排序') : t('按最近更新排序')
   const searching = query.trim().length > 0
-  const groups = useMemo(() => searching
-    ? applyGroupOrder(groupWorkspaceThreads(visibleThreads, projects, query, preferences), orderedGroups.map(workspaceGroupKey))
-    : orderedGroups, [searching, visibleThreads, projects, query, preferences, orderedGroups])
+  // 正文命中来自目标机，不受本地标题或状态筛选限制。清空后恢复原列表。
+  const showContentResults = searchingContent && searching && threadListExpanded && !!desktopId
+  const threadFilter = useThreadFilterChoice((s) => isSessions && s.desktopId === desktopId ? s.filter : null)
+  const filterThreads = useMemo(() => allGroups.flatMap((group) => group.threads), [allGroups])
+  const { filterOf } = useThreadFilters(threadFilter && !showContentResults ? desktopId : null, filterThreads)
+  const selectThreadFilter = (filter: ThreadFilter | null) => useThreadFilterChoice.setState({ desktopId, filter })
+  // 搜索和按状态筛选都只列出部分对话：分组全部展开，不能拖动排序。
+  const narrowed = searching || threadFilter !== null
+  const groups = useMemo(() => narrowed && !showContentResults
+    ? applyGroupOrder(groupWorkspaceThreads(threadFilter ? visibleThreads.filter((thread) => filterOf(thread) === threadFilter) : visibleThreads,
+      projects, query, preferences), orderedGroups.map(workspaceGroupKey))
+    : orderedGroups, [narrowed, threadFilter, filterOf, visibleThreads, projects, showContentResults, query, preferences, orderedGroups])
 
-  const refresh = useCallback(async (reuse = false, refreshSettings = false) => {
+  const refresh = useCallback(async (reason: 'enter' | 'pull' | NonNullable<typeof deviceRefresh> = 'pull') => {
     if (!desktopId) return
-    const targetsReady = loadTargets(reuse ? 'reuse' : 'refresh')
+    const reuse = reason === 'enter'
+    const switched = typeof reason === 'object' && reason.switched
+    const refreshSettings = isSessions && !reuse && (switched ? 'reuse' : true)
+    const targetsReady = loadTargets(reuse || switched ? 'reuse' : 'refresh')
+    // 首批目标统一查找。之后才就绪的目标仍由工作台监听器单独补查。
+    if (typeof reason === 'object') void targetsReady.then(() => {
+      if (useWorkspace.getState().deviceRefresh === reason) useWorkspace.setState({ deviceRefresh: null })
+    })
     await Promise.all([targetsReady, loadProjects(desktopId, { reuse, refreshSettings, targetsReady })])
-  }, [desktopId, loadTargets, loadProjects])
+  }, [desktopId, isSessions, loadTargets, loadProjects])
 
-  useEffect(() => { if (connected) void refresh(true) }, [connected, tab, refresh])
+  useEffect(() => {
+    if (connected && useWorkspace.getState().deviceRefresh?.desktopId !== desktopId) void refresh('enter')
+  }, [connected, desktopId, tab, refresh])
+
+  useEffect(() => {
+    if (!connected || !deviceRefresh || deviceRefresh.desktopId !== desktopId) return
+    // 切换立即显示缓存，连续点按只查最后一台。连接耗时也计入等待时间。
+    const timer = setTimeout(() => {
+      const app = useApp.getState()
+      if (app.activeId !== desktopId || !app.eventsConnected || useWorkspace.getState().deviceRefresh !== deviceRefresh) return
+      void refresh(deviceRefresh)
+    }, Math.max(0, deviceRefresh.dueAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [connected, desktopId, deviceRefresh, refresh])
 
   const pullRefresh = async () => {
-    await waitForListRefresh(refresh(false, isSessions))
+    useWorkspace.setState({ deviceRefresh: null })
+    await waitForListRefresh(refresh())
     const workspace = useWorkspace.getState()
     if (desktopId && isSessions && sortByRecentUpdate && workspace.tab === 'sessions'
       && workspace.recentProjectRecency[desktopId] === appliedRecency) refreshWorkspaceProjectOrder(desktopId)
   }
   const showSearch = !isSessions || threadListExpanded
-  const canSortGroups = !searching && !!desktopId && !sortByRecentUpdate
+  const canSortGroups = !narrowed && !!desktopId && !sortByRecentUpdate
   const pinnedGroupCount = groups.filter((group) => preferences?.pinnedProjects?.includes(workspaceGroupKey(group))).length
   const listedThreads = useMemo(() => groups.flatMap((group) => group.threads), [groups])
   const threadCount = listedThreads.length
@@ -345,47 +407,52 @@ export function WorkspaceHome() {
       label={pageName(isSessions ? 'sessions' : 'projects')} disabled={!desktopId || !!repairReason || (connected && projectList?.loading)}
       connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
-      {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部直接从内容开始。 */}
+      {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部只放机器切换条。 */}
+      <MachineSwitcher />
       {repairReason && desktopId && (
-        <Note message={repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
-          tone="error" actionLabel={t('重新配对')} onAction={() => beginRepair(desktopId)} />
+        <Note message={accountNode ? t('账户登录失败，设备可能已移出账户') : repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
+          tone="error" actionLabel={accountNode ? t('重新登录') : t('重新配对')} onAction={() => beginRepair(desktopId)} />
       )}
       {connected && projectList?.error && !repairReason && (
         <Note message={t('读取项目失败，请检查电脑和网络。')} tone="error" actionLabel={t('重试')} onAction={() => void refresh()} />
       )}
-      {projectList?.loading && projects.length === 0 ? <Loading text={t('正在读取项目…')} /> : (
+      {loadingProjects && !contentEnabled ? <Loading text={t('正在读取项目…')} /> : (
         <>
           {/* 新建会话从各项目分组标题的 + 进入，顶部不再放全局入口。 */}
-          {isSessions && <div className="qn-list-label qn-session-toolbar">
-            <ThreadListToggle label={t('全部对话')} count={threadCount} expanded={threadListExpanded}
-              controls={threadListId} onToggle={toggleThreadList} />
-            {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
-              if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
-              else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
-              else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
-            }}>
-              {/* 触控区保持 44px，可见部分收成胶囊；始终用文字写明当前排序，单独一个图标看不出用途。 */}
-              <span className="qn-workspace-sort-chip">
-                {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
-                <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
-                {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
-              </span>
-            </button>}
-            {/* 搜索时隐藏，避免分不清是清全部还是只清搜索结果。 */}
-            {desktopId && !searching && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
-          </div>}
-          {showSearch && <div className="qn-workspace-search">
-            <SearchField label={isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
-              placeholder={isSessions ? undefined : t('搜索项目或路径')} query={query} onChange={setQuery} />
-            {!isSessions && <button type="button" className="qn-project-filter"
-              aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
-              <span className="sr-only">{t('主机')}</span>
-              <ProjectHostLabel target={selectedProjectTarget} compact />
-              <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
-            </button>}
-          </div>}
-          {/* 搜索时让结果排在最前。收起对话列表后仍显示。 */}
-          {isSessions && !searching && <AttentionCard key={desktopId} />}
+          <div className="qn-workspace-tools">
+            {showSearch && <div className="qn-workspace-search">
+              <SearchField label={searchingContent ? t('搜索对话正文') : isSessions ? t('搜索对话标题') : t('搜索项目、主机或路径')}
+                placeholder={isSessions ? (contentEnabled ? t('搜索对话') : undefined) : t('搜索项目或路径')}
+                scope={contentEnabled ? { content, onChange: setContent } : undefined} query={query} onChange={setQuery} />
+              {!isSessions && <button type="button" className="qn-project-filter"
+                aria-haspopup="dialog" aria-expanded={projectFilterOpen} onClick={() => setProjectFilterOpen(true)}>
+                <span className="sr-only">{t('主机')}</span>
+                <ProjectHostLabel target={selectedProjectTarget} compact />
+                <ChevronDown size={16} className="shrink-0 text-qn-muted" aria-hidden />
+              </button>}
+            </div>}
+            {isSessions && !loadingProjects && !showContentResults && <div className="qn-list-label qn-session-toolbar">
+              <ThreadListToggle label={threadFilter ? threadFilterLabel(threadFilter) : t('全部对话')} count={threadCount} expanded={threadListExpanded}
+                controls={threadListId} onToggle={toggleThreadList} />
+              {desktopId && <button type="button" className="qn-workspace-sort" aria-label={sortActionLabel} aria-pressed={sortByRecentUpdate} onClick={() => {
+                if (pendingRecency) refreshWorkspaceProjectOrder(desktopId, pendingRecency)
+                else if (sortByRecentUpdate) setWorkspaceSortByRecentUpdate(desktopId, false)
+                else setWorkspaceSortByRecentUpdate(desktopId, true, allGroups.length ? workspaceProjectRecency(visibleThreads, projects) : undefined)
+              }}>
+                {/* 排序始终写明当前模式，状态筛选放在工具栏末尾。 */}
+                <span className="qn-workspace-sort-chip">
+                  {sortByRecentUpdate ? <Clock size={14} aria-hidden /> : <ArrowUpDown size={14} aria-hidden />}
+                  <span aria-hidden>{sortByRecentUpdate ? t('最近更新') : t('手动排序')}</span>
+                  {pendingRecency && <span className="qn-workspace-sort-dot" aria-hidden />}
+                </span>
+              </button>}
+              {/* 列表只显示一部分时隐藏，避免分不清是清全部还是只清列出的；筛出新结果时两者相同，仍保留。 */}
+              {desktopId && !searching && (!threadFilter || threadFilter === 'unread') && <MarkReadButton desktopId={desktopId} threads={listedThreads} />}
+              {threadListExpanded && <ThreadFilterButton threads={filterThreads} selected={threadFilter} onSelect={selectThreadFilter} />}
+            </div>}
+          </div>
+          {/* 搜索和筛选时让结果排在最前。收起对话列表后仍显示。 */}
+          {isSessions && !loadingProjects && !narrowed && <AttentionCard key={desktopId} />}
           <div id={isSessions ? threadListId : undefined} className={isSessions && !threadListExpanded ? 'hidden' : 'contents'}>
             {!isSessions && (
               <>
@@ -398,7 +465,8 @@ export function WorkspaceHome() {
                 )}
               </>
             )}
-            {isSessions ? (
+            {loadingProjects ? <Loading text={t('正在读取项目…')} /> : showContentResults ? <ThreadContentResults key={desktopId} desktopId={desktopId} query={query.trim()}
+              targets={searchTargets} projects={projects} threads={visibleThreads} /> : isSessions ? (
               groups.length ? (
                 // 长按项目标题拖动整个分组；拖动期间收起会话，方便跨多个项目移动。
                 <SortableList items={groups} itemKey={(group) => JSON.stringify([desktopId, workspaceGroupKey(group)])}
@@ -411,9 +479,9 @@ export function WorkspaceHome() {
                   }}>
                   {({ project, threads }) => {
                     const projectKey = workspaceProjectKey(project)
-                    const expanded = searching || !preferences?.collapsedProjects?.includes(projectKey)
-                    // 搜索结果始终展开，退出搜索后继续使用原来的折叠状态。
-                    const toggleProject = !searching && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined
+                    const expanded = narrowed || !preferences?.collapsedProjects?.includes(projectKey)
+                    // 搜索和筛选结果始终展开，退出后继续使用原来的折叠状态。
+                    const toggleProject = !narrowed && desktopId ? () => toggleProjectCollapse(desktopId, project) : undefined
                     const listId = `${threadListId}-${encodeURIComponent(projectKey)}`
                     const detailsId = `${listId}-details`
                     const target = displayTargets.find((item) => item.id === project.targetId)
@@ -438,20 +506,23 @@ export function WorkspaceHome() {
                         <ProjectTools project={project} compact sortable={canSortGroups && groups.length > 1} />
                       </div>
                       <div id={listId} hidden={!expanded}>
-                        {expanded && <WorkspaceThreadList project={project} threads={threads} searching={searching}
+                        {expanded && <WorkspaceThreadList project={project} threads={threads} searching={narrowed}
                           onOpen={(thread) => void openWorkspaceThread(thread, project)} />}
                       </div>
                     </section>
                   }}
                 </SortableList>
               ) : (
-                <Empty>
+                threadFilter && !searching ? <Empty>
+                  <p>{threadFilterEmpty[threadFilter]}</p>
+                  <button type="button" className="qn-empty-action qn-pressable" onClick={() => selectThreadFilter(null)}>{t('显示全部对话')}</button>
+                </Empty> : <Empty>
                   <p>{query ? t('没有匹配的对话。') : t('还没有最近访问的对话。选一个项目，就能开始聊。')}</p>
                   <button type="button" className="qn-empty-action qn-pressable" onClick={() => { setQuery(''); setTab('projects') }}>{t('选择项目')}</button>
                 </Empty>
               )
             ) : (
-              projectGroups.length ? projectGroups.map(({ targetId, target, rows }) => (
+              projectGroups.length ? <div className="qn-project-hosts">{projectGroups.map(({ targetId, target, rows }) => (
                 <section key={targetId} className="qn-workspace-group">
                   <div className="qn-group-heading qn-host-heading">
                     {target?.kind === 'local'
@@ -459,20 +530,21 @@ export function WorkspaceHome() {
                       : <Cloud size={18} strokeWidth={1.75} className="qn-group-icon" data-kind={target?.kind} aria-hidden />}
                     <h2 className="qn-host-title"><ProjectOrigin target={target} /></h2>
                     <span className="qn-group-count">{t('{count} 个项目', { count: rows.length })}</span>
+                    {connected && !repairReason && target && <AddProjectButton target={target} />}
                   </div>
-                  <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
+                  {!rows.length ? <Empty>{t('此连接下暂无项目。')}</Empty> : <SortableList items={rows} itemKey={(project) => project.id} disabled={searching || !desktopId}
                     label={t('{name} 的项目', { name: target?.name ?? t('离线主机') })} onMove={(from, to) => desktopId && placeWorkspaceProject(desktopId, rows, from, to)}>
                     {(project) => <WorkspaceProjectRow project={project} target={target} sortable={!searching && rows.length > 1} allowCached={allowCached}
                       onOpen={() => void showWorkspaceProject(project)} />}
-                  </SortableList>
+                  </SortableList>}
                 </section>
-              )) : (
+              ))}</div> : (
                 <Empty>
                   {searching ? t('没有匹配的项目。') : activeProjectTarget === null ? t('还没有项目。点「管理目标与项目」，选一台电脑，再添加项目文件夹。') : t('此连接下暂无项目。')}
                 </Empty>
               )
             )}
-            {(!isSessions || groups.length > 0) && (
+            {!showContentResults && (!isSessions || groups.length > 0) && (
               <button type="button" className="qn-text-action" onClick={isSessions ? () => { setQuery(''); setTab('projects') } : showTargets}>
                 {isSessions ? t('从其他项目打开对话') : t('管理目标与项目')}<ChevronRight size={15} aria-hidden />
               </button>

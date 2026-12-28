@@ -125,16 +125,17 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await act(async () => { root.render(<App />) })
     const workspace = host.querySelector('.qn-vt-content')!
     const messages = host.querySelector('main .qn-chat-selection')!
-    Object.defineProperty(workspace, 'clientWidth', { value: 900 })
+    Object.defineProperty(workspace, 'clientWidth', { value: 1040 })
     Object.defineProperties(messages, { clientWidth: { value: 480 }, clientHeight: { value: 300 } })
     await selectQuote()
     await act(async () => { await import('./components/SideChat') })
     const side = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
     expect(side.style.width).toBe('600px')
     const handle = side.querySelector('[role="separator"]')!
-    expect(handle.getAttribute('aria-valuemax')).toBe('675')
+    // 拉到最宽时仍为主聊保留 384 px。
+    expect(handle.getAttribute('aria-valuemax')).toBe('656')
     await act(() => handle.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })))
-    expect(side.style.width).toBe('675px')
+    expect(side.style.width).toBe('656px')
     expect(side.parentElement).toBe(workspace)
     expect(side.querySelector('[aria-label="引用上下文"]')?.textContent).toContain('要追问的内容')
 
@@ -150,7 +151,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 划词打开侧聊时按工作�
     await act(() => expand()!.click())
     expect(expand()).toBeNull()
     const reopenedSide = host.querySelector<HTMLElement>('aside[aria-label="侧边对话"]')!
-    expect(reopenedSide.style.width).toBe('675px')
+    expect(reopenedSide.style.width).toBe('656px')
     await act(async () => {
       openBrowserPreview('local', '/project')
       await import('./features/browserPreview')
@@ -472,8 +473,7 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     expect(name.value).toBe(' 我的项目 ')
     const saves = () => rpc.mock.calls.filter(([method]) => method === 'projects.save')
     expect(saves()).toHaveLength(0)
-
-    await act(() => button(modal, '创建项目').click())
+    // 选好目录直接确认信任，取消后可从创建对话框重试。
     expect(dialog('信任此项目？')).toBeTruthy()
     await act(() => dialog('信任此项目？').querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
     expect(name.value).toBe(' 我的项目 ')
@@ -556,6 +556,9 @@ it.each([false, true])('选中包含多个仓库的目录时可作为项目组�
       projects = [...projects, saved]
       return saved
     }
+    if (method === 'server.req' && request?.method === 'fs.list') {
+      return { path: '/projects', entries: ['api', 'web'].map((name) => ({ name, kind: 'dir' })) }
+    }
     if (method === 'server.req' && request?.method === 'fs.findRepos') {
       return { path: '/projects', isRepo: false, truncated: false, repos: [
         { path: '/projects/api', name: 'api', depth: 1 },
@@ -592,6 +595,26 @@ it.each([false, true])('选中包含多个仓库的目录时可作为项目组�
 
   try {
     await act(() => root.render(<App />))
+    if (hasProject) {
+      // 勾选多个目录：信任只问新目录，已保存的项目不传信任选择。
+      await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
+      for (const name of ['api', 'web']) {
+        await act(() => [...dialog('选择项目目录').querySelectorAll('label')]
+          .find((item) => item.textContent === `勾选 ${name}`)!.querySelector('button')!.click())
+      }
+      await act(() => button(dialog('选择项目目录'), '选择勾选的目录').click())
+      const trust = dialog('信任此项目？')
+      expect(trust.textContent).toContain('/projects/web')
+      expect(trust.textContent).not.toContain('/projects/api')
+      await act(() => button(trust, '信任').click())
+      expect(rpc.mock.calls.filter(([method]) => method === 'projects.save').map(([, params]) => params)).toEqual([
+        { targetId: LOCAL_TARGET.id, path: '/projects/api', trusted: undefined, hidden: false },
+        { targetId: LOCAL_TARGET.id, path: '/projects/web', trusted: true, hidden: false },
+      ])
+      projects = projects.filter(({ path }) => path === '/projects/api').slice(0, 1)
+      await act(() => useProjects.getState().load(LOCAL_TARGET.id))
+      rpc.mockClear()
+    }
     await act(() => useUi.getState().openDirectoryPicker(LOCAL_TARGET.id))
     await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
     expect(dialog('信任此项目？')).toBeUndefined()
@@ -712,13 +735,13 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
 
   try {
     await act(() => root.render(<App />))
-    expect(host.textContent).toContain('欢迎使用 QingCode Next')
+    expect(host.textContent).toContain('欢迎使用 QingCode')
     if (option === '稍后') {
       await act(() => button(host, '稍后设置').click())
       expect(host.textContent).toContain('开始构建')
       expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
       await act(() => root.render(<App key="restart" />))
-      expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+      expect(host.textContent).not.toContain('欢迎使用 QingCode')
       return
     }
 
@@ -765,7 +788,7 @@ it.each(['本机', '导入', '远程', '稍后'])('空白工作区可从引导�
     }
     expect(useTargets.getState().selectedId).toBe(targetId)
     expect(useCodex.getState().currentCwd).toBe('/projects')
-    expect(host.textContent).not.toContain('欢迎使用 QingCode Next')
+    expect(host.textContent).not.toContain('欢迎使用 QingCode')
     expect(localStorage.getItem('qn-first-run-complete')).toBe('1')
     // 第二步准备 AI 助手：一种已安装并登录，其余未安装可一键安装。
     expect(host.querySelector('h1')?.textContent).toBe('准备 AI 助手')
@@ -838,7 +861,7 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查
 
   try {
     await act(() => root.render(<App />))
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
     const add = button(settings, '新增连接')
@@ -908,6 +931,86 @@ it.each(['ssh', 'direct'] as const)('可在设置连接页新增 %s 目标并查
   }
 })
 
+it('从「我的设备」打开另一台设备时切过去并连接，添加项目接着选择它的目录', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const node: DirectTarget = {
+    id: 'node-b', kind: 'direct', name: '书房电脑', host: 'b.qnhub.invalid', port: 1, fingerprint: 'f', node: { memberId: 'b', name: '书房电脑' },
+  }
+  const connect = vi.fn(async (id: string) => useTargets.setState((state) => ({ states: { ...state.states, [id]: { id, state: 'ready' as const } } })))
+  useTargets.setState({
+    targets: [LOCAL_TARGET, node], loaded: true, selectedId: LOCAL_TARGET.id, sidebarIds: [], states: { local: { id: 'local', state: 'ready' } },
+    load: async () => {}, connect, connectOnStartup: vi.fn(),
+  })
+  localStorage.setItem('qn-first-run-complete', '1')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const picker = () => [...document.querySelectorAll('[role="dialog"]')].find((item) => item.querySelector('h2')?.textContent === '选择项目目录')
+  try {
+    await act(async () => root.render(<App />))
+    await act(async () => useUi.getState().requestTargetOpen(node.id))
+    expect(useTargets.getState().selectedId).toBe(node.id)
+    expect(useTargets.getState().sidebarIds).toEqual([node.id])
+    expect(connect.mock.calls.map(([id]) => id)).toEqual([node.id])
+    expect(picker()).toBeUndefined()
+    expect(useUi.getState().targetOpenRequest).toBeNull()
+    // jsdom 没有实现滚动。
+    Element.prototype.scrollIntoView ??= () => undefined
+    const project = { id: 'p1', targetId: node.id, name: 'app', path: '/work/app', lastOpenedAt: 1, trusted: false }
+    await act(async () => {
+      useProjects.setState((state) => ({ byTarget: { ...state.byTarget, [node.id]: { projects: [project], loading: false, error: null } } }))
+      useUi.getState().requestProjectOpen(project)
+    })
+    expect(useProjects.getState().selectedId).toBe('p1')
+    expect(useCodex.getState()).toMatchObject({ currentTargetId: node.id, currentCwd: '/work/app' })
+    await act(async () => useUi.getState().requestTargetOpen(node.id, true))
+    expect(picker()).toBeTruthy()
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('唯一的本机已禁用时可以从欢迎页进入连接设置并恢复', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalDialog = useSettingsDialog.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const connect = vi.fn(async () => undefined)
+  try {
+    useTargets.setState({ targets: [{ ...LOCAL_TARGET, enabled: false }], loaded: true, states: {},
+      selectedId: 'local', load: async () => {}, connect })
+    useCodex.setState({ currentTargetId: 'local', currentThreadId: null, currentCwd: null })
+    await act(() => root.render(<App />))
+    const settings = [...host.querySelectorAll<HTMLButtonElement>('.qn-welcome button')]
+      .find((button) => button.textContent === '连接设置')
+    expect(settings).toBeTruthy()
+    await act(() => settings!.click())
+    await act(() => vi.dynamicImportSettled())
+    expect(useSettingsDialog.getState().section).toBe('connections')
+    expect(connect).not.toHaveBeenCalled()
+    const toggle = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="启用连接 本机"]')!
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    await act(() => toggle.click())
+    expect(connect).toHaveBeenCalledExactlyOnceWith('local')
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useSettingsDialog.setState(originalDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更新', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -934,11 +1037,11 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
 
   try {
     await act(() => root.render(<App />))
-    const connections = host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!
+    const connections = host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!
     await act(() => connections.click())
     await act(() => vi.dynamicImportSettled())
     const settings = host.querySelector('main[aria-labelledby="settings-title"]')!
-    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('远程连接')
+    expect(settings.querySelector('nav [aria-current="page"]')?.textContent).toBe('连接')
     const [localRow, remoteRow, directRow] = [...settings.querySelectorAll('section ul li')]
     expect(findButton(localRow!, '强制更新 Server')?.disabled).toBe(true)
     expect(findButton(localRow!, '连接')).toBeUndefined()
@@ -976,7 +1079,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
 
     await act(() => setRemoteVersion(false))
     expect(findButton(remoteRow!, '连接')).toBeUndefined()
-    const updateEntry = host.querySelector('[aria-label="远程连接 · Server 待更新"]')
+    const updateEntry = host.querySelector('[aria-label="连接 · Server 待更新"]')
     expect(updateEntry).toBe(connections)
     expect(updateEntry?.querySelector('[aria-hidden="true"].bg-qn-warn')).toBeTruthy()
     expect(updateEntry?.textContent).toBe('')
@@ -999,7 +1102,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     expect(remoteRow?.textContent).not.toContain('Server 待更新')
     expect(update.disabled).toBe(true)
     await act(() => useUi.setState({ sidebarCollapsed: false }))
-    expect(host.querySelector('[aria-label="远程连接 · Server 待更新"]')).toBeNull()
+    expect(host.querySelector('[aria-label="连接 · Server 待更新"]')).toBeNull()
 
     const enabledSwitch = remoteRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
     expect(enabledSwitch.getAttribute('aria-checked')).toBe('true')
@@ -1019,6 +1122,19 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     await act(() => findButton(remoteRow!, '断开')!.click())
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: remote.id })
     expect(findButton(remoteRow!, '连接')?.disabled).toBe(false)
+
+    const localSwitch = localRow!.querySelector<HTMLButtonElement>('[role="switch"]')!
+    expect(localSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => localSwitch.click())
+    expect(call).toHaveBeenCalledWith('target.setEnabled', { id: 'local', enabled: false })
+    expect(localSwitch.getAttribute('aria-checked')).toBe('false')
+    expect(localRow!.textContent).toContain('已禁用')
+    expect(findButton(localRow!, '强制更新 Server')).toBeUndefined()
+    expect(useTargets.getState().selectedId).toBe(direct.id)
+    expect(useTargets.getState().states[direct.id]?.state).toBe('ready')
+    await act(() => localSwitch.click())
+    expect(connect).toHaveBeenLastCalledWith('local')
+    expect(useTargets.getState().selectedId).toBe(direct.id)
 
     await act(() => findButton(directRow!, '断开')!.click())
     expect(call).toHaveBeenCalledWith('target.disconnect', { id: direct.id })
@@ -1055,7 +1171,7 @@ it('SSH 后台连接失败只在远程连接入口标记，可打开连接页查
   useUi.setState({ sidebarCollapsed: true })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const connectionEntry = () => host.querySelector<HTMLButtonElement>('[aria-label="远程连接 · 连接失败"]')
+  const connectionEntry = () => host.querySelector<HTMLButtonElement>('[aria-label="连接 · 连接失败"]')
   const mainAlert = () => host.querySelector('.qn-vt-main [role="alert"]')
 
   try {
@@ -1135,7 +1251,7 @@ it('可从连接设置确认、取消并重试 SSH 安装，成功后自动连�
     .find((item) => item.textContent?.trim() === label)!
   try {
     await act(() => root.render(<App />))
-    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="远程连接"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="连接"]')!.click())
     await act(() => vi.dynamicImportSettled())
     const trigger = button(host, '通过 SSH 安装')
     expect(host.textContent).toContain('远端需要 Node.js')

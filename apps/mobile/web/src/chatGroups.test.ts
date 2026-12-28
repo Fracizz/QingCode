@@ -40,6 +40,11 @@ describe('toolSummary', () => {
     const items = [command('1'), command('2', 'failed', 1), change('f', ['a', 'b'])] as ToolItem[]
     expect(toolSummary(items)).toBe('已运行 2 条命令 · 改动 2 个文件 · 1 个失败')
   })
+  it('读取、搜索等步骤按种类说明，排在失败数之后', () => {
+    const tool = (name: string, target: string): ItemView =>
+      ({ kind: 'other', id: target, type: 'dynamicToolCall', summary: name, status: 'completed', toolDetails: { name, target, result: '' } })
+    expect(toolSummary([tool('Read', 'a.ts'), tool('Grep', 'foo'), command('1', 'failed', 1)])).toBe('已运行 1 条命令 · 1 个失败 · 读取了 1 个文件 · 搜索了 1 次')
+  })
   it('有命令仍在运行时用进行时', () => {
     expect(toolSummary([command('1'), command('2', 'inProgress', null)] as ToolItem[])).toBe('正在运行 2 条命令')
   })

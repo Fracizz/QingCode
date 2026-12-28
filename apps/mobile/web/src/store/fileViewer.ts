@@ -1,4 +1,4 @@
-import { isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, t, type MobileServerCall } from '@qn/codex-client'
+import { isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
@@ -75,17 +75,24 @@ export function createFileViewer(
         const params = isImagePath(location.path) || isPdfPath(location.path)
           ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
           : { path: location.path, length: isHtmlPath(location.path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
+        let path = location.path
         const read = async (offset?: number) => {
-          const request = offset === undefined ? params : { ...params, offset }
-          const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), location.path)
+          const request = offset === undefined ? { ...params, searchWorktrees: true } : { ...params, path, offset }
+          const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), path)
           if (!file) throw new Error(t('电脑返回的文件内容格式不正确'))
           return file
         }
         const first = await read()
+        path = first.path
         const result = isHtmlPath(location.path)
           ? await completeHtmlRead(first, read, () => token === viewerToken)
           : first
-        patchViewer(token, { loading: false, file: result })
+        const moved = projectPathKey(path) !== projectPathKey(location.path)
+        patchViewer(token, {
+          loading: false, file: result,
+          // 续读、复制路径和下载都要使用实际打开的文件。
+          ...(moved ? { path, notice: t('会话目录中没有该文件，已打开同一仓库另一个工作区中的文件') } : {}),
+        })
       } catch (err) {
         patchViewer(token, { loading: false, error: viewerError(err, t('读取文件失败')) })
       }

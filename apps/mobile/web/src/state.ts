@@ -1,5 +1,5 @@
 // 手机端状态纯逻辑：未知 JSON 的归一化、事件折叠、注释拼接。无 DOM / 网络依赖。
-import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, threadActivityFromStatus, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
+import { ELICITATION_METHOD, approvalResponse, chatUnavailableMessage, describeThreadError, isChatUnavailableError, isTargetState, stripUserAttachmentNotes, threadActivityFromStatus, withoutLeadingImages, type ApprovalDecision, type ApprovalView, type TargetListState, type ThreadActivity, type UserInput, getLocale, t, translateMessage } from '@qn/codex-client'
 import { formatAddress, isValidHost, normalizeFingerprint, parseLanEndpoint, parsePort } from './link'
 import type { AgentKind, Connection, Project, SshAuth, Target, TargetState, TargetStateEvent } from './types'
 
@@ -162,12 +162,12 @@ export function parseTargets(value: unknown): Array<Target & TargetListState> {
     if (!id) continue
     const name = text(entry.name) || id
     const status = isTargetState(entry.connectionState) ? { connectionState: entry.connectionState } : {}
+    const enabled = typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}
     if (entry.kind === 'local' || id === 'local') {
       // 本机目标名是电脑端常量；其他目标名由用户填写，原样显示。
-      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status })
+      targets.push({ id: 'local', kind: 'local', name: translateMessage(name), ...status, ...enabled })
       continue
     }
-    const enabled = typeof entry.enabled === 'boolean' ? { enabled: entry.enabled } : {}
     if (entry.kind === 'direct') {
       const host = text(entry.host)
       const port = number(entry.port, 0)
@@ -210,7 +210,7 @@ export function parseProjects(value: unknown): Project[] {
       name: text(entry.name) || path.split(/[\\/]/).filter(Boolean).pop() || path,
       path,
       lastOpenedAt: toTimestamp(entry.lastOpenedAt),
-      ...(entry.trusted === false ? { trusted: false } : {}),
+      ...(typeof entry.trusted === 'boolean' ? { trusted: entry.trusted } : {}),
     })
   }
   return projects
@@ -262,7 +262,9 @@ export function parseConnections(raw: string | null): Connection[] {
     const fp = normalizeFingerprint(entry.fp)
     const host = text(entry.host)
     const port = parsePort(entry.port)
-    if (!id || !token || !fp || !isValidHost(host) || port === null) continue
+    const accountNode = text(entry.accountNode)
+    const linkedNode = text(entry.linkedNode)
+    if (!id || (!token && !accountNode) || !fp || !isValidHost(host) || port === null) continue
     const lan = parseLanEndpoint(entry.lan)
     connections.push({
       id,
@@ -275,6 +277,7 @@ export function parseConnections(raw: string | null): Connection[] {
       createdAt: number(entry.createdAt, 0),
       ...(text(entry.pairingId) ? { pairingId: text(entry.pairingId) } : {}),
       ...(lan ? { lan: formatAddress(lan.host, lan.port) } : {}),
+      ...(accountNode ? { accountNode } : linkedNode ? { linkedNode } : {}),
     })
   }
   return connections
@@ -356,7 +359,7 @@ export function toThreadSummaries(value: unknown, agent: AgentKind = 'codex'): T
     if (!isRecord(entry)) continue
     const id = text(entry.id)
     if (!id) continue
-    const preview = cleanThreadText(text(entry.preview))
+    const preview = withoutLeadingImages(stripUserAttachmentNotes(cleanThreadText(text(entry.preview))))
     const activity = threadActivityFromStatus(entry.status)
     const forkedFrom = text(entry.forkedFromId)
     summaries.push({

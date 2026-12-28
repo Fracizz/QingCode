@@ -4,6 +4,7 @@ import {
   Bot,
   ChartColumn,
   FolderSync,
+  HardDrive,
   Info,
   Network,
   Palette,
@@ -26,6 +27,7 @@ import { ConfigTransferSection } from './ConfigTransferSection'
 import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
+import { StorageSection } from './StorageSection'
 import { TerminalSection } from './TerminalSection'
 import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
@@ -67,6 +69,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Puzzle size={15} />
     case 'usage':
       return <ChartColumn size={15} />
+    case 'storage':
+      return <HardDrive size={15} />
     case 'mobile':
       return <Smartphone size={15} />
     case 'transfer':
@@ -137,6 +141,8 @@ export function SettingsPage({
         return <PluginsSection visible={visible} />
       case 'usage':
         return <UsageReportsSection visible={visible} />
+      case 'storage':
+        return <StorageSection />
       case 'mobile':
         return <MobileSettings />
       case 'transfer':

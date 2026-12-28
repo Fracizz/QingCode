@@ -1,3 +1,6 @@
+/* 白底截图放在同色页面上时靠短投影显出边缘，不改变图片颜色。 */
+.qn-message-image { box-shadow: 0 2px 10px var(--qn-composer-shadow); }
+
 .qn-image-thumbnail {
   display: inline-flex;
   min-width: 44px;
@@ -22,6 +25,8 @@
 .qn-message-actions[data-reply="true"] {
   justify-content: flex-start;
   gap: 0;
+  /* 图标在 44px 触控区里居中，向左收回留白，让第一个图标与正文左缘对齐。 */
+  margin-inline-start: -14px;
 }
 
 .qn-reply-action {
@@ -242,25 +247,6 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
 
 .qn-turn-error {
   overflow-wrap: anywhere;
-}
-
-/* 正在回复时的三点动效。 */
-.qn-typing-dots { display: inline-flex; gap: 3px; }
-.qn-typing-dots i {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--color-qn-accent);
-  animation: qn-typing 1.2s ease-in-out infinite;
-}
-.qn-typing-dots i:nth-child(2) { animation-delay: 0.15s; }
-.qn-typing-dots i:nth-child(3) { animation-delay: 0.3s; }
-@keyframes qn-typing {
-  0%, 60%, 100% { opacity: 0.3; transform: translateY(0); }
-  30% { opacity: 1; transform: translateY(-3px); }
-}
-@media (prefers-reduced-motion: reduce) {
-  .qn-typing-dots i { animation: none; opacity: 0.8; }
 }
 
 .qn-thinking,

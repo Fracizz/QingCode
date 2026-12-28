@@ -15,7 +15,7 @@ import { defaultAppSettings } from '../settings/appSettings'
 import { BackendRouter, RouterError, type WirePort } from '../router'
 import type { SecretCipher } from '../secretStore'
 import { loadOrCreateCertificate, type MobileCertificate } from './cert'
-import { MobileGateway } from './gateway'
+import { MobileGateway, type MobileGatewayOptions } from './gateway'
 import type { GatewayEvent } from './gatewayEvents'
 import { MAX_REQUEST_BYTES } from './gatewayHttp'
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, mobileAgentsFromSettings, mobileEventFromRouter, mobileTurnParams, parseBearerToken } from './gatewayPolicy'
@@ -80,6 +80,7 @@ let handleCodexRequest: ((params: BackendParams<'codex.send'>) => void) | undefi
 let handleProjectRead: ((params: Record<string, unknown>) => unknown) | undefined
 let handleAgentReplay: ((params: Record<string, unknown>) => unknown) | undefined
 let readPairingCode: (() => Promise<string>) | undefined
+const accountEnroll = vi.fn<NonNullable<MobileGatewayOptions['accountEnroll']>>()
 
 function httpsOptions(
   path: string,
@@ -299,6 +300,7 @@ async function startGatewayFixture() {
     webPushDirectory: directory,
     operationDirectory: join(directory, 'operations'),
     workbench: { root: workbenchRoot, createSession: () => ({ attach: () => undefined, dispose: disposeWorkbench }) },
+    accountEnroll,
   })
   await gateway.start(0, certificate)
   port = gateway.boundPort ?? 0
@@ -328,6 +330,44 @@ describe('手机网关纯逻辑', () => {
     })
   })
 
+  it('Windows 临时 HTML 的首段和续读走目标机受限预览，旧服务提示重新连接', async () => {
+    const targetId = 'win'
+    const path = 'C:\\Users\\me\\AppData\\Local\\Temp\\compare.html'
+    const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list'
+      ? [] : { path: 'actual', encoding: 'utf8', content: '<h1>对比</h1>' })
+    for (const offset of [undefined, 1024 * 1024]) {
+      const length = 1024 * 1024
+      await expect(mobileProjectPreview(invoke, { targetId, params: { path, offset, length, root: 'C:\\' } }))
+        .resolves.toMatchObject({ path, content: '<h1>对比</h1>' })
+      expect(invoke).toHaveBeenLastCalledWith('server.req', {
+        targetId, method: 'fs.temp.htmlPreview', params: { path, offset, length },
+      })
+    }
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path, encoding: 'base64' } }))
+      .rejects.toMatchObject({ code: 'forbidden' })
+    invoke.mockResolvedValueOnce([]).mockRejectedValueOnce(new RouterError('method', '旧服务'))
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path } }))
+      .rejects.toMatchObject({ code: 'preview_unsupported' })
+    expect(checkRpcWhitelist('server.req', { targetId, method: 'fs.temp.htmlPreview' })).toMatchObject({ ok: false })
+  })
+
+  it('临时 CSS 只随 HTML 预览请求转发，手机不能直接调用目标机的受限接口', async () => {
+    const targetId = 'win'
+    const path = 'C:/Temp/styles/main.css'
+    const htmlPath = 'C:/Temp/page.html'
+    const invoke = vi.fn(async (method: string) => method === 'projects.list' ? [] : { content: 'p{}' })
+    await expect(mobileProjectPreview(invoke, { targetId, params: { path, htmlPath, encoding: 'utf8', root: '/' } }))
+      .resolves.toMatchObject({ path, content: 'p{}' })
+    expect(invoke).toHaveBeenLastCalledWith('server.req', {
+      targetId, method: 'fs.temp.stylePreview', params: { path, htmlPath },
+    })
+    for (const params of [{ path, encoding: 'utf8' }, { path, htmlPath, encoding: 'base64' },
+      { path: 'C:/Temp/secret.txt', htmlPath, encoding: 'utf8' }]) {
+      await expect(mobileProjectPreview(invoke, { targetId, params })).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    expect(checkRpcWhitelist('server.req', { targetId, method: 'fs.temp.stylePreview' })).toMatchObject({ ok: false })
+  })
+
   it('严格限制 RPC 白名单与 Bearer token', () => {
     expect(checkRpcWhitelist('targets.list', {}).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { method: 'codex.open' }).ok).toBe(true)
@@ -336,6 +376,10 @@ describe('手机网关纯逻辑', () => {
       code: 'forbidden',
     })
     expect(checkRpcWhitelist('server.req', { method: 'server.shutdown' })).toMatchObject({
+      ok: false,
+      code: 'forbidden',
+    })
+    expect(checkRpcWhitelist('server.req', { method: 'server.update' })).toMatchObject({
       ok: false,
       code: 'forbidden',
     })
@@ -348,9 +392,11 @@ describe('手机网关纯逻辑', () => {
     expect(parseBearerToken('Basic abc')).toBeNull()
   })
 
-  it('server.req 只放行只读文件方法，Git 与写方法一律拒绝', () => {
+  it('server.req 允许文件预览与 PR 查询，拒绝工作区比较和写操作', () => {
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'fs.read' }).ok).toBe(true)
+    expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.pr.status' }).ok).toBe(true)
     for (const method of [
+      'git.worktree.landed',
       'git.status',
       'git.diff',
       'fs.write',
@@ -585,11 +631,14 @@ describe('手机网关纯逻辑', () => {
   })
 
   it('拦截桌面终端和定时任务事件并保留其他服务端事件', () => {
-    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'schedule.changed']) {
+    for (const name of ['term.data', 'term.exit', 'term.resized', 'term.error', 'term.activity', 'schedule.changed', 'ui.open']) {
       expect(mobileEventFromRouter('server.evt', { targetId: 'local', name, payload: {} })).toBeNull()
     }
     const payload = { targetId: 'local', name: 'fs.changed', payload: { path: '/project/file' } }
     expect(mobileEventFromRouter('server.evt', payload)).toEqual({ name: 'server.evt', payload })
+    const reminder = { targetId: 'local', name: 'ui.notify', payload: { body: 'hello' } }
+    expect(mobileEventFromRouter('server.evt', reminder)).toEqual({ name: 'server.evt', payload: reminder })
+    expect(mobileEventFromRouter('server.evt', { ...reminder, replay: true })).toBeNull()
   })
 })
 
@@ -597,7 +646,7 @@ describe('手机网关 HTTPS 集成', () => {
   beforeAll(startGatewayFixture)
   afterAll(stopGatewayFixture)
 
-  it('连续请求复用同一条 TLS 连接，空闲保留时间长于安卓端共用连接的 30 秒', async () => {
+  it('连续请求复用同一条 TLS 连接，并声明空闲保留时间', async () => {
     const agent = new HttpsAgent({ keepAlive: true, maxSockets: 1, rejectUnauthorized: false })
     const probe = () => new Promise<{ localPort?: number; keepAlive?: string | string[] }>((resolve, reject) => {
       const req = httpsRequest({ host: '127.0.0.1', port, path: '/probe', agent }, (res) => {
@@ -609,7 +658,7 @@ describe('手机网关 HTTPS 集成', () => {
     try {
       const first = await probe()
       await new Promise((resolve) => setImmediate(resolve))
-      expect(first.keepAlive).toBe('timeout=45')
+      expect(first.keepAlive).toBe('timeout=110')
       expect((await probe()).localPort).toBe(first.localPort)
     } finally {
       agent.destroy()
@@ -662,8 +711,20 @@ describe('手机网关 HTTPS 集成', () => {
       const targets = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
       expect(targets.status).toBe(200)
       expect(targets.json()).toEqual([LOCAL_TARGET, remote])
+      const machine = { local: false, online: true, addedAt: 1, links: [] }
+      router.register('account.status', () => ({
+        state: 'ready' as const, clients: [], candidates: [], pendingSync: 0,
+        machines: [
+          { ...machine, memberId: 'a', local: true, targetId: 'local', name: '工作站' },
+          { ...machine, memberId: 'b', targetId: remote.id, name: '构建机' },
+          { ...machine, memberId: 'c', name: '其他节点' },
+        ],
+      }))
+      const renamed = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token)
+      expect(renamed.json()).toEqual([{ ...LOCAL_TARGET, name: '工作站' }, { ...remote, name: '构建机' }])
     } finally {
       router.register('targets.list', () => [LOCAL_TARGET])
+      router.register('account.status', () => ({ state: 'none' as const, clients: [], machines: [], candidates: [], pendingSync: 0 }))
     }
 
     // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。
@@ -704,6 +765,17 @@ describe('手机网关 HTTPS 集成', () => {
     )
     expect(allowedInner.status).toBe(200)
     expect(lastServerReq).toMatchObject({ targetId: 'local', method: 'ping' })
+
+    const activity = { targetId: 'local', method: 'codex.status', params: { chatActivity: 'all' } }
+    await requestJson('/rpc', 'POST', { method: 'server.req', params: activity }, token)
+    expect(lastServerReq).toMatchObject({ params: { chatActivity: 'structured' } })
+    gateway?.setTerminalEnabled(true)
+    try {
+      await requestJson('/rpc', 'POST', { method: 'server.req', params: activity }, token)
+      expect(lastServerReq).toMatchObject(activity)
+    } finally {
+      gateway?.setTerminalEnabled(false)
+    }
 
     const agentRpc = await requestJson(
       '/rpc',
@@ -823,9 +895,10 @@ describe('手机网关 HTTPS 集成', () => {
 
     const agents = await requestJson('/rpc', 'POST', { method: 'mobile.agents', params: {} }, token)
     expect(agents.status).toBe(200)
-    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true,
+    expect(agents.json()).toEqual({ ...mobileAgentsFromSettings(APP_SETTINGS), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true,
       queueSession: expect.stringMatching(/^[0-9a-f-]{36}$/), agentAuthRuntimeIds: true, operationReceipts: true, queueStatus: true,
-      agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
+      projectTrustOnAdd: true, projectTrustOnEdit: true,
+      webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: { codex: 'chat', claude: 'terminal', pi: 'chat' }, terminalEnabled: false })
     expect(agents.text).not.toContain('claude.exe')
 
     const claudeOpened = await requestJson(
@@ -992,6 +1065,12 @@ describe('手机网关 HTTPS 集成', () => {
       expect(page.headers['content-security-policy']).toContain("frame-ancestors 'none'")
       // iOS WebKit 在 no-referrer 下同源 POST 只发 Origin: null。
       expect(page.headers['referrer-policy']).toBe('same-origin')
+      expect(page.headers['content-security-policy']).toContain("script-src 'self'")
+      const preview = await get('/web/html-preview')
+      expect(preview.status).toBe(200)
+      expect(preview.headers['content-security-policy']).toContain("sandbox allow-scripts; frame-ancestors 'self'; default-src 'none'")
+      expect(preview.headers['content-security-policy']).not.toContain('allow-same-origin')
+      expect(preview.text).toContain('qn-html-preview')
       const homeIcon = await get('/web/icon-home.png')
       expect(homeIcon.status).toBe(200)
       expect(homeIcon.headers['content-type']).toBe('image/png')
@@ -1167,6 +1246,14 @@ describe('手机网关 HTTPS 集成', () => {
     expect((await reply('codex', 20, { decision: 'decline', authToken: 'synthetic-marker' })).status).toBe(400)
     expect((await reply('codex', 20, { decision: 'decline' })).status).toBe(200)
     expect(lastCodexSend).toMatchObject({ msg: { id: 20, result: { decision: 'decline' } } })
+    const guarded = (qingcodeNotification: unknown) => requestJson('/rpc', 'POST', {
+      method: 'codex.send', params: { targetId: 'local', agent: 'codex',
+        msg: { id: 20, result: { decision: 'decline' }, qingcodeNotification } },
+    }, token)
+    expect((await guarded({ seq: '2' })).status).toBe(400)
+    expect((await guarded({ instance: 'current', seq: 2, raw: 'private' })).status).toBe(200)
+    expect(lastCodexSend).toMatchObject({ msg: { qingcodeNotification: { instance: 'current', seq: 2 } } })
+    expect(JSON.stringify(lastCodexSend)).not.toContain('private')
     router.emit('codex.recv', { ...approval, seq: 3, msg: { method: 'serverRequest/resolved', params: { requestId: 20 } } })
     expect((await reply('codex', 20, { decision: 'accept' })).status).toBe(403)
   })
@@ -1408,6 +1495,30 @@ describe('手机网关 HTTPS 集成', () => {
       handleProjectRead = undefined
       if (scheme === 'http') gateway!.configureWebHttp(false)
       else gateway!.setWebOrigin('')
+    }
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('%s 手机请求丢失回包时只用匹配的会话与消息确认', async agent => {
+    const { token } = await deviceStore.add({ name: '回执测试手机', ip: '127.0.0.1', now })
+    const clientId = 'test-delivery'
+    handleCodexRequest = ({ targetId }) => {
+      const emit = (id: string, threadId: string, source: typeof agent, client: string, seq: number) =>
+        router.emit('codex.recv', { targetId, agent: source, seq, msg: { method: 'turn/completed', params: {
+          threadId, turn: { id, status: 'completed', items: [{ type: 'userMessage', clientId: client, content: ['private'] }] },
+        } } })
+      emit('wrong-agent', 't', agent === 'pi' ? 'codex' : 'pi', clientId, 1)
+      emit('wrong-thread', 'other', agent, clientId, 2)
+      emit('wrong-user', 't', agent, 'other', 3)
+      emit('confirmed', 't', agent, clientId, 4)
+    }
+    try {
+      const response = await requestJson('/rpc', 'POST', { method: 'codex.send', params: {
+        targetId: 'local', agent, replyViaHttp: true,
+        msg: { id: 'original', method: 'turn/start', params: { threadId: 't', input: [], clientUserMessageId: clientId } },
+      } }, token)
+      expect(response.json()).toEqual({ reply: { id: 'original', result: { turn: { id: 'confirmed', status: 'completed' } } } })
+    } finally {
+      handleCodexRequest = undefined
     }
   })
 
@@ -1727,6 +1838,23 @@ describe('手机网关 HTTPS 集成', () => {
       expect(sent).toEqual([[{ type: 'text', text: second.device.name }]])
     } finally {
       handleCodexRequest = undefined
+    }
+  })
+
+  it('只接收已配对手机的定型断线报告，忽略敏感字段并限制写入频率', async () => {
+    const { token } = await deviceStore.add({ name: '连接日志测试手机', ip: '127.0.0.1', now })
+    const log = vi.spyOn(router, 'logMobileLinkDrop')
+    const entry = { at: now, route: 'lan', elapsedMs: 1000, reason: 'heartbeat_timeout' }
+    const body = { method: 'mobile.linkDrop', params: { ...entry, token, host: 'private.example.com', text: 'share content' } }
+    try {
+      expect((await requestJson('/rpc', 'POST', body)).status).toBe(401)
+      expect((await requestJson('/rpc', 'POST', { ...body, params: { ...entry, reason: 'untrusted text' } }, token)).status).toBe(400)
+      expect(log).not.toHaveBeenCalled()
+      expect((await requestJson('/rpc', 'POST', body, token)).status).toBe(200)
+      expect((await requestJson('/rpc', 'POST', body, token)).status).toBe(200)
+      expect(log.mock.calls).toEqual([[entry]])
+    } finally {
+      log.mockRestore()
     }
   })
 
@@ -2099,6 +2227,86 @@ describe('手机网关 HTTPS 集成', () => {
       gateway?.setTerminalEnabled(false)
     }
   }, 20_000)
+
+  it('已配对的 App 经 /rpc 加入账户，设备身份只按令牌认定', async () => {
+    const { token, device } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+    const enroll = (params: unknown, bearer = token) =>
+      requestJson('/rpc', 'POST', { method: 'mobile.account.enroll', params }, bearer)
+    const joined = { accountPublicKey: 'key', memberId: 'member', statements: [] }
+    accountEnroll.mockReset().mockResolvedValue(joined)
+
+    const reply = await enroll({ name: 'Pixel', publicKey: 'pk', deviceId: '别人的设备' })
+    expect(reply.status).toBe(200)
+    expect(reply.json()).toEqual(joined)
+    expect(accountEnroll).toHaveBeenLastCalledWith({ deviceId: device.id, name: 'Pixel', publicKey: 'pk' })
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk', accountId: 'acc' })).status).toBe(200)
+    expect(accountEnroll).toHaveBeenLastCalledWith({ deviceId: device.id, name: 'Pixel', publicKey: 'pk', accountId: 'acc' })
+
+    accountEnroll.mockClear()
+    for (const params of [
+      undefined, {}, { name: 'Pixel' }, { publicKey: 'pk' }, { name: 1, publicKey: 'pk' },
+      { name: 'Pixel', publicKey: 'p'.repeat(1025) }, { name: 'Pixel', publicKey: 'pk', accountId: 1 },
+    ]) {
+      const invalid = await enroll(params)
+      expect(invalid.status).toBe(400)
+      expect(invalid.json()).toMatchObject({ error: { code: 'invalid_params' } })
+    }
+    expect(accountEnroll).not.toHaveBeenCalled()
+
+    // 账户层拒绝时不能回 401，否则手机会当成配对失效。
+    accountEnroll.mockRejectedValueOnce(new RouterError('forbidden', '这台手机已被移出账户'))
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk' })).status).toBe(403)
+
+    accountEnroll.mockClear()
+    await deviceStore.revoke(device.id)
+    gateway?.disconnectDevice(device.id)
+    expect((await enroll({ name: 'Pixel', publicKey: 'pk' })).status).toBe(401)
+    expect(accountEnroll).not.toHaveBeenCalled()
+  })
+
+  it('浏览器入口和未提供账户功能的网关都不能加入账户', async () => {
+    const body = { method: 'mobile.account.enroll', params: { name: '浏览器', publicKey: 'pk' } }
+    const origin = 'https://qingcode.example.test'
+    const host = { Host: 'qingcode.example.test', Origin: origin }
+    accountEnroll.mockReset()
+    gateway?.setWebOrigin(origin)
+    try {
+      const paired = await requestJson('/web/session', 'POST', { code: PAIR_CODE, deviceName: '浏览器' }, undefined, host)
+      expect(paired.status).toBe(200)
+      const web = { ...host, Cookie: paired.headers['set-cookie']![0]!.split(';')[0]!,
+        'X-QingCode-Device': (paired.json() as { id: string }).id }
+      const reply = await requestJson('/web/rpc', 'POST', body, undefined, web)
+      expect(reply.json()).toMatchObject({ ok: false, error: { code: 'unknown_method' } })
+    } finally {
+      gateway?.setWebOrigin('')
+    }
+
+    const bare = new MobileGateway({
+      router, devices: deviceStore, getPairingCode: async () => PAIR_CODE, desktopName: '节点',
+      version: '0.0.1', bindHost: '127.0.0.1',
+    })
+    await bare.start(0, certificate!)
+    try {
+      const { token } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+      const reply = await requestJson('/rpc', 'POST', body, token, {}, undefined, bare.boundPort!)
+      expect(reply.json()).toMatchObject({ ok: false, error: { code: 'unknown_method' } })
+    } finally {
+      await bare.stop()
+    }
+    expect(accountEnroll).not.toHaveBeenCalled()
+  })
+
+  it('账户可用时通知已连接的手机', async () => {
+    const { token } = await deviceStore.add({ name: '手机', ip: '127.0.0.1' })
+    const stream = openEventStream(token, (event) => event.name === 'account.ready')
+    try {
+      await stream.ready
+      router.emit('account.ready', {})
+      await expect(stream.event).resolves.toEqual({ name: 'account.ready', payload: {} })
+    } finally {
+      stream.close()
+    }
+  })
 
   it('Hub 独立监听只接受原生 TLS，临时码轮换、超时和并发消费不影响局域网', async () => {
     const current = gateway!

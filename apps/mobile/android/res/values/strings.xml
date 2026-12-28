@@ -2,8 +2,8 @@
     <!-- 默认资源为英文，非中文语言都回退到这里；中文在 values-zh。 -->
     <string name="app_name" translatable="false">QingCode</string>
     <string name="chat_notification_channel">Chat notifications</string>
-    <string name="desktop_connection_channel">Computer connection</string>
-    <string name="desktop_connection_title">QingCode background connection is enabled</string>
+    <string name="desktop_connection_channel">Background connection notifications</string>
+    <string name="desktop_connection_return">Back to QingCode</string>
     <string name="install_confirm_unavailable">Cannot open the system install confirmation. Return to the app and try again</string>
     <string name="install_rejected">Android refused to install this update</string>
     <string name="download_channel">File downloads</string>
@@ -16,4 +16,16 @@
     <string name="download_check_connection_storage">Check your connection and available storage, then try again</string>
     <string name="download_retry">Open QingCode to try the download again</string>
     <string name="download_cancel">Cancel</string>
+    <string name="chat_allow">Allow</string>
+    <string name="chat_deny">Deny</string>
+    <string name="chat_reply">Reply</string>
+    <string name="chat_running">%1$d in progress</string>
+    <string name="chat_pending">%2$d waiting for you</string>
+    <string name="chat_activity">%2$d waiting for you · %1$d in progress</string>
+    <string name="preview_back">Back</string>
+    <string name="preview_reload">Reload</string>
+    <string name="preview_close">Close</string>
+    <string name="launch_safe_renderer_gone">The workspace could not open in safe mode.</string>
+    <string name="launch_safe_retry">Try again</string>
+    <string name="share_inbox_unavailable">Could not save this share. Finish earlier shares and try again.</string>
 </resources>

@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { t, translateMessage } from '@qn/codex-client'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useProjectTerminalSync, useVisibleWorkspaceThreads } from '../agentTerminals'
@@ -23,7 +24,7 @@ export function ThreadsPage() {
   const threadsError = useApp((s) => s.threadsError)
   const agentErrors = useApp((s) => s.agentErrors)
   const agentSettings = useApp((s) => s.agentSettings)
-  const targets = useApp((s) => s.targets)
+  const targets = useDisplayTargets()
   const goBack = useApp((s) => s.goBack)
   const refreshThreads = useApp((s) => s.refreshThreads)
   const preferences = useWorkspacePreferences()

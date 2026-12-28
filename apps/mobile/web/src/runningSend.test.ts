@@ -91,6 +91,13 @@ it('引导不可用时消息转入排队，打断失败时留在队首，结果�
       ['被拒绝的补充', '队列已暂停'], ['打断修正', '打断未成功，消息已保留在队列'],
     ])
     expect(view()?.status).toBe('running')
+    methods.length = 0
+    await advance(state().retryQueuedSend(), 60)
+    expect(methods).toEqual([])
+    expect(queue()[0]?.error).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(methods).toEqual(['turn/start'])
+    expect(queue()).toMatchObject([{ text: '打断修正', error: '打断未成功，消息已保留在队列' }])
   } finally {
     controller.stop()
     await advance(state().removeConnection(conn.id), 90)
@@ -177,7 +184,9 @@ it.each([
       expect(view()?.items.filter((item) => item.kind === 'user' && item.answeredQuestions?.some((answer) => answer.questionItemId === question!.id))).toHaveLength(1)
     } else {
       expect(queue()).toMatchObject([{ text: reply, sending: false, error: UNCONFIRMED_QUEUED_SEND }])
-      await advance(state().retryQueuedSend(), 300)
+      // 继续发送与在提问面板重新提交，都只送出一次并清掉原排队项。
+      if (running) await advance(state().retryQueuedSend(), 300)
+      else await expect(advance(state().send(reply, [], false, 'steer', { keepDraft: true, replaced: [queue()[0]!.id] }), 300)).resolves.toBe(true)
       expect(methods).toEqual([running ? 'turn/steer' : 'turn/start', 'turn/start'])
       expect(queue()).toEqual([])
     }

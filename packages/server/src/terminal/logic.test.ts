@@ -96,6 +96,10 @@ describe('参数校验', () => {
   it('term.write：base64 解码、1 MiB 上限先于解码判断', () => {
     expect(parseWriteParams({ termId: 't', data: Buffer.from('ls\r').toString('base64') }).data.toString()).toBe('ls\r')
     expect(parseWriteParams({ termId: 't', data: '' }).data.byteLength).toBe(0)
+    expect(parseWriteParams({ termId: 't', data: 'DQ==', shortcut: true }).shortcut).toBe(true)
+    expect(parseWriteParams({ termId: 't', data: 'DQ==', shortcut: false }).shortcut).toBe(false)
+    expect(parseWriteParams({ termId: 't', data: 'DQ==' }).shortcut).toBeUndefined()
+    expect(codeOf(() => parseWriteParams({ termId: 't', data: 'DQ==', shortcut: 'true' }))).toBe('params')
     const big = Buffer.alloc(MAX_WRITE_BYTES + 1).toString('base64')
     expect(codeOf(() => parseWriteParams({ termId: 't', data: big }))).toBe('term_input_too_large')
     const max = Buffer.alloc(MAX_WRITE_BYTES).toString('base64')

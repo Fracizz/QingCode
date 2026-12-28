@@ -1,11 +1,19 @@
-import { t } from '../../protocol/src/i18n'
+import { t, translateMessage } from '../../protocol/src/i18n'
+import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
-import { isTimedItem } from './stepTiming'
-import { workTime, type WorkTime } from './workTime'
+import { formatDuration, isTimedItem } from './stepTiming'
+import { workTime, workTimeline, type WorkTime, type WorkTimeline } from './workTime'
 
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
 
 type StoppedTurnEntry = { kind: 'stopped'; key: string; durationMs: number | null }
+
+/** 被中断的轮次所附说明的标题：进程意外退出，或中断前尚未恢复的错误。 */
+export function interruptedErrorTitle(error: string | undefined): string {
+  return error === UNFINISHED_TURN_MESSAGE || error === translateMessage(UNFINISHED_TURN_MESSAGE)
+    ? t('对话意外中断') : t('中断前的错误')
+}
+
 type TurnErrorEntry = { kind: 'turnError'; key: string; error: string; interrupted: boolean }
 
 export function currentTurnErrorEntryKey(thread: ThreadView | undefined): string | undefined {
@@ -41,8 +49,8 @@ export type TurnEntry =
   | FlowEntry
   | StoppedTurnEntry
   | TurnErrorEntry
-  /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。time 仅在步骤计时齐全时提供。 */
-  | { kind: 'work'; key: string; durationMs: number | null; time?: WorkTime; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
+  /** 已结束一轮的过程（思考、工具、中间说明）收成"工作了 4m 56s"，只露出最终回复。time 和 timeline 仅在步骤计时齐全时提供。 */
+  | { kind: 'work'; key: string; tokenSpeed?: TurnMeta['tokenSpeed']; durationMs: number | null; time?: WorkTime; timeline?: WorkTimeline; entries: FlowEntry[]; reply?: { id: string; completedAtMs?: number } }
 
 /** 分页起点落在最终回复时，让对应的工作摘要和回复一起显示。 */
 export function includeWorkSummary(
@@ -113,7 +121,8 @@ export function turnTimeline(items: readonly ItemView[], turns: readonly TurnMet
       if ((turn.outcome === 'failed' || interrupted) && turn.error &&
           !turn.itemIds.some((id) => errorByItem.get(id) === turn.error)) {
         for (const id of turn.itemIds) errorByItem.set(id, turn.error)
-        entries.push({ kind: 'turnError', key: `error-${turn.id}`, error: turn.error, interrupted })
+        const error = turn.error === UNFINISHED_TURN_MESSAGE ? translateMessage(turn.error) : turn.error
+        entries.push({ kind: 'turnError', key: `error-${turn.id}`, error, interrupted })
       }
       if (interrupted) {
         // 同一轮可能同时留有实时记录和历史记录（轮次 ID 不同、条目相同），只提示一次。
@@ -148,7 +157,14 @@ export function groupTurns(
 ): TurnEntry[] {
   // 多轮共用一个条目索引，避免长会话的每个折叠组都扫描整份历史。
   const turnsByItem = new Map<string, TurnMeta[]>()
+  const speeds = new Map<string, TurnMeta>()
+  const replies = turns?.some((turn) => turn.tokenSpeed && turn.outcome === 'completed')
+    ? new Set(items.filter((item) => item.kind === 'agent' && !item.streaming && item.text.trim()).map((item) => item.id)) : undefined
   for (const turn of turns ?? []) {
+    if (replies && turn.tokenSpeed && turn.outcome === 'completed') {
+      const reply = turn.itemIds.findLast((id) => replies.has(id))
+      if (reply) speeds.set(reply, turn)
+    }
     if (turn.durationMs === null) continue
     for (const id of turn.itemIds) {
       const matches = turnsByItem.get(id)
@@ -200,13 +216,20 @@ export function groupTurns(
     const estimated = Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null
     const estimate = (work: Extract<TurnEntry, { kind: 'work' }>) => {
       work.durationMs = estimated
-      const time = estimated === null ? undefined : workTime(turnSteps, estimated, { startMs: turnSentAt!, endMs: completedAt! })
-      if (time) work.time = time
-      else delete work.time
+      const range = estimated === null ? undefined : { startMs: turnSentAt!, endMs: completedAt! }
+      setWorkTime(work, range && workTime(turnSteps, estimated, range), range && workTimeline(turnSteps, range))
     }
+    const measured = reply && speeds.get(reply.id)
+    const tokenSpeed = measured?.tokenSpeed
     if (live || !process.some((item) => isTool(item) && !isEmptyReasoning(item))) {
       // 后续只有正文时没有新的工作摘要，由前一段显示整轮耗时。仍在运行时先不显示。
       if (estimateDurationFromMessages && turnWork && rest.length) estimate(turnWork)
+      // 简单问答也显示行内速度，原有中间消息仍保持可见。
+      if (!live && reply && measured && tokenSpeed?.output && tokenSpeed.generationMs) {
+        out.push(...groupFlow(process), { kind: 'work', key: `work-speed-${reply.id}`, durationMs: measured.durationMs,
+          entries: [], tokenSpeed, reply }, ...groupFlow(rest.slice(finalIndex)))
+        return
+      }
       out.push(...groupFlow(rest))
       return
     }
@@ -216,17 +239,20 @@ export function groupTurns(
       key: `work-${process[0]!.id}`,
       durationMs: turnDuration(matching),
       entries: groupFlow(process),
+      ...(tokenSpeed && { tokenSpeed }),
       ...(reply ? { reply } : {}),
     }
     if (work.durationMs !== null) {
       // 没有提问的第一段可能是翻页截断的，前面还有没加载的步骤。
-      const time = head || out.length ? turnWorkTime(matching, steps, [...segment, ...hidden], work.durationMs) : undefined
-      if (time) work.time = time
+      const included = head || out.length ? turnWorkSteps(matching, steps, [...segment, ...hidden]) : undefined
+      // Codex 的轮次开始时间只有秒级精度，统计时前后各放宽一秒，时间轴仍用原来的范围。
+      if (included) setWorkTime(work, workTime(included.items, work.durationMs,
+        { startMs: included.startMs - 1000, endMs: included.endMs + 1000 }), workTimeline(included.items, included))
     } else if (estimateDurationFromMessages) estimate(work)
     if (estimateDurationFromMessages) {
       if (turnWork) {
         turnWork.durationMs = null
-        delete turnWork.time
+        setWorkTime(turnWork)
       }
       turnWork = work
     }
@@ -285,10 +311,17 @@ function matchingTurns(segment: readonly ItemView[], turnsByItem: ReadonlyMap<st
   return matching
 }
 
+function setWorkTime(work: Extract<TurnEntry, { kind: 'work' }>, time?: WorkTime, timeline?: WorkTimeline): void {
+  if (time) work.time = time
+  else delete work.time
+  if (time && timeline) work.timeline = timeline
+  else delete work.timeline
+}
+
 /** 显示的是整轮用时。引导等把一轮切成几段时，单独一段的步骤不能代表整轮，不拆分。 */
-function turnWorkTime(
-  matching: ReadonlySet<TurnMeta>, steps: ReadonlyMap<string, ItemView>, segment: readonly ItemView[], totalMs: number,
-): WorkTime | undefined {
+function turnWorkSteps(
+  matching: ReadonlySet<TurnMeta>, steps: ReadonlyMap<string, ItemView>, segment: readonly ItemView[],
+): { items: ItemView[]; startMs: number; endMs: number } | undefined {
   const own = new Set(segment.map((item) => item.id))
   const included = new Map<string, ItemView>()
   let startMs = Infinity
@@ -300,11 +333,10 @@ function turnWorkTime(
       if (!own.has(id)) return undefined
       included.set(id, step)
     }
-    // Codex 的轮次开始时间只有秒级精度，前后各放宽一秒。
-    startMs = startedAtMs === null ? -Infinity : Math.min(startMs, startedAtMs - 1000)
-    endMs = startedAtMs === null ? Infinity : Math.max(endMs, startedAtMs + (durationMs ?? 0) + 1000)
+    startMs = startedAtMs === null ? -Infinity : Math.min(startMs, startedAtMs)
+    endMs = startedAtMs === null ? Infinity : Math.max(endMs, startedAtMs + (durationMs ?? 0))
   }
-  return workTime([...included.values()], totalMs, { startMs, endMs })
+  return { items: [...included.values()], startMs, endMs }
 }
 
 function turnDuration(matching: ReadonlySet<TurnMeta>): number | null {
@@ -312,20 +344,6 @@ function turnDuration(matching: ReadonlySet<TurnMeta>): number | null {
   // 一条用户消息可能对应多轮（重试、续跑），累加起来。
   for (const turn of matching) total += turn.durationMs ?? 0
   return matching.size ? total : null
-}
-
-/** 单个步骤常在一秒以内，按毫秒或一位小数显示。 */
-export function formatStepDuration(ms: number): string {
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  return ms < 9950 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms)
-}
-
-export function formatDuration(ms: number): string {
-  const seconds = ms === 0 ? 0 : Math.max(1, Math.round(ms / 1000))
-  if (seconds < 60) return `${seconds}s`
-  const minutes = Math.floor(seconds / 60)
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
 const isTool = (item: ItemView): boolean =>

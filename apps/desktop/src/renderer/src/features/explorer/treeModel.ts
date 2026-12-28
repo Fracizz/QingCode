@@ -146,7 +146,7 @@ export function relativePath(root: string, path: string, style: PathStyle = dete
 
 // ---------- 状态 ----------
 
-export function createTreeState(showHidden = false): TreeState {
+export function createTreeState(showHidden = true): TreeState {
   return { expanded: [], dirs: {}, showHidden }
 }
 
@@ -239,7 +239,7 @@ export function sortEntries(entries: ExplorerEntry[]): ExplorerEntry[] {
   })
 }
 
-/** 默认隐藏点开头的条目（含 .git），显示隐藏文件时全部放行。 */
+/** 默认全部放行；关闭「显示隐藏文件」时滤掉点开头的条目（含 .git）。 */
 export function isHiddenName(name: string): boolean {
   return name.startsWith('.')
 }

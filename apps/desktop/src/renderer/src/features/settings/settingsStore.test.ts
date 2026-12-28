@@ -16,7 +16,7 @@ vi.mock('../../lib/backend', async (importOriginal) => {
   return { ...actual, call: callMock }
 })
 
-const APP_INFO = { name: 'QingCode Next', version: '1.2.3' }
+const APP_INFO = { name: 'QingCode', version: '1.2.3' }
 let stored: AppSettings
 
 const fakeBackend = (): void => {

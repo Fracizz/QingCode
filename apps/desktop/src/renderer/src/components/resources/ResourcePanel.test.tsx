@@ -6,6 +6,7 @@ import type { SystemProcessesResult } from '@qn/protocol'
 import { BackendCallError, call } from '../../lib/backend'
 import { useProjects } from '../../store/projects'
 import { TooltipProvider } from '../primitives'
+import { diskReadings } from './diskModel'
 import { ResourcePanel } from './ResourcePanel'
 
 vi.mock('../../lib/backend', async (importOriginal) => ({
@@ -65,6 +66,7 @@ it('本机目标显示三类汇总、项目分组和应用自身进程', async (
   respond()
   await act(() => root.render(<TooltipProvider><ResourcePanel targetId="local" local titleId="t" /></TooltipProvider>))
   const text = host.textContent ?? ''
+  expect(host.querySelector('[aria-label="磁盘"]')).toBeNull()
   expect(text).toContain('1.8 GiB / 128 GiB')
   expect(text).toContain('CPU3% · 20 核 · 3.42 GHz')
   // QingCode = 目标服务 60 + 应用 650；智能体 = 对话 Claude 300；其他终端 = 72。
@@ -107,4 +109,34 @@ it('远程目标不读应用进程；旧目标服务提示升级', async () => {
   await act(() => root.render(<TooltipProvider><ResourcePanel targetId="ssh1" local={false} titleId="t" /></TooltipProvider>))
   expect(request).not.toHaveBeenCalledWith('app.metrics')
   expect(host.textContent).toContain('目标服务版本较旧')
+})
+
+it('有两次以上采样时在 CPU 和内存下方画走势', async () => {
+  respond()
+  const history = [{ at: 0, cpu: 10, memory: 40 }, { at: 5000, cpu: 30, memory: 42 }]
+  const render = (samples: typeof history) => act(() => root.render(<TooltipProvider>
+    <ResourcePanel targetId="local" local titleId="title" history={samples} /></TooltipProvider>))
+  await render(history)
+  expect([...host.querySelectorAll('[role="img"]')].map((item) => item.getAttribute('aria-label')).filter((label) => label?.includes('最近')))
+    .toEqual(['CPU最近 5s：最低 10.0%，最高 30.0%', '内存最近 5s：最低 40.0%，最高 42.0%'])
+  await render(history.slice(0, 1))
+  expect(host.querySelector('[aria-label*="最近"]')).toBeNull()
+})
+
+it('面板同时列出普通和超限盘，手动刷新会更新底栏采样', async () => {
+  respond()
+  const onRefreshMetrics = vi.fn()
+  const disks = diskReadings([
+    { path: '/', used: 950 * MiB, total: 1000 * MiB },
+    { path: '/data', used: 98 * 1024 * MiB, total: 100 * 1024 * MiB },
+  ])
+  await act(() => root.render(<TooltipProvider>
+    <ResourcePanel targetId="ssh1" local={false} titleId="t" disks={disks} onRefreshMetrics={onRefreshMetrics} />
+  </TooltipProvider>))
+  const section = host.querySelector('section[aria-label="磁盘"]')!
+  expect(section.textContent).toContain('/95%950 MiB / 1000 MiB')
+  expect(section.textContent).toContain('/data98%98 GiB / 100 GiB')
+  expect([...section.querySelectorAll('.text-qn-warn')].map((item) => item.textContent)).toEqual(['98%'])
+  await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="刷新"]')!.click())
+  expect(onRefreshMetrics).toHaveBeenCalledOnce()
 })

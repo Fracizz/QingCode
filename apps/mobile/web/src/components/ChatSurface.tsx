@@ -2,11 +2,13 @@ import { t } from '@qn/codex-client'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { Button, Header } from './ui'
 
-export function ChatHeader({ title, project, agent, status, switchSession, viewSwitch, actions }: {
+export function ChatHeader({ title, project, agent, status, statusTone, switchSession, viewSwitch, actions }: {
   title: string
   project?: string
   agent: string
   status?: string | null
+  /** 运行中、需要处理和失败用颜色标出，其余状态沿用副标题的次要色。 */
+  statusTone?: 'accent' | 'warn' | 'danger'
   switchSession?: { label?: string; open: boolean; disabled?: boolean; onClick(): void }
   viewSwitch?: ReactNode
   actions?: ReactNode
@@ -20,7 +22,7 @@ export function ChatHeader({ title, project, agent, status, switchSession, viewS
       </svg>
     </Button>}
     subtitle={<span className="flex min-w-0 items-center gap-1">
-      {status && <span className="shrink-0">{status} ·</span>}
+      {status && <span className="shrink-0"><span className="qn-chat-status" data-tone={statusTone}>{status}</span> ·</span>}
       {project && <span className="min-w-0 truncate">{project}</span>}
       <span className="shrink-0">{project ? '· ' : ''}{agent}</span>
     </span>}

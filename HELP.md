@@ -186,15 +186,49 @@ Use direct access when the phone and computer share a Wi-Fi network or you have 
 ### Connect through a self-hosted Hub
 
 1. Follow the [Hub deployment guide](apps/hub/README.md) to set up a public server and issue a personal login code.
-2. Paste the login code in **Settings → Mobile access → QingCode Hub** on your computer. Sign in and enable sharing. Direct access can stay off.
-3. Generate pairing information and scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, tap **Manage Hub devices** on the connections page and sign in with your personal Hub login code. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
-4. For Safari, install the web certificate on the computer first. Scan the web address QR code with the camera, then import the one-time pairing information on the page.
+2. Paste the login code in **Settings → Mobile access → My devices** on your computer and continue. Direct access can stay off.
+3. Select **Add phone**. Hub sharing turns on automatically and a pairing QR code appears. Scan or paste it on Android within five minutes. Generate a separate code for each device. A new code replaces the previous one. To manage registered computers on Android, tap **Manage Hub devices** on the connections page and sign in with your personal Hub login code. This is optional for chat. The desktop and Android apps can share a single IPv4 port, TCP 16003 by default.
+4. For Safari, install the web certificate on the computer first. Expand **iPhone or browser** under **Add phone**, scan the web address QR code with the camera, then import the one-time pairing information on the page.
 
-Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, remove it under **Paired devices**.
+Keep QingCode running on the computer. Turning off Hub sharing disconnects the relay. To revoke a phone across all routes, open its **⋯** menu under **My devices** and select **Remove**.
+
+### Reach every device with one account
+
+With an account, your phones and computers connect straight to the device that holds the project. The computer that created the account can be off. Everything is in **Settings → Mobile access → My devices** on the computer.
+
+1. Sign in to a Hub on your main computer. QingCode creates the account automatically and brings this computer online after system sign-in. If the Hub already has an account, this computer asks to join it. If some computers are offline and it can't tell, no account is created. Follow the prompt to join or create one yourself.
+2. Add a server: connect to the SSH host in QingCode, then select **Add to account** under **Servers you can add**. With several hosts connected, select **Add all**. Hosts must be able to reach the Hub, and they start automatically on boot once added.
+3. Add a phone: select **Add phone** and scan the code. It joins the account once paired. Android phones already paired with this computer also join automatically when they connect.
+   If the computer isn't nearby to scan, open **Manage Hub devices** on the phone's connection page, sign in with the same login code, and approve the phone on a computer.
+4. Add another computer: sign in to the Hub on the new computer with the same login code. Your existing computer shows a request. If the six-digit numbers match, select **Numbers match, join** on the new computer and **Numbers match, allow** on the existing one. The existing computer must have QingCode open and be signed in to the same Hub. Decline if the numbers differ or it isn't you.
+   If you can't use the existing computer at that moment, select **Add computer** there first, copy the join link, and paste it in **My devices** on the new computer. It doesn't need to sign in to the Hub. The link is valid for 24 hours and works once.
+5. On the phone's connections page, tap any project under **My devices** to open it. On the chats or projects page, tap a device name at the top to switch. To use terminals from the phone, allow them first on the computer under **My devices**.
+
+The graph at the top of **My devices** shows which phones and computers are connected to each device, and whether they connect directly or through the Hub.
+
+**Use your work computer's projects at home.**
+
+1. On the work computer, select **Add computer**, copy the join link, and send it to yourself. Leave that computer on with QingCode open.
+2. Install QingCode on the home computer, open **My devices**, and paste the link. The work computer's projects are listed with all of them selected. Select **Add all**, or clear the ones you don't need first. Your choices appear in the sidebar, with the same sessions and status you see at work and no SSH setup.
+3. From then on, select a project name under the work computer to open it. To use a new folder, select **Add project** in its **⋯** menu. Once joined, the work computer only needs to be on and connected. The QingCode window can be closed.
+
+It works the other way round too. For servers in the account, select **Open**.
+
+**Each computer manages its own project list.**
+
+- Removing or hiding a project at home only affects the list at home. The list, scheduled tasks, and files at work stay as they are. A project removed at work can still be used at home.
+- To add one back, expand **Not added** below that device in **My devices** and select **Add**.
+- If you chose **Add all** at first, projects added there later appear automatically, but ones you removed don't come back. If you chose only some, new projects wait under **Not added**. You can switch this in the device's **⋯** menu.
+- Phones show the projects of the device they connect to. You can clear unused server projects under **Not added**, which also hides them on phones.
+- Update both computers to a version that supports this. An older version still tries to remove projects from the other computer's list.
+
+Agents still sign in separately on each device. All computers in the account are equal and can add, rename, and remove devices. A computer must be signed in to the Hub before you add phones or servers from it. Computers that joined with 0.0.13-beta.28 or earlier get these actions automatically once both sides are updated and open.
+
+View the recovery code under **Account management** and save it offline. It recovers the account if every computer is broken or lost. If a computer is lost, removing it is not enough. Leave the account and create a new one. Removing a phone also unpairs it from the computers in the account. A phone that leaves the account is not added back automatically. Pair it again to rejoin. Phones and browsers marked **This computer only** are not in the account. Safari is not supported.
 
 ### Pair directly
 
-1. On the computer, open **Settings → Mobile access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
+1. On the computer, open **Settings → Mobile access → Direct access**, enable direct access, set a pairing password of 6–20 characters with no whitespace, and save.
 2. Install QingCode on the phone (Android 8.0 or later), tap **Scan to connect**, and scan the pairing QR code on the computer. The phone pairs and connects automatically. If you scanned with the system camera, tap **Pair and save** to confirm. If you already have a connection, use **Scan QR code** under **Add connection**. You can also copy the connection info on the computer and choose **Paste from clipboard** on the phone.
 3. On the first connection the phone checks the certificate fingerprint, so another device cannot pose as this computer.
 
@@ -206,7 +240,7 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 
 - Browse projects and sessions on the computer's connected targets, create sessions, send messages, handle approvals and questions, pick models, and view plans and usage.
 - Browse, search, and download project files read-only.
-- Use terminals: first tick **Allow my paired phones to open terminals in projects** under **Mobile** on the computer. Phone terminals are isolated per paired device.
+- Use terminals: first turn on **Allow my paired phones to open terminals in projects** under **Mobile access → My devices** on the computer. Phone terminals are isolated per paired device.
 - Save several computers and switch between them at any time. Adding targets and confirming SSH fingerprints must be done on the computer.
 - In-app updates, plus Dark, Gray, and Light themes and following the Android dark mode.
 
@@ -220,9 +254,9 @@ Regenerating the certificate unpairs every device, and saved phone connections m
 |---|---|
 | General | Send shortcut, sending while running, default permissions, connect on startup, auto-archive inactive sessions, theme, interface language, font size, interface density, composer shortcut chips |
 | Agent | Default agent for new sessions per target, enable or disable agents, detect versions, executable path (empty = auto-detect) |
-| Connections | Saved local and remote targets |
 | Plugins | Import and manage target-machine tools offline, such as `rg` |
-| Mobile access | Mobile gateway, pairing, certificate, paired devices, and phone terminal permission |
+| Connections | Saved local and remote targets |
+| Mobile access | My devices: QingCode Hub, computers and servers in the account, phones, and phone terminal permission. Direct access: direct mobile access, mobile web, addresses, and certificate |
 | About | Version and third-party notices |
 
 The interface supports Simplified Chinese and English, follows the system language by default, and reloads after you switch.
@@ -279,4 +313,4 @@ The project is not trusted yet. Trust it from the project menu and try again.
 
 ### There is no terminal entry on the phone
 
-Tick the option that allows phones to open terminals under **Settings → Mobile access** on the computer.
+Turn on **Allow my paired phones to open terminals in projects** under **Settings → Mobile access → My devices** on the computer.

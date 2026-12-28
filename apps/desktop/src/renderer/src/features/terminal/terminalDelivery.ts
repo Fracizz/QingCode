@@ -15,7 +15,7 @@ function currentTurnItems(state: TurnState): ItemView[] {
   if (submission && !submission.echoedId && terminalSubmittingId(state as TerminalChatState) === submission.item.id) return []
   const start = state.items.findLastIndex(opensTurn)
   // 没有找到提问时，已加载的记录都属于同一个长轮次。
-  return state.items.slice(Math.max(0, start))
+  return state.items.slice(Math.max(0, start)).filter((item) => item.kind !== 'notice' || !item.recap)
 }
 
 /** 把终端聊天的最近一轮整理成单轮汇总需要的数据，手机用它显示一行结果。 */
@@ -40,7 +40,7 @@ export function terminalConversationDelivery(state: TurnState | null): ReturnTyp
   const active = current.view.status === 'running'
   const start = state ? state.items.findLastIndex(opensTurn) : -1
   const items = (state?.items ?? []).filter((item, index) =>
-    item.kind !== 'command' || item.status !== 'inProgress' || active && index >= start)
+    (item.kind !== 'notice' || !item.recap) && (item.kind !== 'command' || item.status !== 'inProgress' || active && index >= start))
   const turns: NonNullable<DeliveryView['turns']> = []
   for (const item of items) {
     if (!turns.length || opensTurn(item)) turns.push({ id: `${TURN_ID}:${item.id}`, startedAtMs: null, durationMs: null, itemIds: [] })

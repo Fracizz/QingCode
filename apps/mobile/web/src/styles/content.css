@@ -2,6 +2,65 @@
   flex-shrink: 0;
 }
 
+/* 代码块：外层画底色和圆角，顶部一行语言名与复制，正文横向滚动。 */
+.qn-code-block {
+  overflow: hidden;
+  border-radius: var(--qn-radius);
+  background: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
+}
+
+.qn-code-block-head {
+  display: flex;
+  min-height: 36px;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline-start: 12px;
+  color: var(--color-qn-muted);
+  user-select: none;
+}
+/* 语言名用伪元素绘制，不进入选区和复制的正文。 */
+.qn-code-block-head::before {
+  min-width: 0;
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  content: attr(data-lang);
+}
+
+.qn-code-block-head > .qn-code-copy {
+  min-width: 44px;
+  min-height: 36px;
+  padding: 0;
+  color: inherit;
+}
+
+.qn-code-block > .qn-pre {
+  padding-top: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* 右侧还有代码没露出时文字渐隐，滚到头后恢复；不支持滚动时间线的浏览器保持原样。 */
+@property --qn-code-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@supports (animation-timeline: scroll()) {
+  .qn-code-block > .qn-pre {
+    -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - var(--qn-code-fade)), transparent);
+    mask-image: linear-gradient(90deg, #000 calc(100% - var(--qn-code-fade)), transparent);
+    animation: qn-code-fade linear both;
+    animation-timeline: scroll(self inline);
+  }
+}
+@keyframes qn-code-fade {
+  0%, 92% { --qn-code-fade: 32px; }
+  100% { --qn-code-fade: 0px; }
+}
+
 .qn-pre {
   max-width: 100%;
   overflow-x: auto;
@@ -19,58 +78,12 @@
   font-size: 14px;
 }
 
-.qn-streaming > :last-child::after,
-.qn-streaming:empty::after {
-  display: inline-block;
-  width: 6px;
-  height: 0.95em;
-  margin-left: 3px;
-  border-radius: 1px;
-  background: var(--color-qn-accent);
-  vertical-align: -0.1em;
-  animation: qn-caret 1s steps(2, start) infinite;
-  content: "";
-}
-
-.qn-streaming > :is(pre, ul, ol, table):last-child::after { display: none; }
-
-@keyframes qn-caret { to { visibility: hidden; } }
-
 .qn-markdown p {
   margin: 0 0 12px;
 }
 
 .qn-markdown p:last-child {
   margin-bottom: 0;
-}
-
-/* 用背景画圆点，复制消息或引用选区时不会混入指示文字。 */
-.qn-streaming > :is(p, h1, h2, h3, h4, h5, h6):last-child::after,
-.qn-streaming > :is(ul, ol):last-child > li:last-child::after,
-.qn-streaming:not(:has(> :is(p, h1, h2, h3, h4, h5, h6, ul, ol):last-child))::after {
-  content: '';
-  display: inline-block;
-  width: 1.05em;
-  height: 0.35em;
-  margin-inline-start: 0.3em;
-  vertical-align: 0.12em;
-  color: var(--color-qn-accent);
-  background: radial-gradient(circle closest-side, currentColor 70%, transparent 100%) left center / calc(100% / 3) 100% repeat-x;
-  opacity: 0.65;
-
-  @media (prefers-reduced-motion: no-preference) {
-    animation: qn-streaming-pulse 2.6s ease-in-out infinite;
-  }
-}
-
-@keyframes qn-streaming-pulse {
-  0%, 100% {
-    opacity: 0.42;
-  }
-
-  50% {
-    opacity: 0.78;
-  }
 }
 
 .qn-markdown a {
@@ -87,6 +100,15 @@
 .qn-markdown ul:not([class]) { list-style: disc; }
 .qn-markdown ol:not([class]) { padding-left: 1.6em; list-style: decimal; }
 .qn-markdown li + li { margin-top: 4px; }
+.qn-markdown .qn-code-block { margin: 4px 0 12px; }
+.qn-markdown blockquote {
+  margin: 4px 0 12px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--color-qn-border-strong);
+  color: var(--color-qn-muted);
+}
+.qn-markdown blockquote > :last-child { margin-bottom: 0; }
+.qn-markdown hr { margin: 16px 0; border: 0; border-top: 1px solid var(--color-qn-divider); }
 .qn-markdown > :last-child { margin-bottom: 0; }
 
 .qn-markdown h1,
@@ -123,7 +145,7 @@
   padding: 4px 6px;
 }
 
-/* 文件预览按文档排版：标题分级、引用与分隔线；对话消息里保持紧凑，不受影响。 */
+/* 文件预览按文档排版：标题分级；对话消息里保持紧凑，不受影响。 */
 .qn-markdown-file { padding: 2px 2px 16px; }
 .qn-markdown-file img { display: inline-block; max-width: 100%; height: auto; vertical-align: middle; }
 .qn-markdown-file .qn-image-thumbnail { min-height: 0; }
@@ -137,13 +159,6 @@
 }
 .qn-markdown-file h3 { margin: 12px 0 6px; font-size: 1.1em; }
 .qn-markdown-file > :first-child { margin-top: 0; }
-.qn-markdown-file blockquote {
-  margin: 8px 0;
-  padding: 2px 0 2px 12px;
-  border-left: 3px solid var(--color-qn-border-strong);
-  color: var(--color-qn-muted);
-}
-.qn-markdown-file hr { margin: 16px 0; border: 0; border-top: 1px solid var(--color-qn-divider); }
 .qn-markdown-file li + li { margin-top: 2px; }
 
 .qn-bar {
@@ -214,9 +229,22 @@
   padding: 8px 4px;
 }
 
-.qn-image-stage > img {
+.qn-image-frame {
+  position: relative;
+  flex: none;
+  margin: auto;
+  container-type: inline-size;
+  overflow: clip;
   border-radius: var(--qn-radius);
   box-shadow: var(--qn-float-shadow);
+}
+
+.qn-image-frame > img {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: auto;
+  max-width: none;
 }
 
 /* 图片预览的切换、缩放工具条共用同款胶囊样式。 */
@@ -233,7 +261,11 @@
   box-shadow: var(--qn-float-shadow);
 }
 
-.qn-image-stage + .qn-zoom-bar { margin-top: 10px; }
+.qn-image-stage + .qn-zoom-bar {
+  margin-top: 10px;
+  max-width: 100%;
+  gap: clamp(0px, 5vw - 16px, 4px);
+}
 .qn-zoom-bar > .qn-button { border-radius: 999px; }
 
 .qn-message-link { -webkit-touch-callout: none; }
@@ -259,8 +291,7 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  padding: var(--qn-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
-    env(safe-area-inset-left);
+  padding: var(--qn-top) var(--qn-right) env(safe-area-inset-bottom) var(--qn-left);
   background: var(--color-qn-bg);
 }
 
@@ -272,6 +303,12 @@
   border-radius: var(--qn-radius);
   overflow-x: auto;
   padding: 4px 0;
+}
+
+.qn-code-plain {
+  content-visibility: auto;
+  white-space: pre;
+  padding: 0 12px 0 3.2em;
 }
 
 .qn-code-row {

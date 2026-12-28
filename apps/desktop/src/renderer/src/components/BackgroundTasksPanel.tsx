@@ -2,13 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, Layers, Square, X } from 'lucide-react'
 import {
   AGENT_CAPABILITIES, backgroundTaskDetails, backgroundTaskKey, backgroundTaskOutputPreview, backgroundTaskRows, backgroundTaskStatus,
-  backgroundTaskTypeLabel, t, type BackgroundTaskView, type ItemView, type ThreadView,
+  backgroundTaskTypeLabel, subagentUsageLabel, t, type BackgroundTaskView, type ItemView, type ThreadView,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
 import { cn } from '../lib/cn'
-import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import { useCodex } from '../store/codex'
-import { useUi } from '../store/ui'
 import type { ChatAddress } from '../store/codexState'
 import type { BackgroundTasksState } from './backgroundTasksState'
 import { LoadingIcon } from './LoadingIcon'
@@ -72,73 +70,72 @@ export function useBackgroundTasks(chat: ChatAddress | null, view: ThreadView | 
   }
 }
 
-/** 消息末尾「后台任务仍在运行」的点击动作：打开第一项任务的详情，可在详情里停止。 */
-export function viewBackgroundTask(state: BackgroundTasksState | null, inDeliveryCard = false): (() => void) | undefined {
-  const first = state && backgroundTaskRows(state.tasks)[0]?.task
-  if (!first) return undefined
-  return () => {
-    // 详情挂在任务行上，交付卡片收起时先展开。
-    const ui = useUi.getState()
-    if (inDeliveryCard && ui.turnDeliveryCollapsed) ui.toggleTurnDelivery()
-    state.choose(first)
-  }
-}
-
-/** 当前会话的任务列表，查看详情和停止使用不同的入口。 */
-export function BackgroundTasksPanel({ state, compact, inDeliveryCard, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default }: {
+/** 右侧没有概览留白时，任务卡片默认只露出数量，避免遮住消息。 */
+export function BackgroundTasksPanel({ state, floating = false }: {
   state: BackgroundTasksState
-  compact?: boolean
-  inDeliveryCard?: boolean
-  contentWidthClassName?: string
+  floating?: boolean
 }) {
   const { tasks, scope, agent, selectedKey, selectedTask, choose } = state
+  // 调整窗口大小时，保留已打开详情的锚点。
+  const [expanded, setExpanded] = useState(!!selectedTask)
+  const open = !floating || expanded
+  const title = t('后台任务（{count}）', { count: tasks.length })
+  const heading = <>
+    <Layers size={14} className="shrink-0" aria-hidden />
+    <span>{title}</span>
+  </>
+  const indent = ['', 'pl-2', 'pl-4', 'pl-6']
   const rows = backgroundTaskRows(tasks)
   if (selectedTask && !rows.some(({ task }) => backgroundTaskKey(task) === selectedKey)) {
     rows.push({ task: selectedTask, depth: 0 })
   }
-  const indent = inDeliveryCard ? ['', 'pl-2', 'pl-4', 'pl-6'] : ['', 'pl-4', 'pl-8', 'pl-12']
-  const content = (
-    <section aria-label={t('后台任务')}
-      className={cn('text-ui-sm', !inDeliveryCard && ['mx-auto rounded-lg bg-qn-panel px-3 py-2', contentWidthClassName])}>
-      <div className={cn('flex flex-wrap items-center gap-x-1.5 text-qn-muted', inDeliveryCard && 'px-1.5 text-ui-xs font-medium')}>
-        <Layers size={14} className="shrink-0" aria-hidden />
-        <span>{t('后台任务（{count}）', { count: tasks.length })}</span>
-        {!inDeliveryCard && agent === 'claude' && <span>{t('· 停止当前轮次不会结束它们')}</span>}
-      </div>
-      {inDeliveryCard && agent === 'claude' && <p className="mt-0.5 px-1.5 text-ui-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>}
-      <ul className={cn('mt-1 space-y-0.5', !inDeliveryCard && 'qn-scroll max-h-32 overflow-auto')}>
-        {rows.map(({ task, depth }) => {
-          const id = backgroundTaskKey(task)
-          const label = task.description || task.id
-          const active = tasks.includes(task)
-          const status = backgroundTaskStatus({ active, connected: state.connected, stopping: state.stopping(task) })
-          return <li key={id} className={indent[Math.min(depth, 3)]}>
-            <PopoverRoot open={selectedKey === id} onOpenChange={(open) => choose(open ? task : null)}>
-              <PopoverTrigger asChild>
-                <button type="button" className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md bg-qn-elevated px-2 py-1 text-start hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
-                  data-qn-tip-size="compact" data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
-                  {active && state.connected && <LoadingIcon size={11} />}
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate" dir="auto">{label}</span>
-                    <span className="block truncate text-ui-xs text-qn-muted">{status} · {backgroundTaskTypeLabel(task.type)}</span>
-                  </span>
-                  <ChevronRight size={14} className="shrink-0 text-qn-muted" aria-hidden />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent aria-label={t('后台任务详情')} side={inDeliveryCard ? 'left' : 'top'}
-                className="qn-chat-float qn-scroll max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto p-3">
-                <BackgroundTaskDetails key={JSON.stringify([scope, id])} state={state} task={task} active={active} />
-              </PopoverContent>
-            </PopoverRoot>
-          </li>
-        })}
-      </ul>
+  return (
+    <section aria-label={t('后台任务')} className={cn('text-ui-sm', floating && [
+      'qn-scroll absolute top-2 right-3 z-10 max-h-[calc(100%_-_1rem)] max-w-[calc(100%_-_1.5rem)] overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow)',
+      open ? 'w-60 p-2' : 'p-1',
+    ])}>
+      {floating ? (
+        <button type="button" aria-expanded={open} onClick={() => setExpanded(!open)}
+          className="qn-button-subtle qn-button-quiet qn-button-sm flex w-full items-center gap-1.5">
+          {heading}
+          <ChevronRight size={12} className={cn('ml-auto text-qn-muted', open && 'rotate-90')} aria-hidden />
+        </button>
+      ) : (
+        <div className="flex items-center gap-1.5 px-1.5 text-ui-xs font-medium text-qn-muted">{heading}</div>
+      )}
+      {open && <>
+        {agent === 'claude' && <p className="mt-0.5 px-1.5 text-ui-xs text-qn-muted">{t('停止当前轮次不会结束后台任务。')}</p>}
+        <ul className="mt-1 space-y-0.5">
+          {rows.map(({ task, depth }) => {
+            const id = backgroundTaskKey(task)
+            const label = task.description || task.id
+            const active = tasks.includes(task)
+            const status = backgroundTaskStatus({ active, connected: state.connected, stopping: state.stopping(task) })
+            return <li key={id} className={indent[Math.min(depth, 3)]}>
+              <PopoverRoot open={selectedKey === id} onOpenChange={(open) => choose(open ? task : null)}>
+                <PopoverTrigger asChild>
+                  <button type="button" className="flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-md bg-qn-elevated px-2 py-1 text-start hover:bg-qn-hover focus-visible:outline-qn-outline-hover"
+                    data-qn-tip-size="compact" data-qn-tip={label} aria-label={t('查看任务 {name}', { name: label })}>
+                    {active && state.connected && <LoadingIcon size={11} />}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate" dir="auto">{label}</span>
+                      <span className="block truncate text-ui-xs text-qn-muted">
+                        {[status, backgroundTaskTypeLabel(task.type), subagentUsageLabel(task.progress)].filter(Boolean).join(' · ')}
+                      </span>
+                    </span>
+                    <ChevronRight size={14} className="shrink-0 text-qn-muted" aria-hidden />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent aria-label={t('后台任务详情')} side={floating ? 'bottom' : 'left'} align={floating ? 'end' : 'start'}
+                  className="qn-chat-float qn-scroll max-h-[min(28rem,var(--radix-popover-content-available-height))] w-[min(23rem,calc(100vw-2rem))] overflow-y-auto p-3">
+                  <BackgroundTaskDetails key={JSON.stringify([scope, id])} state={state} task={task} active={active} />
+                </PopoverContent>
+              </PopoverRoot>
+            </li>
+          })}
+        </ul>
+      </>}
     </section>
-  )
-  return inDeliveryCard ? content : (
-    <div className={cn('shrink-0 pb-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
-      {content}
-    </div>
   )
 }
 
@@ -155,17 +152,29 @@ function BackgroundTaskDetails({ state, task, active }: {
   const canStop = state.connected && active && !finished && !stopping && !state.busy
   const showConfirmation = confirming && canStop
   return <div className="space-y-2 text-ui-sm">
-    <div className="flex items-center justify-between gap-2">
-      <h3 className="font-semibold">{t('后台任务详情')}</h3>
+    <div className="flex items-start justify-between gap-2">
+      <h3 className="min-w-0 whitespace-pre-wrap wrap-anywhere pt-0.5 font-semibold" dir="auto">{task.description || task.id}</h3>
       <PopoverClose asChild>
         <IconButton label={t('关闭')} size="sm" tooltip={false}><X size={14} aria-hidden /></IconButton>
       </PopoverClose>
     </div>
-    <p className="whitespace-pre-wrap wrap-anywhere" dir="auto">{task.description || task.id}</p>
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex min-h-7 flex-wrap items-center gap-1.5">
       <Badge>{backgroundTaskTypeLabel(task.type)}</Badge>
       <span role="status"><Badge tone={tone}>{label}</Badge></span>
+      {active && !finished && state.stopTask && !showConfirmation && <button type="button"
+        className="qn-button-subtle qn-button-quiet qn-button-sm -mr-1 ml-auto inline-flex items-center gap-1.5 text-qn-danger"
+        disabled={!canStop} onClick={() => setConfirming(true)}>
+        <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
+      </button>}
     </div>
+    {showConfirmation && <div className="flex flex-wrap items-center justify-end gap-2 rounded-lg bg-qn-elevated px-2.5 py-2">
+      <p className="mr-auto">{task.type === 'claude_wakeup' ? t('停止此对话的所有定时唤醒？') : t('停止这项后台任务？')}</p>
+      <button type="button" className="qn-button-subtle qn-button-sm" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
+      <button type="button" className="qn-button qn-button-danger qn-button-sm" onClick={() => {
+        setConfirming(false)
+        void state.stopTask?.(task)
+      }}>{t('确认停止')}</button>
+    </div>}
     <div className="space-y-0.5">
       <p className="text-ui-xs text-qn-muted">{t('最近进展')}</p>
       <p className="whitespace-pre-wrap wrap-anywhere">{progress || t('尚未收到任务进展')}</p>
@@ -185,21 +194,6 @@ function BackgroundTaskDetails({ state, task, active }: {
           state.choose(null)
           state.onTerminal?.()
         }}>{t('前往终端')}</button>
-      </div>
-    </div>}
-    {active && !finished && state.stopTask && <div className="space-y-2 border-t border-qn-border pt-2">
-      {showConfirmation && <p>{t('停止这项后台任务？')}</p>}
-      <div className="flex flex-wrap justify-end gap-2">
-        {showConfirmation ? <>
-          <button type="button" className="qn-button-subtle" autoFocus onClick={() => setConfirming(false)}>{t('取消')}</button>
-          <button type="button" className="qn-button qn-button-danger" onClick={() => {
-            setConfirming(false)
-            void state.stopTask?.(task)
-          }}>{t('确认停止')}</button>
-        </> : <button type="button" className="qn-button-subtle inline-flex items-center gap-1.5 text-qn-danger"
-          disabled={!canStop} onClick={() => setConfirming(true)}>
-          <Square size={12} aria-hidden />{stopping ? t('正在停止…') : t('停止任务')}
-        </button>}
       </div>
     </div>}
   </div>

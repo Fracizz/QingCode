@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TouchEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type MouseEventHandler, type ReactNode, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
@@ -158,36 +158,44 @@ export function Empty({ children }: { children: ReactNode }) {
 }
 
 /**
- * 会重排的列表用它把行内弹窗挂到 body。行换位时 DOM 节点会被移动，浏览器随即把其中的 dialog 移出顶层，
+ * 会重排的列表把行内弹窗挂到稳定的容器。行换位时 DOM 节点会被移动，浏览器随即把其中的 dialog 移出顶层，
  * 但保留 open，弹窗就会失去遮罩、被后面的分组和底栏盖住。
  */
 export const DetachedDialogs = createContext(false)
+// 双栏里的菜单即使移出列表行，也要继承来源栏的宽度和底部位置。
+export const DialogHost = createContext<HTMLElement | null>(null)
 
 export function Dialog({
   title,
+  subtitle,
   headerActions,
   hideHeader = false,
   children,
   onClose,
   placement = 'bottom',
+  dragHandleOnly = false,
   openedByLongPress = false,
   className = '',
   background = false,
 }: {
   title: string
+  subtitle?: string
   headerActions?: ReactNode
   /** 内容自带标题栏（如全屏终端把标题、切换与关闭合并为一行）时隐藏默认标题栏，title 仍作为弹窗的无障碍名称。 */
   hideHeader?: boolean
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
+  dragHandleOnly?: boolean
   openedByLongPress?: boolean
   className?: string
   /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
   background?: boolean
 }) {
   const detached = useContext(DetachedDialogs)
+  const host = useContext(DialogHost)
   const ref = useRef<HTMLDialogElement>(null)
+  const dragHandle = useRef<HTMLDivElement>(null)
   const waitingForPress = useRef(openedByLongPress)
   const close = useRef(onClose)
   useEffect(() => { close.current = onClose }, [onClose])
@@ -226,6 +234,10 @@ export function Dialog({
   const swipe = {
     onTouchStart: (event: TouchEvent<HTMLDivElement>) => {
       if (dismissTimer.current !== undefined || !(event.target instanceof Element) || event.target.closest('dialog') !== ref.current) return
+      if (dragHandleOnly && !dragHandle.current?.contains(event.target)) return
+      // 有独立下拉刷新的内容区自己处理手势，标题区域仍可下拉收起面板。
+      const scroll = event.target.closest('.qn-pull-scroll')
+      if (event.currentTarget.contains(scroll)) return
       const touch = event.touches[0]
       drag.current = event.touches.length === 1 && touch && event.currentTarget.scrollTop <= 0
         ? { x: touch.clientX, y: touch.clientY, dy: 0 } : null
@@ -283,19 +295,24 @@ export function Dialog({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}>
-      <div className="qn-dialog-panel" {...(placement === 'bottom' ? swipe : {})}>
+      <div className="qn-dialog-panel" data-drag-handle-only={placement === 'bottom' && dragHandleOnly ? '' : undefined}
+        {...(placement === 'bottom' ? swipe : {})}>
         {!hideHeader && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
-          <h2 className="qn-title flex-1">{title}</h2>
+          {subtitle ? <div className="min-w-0 flex-1">
+            <h2 className="qn-title">{title}</h2>
+            <p className="qn-subtitle">{subtitle}</p>
+          </div> : <h2 className="qn-title flex-1">{title}</h2>}
           {headerActions}
           <Button variant="ghost" className="qn-header-icon justify-self-end" onClick={onClose} aria-label={t('关闭')}>
             <X size={20} />
           </Button>
         </div>}
-        {children}
+        {placement === 'full' ? <DialogHost value={null}>{children}</DialogHost> : children}
+        {placement === 'bottom' && dragHandleOnly && <div ref={dragHandle} className="qn-dialog-drag-handle" aria-hidden />}
       </div>
     </dialog>
   )
-  return detached ? createPortal(dialog, document.body) : dialog
+  return detached ? createPortal(dialog, host ?? document.body) : dialog
 }
 
 export function LoadingIcon({ className = '', ...props }: LucideProps) {
@@ -351,7 +368,7 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
 
 /** 底部弹层里的菜单行，整行可点。 */
 export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled, className = '' }: {
-  icon: LucideIcon; children: ReactNode; onClick: () => void; danger?: boolean; disabled?: boolean; className?: string
+  icon: LucideIcon; children: ReactNode; onClick: MouseEventHandler<HTMLButtonElement>; danger?: boolean; disabled?: boolean; className?: string
 }) {
   return (
     <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} onClick={onClick}>

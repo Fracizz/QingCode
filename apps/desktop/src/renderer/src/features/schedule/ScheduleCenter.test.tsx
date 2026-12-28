@@ -7,6 +7,7 @@ import { TooltipProvider } from '../../components/primitives'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { ScheduleCenter } from './ScheduleCenter'
+import { useScheduleSeen } from './scheduleSeen'
 import { useSchedules } from './scheduleStore'
 
 const call = vi.hoisted(() => vi.fn())
@@ -18,6 +19,9 @@ const task = (id: string, cwd: string, patch: Partial<ScheduleSummary> = {}): Sc
   id, cwd, name: id, prompt: 'p', agent: 'codex', cadence: { frequency: 'daily', time: '09:00', timeZone: 'UTC' },
   enabled: true, nextRunAt: null, rateLimitedUntil: null, requiresManualResume: false, ...patch,
 })
+
+const filter = (host: Element, label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="状态"] button')]
+  .find((element) => element.textContent?.startsWith(label))!
 
 it('按目标列出全部项目的任务，需处理的排在前面，并标出项目已移除的遗留任务', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -52,16 +56,70 @@ it('按目标列出全部项目的任务，需处理的排在前面，并标出�
     expect(host.textContent).toContain('以下目标未连接，连接后显示其定时任务：服务器')
     expect(call).not.toHaveBeenCalled()
     // 状态筛选带数量，点一下即切换。
-    const filter = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[aria-label="状态"] button')]
-      .find((element) => element.textContent?.startsWith(label))!
-    expect(filter('全部').textContent).toBe('全部3')
-    expect(filter('需要处理').textContent).toBe('需要处理1')
-    await act(async () => { filter('需要处理').click() })
+    expect(filter(host, '全部').textContent).toBe('全部3')
+    expect(filter(host, '需要处理').textContent).toBe('需要处理1')
+    await act(async () => { filter(host, '需要处理').click() })
     expect([...host.querySelectorAll('article h3')].map((title) => title.textContent)).toEqual(['周报'])
   } finally {
     await act(() => root.unmount())
     host.remove()
     useSchedules.setState({ byTarget: {} })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('已暂停的预热失败可单独标记为已处理，保留失败记录，再次失败重新提醒', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  useTargets.setState({
+    targets: [{ id: 'local', kind: 'local', name: 'WinDev' }],
+    states: { local: { id: 'local', state: 'ready' } },
+  })
+  useProjects.setState({ byTarget: { local: { projects: [
+    { id: 'w', targetId: 'local', path: '/work', name: 'work', trusted: true, lastOpenedAt: 0 },
+  ], loading: false, error: null } } })
+  const warmup = task('预热', '/work', {
+    agent: 'claude', kind: 'warmup', enabled: false, lastRun: { ...failed, agent: 'claude' },
+  })
+  const update = (summary: ScheduleSummary) => useSchedules.setState({
+    byTarget: { local: { loading: false, error: null, tasks: [summary] } },
+  })
+  update(warmup)
+  useScheduleSeen.getState().markSeen('local', [warmup], [warmup])
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const openMenu = () => act(async () => {
+    host.querySelector('button[aria-label="更多操作"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+  })
+  const mark = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) => el.textContent === '标记为已处理')
+  try {
+    await act(async () => { root.render(<TooltipProvider><ScheduleCenter /></TooltipProvider>) })
+    await act(async () => { filter(host, '需要处理').click() })
+    expect(filter(host, '需要处理').textContent).toBe('需要处理1')
+    await openMenu()
+    await act(async () => { mark()!.click() })
+    expect(filter(host, '需要处理').textContent).toBe('需要处理0')
+    expect(host.querySelector('article')).toBeNull()
+    expect(filter(host, '已暂停').textContent).toBe('已暂停1')
+    await act(async () => { filter(host, '已暂停').click() })
+    expect(host.querySelector('article')?.textContent).toContain('运行失败 · 已处理')
+    expect(host.querySelector('article')?.dataset.attention).toBeUndefined()
+    expect(useSchedules.getState().byTarget.local?.tasks?.[0]?.lastRun).toEqual({ ...failed, agent: 'claude' })
+    expect(call).not.toHaveBeenCalled()
+    await openMenu()
+    expect(mark()).toBeUndefined()
+    await act(async () => {
+      document.querySelector('[role="menuitem"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    await act(async () => { update({ ...warmup, lastRun: { ...warmup.lastRun!, id: 'next' } }) })
+    expect(filter(host, '需要处理').textContent).toBe('需要处理1')
+    expect(host.querySelector('article')?.dataset.attention).toBe('true')
+    expect(host.querySelector('article')?.textContent).not.toContain('已处理')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSchedules.setState({ byTarget: {} })
+    useScheduleSeen.setState({ runs: {}, handled: {} })
+    localStorage.clear()
     vi.unstubAllGlobals()
   }
 })

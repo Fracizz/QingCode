@@ -151,7 +151,7 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
       prompt.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
     })
     const skillOption = () => option('/emop-backfill')
-    prompt.focus()
+    await act(() => prompt.focus())
     await enter(prompt, '检查进展 /emop')
     expect(request).toHaveBeenCalledWith('skills/list', { cwds: ['/other'], forceReload: true })
     expect(skillOption()).toBeDefined()
@@ -184,10 +184,15 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     await enter(zoneSearch, 'tokyo')
     await choose('Asia/Tokyo')
     expect(trigger('时区').textContent).toBe('Asia/Tokyo')
+    // Radix 关闭时区列表后异步归还焦点。提前打开时间浮层会被这次焦点切换关掉。
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(trigger('时区'))))
 
     const timePicker = trigger('选择运行时间')
     await act(() => timePicker.click())
-    const minuteOptions = [...document.querySelectorAll('[role="radiogroup"]')][1]!
+    expect(timePicker.getAttribute('aria-expanded')).toBe('true')
+    const picker = document.getElementById(timePicker.getAttribute('aria-controls')!)!
+    const minuteOptions = [...picker.querySelectorAll('[role="radiogroup"]')]
+      .find((group) => document.getElementById(group.getAttribute('aria-labelledby')!)?.textContent === '分钟')!
     expect(minuteOptions.querySelector('[aria-checked="true"]')?.textContent).toBe('00')
     const minute = [...minuteOptions.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
       .find((option) => option.textContent === '59')!

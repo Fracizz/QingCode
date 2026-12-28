@@ -547,3 +547,49 @@ it('锁屏期间的断线提示不带回前台，系统漏发恢复通知时自�
     await teardown()
   }
 })
+
+it('松手打开同一个对话时复用触摸期间的只读历史，不再恢复或读取', async () => {
+  const { gateway, useApp, teardown } = await setup()
+  const { prepareHistory } = await import('./historyPreload')
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  const reads: string[] = []
+  const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    if (method === 'mobile.agents') {
+      return { ...await actualRpc<object>(...args), historyPreload: true, fastHistoryRead: true, fastHistoryOpen: true }
+    }
+    if (method === 'mobile.history.read') {
+      reads.push(method)
+      return { thread: { id: 't-demo', status: { type: 'idle' }, turns: [
+        { id: 'turn', status: 'completed', items: [{ id: 'reply', type: 'agentMessage', text: '提前加载的历史' }] },
+      ] }, earlier: null, resumed: false }
+    }
+    const op = (params as { msg?: { method?: string } })?.msg?.method
+    if (method === 'mobile.history.open' || op === 'thread/read' || op === 'thread/resume') reads.push(op ?? method)
+    return actualRpc(...args)
+  })
+  try {
+    const settings = state().loadAgentSettings('invalidate')
+    await vi.advanceTimersByTimeAsync(500)
+    await settings
+    const ready = state().ensureOpen('local', 'codex', { waitFor: 'agent' })
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await ready).toBeTruthy()
+    vi.stubGlobal('document', Object.assign(new EventTarget(), { visibilityState: 'visible' }))
+    const before = state().selectedThreadId
+    useApp.setState({ targetStates: { local: { id: 'local', state: 'ready' } } })
+    prepareHistory(state, { targetId: 'local', agent: 'codex', id: 't-demo' })
+    await vi.advanceTimersByTimeAsync(80)
+    expect(reads).toEqual(['mobile.history.read'])
+    expect(state().selectedThreadId).toBe(before)
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    expect(state().sessions['codex:local']?.state.threads['t-demo']?.items).toContainEqual(expect.objectContaining({ text: '提前加载的历史' }))
+    expect(reads).toEqual(['mobile.history.read'])
+  } finally {
+    rpc.mockRestore()
+    await teardown()
+  }
+})

@@ -4,11 +4,11 @@ import { imageFile } from '../../../../desktop/src/renderer/src/features/compose
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
-import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, RotateCcw, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
-import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, removePlaceholder,
+import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
-  type ItemView, type UserInput } from '@qn/codex-client'
+  type ItemView, type MessageRevisionNote, type UserInput } from '@qn/codex-client'
 import { prepareBrowserImages } from '../browserImages'
 import { attachmentBytes, IMAGE_BYTES, MAX_IMAGES } from '../composerLogic'
 import { fileTransferHandlers } from '../fileTransfer'
@@ -57,7 +57,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   /** 编辑时能否粘贴图片。未提供时不接收图片。 */
   imageSupport?: ImageSupport
   onOpenRewindMenu?: () => void
-  resendNote?: string
+  resendNote?: MessageRevisionNote
   revisionScope?: string
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
@@ -110,7 +110,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   })
   const localImage = (revision?.attachments ?? attachments).some((item) => item.type === 'localImage')
   // 与电脑版一致：不改内容也能提交，即原样重新发送。
-  const canSave = Boolean(onResend && revision && !localImage && !edit?.readingImages?.length && (revision.text.trim() || revision.attachments.length))
+  const canSave = Boolean(!resendNote?.blocked && onResend && revision && !localImage && !edit?.readingImages?.length && (revision.text.trim() || revision.attachments.length))
   const removedImages = edit?.removedImages ?? []
   const editImages: { index?: number; name: string; preview?: string }[] = [
     ...images.flatMap(({ src, name, preview }, index) => removedImages.includes(index) ? []
@@ -191,11 +191,12 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
         {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
+            const view = quoteView(part.quote)
             if (part.kind === 'annotation') return (
               <div key={index} className="qn-sent-context qn-sent-annotation">
                 <figure className="qn-sent-source">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}<FindQuote before={item.id} text={part.quote} /></figcaption>
-                  <blockquote className="qn-sent-quote">{renderText(part.quote, true)}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}<FindQuote before={item.id} text={view.source} /></figcaption>
+                  <blockquote className="qn-sent-quote">{renderText(view.text, true)}</blockquote>
                 </figure>
                 {part.text && <div className="qn-sent-comment">
                   <div className="qn-sent-label">{t('评论')}</div>
@@ -266,11 +267,11 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>
           <form onSubmit={(event) => { event.preventDefault(); void resend() }}>
-            {edit.quotes.map((quote, index) => (
+            {edit.quotes.map((quote, index) => ({ quote, index, view: quoteView(quote.quote) })).map(({ quote, index, view }) => (
               <div key={index} className="qn-sent-annotation mb-2 text-compact">
                 <figure className="qn-sent-source relative pr-9">
-                  <figcaption className="qn-sent-label"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
-                  <blockquote className="qn-sent-quote whitespace-pre-wrap break-words">{quote.quote}</blockquote>
+                  <figcaption className="qn-sent-label">{view.reply ? <Reply size={12} aria-hidden /> : <Quote size={12} aria-hidden />}{view.label}</figcaption>
+                  <blockquote className="qn-sent-quote whitespace-pre-wrap break-words">{view.text}</blockquote>
                   <Button variant="ghost" className="qn-icon-button absolute right-0 top-0" aria-label={t('删除引用')} disabled={saving}
                     onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
                     <X size={15} aria-hidden />
@@ -299,7 +300,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
               disabled={saving} onChange={changeBody} /></div>
             {edit.readingImages?.length ? <p className="mt-2 text-xs text-qn-muted" role="status">{t('正在读取图片…')}</p>
               : edit.imageProblem && <p className="mt-2 text-xs text-qn-warn" role="status">{edit.imageProblem}</p>}
-            {resendNote && <p className="mt-2 text-xs text-qn-muted">{resendNote}</p>}
+            {resendNote && <p className="mt-2 text-xs text-qn-muted" role="status">{resendNote.text}</p>}
             {localImage && <p className="mt-2 text-xs text-qn-warn">{t('此消息含目标机本地图片，请在电脑上重发。')}</p>}
             {edit.failed && <p className="mt-2 text-xs text-qn-warn" role="status">{t('发送失败，修改已保留。')}</p>}
             <Button type="submit" variant="primary" className="mt-3 w-full" disabled={!canSave || saving}>

@@ -1,9 +1,9 @@
-import { attentionStatus, t, terminalThreadStatus, type SessionStatus } from '@qn/codex-client'
+import { attentionStatus, isTerminalRunning, t, terminalThreadStatus, type SessionStatus } from '@qn/codex-client'
 import { setTerminalSeen, terminalLinkOf, terminalSeen, useAgentTerminals } from './agentTerminals'
 import { sessionKey } from './agents'
 import { serverRpc } from './client'
 import { errorCode } from './state'
-import { useApp } from './store'
+import { mobileAlerts, useApp } from './store'
 import { observedFailureAt, threadAttentionFor } from './threadAttention'
 import { toast } from './toast'
 import { patchUnread } from './workspace'
@@ -17,10 +17,12 @@ const UNSUPPORTED_CODES = new Set(['method', 'forbidden', 'unknown_method', 'met
 
 const threadKey = (thread: WorkspaceThread) => threadPreferenceKey(thread.targetId, thread.agent, thread.id)
 
-function displayStatus(desktopId: string, thread: WorkspaceThread): SessionStatus | null {
+/** 对话在列表中显示的状态，与 WorkspaceThreadRow 的取值一致。 */
+export function threadListStatus(desktopId: string, thread: WorkspaceThread): SessionStatus {
   const terminals = useAgentTerminals.getState()
   const link = terminalLinkOf(terminals, desktopId, thread.targetId, thread.projectId, thread.agent, thread.id)
   if (link) return terminalThreadStatus(link.status, terminalSeen(terminals, desktopId, thread, link.termId))
+    ?? (isTerminalRunning(link.status, link.busy) ? 'running' : 'idle')
   const views = useApp.getState().sessions[sessionKey(thread.targetId, thread.agent)]?.state.threads
   return attentionStatus(threadAttentionFor(desktopId, thread.targetId, thread.agent, thread.id), recentThreadStatus(thread, views))
 }
@@ -34,7 +36,7 @@ export function unreadResultThreads(desktopId: string, threads: WorkspaceThread[
   if (!eventsConnected) return []
   const found = new Map<string, WorkspaceThread>()
   for (const thread of threads) {
-    if (targetStates[thread.targetId]?.state === 'ready' && displayStatus(desktopId, thread) === 'unread') found.set(threadKey(thread), thread)
+    if (targetStates[thread.targetId]?.state === 'ready' && threadListStatus(desktopId, thread) === 'unread') found.set(threadKey(thread), thread)
   }
   return [...found.values()]
 }
@@ -83,6 +85,13 @@ async function changeUnread(desktopId: string, threads: WorkspaceThread[], unrea
   mark(linked, !unread)
   const saved = new Set([...localOnly, ...await writeUnread(desktopId, shared, unread, clearFailure)])
   mark(linked.filter(({ thread }) => !saved.has(thread)), unread)
+  // 终端本地标记和旧版目标没有已读事件。回写失败时保留原提醒。
+  if (!unread) {
+    for (const { targetId, agent, id: threadId } of saved) mobileAlerts.resultRead({ desktopId, targetId, agent, threadId })
+    for (const { thread, termId } of linked) {
+      if (saved.has(thread)) mobileAlerts.resultRead({ desktopId, targetId: thread.targetId, projectId: thread.projectId, termId })
+    }
+  }
   return threads.filter((thread) => saved.has(thread))
 }
 

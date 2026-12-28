@@ -151,7 +151,7 @@ it('对话 HTML 链接复用原标签，源码编辑保留到预览，含脚本�
       '[第 2 行](file:///D:/code/qingcode-next/tmp/thinking-preview/index.html#L2)'} streaming={false} />
     <FilePane scope={{ targetId: 'other-target', cwd: '/other' }} />
   </TooltipProvider>))
-  const link = host.querySelector<HTMLButtonElement>('code button')!
+  const link = host.querySelector<HTMLElement>('code [role="button"]')!
   const [previewLink, sourceLink] = host.querySelectorAll<HTMLAnchorElement>('a')
   await act(() => link.click())
   expect(fileReads()).toEqual([['ssh-windows', 'fs.read', { path }]])

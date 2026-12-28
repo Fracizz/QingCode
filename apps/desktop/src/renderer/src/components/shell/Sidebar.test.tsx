@@ -170,7 +170,7 @@ it('侧栏底部图标提供可访问名称和应用内提示，并打开对应�
     await act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     expect(document.querySelector('[role="tooltip"]')).toBeNull()
 
-    for (const [label, onClick] of [['远程访问', onMobile], ['远程连接', onRemoteConnections], ['设置', onSettings]] as const) {
+    for (const [label, onClick] of [['远程访问', onMobile], ['连接', onRemoteConnections], ['设置', onSettings]] as const) {
       const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!
       expect(button.textContent).toBe('')
       expect(button.querySelector('svg[aria-hidden="true"]')).not.toBeNull()
@@ -1145,7 +1145,7 @@ it('点击项目图标、名称或行尾箭头切换列表时保留当前会话�
 
     await act(() => trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
     expect(menuItems().map((item) => item.textContent)).toEqual([
-      '置顶P', '重命名E', '复制路径C', '复制 Git 地址', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
+      '置顶P', '重命名E', '复制路径C', '复制 Git 地址', '其他主机上的同一仓库', '批量管理', '独立工作区', '目录与项目组', '主机 · 远端', '隐藏项目', '移除项目',
     ])
     await clickItem('目录与项目组')
     expect(menuItems().map((item) => item.textContent)).toEqual(expect.arrayContaining(['附加目录…', '创建项目组…']))

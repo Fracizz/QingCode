@@ -30,7 +30,7 @@ final class ProjectDownloads {
     this.requests = requests;
   }
 
-  Object start(JSONObject params) throws Exception {
+  static BackgroundDownloads.Request parse(JSONObject params) throws Exception {
     BackgroundDownloads.Request request = new BackgroundDownloads.Request();
     request.rpc = PinnedHttps.url(params, "/rpc");
     request.fingerprint = Fingerprints.normalize(params.optString("fp", ""));
@@ -47,12 +47,16 @@ final class ProjectDownloads {
       throw new BridgeException("file_size", "单个文件下载上限为 512 MiB");
     }
 
+    return request;
+  }
+
+  Object start(JSONObject params) throws Exception {
+    BackgroundDownloads.Request request = parse(params);
     BackgroundDownloads downloads = BackgroundDownloads.get(context);
     downloads.reserve();
     boolean handed = false;
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        request.destination = insertDownload(request.name, request.mime);
         request.mediaStore = true;
       } else {
         // Android 8/9 写公共下载目录需要存储权限，仍用系统保存界面让用户选位置。
@@ -67,7 +71,7 @@ final class ProjectDownloads {
           throw new BridgeException("download", "系统未返回可写入的位置");
         }
       }
-      JSONObject snapshot = downloads.start(request);
+      JSONObject snapshot = downloads.start(request, params);
       handed = true;
       return snapshot;
     } finally {
@@ -87,7 +91,7 @@ final class ProjectDownloads {
     return new JSONObject().put("ok", true);
   }
 
-  private Uri insertDownload(String name, String mime) throws BridgeException {
+  static Uri insertDownload(Context context, String name, String mime) throws BridgeException {
     ContentValues values = new ContentValues();
     values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
     values.put(MediaStore.MediaColumns.MIME_TYPE, mime);

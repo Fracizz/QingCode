@@ -2,8 +2,8 @@
   "name": "@qn/desktop",
   "private": true,
   "version": "0.0.1",
-  "productName": "QingCode Next",
-  "description": "QingCode Next desktop",
+  "productName": "QingCode",
+  "description": "QingCode desktop",
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {

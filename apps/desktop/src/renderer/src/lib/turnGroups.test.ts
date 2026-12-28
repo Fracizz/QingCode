@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { includeWorkSummary, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
+import { includeWorkSummary, interruptedErrorTitle, UNFINISHED_TURN_MESSAGE, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
 import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, needsTurnProgress, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
@@ -95,6 +95,14 @@ describe('summarizeTools', () => {
     expect(summarizeTools([cmd('1'), cmd('2', 1), cmd('3'), file('f', 2)])).toBe(
       '已运行 3 条命令 · 1 个失败 · 编辑了 2 个文件',
     )
+  })
+
+  it('读取、搜索等步骤按种类说明，排在命令、失败和改动之后', () => {
+    const tool = (name: string, target: string): ItemView =>
+      ({ kind: 'other', id: target, type: 'dynamicToolCall', summary: name, status: 'completed', toolDetails: { name, target, result: '' } })
+    expect(summarizeTools([think('a'), tool('Read', 'a.ts'), tool('Read', 'b.ts'), tool('Grep', 'foo'), cmd('1', 1), file('f', 1)]))
+      .toBe('已运行 1 条命令 · 1 个失败 · 编辑了 1 个文件 · 读取了 2 个文件 · 搜索了 1 次')
+    expect(summarizeTools([think('a'), tool('Read', 'a.ts')])).toBe('思考了 1 次 · 读取了 1 个文件')
   })
 
   it('只有思考时显示思考次数', () => {
@@ -220,4 +228,13 @@ describe('isGroupRunning', () => {
     expect(isGroupRunning([think('a', true)])).toBe(true)
     expect(isGroupRunning([cmd('1'), file('f')])).toBe(false)
   })
+})
+
+it('进程意外退出的轮次给出说明，标题区别于中断前的错误', () => {
+  const turns = [{ id: 't', itemIds: ['u'], outcome: 'interrupted', error: UNFINISHED_TURN_MESSAGE, startedAtMs: null, durationMs: null }] as TurnMeta[]
+  expect(turnTimeline([user('u')], turns)).toMatchObject([
+    { kind: 'item' }, { kind: 'stopped' }, { kind: 'turnError', error: UNFINISHED_TURN_MESSAGE, interrupted: true },
+  ])
+  expect(interruptedErrorTitle(UNFINISHED_TURN_MESSAGE)).toBe('对话意外中断')
+  expect(interruptedErrorTitle('429')).toBe('中断前的错误')
 })

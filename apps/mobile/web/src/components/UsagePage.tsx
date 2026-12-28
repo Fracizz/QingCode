@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import {
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
@@ -26,7 +27,6 @@ import {
   translateMessage,
   windowLabel,
   type AccountUsage,
-  type UsageReport,
   type UsageReports,
   type RateLimitSeverity,
   type RateLimitSnapshot,
@@ -36,19 +36,18 @@ import { ChevronRight } from 'lucide-react'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
-import { formatAddress } from '../link'
+import { formatConnectionAddress, isHubHost } from '../link'
 import { pageName } from '../names'
 import { NativeRequestError } from '../native'
-import { useApp, type AppState } from '../store'
+import { defaultAgentFor, useApp, type AppState } from '../store'
 import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import type { AgentKind, Target } from '../types'
-import { registerBackHandler } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
-import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary } from './RateLimitView'
+import { OpenCodeGoDetails, usePiQuota, quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
-import { AgentTag, Button, Empty, Header, Loading, Note, StatusDot } from './ui'
+import { AgentTag, Button, Dialog, Empty, Loading, Note, StatusDot } from './ui'
 
 type QuotaAgent = 'codex' | 'claude'
 
@@ -69,20 +68,16 @@ async function debounced(key: string, run: () => Promise<void>): Promise<void> {
 
 /**
  * 读取一台主机已打开会话的额度，不为此启动 Agent（适配规范 R9）。
- * 账号总用量只在详情或明确刷新时读取；返回 Claude 是否读取失败。
+ * 这里只刷新订阅额度。账号总用量等目标机报表返回后再决定是否读取。
  */
-async function readQuota(targetId: string, manual: boolean, detail = false): Promise<boolean> {
+async function readQuota(targetId: string, manual: boolean, selected?: QuotaAgent): Promise<boolean> {
   const app = useApp.getState()
   const agents = enabledAgents(app.agentSettings, targetId)
-  const opened = (agent: QuotaAgent) => agents.includes(agent) && app.sessions[sessionKey(targetId, agent)]?.opened === true
-  const tasks: Promise<void>[] = []
+  const opened = (agent: QuotaAgent) => (!selected || selected === agent) && agents.includes(agent) && app.sessions[sessionKey(targetId, agent)]?.opened === true
   const reason = manual ? 'manual' : 'automatic'
-  if (opened('codex')) {
-    tasks.push(app.refreshRateLimits(targetId, reason))
-    if (detail) tasks.push(app.refreshAccountUsage(targetId, reason))
-  }
-  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, !manual && detail ? 'detail' : reason) : null
-  const [claudeOk] = await Promise.all([claude, ...tasks])
+  const codex = opened('codex') ? app.refreshRateLimits(targetId, reason) : null
+  const claude = opened('claude') ? app.refreshClaudeRateLimits(targetId, !manual && selected ? 'detail' : reason) : null
+  const [claudeOk] = await Promise.all([claude, codex])
   return claudeOk === false
 }
 
@@ -92,7 +87,7 @@ async function refreshHosts(manual: boolean): Promise<void> {
   await Promise.all([app.loadTargets(reason), app.loadAgentSettings(reason)])
   const state = useApp.getState()
   await Promise.all(state.targets.filter((target) => targetAvailable(state, target))
-    .map((target) => readQuota(target.id, manual, manual)))
+    .map((target) => readQuota(target.id, manual)))
 }
 
 const toneText: Record<RateLimitSeverity, string> = {
@@ -142,12 +137,13 @@ function useUsageAgents(targetId: string): AgentKind[] {
 }
 
 function targetKindLabel(target: Target): string {
+  if (target.kind === 'direct' && isHubHost(target.host)) return 'Hub'
   return target.kind === 'ssh' ? t('远端') : target.kind === 'direct' ? t('直连') : t('本机')
 }
 
 /** 「用量」标签页：每台主机一张卡片，概览已启用 Agent 的额度状态。 */
 export function UsageHome() {
-  const targets = useApp((s) => s.targets.length > 0 ? s.targets : s.cachedQuotaTargets)
+  const targets = useDisplayTargets('available')
   const activeId = useApp((s) => s.activeId)
   const eventsConnected = useApp((s) => s.eventsConnected)
   const eventsError = useApp((s) => s.eventsError)
@@ -161,23 +157,22 @@ export function UsageHome() {
     if (onList && eventsConnected) void debounced(`auto:${activeId}`, () => refreshHosts(false))
   }, [onList, eventsConnected, activeId])
   const refresh = useCallback(() => debounced(`pull:${activeId}`, () => refreshHosts(true)), [activeId])
-  // 详情是标签页内的二级视图，系统返回键先回到主机列表。
-  useEffect(() => selected ? registerBackHandler(() => setSelectedId(null)) : undefined, [selected])
-
-  if (selected) return <UsageDetail key={JSON.stringify([activeId, selected.id])} target={selected} onBack={() => setSelectedId(null)} />
 
   return (
-    <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
-      disabled={!activeId} onRefresh={refresh} scrollKey={JSON.stringify(['workspace', 'usage', activeId])}>
-      {targets.length === 0 ? (eventsError || error ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
-        <>
-          <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>
-          <div className="qn-usage-hosts">
-            {targets.map((target) => <UsageHostCard key={target.id} target={target} onOpen={() => setSelectedId(target.id)} />)}
-          </div>
-        </>
-      )}
-    </PullToRefresh>
+    <>
+      <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
+        disabled={!activeId || !!selected} onRefresh={refresh} scrollKey={JSON.stringify(['workspace', 'usage', activeId])}>
+        {targets.length === 0 ? (eventsError || error ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
+          <>
+            <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>
+            <div className="qn-usage-hosts">
+              {targets.map((target) => <UsageHostCard key={target.id} target={target} onOpen={() => setSelectedId(target.id)} />)}
+            </div>
+          </>
+        )}
+      </PullToRefresh>
+      {selected && <UsageDetail key={JSON.stringify([activeId, selected.id])} target={selected} onClose={() => setSelectedId(null)} />}
+    </>
   )
 }
 
@@ -195,15 +190,15 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
           aria-label={t('查看 {name} 的用量', { name: target.name })}>
           <span className="min-w-0 flex-1">
             <span className="qn-usage-host-name">{target.name}</span>
-            {target.kind !== 'local' && <span className="qn-subtitle block truncate">{formatAddress(target.host, target.port)}</span>}
+            {target.kind !== 'local' && <span className="qn-subtitle block truncate">{formatConnectionAddress(target.host, target.port)}</span>}
           </span>
           {/* 本机目标的名称就是「本机」，再加来源标签只是重复。 */}
           {target.kind !== 'local' && <span className="qn-source-tag" data-kind={target.kind}>{targetKindLabel(target)}</span>}
-          <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
         </button>
-        {canConnect && <Button className="qn-usage-host-connect" aria-label={t('连接 {name}', { name: target.name })}
+        {canConnect && <Button className="qn-pill-action qn-usage-host-connect" data-accent aria-label={t('连接 {name}', { name: target.name })}
           onClick={() => useApp.getState().requestConnect(target.id)}>{t('连接')}</Button>}
         {(disabled || progress) && <span className="qn-usage-note shrink-0" role="status">{disabled ? t('已禁用') : progress}</span>}
+        <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
       </div>
       {agents.length > 0 ? (
         <div className="qn-usage-host-meters">
@@ -211,7 +206,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
             <div key={agent} className="qn-usage-meter">
               <div className="qn-usage-meter-head">
                 <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
-                <span className="qn-usage-meter-value text-qn-muted">{t('不提供额度数据')}</span>
+                <span className="qn-usage-meter-value text-qn-muted">{t('查看用量详情')}</span>
               </div>
             </div>
           ) : <HostMeter key={agent} targetId={target.id} agent={agent} snapshot={agent === 'codex' ? codex : claude} now={now} />)}
@@ -268,101 +263,121 @@ function HostWindow({ label, window, readAt, now }: { label: string; window: Rat
   )
 }
 
-function UsageDetail({ target, onBack }: { target: Target; onBack: () => void }) {
-  const codexOpened = useApp((s) => s.sessions[sessionKey(target.id, 'codex')]?.opened === true)
-  const claudeOpened = useApp((s) => s.sessions[sessionKey(target.id, 'claude')]?.opened === true)
-  const { available, canConnect, progress, error, disabled } = useUsageConnection(target)
+function UsageDetail({ target, onClose }: { target: Target; onClose: () => void }) {
   const agents = useUsageAgents(target.id)
-  const codexEnabled = agents.includes('codex')
-  const claudeEnabled = agents.includes('claude')
+  const preferred = useApp((s) => defaultAgentFor(s, target.id))
+  const [choice, setChoice] = useState<AgentKind>()
+  const agent = choice && agents.includes(choice) ? choice : agents.length ? preferred : undefined
+  return (
+    <Dialog title={target.name} onClose={onClose} className="qn-usage-sheet"
+      subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatConnectionAddress(target.host, target.port)}`}>
+      {agents.length > 1 && (
+        <div className="qn-segment qn-usage-agents mx-4" role="group" aria-label="Agent">
+          {agents.map((item) => (
+            <button key={item} type="button" aria-pressed={agent === item} onClick={() => setChoice(item)}>
+              {agentLabel(item)}
+            </button>
+          ))}
+        </div>
+      )}
+      <AgentUsage key={agent} target={target} agent={agent} />
+    </Dialog>
+  )
+}
+
+function AgentUsage({ target, agent }: { target: Target; agent?: AgentKind }) {
+  const opened = useApp((s) => !!agent && s.sessions[sessionKey(target.id, agent)]?.opened === true)
+  const { available, canConnect, progress, error, disabled } = useUsageConnection(target)
   const [claudeFailed, setClaudeFailed] = useState(false)
   const reportConnection = useApp((s) => gatewayAvailable(s) ? s.connections.find((item) => item.id === s.activeId) : undefined)
-  const [reports, setReports] = useState<UsageReports>({})
+  const [reports, setReports] = useState<UsageReports>()
   const [reportReadFailed, setReportReadFailed] = useState(false)
-  const [reportsLoading, setReportsLoading] = useState(false)
+  const [readingReports, setReadingReports] = useState(false)
+  const reportsLoading = !!reportConnection && (readingReports || !reports)
   const [reportRevision, setReportRevision] = useState(0)
+  const go = usePiQuota(target.id, available && agent === 'pi', reportRevision)
+  const showAccountUsage = useAccountUsageFallback(target.id, agent === 'codex' && available && opened,
+    reports?.codex, reportsLoading, reportRevision)
 
   useEffect(() => {
-    // 打开详情即用户主动查看：补读已打开会话的额度和总用量。
-    if (!available || (!codexOpened && !claudeOpened)) return
-    void debounced(`auto:${target.id}:${codexOpened}:${claudeOpened}`, async () => { await readQuota(target.id, false, true) })
-  }, [available, codexOpened, claudeOpened, target.id])
+    // 打开详情时补读已打开会话的额度。
+    if (!available || !opened || !agent || agent === 'pi') return
+    void debounced(`auto:${target.id}:${agent}`, async () => { await readQuota(target.id, false, agent) })
+  }, [available, opened, agent, target.id])
 
   useEffect(() => {
-    if (!reportConnection) return
+    if (!reportConnection || !agent) return
     let active = true
-    setReportsLoading(true)
+    setReadingReports(true)
     void getGateway().rpc<unknown>(reportConnection, 'usageReports.list', {
-      targetId: target.id, preferLive: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      targetId: target.id, agent, preferLive: true, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       ...(reportRevision > 0 ? { refresh: true } : {}),
     }).then((value) => {
       if (!active) return
       setReports(parseUsageReports(value))
       setReportReadFailed(false)
-      setReportsLoading(false)
+      setReadingReports(false)
     }, (error: unknown) => {
       // 老版本电脑尚未开放读取，保留原用量界面。
       if (!active) return
-      setReportsLoading(false)
-      setReports((previous) => previous.ccusageMissing ? { ...previous, ccusageMissing: undefined } : previous)
+      setReadingReports(false)
+      setReports((previous) => ({ ...previous, ccusageMissing: undefined }))
       setReportReadFailed(!(error instanceof NativeRequestError && error.code === 'forbidden'))
     })
     return () => { active = false }
-  }, [reportConnection, reportRevision, target.id, available])
+  }, [reportConnection, reportRevision, target.id, agent, available])
 
-  const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id]), async () => {
+  const refresh = () => debounced(JSON.stringify(['manual', useApp.getState().activeId, target.id, agent]), async () => {
+    if (reportConnection) setReadingReports(true)
     setReportRevision((value) => value + 1)
-    if (!available) return
+    if (!available || !agent || agent === 'pi') return
     setClaudeFailed(false)
     const app = useApp.getState()
     // 用户点击读取或下拉刷新时，才打开尚未运行的 Codex。
-    if (codexEnabled && !codexOpened) await app.ensureOpen(target.id, 'codex')
+    if (agent === 'codex' && !opened) await app.ensureOpen(target.id, 'codex')
     if (useApp.getState().activeId !== app.activeId) return
-    setClaudeFailed(await readQuota(target.id, true, true))
+    setClaudeFailed(await readQuota(target.id, true, agent))
   })
 
   const hintFor = useCcusageInstallHint(reportConnection, target.id, target.kind === 'direct',
     () => setReportRevision((value) => value + 1))
-  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports.ccusageMissing) : undefined
+  const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports?.ccusageMissing) : undefined
 
   return (
-    <>
-      <Header title={target.name} onBack={onBack}
-        subtitle={target.kind === 'local' ? undefined : `${targetKindLabel(target)} · ${formatAddress(target.host, target.port)}`} />
-      <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
-        disabled={!reportConnection && (!available || (!codexEnabled && !claudeEnabled))} onRefresh={refresh}>
-        {!available && <div>
-          <Note message={disabled ? t('目标已禁用，请在电脑的连接设置中启用。') : progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
-            tone={!disabled && error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
-            onAction={() => useApp.getState().requestConnect(target.id)} />
-          {progress && target.kind === 'ssh' && <p className="qn-usage-note">{t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')}</p>}
-        </div>}
-        {agents.length === 0 && <Empty>{t('未启用 Agent')}</Empty>}
-        {reportReadFailed && <p className="qn-usage-error" role="status">{t('无法读取已导入的用量报表')}</p>}
-        {codexEnabled && (
-          <UsageCard agent="codex">
-            <CodexQuotaSection targetId={target.id} available={available} opened={codexOpened} onRead={refresh} />
-            <CodexUsageSection targetId={target.id} opened={codexOpened} report={reports.codex} />
-            <CodexAccountSection targetId={target.id} />
-            <UsageHistorySection report={reports.codex} loading={reportsLoading} />
-          </UsageCard>
-        )}
-        {claudeEnabled && (
-          <UsageCard agent="claude">
-            <ClaudeQuotaSection targetId={target.id} opened={claudeOpened} failed={claudeFailed && available} />
-            <UsageHistorySection report={reports.claude} loading={reportsLoading} installHint={installHint('claude')} />
-          </UsageCard>
-        )}
-        {agents.includes('pi') && (
-          <UsageCard agent="pi">
-            <UsageSection agent="pi" title={t('额度')}>
-              <p className="qn-usage-empty-text">{t('不提供账号额度数据。打开对话即可查看用量。')}</p>
-            </UsageSection>
-            <UsageHistorySection report={reports.pi} loading={reportsLoading} installHint={installHint('pi')} />
-          </UsageCard>
-        )}
-      </PullToRefresh>
-    </>
+    <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
+      disabled={!agent || (!reportConnection && (!available || agent === 'pi'))} onRefresh={refresh}>
+      {!available && <div>
+        <Note message={disabled ? t('目标已禁用，请在电脑的连接设置中启用。') : progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
+          tone={!disabled && error ? 'error' : 'muted'} actionLabel={canConnect ? t('连接主机') : undefined}
+          onAction={() => useApp.getState().requestConnect(target.id)} />
+        {progress && target.kind === 'ssh' && <p className="qn-usage-note">{t('首次连接或 SSH 指纹变化时，请在电脑上确认指纹。')}</p>}
+      </div>}
+      {!agent && <Empty>{t('未启用 Agent')}</Empty>}
+      {reportReadFailed && <p className="qn-usage-error" role="status">{t('无法读取已导入的用量报表')}</p>}
+      {agent === 'codex' && (
+        <UsageCard agent="codex">
+          <CodexQuotaSection targetId={target.id} available={available} opened={opened} onRead={refresh} />
+          {showAccountUsage
+            ? <CodexUsageSection targetId={target.id} opened={opened} />
+            : <UsageHistorySection report={reports?.codex} loading={reportsLoading} />}
+          <CodexAccountSection targetId={target.id} />
+        </UsageCard>
+      )}
+      {agent === 'claude' && (
+        <UsageCard agent="claude">
+          <ClaudeQuotaSection targetId={target.id} opened={opened} failed={claudeFailed && available} />
+          <UsageHistorySection report={reports?.claude} loading={reportsLoading} installHint={installHint('claude')} />
+        </UsageCard>
+      )}
+      {agent === 'pi' && (
+        <UsageCard agent="pi">
+          <UsageSection agent="pi" title={t('额度')}>
+            {go ? <OpenCodeGoDetails view={go} /> : <p className="qn-usage-empty-text">{t('打开使用 OpenCode Go 的 pi 对话后，可在此查看额度。')}</p>}
+          </UsageSection>
+          <UsageHistorySection report={reports?.pi} loading={reportsLoading} installHint={installHint('pi')} />
+        </UsageCard>
+      )}
+    </PullToRefresh>
   )
 }
 
@@ -480,16 +495,18 @@ function CodexQuotaSection({ targetId, available, opened, onRead }: {
   )
 }
 
-function CodexUsageSection({ targetId, opened, report }: { targetId: string; opened: boolean; report?: UsageReport }) {
+function CodexUsageSection({ targetId, opened }: { targetId: string; opened: boolean }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
   const now = useNow()
-  const today = todayAccountUsageMetric(usage, report, new Date(now))
+  const updatedAt = useApp((s) => s.rateLimits[targetId]?.usageUpdatedAt)
+  const today = todayAccountUsageMetric(usage, undefined, new Date(now))
   return (
-    <UsageSection title={t('总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
+    <UsageSection title={t('账号总用量')} badge={loading && <span className="qn-usage-note ml-auto">{t('刷新中…')}</span>}>
       {error && <p className="qn-usage-error">{accountReadErrorText(error)}</p>}
-      {(usage || today.source) && <UsageStats usage={usage} today={today} now={now} />}
+      {updatedAt != null && <p className="qn-usage-note">{formatCachedQuotaTime(updatedAt)}</p>}
+      {usage && <UsageStats usage={usage} today={today} now={now} />}
       {!usage && !loading && !error && (
         <p className="qn-usage-empty-text">{opened ? t('暂无用量数据') : t('打开 Codex 后可查看')}</p>
       )}
@@ -498,18 +515,17 @@ function CodexUsageSection({ targetId, opened, report }: { targetId: string; ope
 }
 
 function UsageStats({ usage, today, now }: {
-  usage: AccountUsage | null | undefined; today: ReturnType<typeof todayAccountUsageMetric>; now: number
+  usage: AccountUsage; today: ReturnType<typeof todayAccountUsageMetric>; now: number
 }) {
   const days = recentUsageDays(usage, USAGE_DAYS)
-  const chart = usage && accountUsageChart(usage.daily, new Date(now))
-  const metrics = usage ? accountUsageMetrics(usage, days) : []
+  const chart = accountUsageChart(usage.daily, new Date(now))
+  const metrics = accountUsageMetrics(usage, days)
   return (
     <>
       <dl className="qn-usage-stats">
         <div className="qn-usage-stat qn-usage-stat-today">
           <dt>{today.label}</dt>
-          <dd><strong>{today.value}</strong>{today.unit && <span>{today.unit}</span>}</dd>
-          {today.source && <dd className="qn-usage-note">{today.source}</dd>}
+          <dd><strong>{today.unit ? today.value : t('暂无记录')}</strong>{today.unit && <span>{today.unit}</span>}</dd>
         </div>
         {metrics.map((tile) => (
           <div key={tile.label} className="qn-usage-stat">
@@ -519,7 +535,7 @@ function UsageStats({ usage, today, now }: {
         ))}
       </dl>
       {days.length > 0 && <DailyChart days={days} now={now} />}
-      {chart?.latest && <UsageCharts chart={chart} />}
+      {chart.latest && <UsageCharts chart={chart} />}
     </>
   )
 }

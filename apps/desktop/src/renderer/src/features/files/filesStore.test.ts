@@ -129,3 +129,25 @@ it('有未保存改动时，确认关闭最后一个标签后才收起文件面�
   useFiles.getState().confirmClose(false)
   expect(useFiles.getState()).toMatchObject({ open: false, activeId: null, tabs: [], prompt: null })
 })
+
+it('对话链接指向的文件不存在时改开同仓库其他工作区的文件，已有标签则合并', async () => {
+  const actual = '/repo-go/agent/view.go'
+  const missing = Object.assign(new Error('missing'), { code: 'not_found' })
+  vi.mocked(serverCall).mockImplementation((async (_target: string, method: string, params: { path: string }) => {
+    if (method === 'git.worktree.locate') return { path: actual, root: '/repo-go' }
+    if (params.path !== actual) throw missing
+    return { path: actual, content: 'abc', length: 3, size: 3, offset: 0, mtimeMs: 1, encoding: 'utf8', binary: false, truncated: false }
+  }) as never)
+  const link = { targetId: 'ssh', path: '/repo/agent/view.go', line: 2 }
+  openFile({ ...link, searchWorktrees: true })
+  await vi.waitFor(() => expect(useFiles.getState().tabs[0]).toMatchObject({
+    path: actual, title: 'view.go', status: 'ready', content: 'abc', line: 2, notice: expect.stringContaining(actual),
+  }))
+  const id = useFiles.getState().tabs[0]!.id
+  openFile({ ...link, line: 3, searchWorktrees: true })
+  await vi.waitFor(() => expect(useFiles.getState().tabs).toHaveLength(1))
+  expect(useFiles.getState()).toMatchObject({ activeId: id, tabs: [{ id, line: 3, status: 'ready' }] })
+  // 文件树等入口不查找其他工作区，照常报错。
+  openFile(link)
+  await vi.waitFor(() => expect(useFiles.getState().tabs[1]).toMatchObject({ path: link.path, status: 'error', errorCode: 'not_found' }))
+})

@@ -128,21 +128,25 @@ export const useMobile = create<MobileState>((set, get) => {
 
     revoke: async (id) => {
       await run(t('撤销设备'), t('撤销设备失败'), async () => {
-        await call('mobile.revokeDevice', { id })
-        await refreshDevices()
+        // 配对先解除，随后移出账户可能失败，名单都要刷新。
+        try {
+          await call('mobile.revokeDevice', { id })
+        } finally {
+          await refreshDevices()
+        }
         showNotice(t('设备已撤销'))
       })
     },
 
     regenerate: async () => {
       await run(t('重新生成证书'), t('重新生成证书失败'), async () => {
-        const result = await call('mobile.regenerateCert')
-        await refreshDevices()
-        set((state) => ({
-          settings: state.settings
-            ? { ...state.settings, fingerprint: result.fingerprint }
-            : state.settings,
-        }))
+        // 证书可能已经换好，只是手机没能移出账户，指纹和名单都要重新读取。
+        try {
+          await call('mobile.regenerateCert')
+        } finally {
+          await refreshDevices()
+          set({ settings: await call('mobile.getSettings') })
+        }
         showNotice(t('证书已重新生成，所有配对已解除，请从电脑重新复制连接信息'), 0)
       })
     },

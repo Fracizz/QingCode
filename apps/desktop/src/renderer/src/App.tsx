@@ -6,6 +6,7 @@ import { ChatPanel } from './components/ChatPanel'
 import { CredentialDialog } from './components/CredentialDialog'
 import { DirectoryPicker } from './components/DirectoryPicker'
 import { ForceUpdateDialog } from './components/ForceUpdateDialog'
+import { JoinRequestDialog } from './components/AccountJoin'
 import { SshNodeInstallDialog } from './components/SshNodeInstallDialog'
 import { HostKeyDialog } from './components/HostKeyDialog'
 import { ImportProjectSourcesDialog } from './components/ImportProjectSourcesDialog'
@@ -26,6 +27,8 @@ import { ImportProjectGroupDialog, type ProjectImportChoice } from './components
 import { scanProjectRepos } from './lib/projectGroups'
 import { ErrorNote, Modal, Spinner } from './components/ui'
 import { ProjectFilesView, useWorkspaceScope, WorkspaceDock } from './components/shell/WorkspaceDock'
+import { startThreadAttention } from './store/threadAttention'
+import { trackVisibleResults } from './features/agentctl/visibleResults'
 import { installAgentUiEvents } from './features/agentctl/agentUiEvents'
 import { QuickOpen } from './features/explorer'
 import { isSamePath } from './features/explorer/treeModel'
@@ -59,6 +62,7 @@ import { useUi } from './store/ui'
 // Agent 经 qn 命令发来的提醒与打开文件请求（全局只装一次）。
 installAgentUiEvents()
 import { prefersTerminal, startConversation } from './features/terminal/agentConversation'
+import { HandoffHost } from './features/handoff/HandoffDialog'
 
 const ScheduleCenter = lazy(() => import('./features/schedule/ScheduleCenter').then(({ ScheduleCenter }) => ({ default: ScheduleCenter })))
 const SettingsPage = lazy(() => import('./features/settings/SettingsPage').then(({ SettingsPage }) => ({ default: SettingsPage })))
@@ -88,6 +92,8 @@ function WorkspaceSideChat({ visible, onConnect }: { visible: boolean; onConnect
  * ├ Sidebar：目标切换 / 新会话 / 项目→会话树 / 底部入口与品牌 │ Main：会话顶栏 + 消息流 + 输入框 ┤
  */
 export default function App() {
+  useEffect(startThreadAttention, [])
+  useEffect(trackVisibleResults, [])
   const entered = useBootSplash()
   // 错峰入场只在启动时播一次；之后侧栏等分区重新挂载（收起再展开）不再重播。
   const [entranceDone, setEntranceDone] = useState(false)
@@ -134,16 +140,17 @@ export default function App() {
   const projectTrigger = useRef<HTMLButtonElement | null>(null)
   const projectFolderTrigger = useRef<HTMLButtonElement | null>(null)
   const createdProject = useRef<Project | null>(null)
-  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
+  const [projectDraft, setProjectDraft] = useState<{ targetId: string; path: string; name?: string; mode?: CreateProjectMode; members?: string[] } | null>(null)
   const [savingProject, setSavingProject] = useState(false)
   const [projectSaveError, setProjectSaveError] = useState<string | null>(null)
-  const projectTarget = targets.find(({ id }) => id === projectDraft?.targetId)
+  const projectTarget = targets.find((target) => target.id === projectDraft?.targetId && !isTargetDisabled(target))
   const [projectHostId, setProjectHostId] = useState<string | null>(null)
   const projectHost = targets.find(({ id }) => id === projectHostId)
   const projectConnection = projectHost ? states[projectHost.id] : undefined
   const localProjects = useProjects((s) => s.byTarget[LOCAL_TARGET.id])
   const [firstRunComplete, setFirstRunComplete] = useState(readFirstRunComplete)
-  const showFirstRun = !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
+  const localDisabled = isTargetDisabled(targets.find((target) => target.id === LOCAL_TARGET.id))
+  const showFirstRun = !localDisabled && !firstRunComplete && targetsLoaded && selectedId === LOCAL_TARGET.id
     && targets.every(({ kind }) => kind === 'local') && localProjects && !localProjects.loading
     && !localProjects.error && localProjects.projects.length === 0
   // 引导进行中的步骤：选好位置后进入「准备 AI 助手」。远程路线保存连接后仍停在第一步，直到选好目录。
@@ -159,6 +166,13 @@ export default function App() {
     name?: string
     fromCreateDialog: boolean
   } | null>(null)
+  // 一次选了多个目录：已保存的沿用原信任状态，其余统一询问一次。
+  const [pendingBatch, setPendingBatch] = useState<{
+    targetId: string
+    paths: string[]
+    newPaths: string[]
+    fromCreateDialog: boolean
+  } | null>(null)
   // 所选目录下有多个仓库时，改为询问导入方式。
   const [pendingGroup, setPendingGroup] = useState<{
     project: NonNullable<typeof pendingProject>
@@ -172,6 +186,7 @@ export default function App() {
     memberPaths: string[]
   } | null>(null)
   const projectGroupRequest = useUi((s) => s.projectGroupRequest)
+  const targetOpenRequest = useUi((s) => s.targetOpenRequest)
   const importingSources = useProjectSources((s) => s.dialogOpen)
 
   const [targetForm, setTargetForm] = useState<{
@@ -251,9 +266,8 @@ export default function App() {
       const navigated = selectedTargetDuringStartup.current
       const restoreLast = loaded && settings.general.restoreLastTargetOnStartup && !navigated
       const conversation = navigated ? null : readLastConversation()
-      useTargets.getState().connectOnStartup(restoreLast, conversation?.targetId)
-      // 目标已删除、已禁用或不自动连接时不会被选中，保持原来的启动页面。
-      if (conversation && useTargets.getState().selectedId === conversation.targetId) void restoreLastConversation(conversation)
+      const canRestore = useTargets.getState().connectOnStartup(restoreLast, conversation?.targetId)
+      if (conversation && canRestore) void restoreLastConversation(conversation)
       stopTracking = trackLastConversation()
     })
     void useLegacy.getState().detectNow()
@@ -523,6 +537,41 @@ export default function App() {
     }
   }
 
+  const saveBatch = async ({ targetId, paths, newPaths, fromCreateDialog }: NonNullable<typeof pendingBatch>, trusted?: boolean) => {
+    const failed: string[] = []
+    await saveProject({ targetId, path: paths[0]!, fromCreateDialog }, trusted, async () => {
+      let last: Project | null = null
+      for (const path of paths) {
+        const saved = await useProjects.getState().add(targetId, path, newPaths.includes(path) ? trusted : undefined)
+        if (saved) last = saved
+        else failed.push(path)
+      }
+      return last
+    })
+    // 全部失败时 saveProject 已提示原因，这里只补充部分失败的目录。
+    if (failed.length && failed.length < paths.length) {
+      useCodex.setState({ notice: t('以下项目添加失败：{paths}', { paths: failed.join('\n') }) })
+    }
+  }
+
+  const confirmProjects = async (targetId: string, paths: string[], fromCreateDialog: boolean) => {
+    if (!fromCreateDialog && targetId !== selectedId) selectTarget(targetId)
+    if (fromCreateDialog) setSavingProject(true)
+    try {
+      const projects = await call('projects.list', { targetId })
+      const newPaths = paths.filter((path) => !projects.some((item) => isSamePath(item.path, path)))
+      const batch = { targetId, paths, newPaths, fromCreateDialog }
+      if (newPaths.length) setPendingBatch(batch)
+      else await saveBatch(batch)
+    } catch (err) {
+      const error = friendlyError(err, t('加载项目失败'))
+      if (fromCreateDialog) setProjectSaveError(error)
+      else useCodex.setState({ notice: error })
+    } finally {
+      if (fromCreateDialog) setSavingProject(false)
+    }
+  }
+
   const importProjects = async (project: NonNullable<typeof pendingProject>, choice: ProjectImportChoice) => {
     const { targetId, name } = project
     const store = useProjects.getState()
@@ -561,6 +610,19 @@ export default function App() {
     setProjectDraft({ targetId: projectGroupRequest.targetId, path: '', mode: 'group', members: [projectGroupRequest.path] })
   }, [projectGroupRequest])
 
+  // 「我的设备」里打开另一台设备：切到它并连接，它的项目随后出现在侧栏。
+  useEffect(() => {
+    if (!targetOpenRequest) return
+    useUi.setState({ targetOpenRequest: null })
+    const { targetId, addProject, project } = targetOpenRequest
+    closeSettings()
+    onSelect(targetId)
+    if (addProject) setProjectHostId(targetId)
+    if (!project) return
+    void useProjects.getState().select(project)
+    useUi.getState().revealThreadList({ targetId, projectId: project.id, threadKey: null, focusProject: true })
+  }, [targetOpenRequest])
+
   return (
     <TooltipProvider delayDuration={tooltipDelay} skipDelayDuration={200}>
     <SharedTooltip />
@@ -579,7 +641,7 @@ export default function App() {
             onAddProject={(trigger) => {
               projectTrigger.current = trigger
               setProjectSaveError(null)
-              setProjectDraft({ targetId: LOCAL_TARGET.id, path: '' })
+              setProjectDraft({ targetId: localDisabled ? selectedId : LOCAL_TARGET.id, path: '' })
             }}
             onMobile={() => openSettings('mobile')}
             onRemoteConnections={() => openSettings('connections')}
@@ -649,6 +711,7 @@ export default function App() {
       )}
 
       <ForceUpdateDialog />
+      <JoinRequestDialog />
       <SshNodeInstallDialog onConnect={(id, credentials) => void connectAndRefresh(id, credentials)} />
       {projectDraft && (
         <CreateProjectDialog
@@ -679,8 +742,9 @@ export default function App() {
             setProjectSaveError(null)
             setProjectDraft((draft) => draft?.targetId === targetId ? draft : { targetId, path: '' })
           }}
-          onBrowse={(id) => {
+          onBrowse={(id, name) => {
             setProjectSaveError(null)
+            setProjectDraft((draft) => draft && { ...draft, name })
             setProjectHostId(id)
             requestConnect(id)
           }}
@@ -753,8 +817,13 @@ export default function App() {
           onCloseAutoFocus={projectDraft ? restoreProjectFolderFocus : undefined}
           onConfirm={(path) => {
             closeProjectBrowser()
+            // 选好目录直接确认信任，不必再点「创建项目」；取消时回到创建对话框并保留所选目录。
             if (projectDraft) setProjectDraft((draft) => draft && { ...draft, path })
-            else void confirmProject(projectHost.id, path, false)
+            void confirmProject(projectHost.id, path, Boolean(projectDraft), projectDraft?.name)
+          }}
+          onConfirmMany={(paths) => {
+            closeProjectBrowser()
+            void confirmProjects(projectHost.id, paths, Boolean(projectDraft))
           }}
         />
       )}
@@ -767,8 +836,13 @@ export default function App() {
             useUi.getState().closeDirectoryPicker()
             void confirmProject(pickerTargetId, path, false)
           }}
+          onConfirmMany={(paths) => {
+            useUi.getState().closeDirectoryPicker()
+            void confirmProjects(pickerTargetId, paths, false)
+          }}
         />
       )}
+      <HandoffHost />
       {pendingGroup && (
         <ImportProjectGroupDialog
           scan={pendingGroup.scan}
@@ -783,7 +857,7 @@ export default function App() {
       )}
       {pendingProject && (
         <TrustProjectDialog
-          path={pendingProject.path}
+          paths={[pendingProject.path]}
           onClose={() => setPendingProject(null)}
           onChoose={(trusted) => {
             setPendingProject(null)
@@ -791,9 +865,19 @@ export default function App() {
           }}
         />
       )}
+      {pendingBatch && (
+        <TrustProjectDialog
+          paths={pendingBatch.newPaths}
+          onClose={() => setPendingBatch(null)}
+          onChoose={(trusted) => {
+            setPendingBatch(null)
+            void saveBatch(pendingBatch, trusted)
+          }}
+        />
+      )}
       {pendingWorkspace && (
         <TrustProjectDialog
-          path={pendingWorkspace.project.path}
+          paths={[pendingWorkspace.project.path]}
           onClose={() => setPendingWorkspace(null)}
           onChoose={(trusted) => {
             setPendingWorkspace(null)

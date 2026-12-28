@@ -7,7 +7,7 @@ self.addEventListener('push', (event) => {
   const body = approval
     ? english ? 'An agent needs your response. Tap to open.' : 'Agent 正在等待你处理，点按打开。'
     : english ? 'This turn has ended. Tap to view.' : '本轮对话已结束，点按查看。'
-  event.waitUntil(self.registration.showNotification('QingCode Next', {
+  event.waitUntil(self.registration.showNotification('QingCode', {
     body, icon: '/web/icon.png', tag: approval ? 'qingcode-approval' : 'qingcode-turn',
   }))
 })

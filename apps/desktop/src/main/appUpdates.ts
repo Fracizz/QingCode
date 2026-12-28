@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, readFileSync } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -168,30 +168,45 @@ function launchInstaller(file: string): Promise<void> {
 
 export function registerAppUpdates(windowContents: () => WebContents | undefined, smoke: boolean) {
   const enabled = app.isPackaged && !smoke && process.platform === 'win32'
+  // 安装类型来自本次打包的 ASAR。覆盖安装后旧的运行时文件可能仍在磁盘上。
+  const offline = enabled && JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).qnPackageVariant === 'offline'
   const directory = join(app.getPath('userData'), 'app-updates')
-  const cleaned = enabled ? rm(directory, { recursive: true, force: true }).catch(() => undefined) : Promise.resolve()
   let offer: AppUpdate | null = null
-  let currentCheck: Promise<AppUpdate | null> | undefined
+  let currentCheck: { allowBeta: boolean; result: Promise<AppUpdate | null> } | undefined
   let staged: { version: string; file: string; sha256: string } | undefined
   let busy = false
   let active: { version: string; source: UpdateSource; controller: AbortController; done: Promise<unknown> } | undefined
 
-  const check = () => {
-    if (!enabled) return Promise.resolve(null)
-    if (!currentCheck) {
-      currentCheck = findAppUpdate(app.getVersion(), 'windows', async (url) =>
-        JSON.parse(await readText(url, 8 * 1024 * 1024)),
-      ).then((latest) => {
-        offer = latest
-        return latest
-      }).finally(() => { currentCheck = undefined })
-    }
-    return currentCheck
-  }
+  const betaDefault = offline ? null : app.getVersion().includes('-beta.')
+  ipcMain.handle('updates:beta-default', (event) =>
+    event.senderFrame === windowContents()?.mainFrame ? betaDefault : null)
 
-  ipcMain.handle('updates:check', (event) => {
-    if (event.senderFrame !== windowContents()?.mainFrame) return null
-    return check()
+  ipcMain.handle('updates:check', (event, preference: unknown) => {
+    if (!enabled || event.senderFrame !== windowContents()?.mainFrame) return null
+    const allowBeta = !offline && (typeof preference === 'boolean' ? preference : betaDefault === true)
+    if (currentCheck?.allowBeta === allowBeta) return currentCheck.result
+
+    // 切换通道后，旧请求不能覆盖新请求的可下载版本。
+    const result = findAppUpdate(app.getVersion(), offline ? 'windows-offline' : 'windows',
+      async (url) => JSON.parse(await readText(url, 8 * 1024 * 1024)), undefined, allowBeta,
+    ).then((latest) => {
+      if (currentCheck?.result !== result) return null
+      offer = latest
+      return latest
+    }).finally(() => {
+      if (currentCheck?.result === result) currentCheck = undefined
+    })
+    currentCheck = { allowBeta, result }
+    return result
+  })
+
+  // 换源等待旧文件清理时，取消也要阻止排队的新下载。
+  let cancelGeneration = 0
+  ipcMain.handle('updates:cancel', (event) => {
+    const contents = windowContents()
+    if (!contents || event.senderFrame !== contents.mainFrame) return
+    cancelGeneration++
+    active?.controller.abort()
   })
 
   ipcMain.handle('updates:download', async (event, version: unknown, source: unknown) => {
@@ -203,9 +218,11 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     if (staged?.version === update.version) return true
     // 下载中改选另一来源：中断当前下载，等它清理完文件后从新来源重下。
     if (busy && active?.version === update.version && active.source !== selected.source) {
+      const generation = cancelGeneration
       const previous = active
       previous.controller.abort()
       await previous.done.catch(() => undefined)
+      if (generation !== cancelGeneration) return 'cancelled'
       if (staged?.version === update.version) return true
     }
     if (busy) return false
@@ -215,14 +232,15 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       if (!controller.signal.aborted && !contents.isDestroyed()) contents.send('updates:progress', progress)
     }
     const run = (async () => {
-      await cleaned
       await mkdir(directory, { recursive: true, mode: 0o700 })
       if (staged) await rm(staged.file, { force: true })
       staged = undefined
       const file = join(directory, selected.name)
       await rm(file, { force: true })
       try {
-        staged = { version: update.version, ...(await downloadInstaller(selected, file, report, controller.signal)) }
+        const installer = await downloadInstaller(selected, file, report, controller.signal)
+        controller.signal.throwIfAborted()
+        staged = { version: update.version, ...installer }
       } catch (error) {
         await rm(file, { force: true }).catch(() => undefined)
         throw error
@@ -237,7 +255,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       await run
       return true
     } catch (error) {
-      if (controller.signal.aborted) return false
+      if (controller.signal.aborted) return 'cancelled'
       throw error
     }
   })
@@ -267,4 +285,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       if (!started) busy = false
     }
   })
+
+  // 清理器每次删除前复查，不能动下载中或正在等待安装的包。
+  return (file: string) => busy || staged?.file === file
 }

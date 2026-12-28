@@ -8,6 +8,8 @@ import {
   hasQuotaReading,
   needsClaudeQuotaFollowup,
   parseQuotaReadings,
+  openCodeGoProvider,
+  refreshOpenCodeGoQuota,
   pickAccount,
   pickAccountUsage,
   pickClaudeSnapshot,
@@ -29,6 +31,7 @@ import {
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
+import { prefsFor, resolveSelection } from '../models'
 import { getGateway } from '../client'
 import { useMobilePreferences } from '../mobilePreferences'
 import { friendlyError, isRecord, makeId, parseStoredRecord, parseTargets } from '../state'
@@ -83,7 +86,20 @@ export function quotaReadAt(state: AppState, targetId: string, agent: 'codex' | 
   return (agent === 'codex' ? state.rateLimits[targetId]?.updatedAt : state.claudeRateLimits[targetId]?.observedAt) ?? null
 }
 
+export function piQuotaProvider(s: AppState, targetId: string) {
+  const key = sessionKey(targetId, 'pi')
+  const models = s.models[key]?.models ?? []
+  const selected = s.selectedAgent === 'pi' && s.selectedTargetId === targetId
+  const threadId = selected ? s.selectedThreadId : null
+  const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
+  const draft = selected && s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined
+  const prefs = prefsFor(s.modelPrefs, 'pi', key, threadId, models, thread?.lastTurnConfig ?? thread?.savedConfig)
+  const model = draft?.prefs?.model ?? draft?.preset?.model ?? prefs.model ?? resolveSelection(models, prefs).model?.model
+  return openCodeGoProvider(model)
+}
+
 export type QuotaActions = {
+  refreshPiQuota: (targetId: string) => Promise<void>
   refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   refreshClaudeRateLimits: (targetId: string, reason?: ClaudeQuotaRefreshReason) => Promise<boolean>
   refreshAccountUsage: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
@@ -135,11 +151,13 @@ export function createMobileQuota({
     void queueStorageWrite(key, () => gateway.storageSet(key, null))
   }
 
-  const remember = (targetId: string, agent: 'codex' | 'claude', reading: QuotaReading): void => {
+  const remember = (targetId: string, agent: 'codex' | 'claude', reading: QuotaReading | null): void => {
     const state = get()
     const conn = activeConnection(state)
     if (!conn) return
-    const readings = { ...state.quotaReadings, [sessionKey(targetId, agent)]: reading }
+    const readings = { ...state.quotaReadings }
+    if (reading) readings[sessionKey(targetId, agent)] = reading
+    else delete readings[sessionKey(targetId, agent)]
     // 离线用量页只需要主机的显示信息。
     const targets = (state.targets.length > 0 ? state.targets : state.cachedQuotaTargets)
       .filter(({ id }) => readings[sessionKey(id, 'codex')] || readings[sessionKey(id, 'claude')])
@@ -192,7 +210,8 @@ export function createMobileQuota({
     if (claudeQuotaBlocked(snapshot)) pauseQueues([desktopId, targetId, 'claude'], '当前额度已用完，队列已暂停')
   }
 
-  const clearCodexQuota = (targetId: string): void => {
+  const clearCodexQuota = (targetId: string, accountChanged = false): void => {
+    if (accountChanged) remember(targetId, 'codex', null)
     rateRefresh.delete(targetId)
     usageRefresh.delete(targetId)
     set((state) => {
@@ -256,6 +275,14 @@ export function createMobileQuota({
   }
 
   const actions: QuotaActions = {
+    refreshPiQuota: async (targetId) => {
+      const state = get()
+      const session = state.sessions[sessionKey(targetId, 'pi')]
+      if (!state.eventsConnected || !session?.opened || session.linkInterrupted
+        || !quotaRefreshPolicy.allows(session.key, 'pi', 'automatic', !inBackground())) return
+      const provider = piQuotaProvider(state, targetId)
+      if (provider) await refreshOpenCodeGoQuota(session.rpc, provider, useMobilePreferences.getState().codexQuotaRefreshMinutes)
+    },
     refreshRateLimits: async (targetId, reason = 'automatic') => {
       const busy = rateRefresh.get(targetId)
       if (busy) return busy

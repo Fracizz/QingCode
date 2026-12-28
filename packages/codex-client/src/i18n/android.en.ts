@@ -58,6 +58,16 @@ export default {
   '电脑返回 HTTP {status}': 'The computer returned HTTP {status}',
   '电脑拒绝了请求': 'The computer rejected the request',
 
+  // 账户互联
+  '账户请求路径不受支持': 'Unsupported account request path',
+  '账户请求内容格式不正确': 'Invalid account request body',
+  '只能签名账户登录内容': 'Only account sign-in content can be signed',
+  '签名校验参数格式不正确': 'Invalid signature verification parameters',
+  '本机账户密钥不存在，请移除账户后重新加入': 'The account key is missing on this phone. Remove the account and join again',
+  '本机账户密钥已失效，请移除账户后重新加入': 'The account key on this phone is no longer valid. Remove the account and join again',
+  '系统密钥库不可用，无法使用账户功能': 'The system keystore is unavailable, so accounts cannot be used',
+  '无法删除本机账户密钥，请重试': 'Cannot delete the account key on this phone. Try again',
+
   // 事件流
   '事件流已断开': 'Event stream disconnected',
   '事件流 60 秒无数据，已断开': 'Event stream disconnected after 60 seconds without data',
@@ -108,9 +118,10 @@ export default {
   '当前设备无法打开系统安装包选择界面': 'This device cannot open the system package picker',
   '系统未返回有效的 APK 文件': 'The system did not return a valid APK file',
   '此文件不是可读取的 Android 安装包': 'This file is not a readable Android package',
-  '此安装包不是 QingCode Next': 'This package is not QingCode Next',
+  '此安装包不是 QingCode': 'This package is not QingCode',
   '安装包与当前应用的签名不一致': "The package signature does not match the current app's",
   '请选择版本号高于当前应用的安装包': 'Choose a package with a higher version than the current app',
+  '只能证明加入申请': 'Only join requests can be proven',
   '在系统设置允许 QingCode 安装应用后，请重试安装':
     'Allow QingCode to install apps in system settings, then try installing again',
   '无法读取或准备此 APK，请检查文件及手机剩余空间':

@@ -1,5 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
-import type { Connection, GatewayEvent } from './types'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { StreamMessageHandler } from './client'
+import type { Connection } from './types'
 import {
   advanceSeq,
   attachResult,
@@ -223,7 +224,7 @@ describe('MobileCodexTransport', () => {
   })
 })
 
-type StreamCb = (msg: { stream: string; event: GatewayEvent } | { stream: string; closed: true; error: string | null }) => void
+type StreamCb = StreamMessageHandler
 
 function fakeStreamGateway() {
   const listeners = new Set<StreamCb>()
@@ -242,6 +243,32 @@ function fakeStreamGateway() {
 }
 
 describe('EventStreamController', () => {
+  it('记录对端关闭和重连的实际线路，不保留底层错误文字', async () => {
+    vi.useFakeTimers()
+    const { gateway, emit } = fakeStreamGateway()
+    const onLink = vi.fn()
+    const controller = new EventStreamController({ ...gateway, eventStreamRoute: (_conn, id) => id === 's1' ? 'lan' : 'hub' },
+      () => CONN, { onLink, onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() })
+    try {
+      gateway.openEvents.mockResolvedValueOnce('s1').mockResolvedValueOnce('s2')
+      controller.start()
+      await vi.advanceTimersByTimeAsync(50)
+      emit({ stream: 's1', closed: true, error: 'url and token', reason: 'peer_closed' })
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(onLink.mock.calls.map(([, entry]) => entry)).toEqual([
+        expect.objectContaining({ phase: 'connecting' }),
+        expect.objectContaining({ phase: 'connected', route: 'lan' }),
+        expect.objectContaining({ phase: 'disconnected', route: 'lan', elapsedMs: 50, reason: 'peer_closed' }),
+        expect.objectContaining({ phase: 'reconnecting' }),
+        expect.objectContaining({ phase: 'reconnected', route: 'hub' }),
+      ])
+      expect(JSON.stringify(onLink.mock.calls.map(([, entry]) => entry))).not.toContain('url and token')
+    } finally {
+      controller.stop()
+      vi.useRealTimers()
+    }
+  })
+
   it('回到前台时有新近心跳就沿用原流，超过一次心跳间隔无帧才重连', async () => {
     vi.useFakeTimers()
     const { gateway, emit } = fakeStreamGateway()
@@ -270,6 +297,99 @@ describe('EventStreamController', () => {
       controller.stop()
       vi.useRealTimers()
     }
+  })
+
+  describe('切换设备', () => {
+    const OTHER = { ...CONN, id: `${CONN.id}-other` }
+    async function setup() {
+      vi.useFakeTimers()
+      const { gateway: base, emit } = fakeStreamGateway()
+      let next = 0
+      base.openEvents.mockImplementation(async () => `s${++next}`)
+      const gateway = { ...base, resumeEvents: vi.fn(async (_stream: string) => undefined) }
+      const handlers = { onEvent: vi.fn(), onOpen: vi.fn(), onClose: vi.fn() }
+      let active: Connection = CONN
+      const controller = new EventStreamController(gateway, () => active, handlers)
+      const switchTo = async (conn: Connection, replays?: string[]) => {
+        controller.park(replays)
+        active = conn
+        controller.start()
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      controller.start()
+      await vi.advanceTimersByTimeAsync(0)
+      return { gateway, emit, handlers, controller, switchTo }
+    }
+    afterEach(() => { vi.useRealTimers() })
+
+    it('短时间内切回时立即沿用原流，期间的事件不混入当前设备', async () => {
+      const { gateway, emit, handlers, controller, switchTo } = await setup()
+      await switchTo(OTHER)
+      expect(gateway.closeEvents).not.toHaveBeenCalled()
+      emit({ stream: 's1', event: { name: 'settings.access' } })
+      expect(handlers.onEvent).not.toHaveBeenCalled()
+      handlers.onOpen.mockClear()
+
+      controller.park()
+      expect(controller.canResume(CONN)).toBe(true)
+      await switchTo(CONN)
+      expect(handlers.onOpen).toHaveBeenCalledTimes(1)
+      expect(gateway.resumeEvents).toHaveBeenCalledWith('s1')
+      expect(gateway.openEvents).toHaveBeenCalledTimes(2)
+      emit({ stream: 's1', event: { name: 'settings.access' } })
+      expect(handlers.onEvent).toHaveBeenCalledTimes(1)
+      controller.stop()
+      controller.releaseParked()
+      expect(gateway.closeEvents.mock.calls.flat().sort()).toEqual(['s1', 's2'])
+    })
+
+    it('超过一分钟、进入后台、换网或连接信息变化后关闭原流并重新连接', async () => {
+      for (const expire of ['timeout', 'background', 'network', 'edited'] as const) {
+        const { gateway, emit, controller, switchTo } = await setup()
+        await switchTo(OTHER)
+        if (expire === 'timeout') {
+          for (let i = 0; i < 3; i += 1) {
+            await vi.advanceTimersByTimeAsync(20_000)
+            emit({ stream: 's1', event: { name: 'ping' } })
+          }
+        } else if (expire === 'background') {
+          controller.setForeground(false)
+          controller.setForeground(true)
+        } else if (expire === 'network') controller.networkLost()
+        if (expire !== 'edited') expect(gateway.closeEvents).toHaveBeenCalledWith('s1')
+        controller.networkAvailable()
+        await switchTo(expire === 'edited' ? { ...CONN, port: CONN.port + 1 } : CONN)
+        expect(gateway.closeEvents).toHaveBeenCalledWith('s1')
+        expect(gateway.resumeEvents).not.toHaveBeenCalled()
+        controller.stop()
+        controller.releaseParked()
+        vi.useRealTimers()
+      }
+    })
+
+    it('原流断开、长时间无心跳或回放未结束时重新连接', async () => {
+      const replay = JSON.stringify(['local', 'claude'])
+      for (const broken of ['closed', 'silent', 'replaying'] as const) {
+        const { gateway, emit, controller, switchTo } = await setup()
+        await switchTo(OTHER, broken === 'replaying' ? [replay] : [])
+        if (broken === 'closed') emit({ stream: 's1', closed: true, error: null })
+        if (broken === 'silent') await vi.advanceTimersByTimeAsync(25_001)
+        const opened = gateway.openEvents.mock.calls.length
+        await switchTo(CONN)
+        expect(gateway.resumeEvents).not.toHaveBeenCalled()
+        expect(gateway.openEvents).toHaveBeenCalledTimes(opened + 1)
+        controller.stop()
+        controller.releaseParked()
+        vi.useRealTimers()
+      }
+      const { gateway, emit, controller, switchTo } = await setup()
+      await switchTo(OTHER, [replay])
+      emit({ stream: 's1', event: { name: 'mobile.replay.complete', payload: { targetId: 'local', agent: 'claude' } } })
+      await switchTo(CONN)
+      expect(gateway.resumeEvents).toHaveBeenCalledWith('s1')
+      controller.stop()
+      controller.releaseParked()
+    })
   })
 
   it('打开流后分发事件；断开按退避重连并对已打开目标重新 attach', async () => {

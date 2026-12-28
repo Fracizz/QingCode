@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isOpenCodeGoProvider, isRemoteAgentEvent, parseAgent, parseMobileProjectAdd, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -43,6 +43,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['account/read', []],
   ['account/rateLimits/read', []],
   ['qingcode/claude/quota/read', ['mode']],
+  ['qingcode/pi/quota/read', ['provider']],
   ['account/usage/read', []],
   ['account/rateLimitResetCredit/consume', ['idempotencyKey', 'creditId']],
   ['mcpServerStatus/list', ['threadId', 'detail', 'cursor']],
@@ -50,12 +51,14 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['qingcode/backgroundTasks/stop', ['threadId', 'taskId']],
   ['qingcode/commands/list', THREAD],
   ['qingcode/mcp/status', THREAD],
+  ['qingcode/contextUsage/read', THREAD],
 ])
 
 const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/read', ['codex']],
   ['account/rateLimits/read', ['codex', 'claude']],
   ['qingcode/claude/quota/read', ['claude']],
+  ['qingcode/pi/quota/read', ['pi']],
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
@@ -63,13 +66,14 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['qingcode/backgroundTasks/stop', ['claude', 'codex']],
   ['qingcode/commands/list', ['claude', 'pi']],
   ['qingcode/mcp/status', ['claude']],
+  ['qingcode/contextUsage/read', ['claude']],
 ])
 
 function pickFields(value: JsonRecord, fields: readonly string[]): JsonRecord {
   return Object.fromEntries(fields.filter((key) => hasOwn(value, key)).map((key) => [key, value[key]]))
 }
 
-const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'target.removed', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents'])
+const FORWARDED_EVENTS = new Set(['target.state', 'target.enabled', 'target.removed', 'projects.changed', 'codex.recv', 'server.evt', 'settings.access', 'settings.defaultAgents', 'account.ready'])
 
 export type RpcWhitelistResult =
   | { ok: true; method: MobileRpcMethod }
@@ -85,6 +89,14 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
   }
   if ((method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') && (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId)) {
     return { ok: false, code: 'invalid_params', message: '缺少目标' }
+  }
+  if (method === 'mobile.projects.add' && !parseMobileProjectAdd(params)) {
+    return { ok: false, code: 'invalid_params', message: '项目路径或信任选择无效' }
+  }
+  if (method === 'mobile.projects.manage' && (!isRecord(params) ||
+      ![params.targetId, params.id, params.path].every((value) => typeof value === 'string' && value.trim()) ||
+      (params.action !== 'hide' && params.action !== 'remove' && params.action !== 'trust'))) {
+    return { ok: false, code: 'invalid_params', message: '项目操作无效' }
   }
   if (method === 'server.req') {
     if (!isRecord(params) || typeof params.method !== 'string' || params.method === '') {
@@ -131,7 +143,11 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
       return { ok: false, code: 'invalid_params', message: '无效的对话目标参数' }
     }
-    if (inner === 'qingcode/claude/quota/read') {
+    if (inner === 'qingcode/pi/quota/read') {
+      if (!isRecord(args) || !isOpenCodeGoProvider(args.provider)) {
+        return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
+      }
+    } else if (inner === 'qingcode/claude/quota/read') {
       if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {
         return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
       }
@@ -161,9 +177,10 @@ export function mobileEventFromRouter(name: string, payload: unknown): GatewayEv
   if (name === 'codex.recv' && isRecord(payload)) {
     if (payload.seq === null || payload.replay === true || !isMobileAgentEvent(payload.msg)) return null
   }
-  // 桌面终端由网关另行按设备分发，定时任务管理事件只供电脑版使用。
+  // 桌面终端由网关另行按设备分发。手机接收实时提醒，不接收打开文件请求或定时任务管理事件。
   if (name === 'server.evt' && isRecord(payload) && typeof payload.name === 'string' &&
-    (payload.name.startsWith('term.') || payload.name === 'schedule.changed')) return null
+      (payload.name.startsWith('term.') || payload.name === 'schedule.changed' || payload.name === 'ui.open' || payload.name === 'node.projects.changed' ||
+      (payload.name === 'ui.notify' && payload.replay === true))) return null
   if (FORWARDED_EVENTS.has(name)) return { name, payload }
   if (name === 'hostKey.prompt') {
     const source = isRecord(payload) ? payload : {}
@@ -298,6 +315,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
 export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   const params = body.params
   const agent = isAgentKind(body.agent) ? body.agent : undefined
+  if (method === 'mobile.projects.add') return parseMobileProjectAdd(params)
   if (method === 'usageReports.list') return isRecord(params) ? pickFields(params, ['targetId', 'preferLive', 'agent', 'refresh', 'timeZone']) : {}
   // 手机只能指定目标，工具与来源固定为应用清单中的 ccusage。
   if (method === 'plugins.installCcusage' || method === 'plugins.cancelInstall') return { id: isRecord(params) ? params.targetId : undefined }
@@ -314,6 +332,12 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
   }
   if (method === 'server.req') {
     const next: JsonRecord = isRecord(params) ? { ...params } : {}
+    if (typeof next.method === 'string' && next.method.startsWith('schedule.continuation.')) {
+      const inner = isRecord(next.params) ? next.params : {}
+      return { targetId: next.targetId, method: next.method,
+        params: { ...pickFields(inner, ['agent', 'threadId', 'turnId', 'cwd', 'resetsAt']),
+          ...(!hasOwn(inner, 'agent') && agent ? { agent } : {}) } }
+    }
     if (agent) {
       if (!hasOwn(next, 'agent')) next.agent = agent
       const inner: JsonRecord = isRecord(next.params) ? { ...next.params } : {}

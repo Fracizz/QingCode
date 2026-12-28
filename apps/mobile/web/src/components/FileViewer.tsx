@@ -2,7 +2,7 @@ import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
 import { MermaidBlock } from './MermaidBlock'
 import { pdfFrameRef } from '@qn/codex-client/browser/pdfPreview'
 import { fenceFrontMatter, isHtmlPath, isMarkdownPath, markCallouts, MAX_HTML_PREVIEW_BYTES, projectPathKey, t } from '@qn/codex-client'
-import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
+import { prepareHtmlPreview, prepareMobileHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import { Code, Copy, Download, Eye, Link2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
@@ -20,6 +20,7 @@ import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, viewKind, t
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
+import { InteractiveHtml } from './InteractiveHtml'
 import { ZoomableImage } from './ZoomableImage'
 
 const DIFF_CLASS: Record<DiffRow['kind'], string> = {
@@ -30,54 +31,141 @@ const DIFF_CLASS: Record<DiffRow['kind'], string> = {
   context: '',
 }
 
-function HtmlPreview({ content, title }: { content: string; title: string }) {
-  const { document: srcDoc, scriptsRemoved } = useMemo(() => prepareHtmlPreview(content), [content])
+function HtmlPreview({ content, title, desktopId, targetId, path }: {
+  content: string; title: string; desktopId: string | null; targetId: string; path: string
+}) {
+  const source = useMemo(() => ({ desktopId, targetId, path, content }), [desktopId, targetId, path, content])
+  const [loaded, setLoaded] = useState<{
+    source: typeof source; preview: Awaited<ReturnType<typeof prepareMobileHtmlPreview>>; loading?: boolean
+  } | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const staticPreview = (incomplete: boolean) => ({
+      document: prepareHtmlPreview(source.content).document, interactive: false, incomplete, externalScript: false,
+    })
+    // 弱网下先展示可读的正文。快速加载时只解析一次，避免 iframe 闪烁。
+    const timer = setTimeout(() => {
+      setLoaded({ source, preview: staticPreview(false), loading: true })
+    }, 800)
+    prepareMobileHtmlPreview(source.content, source.path, async (path, kind) => {
+      const connection = projectConnection(source.desktopId)
+      if (!connection) return null
+      const params = kind === 'image'
+        ? { path, encoding: 'base64' as const, length: 5 * 1024 * 1024 }
+        : { path, encoding: 'utf8' as const, length: 512 * 1024, htmlPath: source.path }
+      const file = parseFsRead(await serverRpc(connection, {
+        targetId: source.targetId, method: 'fs.read', params,
+      }), path)
+      if (!file || file.truncated || file.offset !== 0 || file.encoding !== params.encoding || file.size > params.length) return null
+      if (kind === 'style') return file.binary ? null : file.content
+      return /^[a-z0-9+/]+={0,2}$/i.test(file.content) ? file.content : null
+    }, signal).then((preview) => {
+      if (!signal.aborted) setLoaded({ source, preview })
+    }).catch(() => {
+      if (!signal.aborted) setLoaded({ source, preview: staticPreview(true) })
+    }).finally(() => clearTimeout(timer))
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [source])
+  if (loaded?.source !== source) return <Loading />
+  const { document: html, interactive, incomplete, externalScript } = loaded.preview
+  const notice = [
+    incomplete && t('部分本地图片或样式未能加载'),
+    externalScript && t('仅支持内嵌脚本，外部脚本未加载'),
+  ].filter(Boolean).join(' ')
   return <>
-    {/* 手机没有网页预览运行入口，只说明脚本内容为何缺失。 */}
-    {scriptsRemoved && <Note message={t('页面脚本已停用，交互和脚本生成的内容不会显示。需要交互时在电脑版的网页预览中运行。')} />}
-    <iframe title={title} sandbox="" srcDoc={srcDoc} className="block min-h-0 w-full flex-1 border-0" />
+    {loaded.loading && <Loading text={t('正在加载本地图片和样式…')} />}
+    {notice && <Note message={notice} tone="warn" />}
+    {interactive
+      ? <InteractiveHtml title={title} html={html} notice={notice} />
+      : <iframe title={title} sandbox="" srcDoc={html} className="block min-h-0 w-full flex-1 border-0" />}
   </>
 }
 
-function TextView({ content, line }: { content: string; line: number | null }) {
-  const lines = useMemo(() => numberLines(content), [content])
-  const ref = useRef<HTMLDivElement>(null)
+const BLOCK_LINES = 72
+type CodeRow = { text: string; no?: number; kind?: DiffRow['kind']; oldNo?: number; newNo?: number }
 
+/** 未进入视口的块只保留一个原文节点，跨块选择和浏览器查找仍能覆盖完整文本。 */
+function CodeBlock({ rows, start, line }: { rows: CodeRow[]; start: number; line: number | null }) {
+  const block = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(start === 0 || typeof IntersectionObserver === 'undefined')
+  const target = line !== null && line > start && line <= start + rows.length
   useEffect(() => {
-    if (!line) return
-    // 目标行在已加载范围内才滚动；否则停在顶部，由"加载更多"补齐。
-    ref.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
-  }, [line, lines.length])
+    const element = block.current
+    if (!element || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry) return
+      // 用户拖动选区期间保留端点所在的 DOM 节点。
+      const selection = window.getSelection()
+      if (selection && !selection.isCollapsed && (element.contains(selection.anchorNode) || element.contains(selection.focusNode))) return
+      setNear(entry.isIntersecting)
+    }, { rootMargin: '800px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return <div ref={block} data-start={start}>
+    {near || target ? rows.map((row, index) => (
+      <div key={index} data-line={row.no} data-index={start + index}
+        className={`qn-code-row ${row.kind ? DIFF_CLASS[row.kind] : row.no === line ? 'qn-code-row-hit' : ''}`}>
+        <span className="qn-code-no">{row.no ?? (row.kind === 'add' ? row.newNo : row.oldNo)}</span>
+        <span className="qn-code-text">{row.text || ' '}</span>
+      </div>
+    )) : <div className="qn-code-plain" style={{ height: rows.length + 'lh' }}>{rows.map(({ text }) => text || ' ').join('\n')}</div>}
+  </div>
+}
 
-  if (lines.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('（空文件）')}</div>
-  return (
-    <div ref={ref} className="qn-code qn-scroll">
-      {lines.map((row) => (
-        <div key={row.no} data-line={row.no} className={`qn-code-row ${row.no === line ? 'qn-code-row-hit' : ''}`}>
-          <span className="qn-code-no">{row.no}</span>
-          <span className="qn-code-text">{row.text || ' '}</span>
-        </div>
-      ))}
-    </div>
-  )
+function CodeRows({ rows, line = null }: { rows: CodeRow[]; line?: number | null }) {
+  const blocks = useMemo(() => Array.from({ length: Math.ceil(rows.length / BLOCK_LINES) },
+    (_, i) => rows.slice(i * BLOCK_LINES, (i + 1) * BLOCK_LINES)), [rows])
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (line) ref.current?.querySelector(`[data-line="${line}"]`)?.scrollIntoView({ block: 'center' })
+  }, [line, rows.length])
+  return <div ref={ref} className="qn-code qn-scroll" onCopy={(event) => {
+    const selection = window.getSelection()
+    if (!selection?.rangeCount || selection.isCollapsed) return
+    const range = selection.getRangeAt(0)
+    if (!event.currentTarget.contains(range.commonAncestorContainer)) return
+    // 行号只作视觉标记。按选区两端从原始行重建，避免 flex 行和普通文本块混排产生多余换行。
+    const locate = (node: Node, offset: number) => {
+      const element = node.parentElement
+      if (node.nodeType !== Node.TEXT_NODE || !element) return
+      const row = element.closest<HTMLElement>('[data-index]')
+      if (row) return { index: Number(row.dataset.index), offset: element.matches('.qn-code-no') ? 0 : offset }
+      const block = element.closest<HTMLElement>('[data-start]')
+      if (!block) return
+      const prefix = node.textContent!.slice(0, offset).split('\n')
+      return { index: Number(block.dataset.start) + prefix.length - 1, offset: prefix.at(-1)!.length }
+    }
+    const a = locate(range.startContainer, range.startOffset)
+    const b = locate(range.endContainer, range.endOffset)
+    if (!a || !b) return
+    const lines = rows.slice(a.index, b.index + 1).map((row) => row.text)
+    lines[lines.length - 1] = lines.at(-1)!.slice(0, b.offset)
+    lines[0] = lines[0]!.slice(a.offset)
+    event.clipboardData.setData('text/plain', lines.join('\n'))
+    event.preventDefault()
+  }}>
+    {blocks.map((block, i) => <CodeBlock key={i} rows={block} start={i * BLOCK_LINES} line={line} />)}
+  </div>
+}
+
+function TextView({ content, line }: { content: string; line: number | null }) {
+  const rows = useMemo(() => numberLines(content), [content])
+  if (!rows.length) return <div className="py-6 text-center text-sm text-qn-muted">{t('（空文件）')}</div>
+  return <CodeRows rows={rows} line={line} />
 }
 
 export function DiffView({ text }: { text: string }) {
   const { rows, truncated } = useMemo(() => diffRows(text), [text])
-  if (rows.length === 0) return <div className="py-6 text-center text-sm text-qn-muted">{t('没有差异')}</div>
-  return (
-    <>
-      {truncated && <Note message={t('差异较长，仅显示前 {count} 行', { count: rows.length })} tone="warn" />}
-      <div className="qn-code qn-scroll">
-        {rows.map((row, index) => (
-          <div key={index} className={`qn-code-row ${DIFF_CLASS[row.kind]}`}>
-            <span className="qn-code-no">{row.kind === 'add' ? row.newNo : (row.oldNo ?? '')}</span>
-            <span className="qn-code-text">{row.text || ' '}</span>
-          </div>
-        ))}
-      </div>
-    </>
-  )
+  if (!rows.length) return <div className="py-6 text-center text-sm text-qn-muted">{t('没有差异')}</div>
+  return <>
+    {truncated && <Note message={t('差异较长，仅显示前 {count} 行', { count: rows.length })} tone="warn" />}
+    <CodeRows rows={rows} />
+  </>
 }
 
 function FileDownloadButton({ desktopId, project, path, name, size }: {
@@ -258,6 +346,7 @@ export function FileViewer() {
             </div>
             {kind === 'image' && (
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
+                downloadName={!download && !file.truncated ? title : undefined}
                 error={<Note message={t('无法显示这张图片，文件内容可能不完整')} tone="warn" />} />
             )}
             {pdfRef && <iframe title={title} ref={pdfRef} className="min-h-0 w-full flex-1 border-0" />}
@@ -275,7 +364,8 @@ export function FileViewer() {
             {kind === 'text' && isHtmlPath(viewer.path) && file.size > MAX_HTML_PREVIEW_BYTES && (
               <Note message={t('文件超过 10 MiB，无法预览 HTML，已显示源码')} />
             )}
-            {htmlPreview && <HtmlPreview content={file.content} title={title} />}
+            {htmlPreview && <HtmlPreview content={file.content} title={title} desktopId={desktopId}
+              targetId={viewer.targetId} path={viewer.path} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
             {kind === 'text' && file.truncated && (
               <div className="mt-3 flex items-center gap-2">

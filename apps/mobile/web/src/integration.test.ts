@@ -21,6 +21,42 @@ import { AGENT_CAPABILITIES } from '@qn/codex-client'
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
 describe('模拟网关全链路', () => {
+  it('电脑项目变化时丢弃在途旧列表，并刷新手机工作台和当前项目列表', async () => {
+    const gateway = createGateway()
+    setGateway(gateway)
+    const conn = { id: 'project-changed', name: '电脑', host: '192.168.1.2', port: 38500,
+      fp: MOCK_FP, token: 'mock-token', desktopName: '电脑', createdAt: 0 }
+    const project = { id: 'new', targetId: 'local', path: '/new', name: 'new', lastOpenedAt: Date.UTC(2026, 11, 26), trusted: true }
+    const invoke = gateway.rpc.bind(gateway)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let reads = 0
+    const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+      if (args[1] !== 'projects.list') return invoke(...args)
+      if (++reads > 1) return [project] as never
+      await gate
+      return [] as never
+    })
+    const original = useApp.getState()
+    const workspace = useWorkspace.getState()
+    try {
+      useApp.setState({ connections: [conn], activeId: conn.id, selectedTargetId: 'local', page: 'projects', projects: [] })
+      useWorkspace.setState({ tab: 'projects', projects: {} })
+      const reading = useWorkspace.getState().loadProjects(conn.id)
+      useApp.getState().handleGatewayEvent({ name: 'projects.changed', payload: { targetId: 'local' } })
+      release()
+      await reading
+      expect(reads).toBe(2)
+      expect(useApp.getState().projects).toEqual([project])
+      expect(useWorkspace.getState().projects[conn.id]?.items).toEqual([project])
+    } finally {
+      release()
+      rpc.mockRestore()
+      useApp.setState(original, true)
+      useWorkspace.setState(workspace, true)
+    }
+  })
+
   it.each(['codex', 'claude', 'pi'] as const)('%s 首条消息先于建会话显示，回显合并，提交出错时保留草稿', async (agent) => {
     const gateway = createGateway()
     setGateway(gateway)
@@ -153,6 +189,14 @@ describe('模拟网关全链路', () => {
       expect(atTargetRead?.cachedQuotaTargets.map(({ id }) => id)).toEqual(['local'])
       expect(atTargetRead?.rateLimits).toEqual({})
       expect(useApp.getState().quotaReadings['codex:local']?.updatedAt).toBe(updatedAt)
+      before.handleGatewayEvent({ name: 'server.evt', payload: {
+        targetId: 'local', name: 'codex.exited', payload: { agent: 'codex', restarting: true, accountChanged: true },
+      } })
+      expect(useApp.getState().quotaReadings['codex:local']).toBeUndefined()
+      await vi.waitFor(async () => {
+        const saved = await gateway.storageGet(`quotaReadings.${first.id}`)
+        expect(JSON.parse(saved!).readings).toEqual({})
+      })
       await before.activate(second.id)
       expect(useApp.getState().quotaReadings).toEqual({})
       expect(request.mock.calls.map(([, method]) => method)).toEqual(['targets.list', 'mobile.agents', 'targets.list', 'mobile.agents'])
@@ -235,6 +279,11 @@ describe('模拟网关全链路', () => {
       expect(state().connectionLatencyMs[conn.id]).toBe(47)
       await state().refreshStatuses('reuse')
       expect(probe).toHaveBeenCalledTimes(1)
+
+      // 原生层测得单次往返时，不显示含握手的总耗时。
+      probe.mockResolvedValueOnce({ fingerprint: MOCK_FP, name: '电脑', version: '1', rttMs: 31.2 })
+      await state().refreshStatuses()
+      expect(state().connectionLatencyMs[conn.id]).toBe(32)
 
       probe.mockRejectedValueOnce(new Error('离线'))
       await state().refreshStatuses()
@@ -549,6 +598,7 @@ describe('模拟网关全链路', () => {
     ])
     expect(overlapping).toEqual(workspaceThreads)
     const historyRequests = discovery.mock.calls.filter(([, method]) => method === 'codex.send')
+    expect(historyRequests.some(([, , params]) => (params as { msg?: { method?: string } }).msg?.method === 'model/list')).toBe(false)
     for (const agent of ['claude', 'codex']) {
       expect(historyRequests).toContainEqual([
         edited, 'codex.send', expect.objectContaining({ agent, msg: expect.objectContaining({
@@ -619,6 +669,12 @@ describe('模拟网关全链路', () => {
     await state().connect('ssh-93', {})
     expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
     expect(state().notice).toContain('目标已禁用')
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'local', enabled: false } })
+    state().requestConnect('local')
+    await state().connect('local', {})
+    expect(state().targets.find((target) => target.id === 'local')?.enabled).toBe(false)
+    expect(disabledRpc.mock.calls.some(([, method]) => method === 'target.connect')).toBe(false)
+    state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'local', enabled: true } })
     disabledRpc.mockRestore()
     state().handleGatewayEvent({ name: 'target.enabled', payload: { id: 'ssh-93', enabled: true } })
 
@@ -1752,7 +1808,7 @@ describe('模拟网关全链路', () => {
     }
   }, 10_000)
 
-  it('切回电脑保留会话权限，排队消息按实际发送前的最后一次设置执行', async () => {
+  it('切回设备保留原有暂停和会话权限，继续发送按最后一次设置执行', async () => {
     const gateway = createGateway()
     setGateway(gateway)
     const state = useApp.getState
@@ -1791,6 +1847,11 @@ describe('模拟网关全链路', () => {
       expect(selectedAccessMode(state())).toBe('auto')
       await expect(state().send('等待发送的消息')).resolves.toBe(true)
       expect(selectedQueuedSends(state())?.[0]?.accessMode).toBeUndefined()
+      // 模拟原本就暂停并保存了旧权限快照的队列，设备切换本身不会暂停待发消息。
+      const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
+      useApp.setState(({ queuedSends }) => ({
+        queuedSends: { ...queuedSends, [queueKey]: queuedSends[queueKey]!.map((item) => ({ ...item, accessMode: 'auto', error: '队列已暂停' })) },
+      }))
       controller.stop()
       await openChat(other.id)
       expect(selectedAccessMode(state())).toBe('default')
@@ -1801,10 +1862,6 @@ describe('模拟网关全链路', () => {
       expect(selectedQueuedSends(state())?.[0]?.error).toContain('队列已暂停')
       await vi.waitFor(() => expect(state().sessions['codex:local']?.state.threads['t-demo']?.status).toBe('idle'))
 
-      const queueKey = JSON.stringify([conn.id, 'local', 'codex', 't-demo'])
-      useApp.setState(({ queuedSends }) => ({
-        queuedSends: { ...queuedSends, [queueKey]: queuedSends[queueKey]!.map((item) => ({ ...item, accessMode: 'auto' })) },
-      }))
       state().setAccessMode('default')
       const preference = accessPreferenceKey({ desktopId: conn.id, targetId: 'local', agent: 'codex', threadId: 't-demo' }, conn.fp)
       await vi.waitFor(async () => {

@@ -1,0 +1,38 @@
+{
+  "linux-x64": {
+    "version": "v26.13.0",
+    "gzipSha256": "d74de39a16a4fea3d7e055e12748919d08c32733d0c9d2fe67367aba1121553e",
+    "archiveSha256": "5848553868b402d3fabb5b09270649977780a390f832155721025a08b5104455",
+    "sha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b"
+  },
+  "win-x64": {
+    "version": "v24.22.3",
+    "archiveSha256": "e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f",
+    "sha256": "86fc4785327db5f5c7558dc6156c543b433c313e813a222e088086222ab4afa6"
+  },
+  "linux-x64-musl": {
+    "version": "v24.22.3",
+    "archiveSha256": "5499b663f62c72093715da98f4aea6f83427ad8bab9cf9c75f0924e0e456ce14",
+    "sha256": "7e027679034844bb06f53bead732673553cf5bb0de424bbbd257b35c989d34b0"
+  },
+  "linux-arm64": {
+    "version": "v24.22.3",
+    "archiveSha256": "261af2af250dfd7e9f25cf151d1b2713a0adf8f10a9ad116c4947f68627affe8",
+    "sha256": "8f9c2a55879e9705cb285b6cdd649d95df642c6720f052cb30f300d2677da99f"
+  },
+  "darwin-x64": {
+    "version": "v24.22.3",
+    "archiveSha256": "977614af0504c81045e7fd85596dbca0e5f951b96681516dadafedcca8c447f7",
+    "sha256": "796184b9a19ed300b1ba7cd0f7e49558fee9fc0f05080bb036025490a5a2edf3"
+  },
+  "darwin-arm64": {
+    "version": "v24.22.3",
+    "archiveSha256": "ff6e17d4874b76d272212b908cc020d6e815fba5a6c7eaaa06add725840307fd",
+    "sha256": "ba7073582822078d8c90bca3facacc46690bc5366fab4b815aeef9148cd6e854"
+  },
+  "win-arm64": {
+    "version": "v24.22.3",
+    "archiveSha256": "b3cc74a295b39d4f273271e96f58c06dd2b35757ca12abec64c7d0598b434f14",
+    "sha256": "172e320db179ce416fc012b96b9917dacfb442beb081de57c4deaed7b5a24644"
+  }
+}

@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, canSendAfterInterruption, loadRecentThreadHistory, messageRevisionModes, openThreadHistory,
+  AGENT_CAPABILITIES, canSendAfterInterruption, loadRecentThreadHistory, messageRevisionModes, messageRevisionNote, openThreadHistory,
   revisionOutcomeUnconfirmed, t, truncateThreadHistory,
   userItemFromInput, type UserInput,
 } from '@qn/codex-client'
@@ -79,11 +79,16 @@ export function createCodexRevision({ get, set }: CodexStore, {
         live.openedConfig?.directory === configDirFor(targetId, agent)
     }
     const turn = view?.turns?.findLast((item) => item.itemIds.includes(itemId))
-    if (!view || messageRevisionModes(view, caps, !!side && !side.forked).get(itemId) !== mode) {
+    if (!view || !turn || messageRevisionModes(view, caps, !!side && !side.forked).get(itemId) !== mode) {
       report(t('未找到原消息的轮次，请重新打开对话后再试'))
       return false
     }
-    if (mode === 'append' && !canSendAfterInterruption(view, state.pendingSends[key]?.[0])) {
+    const note = messageRevisionNote(mode)
+    if (note.blocked) {
+      report(note.text)
+      return false
+    }
+    if (mode === 'replace' && !canSendAfterInterruption(view, state.pendingSends[key]?.[0])) {
       report(t('请先等待当前操作结束'))
       return false
     }
@@ -100,18 +105,19 @@ export function createCodexRevision({ get, set }: CodexStore, {
     if (sideKey) patchSide(sideKey, { busy: true })
     try {
       let cwd = side?.cwd ?? state.currentCwd
-      if (mode === 'revert' && turn) {
-        // 从原会话移除选中轮次及其后续历史，再发送修改后的内容。
-        revertRequested = true
-        const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
-        if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
-        reverted = true
-        if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
-        const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
-        patchSession(session.key, (value) => ({
-          ...value,
-          state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
-        }))
+      // 从原会话移除选中轮次及其后续历史，再发送修改后的内容。
+      revertRequested = true
+      const result = await session.rpc.request('thread/revert', { threadId, beforeTurnId: turn.id })
+      if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
+      reverted = true
+      if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
+      const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
+      patchSession(session.key, (value) => ({
+        ...value,
+        state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+      }))
+      // 首条消息前没有可显示的历史。分支侧聊若重读，会把继承的主聊内容带进侧栏。
+      if (mode === 'revert') {
         const before = get().sessions[session.key]?.state.threads[threadId]
         const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
         if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))

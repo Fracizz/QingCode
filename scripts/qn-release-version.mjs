@@ -30,9 +30,26 @@ export function androidVersionCode(version) {
   return code
 }
 
+// 发布清单与构建矩阵共用同一组文件名，Beta 不分配集成版 runner。
+export function releasePackages(version) {
+  const beta = !Number.isNaN(parts(version)[3])
+  const desktop = [
+    { platform: 'windows-x64', runner: 'windows-2025', name: 'x64', ext: 'exe' },
+    { platform: 'linux-x64', runner: 'ubuntu-24.04', name: 'linux-x64', ext: 'tar.gz' },
+    { platform: 'macos-arm64', runner: 'macos-26', name: 'macos-arm64', arch: 'arm64', ext: 'dmg' },
+    { platform: 'macos-x64', runner: 'macos-15-intel', name: 'macos-x64', arch: 'x64', ext: 'dmg' },
+  ]
+  const packages = desktop.flatMap(({ name, ext, ...platform }) => {
+    const standard = { ...platform, variant: 'standard', suffix: `${name}.${ext}` }
+    return beta ? [standard] : [standard, { ...platform, variant: 'offline', suffix: `${name}-offline.${ext}` }]
+  })
+  return [...packages, { platform: 'android', runner: 'windows-2025', variant: 'standard', suffix: 'android.apk' }]
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, version] = process.argv.slice(2)
   if (mode === 'base') process.stdout.write(releaseBase(version))
   else if (mode === 'android') process.stdout.write(String(androidVersionCode(version)))
-  else throw new Error('用法：node scripts/qn-release-version.mjs <base|android> <version>')
+  else if (mode === 'packages') process.stdout.write(JSON.stringify(releasePackages(version)))
+  else throw new Error('用法：node scripts/qn-release-version.mjs <base|android|packages> <version>')
 }

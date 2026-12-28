@@ -68,11 +68,18 @@
   --color-qn-ink-2: #4fc4ae;
   --color-qn-ink-3: #5cc08f;
   --color-qn-ink-4: #3fb6c4;
-  /* 进场页标志底块的竖向渐变，与 branding/icon-desktop.svg 一致；轮廓由边缘微光勾出，各主题共用。 */
-  --color-qn-splash-tile-top: #333437;
-  --color-qn-splash-tile-bottom: #020203;
-  --color-qn-splash-mark: #4ecdb5;
-  --color-qn-splash-cursor: #ffffff;
+  /* 进场页标志与桌面共用薄荷青渐变和暗底柔光。 */
+  --color-qn-splash-ring-start: #21d3a1;
+  --color-qn-splash-ring-mid: #42e4b4;
+  --color-qn-splash-ring-end: #89f9d8;
+  --color-qn-splash-halo-center: #0e181a;
+  --color-qn-splash-halo-mid: #0d2523;
+  --color-qn-splash-tile: #0a1012;
+  --color-qn-splash-cursor: #f6fcfa;
+  /* 设置里主题选项的色块：固定展示各主题的页面底色，不随当前主题变化。 */
+  --color-qn-swatch-dark: #0e1110;
+  --color-qn-swatch-gray: #4a4b4f;
+  --color-qn-swatch-light: #ffffff;
   /* 列表当前项、按下态的叠加底色（半透明，随所在表面自动适配）。 */
   --color-qn-hover: rgb(255 255 255 / 7%);
   --color-qn-danger: #ff9d8c;

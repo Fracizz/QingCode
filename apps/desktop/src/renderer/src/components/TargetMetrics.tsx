@@ -4,19 +4,21 @@ import type { ServerResult } from '@qn/protocol'
 import { BackendCallError, call } from '../lib/backend'
 import { useSetting } from '../features/settings/settingsStore'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
+import { diskCapacity, diskReadings } from './resources/diskModel'
 import { ResourcePanel } from './resources/ResourcePanel'
+import { recordUsage, usageHistory } from './resources/usageHistory'
 
 type Metrics = ServerResult<'system.metrics'>
 
 function parseMetrics(result: unknown): Metrics | null {
   if (!result || typeof result !== 'object') return null
-  const { cpuThreads, cpuUsage, memoryUsed, memoryTotal } = result as Partial<Metrics>
+  const { cpuThreads, cpuUsage, memoryUsed, memoryTotal, disks } = result as Partial<Metrics>
   if (typeof cpuThreads !== 'number' || !Number.isSafeInteger(cpuThreads) || cpuThreads < 0 ||
       (cpuUsage !== null && (typeof cpuUsage !== 'number' || !Number.isFinite(cpuUsage) || cpuUsage < 0 || cpuUsage > 100)) ||
       typeof memoryUsed !== 'number' || !Number.isSafeInteger(memoryUsed) ||
       typeof memoryTotal !== 'number' || !Number.isSafeInteger(memoryTotal) ||
       memoryTotal <= 0 || memoryUsed < 0 || memoryUsed > memoryTotal) return null
-  return { cpuThreads, cpuUsage, memoryUsed, memoryTotal }
+  return { cpuThreads, cpuUsage, memoryUsed, memoryTotal, disks }
 }
 
 function usageClass(percent: number | null): string {
@@ -26,11 +28,12 @@ function usageClass(percent: number | null): string {
   return 'text-qn-text'
 }
 
-/** 底栏资源占用：常驻显示 CPU 与内存，偏高时变色，点开资源面板。 */
+/** 底栏资源占用：CPU 与内存常驻，磁盘只在超限时显示。 */
 export function TargetMetrics({ targetId }: { targetId: string }) {
   const [metrics, setMetrics] = useState<Metrics | null>(null)
   const [open, setOpen] = useState(false)
   const titleId = useId()
+  const refreshMetrics = useRef<() => void>(undefined)
   const refreshSeconds = useSetting((settings) => settings.general.resourceRefreshSeconds)
   // 间隔放在 ref 里：改设置只影响下一次排程，不重启轮询，也不清空已显示的数值。
   const pollMs = useRef(refreshSeconds * 1000)
@@ -49,7 +52,9 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
       inFlight = true
       try {
         const result = await call('server.req', { targetId, method: 'system.metrics' })
-        if (!stopped) setMetrics(parseMetrics(result))
+        const next = parseMetrics(result)
+        if (next) recordUsage(targetId, { at: Date.now(), cpu: next.cpuUsage, memory: 100 * next.memoryUsed / next.memoryTotal })
+        if (!stopped) setMetrics(next)
       } catch (err) {
         // 旧 daemon 没有这个方法，重连或回到对话后再探测。
         if (err instanceof BackendCallError && err.code === 'method') {
@@ -63,11 +68,13 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
       }
     }
 
+    refreshMetrics.current = refresh
     const onVisibility = () => void refresh()
     document.addEventListener('visibilitychange', onVisibility)
     void refresh()
     return () => {
       stopped = true
+      refreshMetrics.current = undefined
       clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibility)
     }
@@ -75,6 +82,8 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
 
   if (!metrics) return null
   const { cpuThreads, cpuUsage, memoryUsed, memoryTotal } = metrics
+  const disks = diskReadings(metrics.disks)
+  const warnings = disks.filter((disk) => disk.warning).sort((a, b) => b.percent - a.percent)
   const memoryPercent = 100 * memoryUsed / memoryTotal
   // 已用和总量统一使用同一个单位，便于直接比较。
   const unit = memoryTotal >= 1024 ** 3 ? 'GiB' : 'MiB'
@@ -111,11 +120,18 @@ export function TargetMetrics({ targetId }: { targetId: string }) {
                 <span className="hidden text-right @max-[26rem]:inline-block" style={{ minWidth: '6ch' }}>{memoryPercentLabel}</span>
               </span>
             </span>
+            {warnings[0] && (
+              <span className="text-qn-warn" data-qn-tip={warnings.map((disk) =>
+                `${disk.path} · ${disk.label} · ${diskCapacity(disk)}`).join('\n')}>
+                {t('磁盘')} {warnings[0].label}
+              </span>
+            )}
           </button>
         </PopoverTrigger>
         <PopoverContent align="end" side="top" aria-labelledby={titleId}
           className="flex max-h-[min(560px,var(--radix-popover-content-available-height))] w-[26rem] max-w-[calc(100vw-16px)] flex-col overflow-hidden">
-          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds} fallbackCpuUsage={cpuUsage} />}
+          {open && <ResourcePanel targetId={targetId} local={targetId === 'local'} titleId={titleId} refreshSeconds={refreshSeconds}
+            fallbackCpuUsage={cpuUsage} history={usageHistory(targetId)} disks={disks} onRefreshMetrics={() => refreshMetrics.current?.()} />}
         </PopoverContent>
       </PopoverRoot>
     </span>

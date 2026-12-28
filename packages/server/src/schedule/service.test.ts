@@ -154,7 +154,8 @@ describe('目标机定时任务', () => {
     expect(list().map(({ id }) => id)).toEqual([own.id])
     expect((service.request('schedule.list', {}) as ScheduleSummary[]).map(({ id }) => id)).toEqual([own.id, foreign.id])
     expect(service.request('schedule.capabilities', {}))
-      .toEqual({ continueThread: true, listAll: true, skills: true, warmup: true, warmupInterval: true, resetCredit: true })
+      .toEqual({ continueThread: true, listAll: true, skills: true, warmup: true, warmupInterval: true, resetCredit: true,
+        once: true, limitContinuation: true })
   })
 
   it('重启后保留提示词引用的技能，编辑删除标记后清除引用', () => {

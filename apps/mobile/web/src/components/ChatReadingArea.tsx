@@ -1,12 +1,13 @@
 import { t } from '@qn/codex-client'
-import type { ComponentProps, ReactNode } from 'react'
+import { watchHistoryEdge } from '@qn/codex-client/browser/historyScroll'
+import { useEffect, useEffectEvent, type ComponentProps, type ReactNode } from 'react'
 import { ChatFind } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { registerBackHandler } from '../workspace'
 import { ChatFloatActions } from './ChatFloatActions'
 import { Button, Empty, Note } from './ui'
 import type { useChatScroll } from './useChatScroll'
 
-type ReadingProps = Pick<ComponentProps<typeof ChatFind>, 'openRef' | 'visible' | 'items' | 'cursor' | 'loadEarlier' | 'children'> & {
+type ReadingProps = Pick<ComponentProps<typeof ChatFind>, 'searchKey' | 'openRef' | 'visible' | 'items' | 'cursor' | 'loadEarlier' | 'children'> & {
   chatKey: string
   entries: readonly { key: string }[]
   scroll: ReturnType<typeof useChatScroll>
@@ -26,12 +27,22 @@ export function ChatReadingArea({
 }: ReadingProps) {
   const { scrollRef, contentRef, firstVisible, lastVisible, historyLoading, historyError, awayFromBottom,
     updateScroll, showEarlier, showNewer, jumpToLatest, jumpToEntry } = scroll
+  const canLoadEarlier = visible && !refresh?.refreshing && (firstVisible > 0 || (!!hasEarlier && !offline))
+  // 断线时普通滚动仍能展开本地消息，已经到顶后的下拉留给重连。
+  const watchEdge = canLoadEarlier && !historyError && !(refresh && offline)
+  const onHistoryEdge = useEffectEvent(() => {
+    if (watchEdge) void showEarlier()
+  })
+  useEffect(() => {
+    const node = scrollRef.current
+    if (node && watchEdge) return watchHistoryEdge(node, onHistoryEdge)
+  }, [scrollRef, chatKey, watchEdge])
   return (
     <ChatFind {...find} registerBackHandler={registerBackHandler} chatKey={chatKey} visible={visible}
       entries={entries} scrollRef={scrollRef} onJump={jumpToEntry}>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scrollRef} className={refresh ? 'qn-body qn-scroll qn-pull-scroll' : 'qn-body qn-scroll'}
-          onScroll={updateScroll} aria-label={label} aria-busy={refresh?.refreshing}>
+          onScroll={() => updateScroll(canLoadEarlier)} aria-label={label} aria-busy={refresh?.refreshing}>
           {notice}
           {empty && <Empty>{t('发送消息开始对话。')}</Empty>}
           <div ref={contentRef} className="space-y-4">

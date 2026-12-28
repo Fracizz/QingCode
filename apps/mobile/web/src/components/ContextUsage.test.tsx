@@ -42,7 +42,7 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     await act(() => root.render(<ContextUsage agent="claude" tokenUsage={tokenUsage} />))
     await click('查看对话用量')
     const usage = host.querySelector('[aria-label="对话用量"]')
-    expect(usage?.textContent).toContain('128 tokens')
+    expect(usage?.textContent).toContain('0.13 K')
     expect(usage?.textContent).not.toMatch(/费用|0\.012/)
     expect(usage?.querySelector('progress')).toBeNull()
     // 没有窗口大小时显示空环，保留相同的环径。
@@ -71,14 +71,28 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     const panel = host.querySelector('dialog')
     expect(panel?.querySelector('progress')?.value).toBe(80)
     expect([...panel!.querySelectorAll('[aria-label="Tokens"] dd')].map((item) => item.textContent))
-      .toEqual(['8.00 k', '2.00 k', '10.00 k'])
-    expect(panel?.textContent).toContain('最近一轮用量1,250 tokens')
-    expect(panel?.textContent).toContain('对话累计用量2,500 tokens')
-    expect([...panel!.querySelectorAll('section:not([aria-label]) dd')].map((item) => item.textContent))
-      .toEqual(['1.20 k', '0.05 k', '2.40 k', '0.10 k'])
-    expect(panel?.textContent).toContain('估算费用')
-    expect(panel?.querySelector('[aria-label="本轮工具调用"]')?.textContent).toContain('read1')
+      .toEqual(['8.00 K / 10.00 K', '2.00 K'])
+    expect(panel?.textContent).toContain('对话累计用量2.50 K')
+    // 概览以外的分组默认收进一行，有对话累计时不重复列出最近一轮。
+    const outer = [...panel!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-sheet > details')]
+    expect(outer.map(group => [group.getAttribute('aria-label'), group.open])).toEqual([['更多用量', false]])
+    await act(() => outer[0]!.querySelector('summary')!.click())
+    expect(outer[0]!.open).toBe(true)
+    const groups = [...outer[0]!.querySelectorAll<HTMLDetailsElement>('.qn-ctx-more > details')]
+    expect(groups.map(group => group.getAttribute('aria-label'))).toEqual([
+      '对话累计用量', '工具调用',
+    ])
+    expect(groups.every(group => !group.open)).toBe(true)
+    await act(() => groups[0]!.querySelector('summary')!.click())
+    expect(groups.map(group => group.open)).toEqual([true, false])
+    expect(groups.slice(0, 1).flatMap(group => [...group.querySelectorAll('dd')].map(item => item.textContent)))
+      .toEqual(['2.40 K', '0.10 K'])
+    expect(panel?.textContent).not.toContain('费用')
+    expect(panel?.querySelector('[aria-label="工具调用"]')?.textContent).toContain('read1')
     expect(panel?.textContent).not.toContain('使用建议')
+    // 数据再长也只滚动数据区，压缩操作始终露在外面。
+    expect(panel?.querySelector('.qn-ctx-sheet button, .qn-ctx-sheet textarea')).toBeNull()
+    expect(panel?.querySelector('.qn-ctx-footer')?.textContent).toContain('压缩对话')
     const input = panel?.querySelector('textarea')!
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(input, '保留测试结论')
@@ -86,6 +100,89 @@ it('无用量数据也能打开压缩入口，点压缩会话直接发送请求�
     })
     await click('压缩对话')
     expect(onCompact).toHaveBeenLastCalledWith('保留测试结论')
+
+    for (const agent of ['codex', 'claude', 'pi'] as const) {
+      await act(() => root.render(<ContextUsage agent={agent} tokenUsage={null} panel="usage" thread={{
+        id: agent, status: 'idle', activeTurnId: null, pendingApprovals: [],
+        items: [
+          { kind: 'command', id: 'cmd', command: 'pwd', status: 'interrupted', output: '' },
+          { kind: 'other', type: 'webSearch', id: 'search', summary: '' },
+        ],
+        turns: [{ id: 'latest', itemIds: ['search'], startedAtMs: null, durationMs: null }],
+      }} />))
+      const tools = host.querySelector('details[aria-label="工具调用"]')!
+      expect(tools.querySelector('summary')?.textContent).toBe('工具调用2 · 中断 1')
+      expect(tools.textContent).toContain('内置工具1网页搜索1')
+      expect(tools.textContent).toContain('命令执行1')
+      expect(host.querySelector('dialog')?.textContent).not.toMatch(/占用构成|记忆文件|估算/)
+    }
+
+    const windowUsage = {
+      last: { totalTokens: 102_900, outputTokens: 240 }, modelContextWindow: 258_400,
+      total: { totalTokens: 300, inputTokens: 60, outputTokens: 240 },
+    }
+    const showSpeed = (running: boolean, agent: 'codex' | 'claude' | 'pi' = 'claude', withWindow = false) =>
+      act(() => root.render(<ContextUsage agent={agent} tokenUsage={withWindow ? windowUsage : null} thread={{
+        id: 'speed', status: running ? 'running' : 'idle', activeTurnId: running ? 'a' : null, pendingApprovals: [], items: [],
+        turns: [{ id: 'a', itemIds: [], startedAtMs: null, durationMs: null,
+          tokenSpeed: { firstMs: 500, input: 200, cached: 100, output: 240, generationMs: 3000, liveRate: 43.3 } }],
+      }} />))
+    await showSpeed(true)
+    expect(host.textContent).not.toContain('tok/s')
+    await click('查看对话用量')
+    expect(host.querySelector('dialog section[aria-label="实时输出"]')?.textContent).toBe('实时输出≈43 tok/s')
+    await showSpeed(false)
+    expect(host.querySelector('section[aria-label="最近一轮平均输出"]')?.textContent).toBe('最近一轮平均输出≈80 tok/s')
+    expect(host.textContent).not.toContain('尚无用量数据')
+
+    const readings = () => host.querySelector('.qn-ctx-head > h3 + div')?.textContent
+    for (const agent of ['codex', 'claude', 'pi'] as const) {
+      await showSpeed(true, agent, true)
+      expect(readings()).toBe('实时输出 ≈43 tok/s40%')
+      expect(host.querySelector('.qn-ctx-sheet > [aria-label="实时输出"]')).toBeNull()
+      await showSpeed(false, agent, true)
+      expect(readings()).toBe('最近一轮平均输出 ≈80 tok/s40%')
+      expect(host.textContent?.match(/≈80 tok\/s/g)).toHaveLength(1)
+    }
+    // 只有上下文读数时，不用已用 Token 数推算速度，也不沿用上个会话的读数。
+    await act(() => root.render(<ContextUsage agent="claude" tokenUsage={windowUsage} />))
+    expect(readings()).toBe('生成速度 — tok/s40%')
+    expect(host.querySelector('.qn-ctx-stats')?.textContent).toContain('102.90 K / 258.40 K')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    methods.forEach((method, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, method, descriptor)
+      else Reflect.deleteProperty(dialog, method)
+    })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('占用构成默认折叠，点标题展开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((method) => Object.getOwnPropertyDescriptor(dialog, method))
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = { request: vi.fn(async () => ({ available: true, window: 200_000, autoCompactThreshold: 150_000, categories: [
+    { id: 'messages', name: 'Messages', kind: 'used', tokens: 80_000 },
+  ] })) }
+  try {
+    await act(async () => root.render(<ContextUsage agent="claude" panel="usage" rpc={rpc as never} onPanelChange={() => {}}
+      tokenUsage={{ last: { totalTokens: 80_000 }, modelContextWindow: 200_000 }}
+      thread={{ id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [], items: [], turns: [] }} />))
+    expect(host.querySelector('.qn-ctx')?.textContent).toContain('自动压缩阈值 150.00 K')
+    expect(host.querySelector<HTMLElement>('progress + span')?.style.left).toBe('75%')
+    const summary = [...host.querySelectorAll('summary')].find((item) => item.textContent?.startsWith('占用构成'))!
+    const section = summary.parentElement as HTMLDetailsElement
+    expect(section.open).toBe(false)
+    expect(section.textContent).toContain('对话消息')
+    await act(() => summary.click())
+    expect(section.open).toBe(true)
   } finally {
     await act(() => root.unmount())
     host.remove()

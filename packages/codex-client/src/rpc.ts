@@ -1,4 +1,6 @@
+import type { OpenCodeGoProvider, OpenCodeGoQuota } from '../../protocol/src/openCodeGo'
 import type { McpControlAction } from '../../protocol/src/messages'
+import { createProgressTimeout, type ProgressTimeout } from '../../protocol/src/progressTimeout'
 import type {
   ConsumeAccountRateLimitResetCreditParams,
   ConsumeAccountRateLimitResetCreditResponse,
@@ -94,6 +96,7 @@ export type ClientRequestMap = {
     params: GetAccountRateLimitsParams
     result: GetAccountRateLimitsResponse
   }
+  'qingcode/pi/quota/read': { params: { provider: OpenCodeGoProvider }; result: OpenCodeGoQuota }
   'qingcode/claude/quota/read': {
     params: { mode: 'cache' | 'detail' }
     result: GetAccountRateLimitsResponse
@@ -104,12 +107,13 @@ export type ClientRequestMap = {
   }
   'account/usage/read': { params: GetAccountTokenUsageParams; result: GetAccountTokenUsageResponse }
   // QingCode 桥接扩展（docs/tasks/T40-paseo-alignment.md）；回包字段由 agentControls.ts 校验。
-  'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown } }
+  'qingcode/backgroundTasks/list': { params: { threadId: string }; result: { tasks?: unknown; wakeup?: unknown } }
   'qingcode/backgroundTasks/stop': { params: { threadId: string; taskId: string }; result: unknown }
   'qingcode/commands/list': { params: { threadId: string }; result: { commands?: unknown } }
   'qingcode/mcp/status': { params: { threadId: string }; result: {
     available: boolean; servers?: unknown; statusText?: string; reason?: 'no-session' | 'busy' | 'unsupported'
   } }
+  'qingcode/contextUsage/read': { params: { threadId: string }; result: unknown }
   'qingcode/mcp/control': { params: { threadId: string; name: string; action: McpControlAction }; result: unknown }
   'qingcode/files/rewind': { params: { threadId: string; turnId: string; dryRun: boolean }; result: unknown }
 }
@@ -135,7 +139,8 @@ export class CodexRpcError extends Error {
 export function isMessageDeliveryUnconfirmed(error: unknown): boolean {
   if (!(error instanceof CodexRpcError)) return false
   const code = isRecord(error.data) ? error.data.code : undefined
-  return code === 'network' || code === 'timeout' || code === 'port_replaced' ||
+  return code === 'network' || code === 'timeout' || code === 'port_replaced' || code === 'closed' ||
+    code === 'disconnected' || code === 'delivery_unconfirmed' ||
     error.message.startsWith('Codex request timed out:')
 }
 
@@ -144,7 +149,7 @@ type JsonRecord = Record<string, unknown>
 type PendingRequest = {
   resolve: (value: unknown) => void
   reject: (error: unknown) => void
-  timer?: ReturnType<typeof setTimeout>
+  timer?: ProgressTimeout
 }
 
 function isRecord(value: unknown): value is JsonRecord {
@@ -196,11 +201,11 @@ export class CodexRpc {
         reject,
       }
       if (this.timeoutMs > 0) {
-        pending.timer = setTimeout(() => {
+        pending.timer = createProgressTimeout(this.timeoutMs, () => {
           if (this.pending.delete(id)) {
             reject(new CodexRpcError(`Codex request timed out: ${method}`, -32000))
           }
-        }, this.timeoutMs)
+        })
       }
       this.pending.set(id, pending)
 
@@ -213,6 +218,11 @@ export class CodexRpc {
         reject(error)
       }
     })
+  }
+
+  /** 目标正在传来大回包：同一连接按顺序送达，等待中的请求都重新计时。 */
+  extendPending(): void {
+    for (const pending of this.pending.values()) pending.timer?.extend()
   }
 
   onNotification(cb: (n: ServerNotification) => void): () => void {
@@ -245,7 +255,7 @@ export class CodexRpc {
     this.unsubscribe?.()
     this.unsubscribe = null
     for (const pending of this.pending.values()) {
-      if (pending.timer !== undefined) clearTimeout(pending.timer)
+      pending.timer?.clear()
       pending.reject(new Error('CodexRpc disposed'))
     }
     this.pending.clear()
@@ -284,7 +294,7 @@ export class CodexRpc {
   private clearPending(id: RequestId): void {
     const pending = this.pending.get(id)
     if (!pending) return
-    if (pending.timer !== undefined) clearTimeout(pending.timer)
+    pending.timer?.clear()
     this.pending.delete(id)
   }
 }

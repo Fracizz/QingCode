@@ -19,7 +19,7 @@ export function MissingThreadNote() {
   return (
     <div className="mb-3">
       <ErrorNote
-        message={describeMissingThread(missing.title)}
+        message={describeMissingThread(missing.agent, missing.title)}
         actions={(
           <>
             <FeedbackAction

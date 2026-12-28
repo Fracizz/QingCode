@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { parseAccountInvite, t } from '@qn/codex-client'
 import { useEffect, useRef, useState } from 'react'
 import { callDevice } from '../client'
 import { parsePairingLink } from '../link'
@@ -7,6 +7,8 @@ import { toast } from '../toast'
 import { Dialog, Loading } from './ui'
 
 const SCAN_INTERVAL_MS = 120
+
+const usableCode = (value: string) => parsePairingLink(value) !== null || parseAccountInvite(value) !== null
 
 function PairScanner({ onResult }: { onResult: (link: string | null) => void }) {
   const video = useRef<HTMLVideoElement>(null)
@@ -56,11 +58,11 @@ function PairScanner({ onResult }: { onResult: (link: string | null) => void }) 
       await node.play()
       if (stopped) return
       setReady(true)
-      const scanFrame = createFrameScanner((value) => parsePairingLink(value) !== null)
+      const scanFrame = createFrameScanner(usableCode)
       const tick = () => {
         if (stopped) return
         const value = scanFrame(node)
-        if (value !== null && parsePairingLink(value)) {
+        if (value !== null && usableCode(value)) {
           finish(value)
           return
         }
@@ -84,7 +86,7 @@ function PairScanner({ onResult }: { onResult: (link: string | null) => void }) 
         {ready ? <div className="qn-pair-camera-frame" aria-hidden /> : <div className="m-auto"><Loading text={t('正在打开相机…')} /></div>}
       </div>
       <p className={`mt-3 text-center text-sm ${wrongCode ? 'text-qn-warn' : 'text-qn-muted'}`} role="status">
-        {wrongCode ? t('二维码里没有可用的 QingCode Next 配对链接。') : t('将电脑上的配对二维码放入框内')}
+        {wrongCode ? t('二维码里没有可用的 QingCode 配对链接。') : t('将电脑上的配对二维码放入框内')}
       </p>
     </Dialog>
   )

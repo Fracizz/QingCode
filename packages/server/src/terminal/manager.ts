@@ -1,5 +1,8 @@
 // 终端托管：终端归 daemon 所有、与连接解耦；连接只是订阅者。
 // 预热条目是隐藏终端：已 spawn 的 PTY 不进 terminals 表，只在领取时转成正常终端。
+import { withoutTerminalImageMarkers } from '@qn/protocol/src/terminalTranscript'
+import { promptDigest } from '../claude/terminalPromptDigest'
+import type { PendingCheckpoint, WorktreeCheckpoints } from '../workspace/git/checkpoints'
 import { randomBytes } from 'node:crypto'
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
@@ -194,7 +197,7 @@ export interface TerminalManagerOptions {
   agentLaunch?: Partial<AgentLaunchDeps>
   /** 跨项目 CLI 预热的专用空目录；不设则所有 Agent 都按项目预热 */
   roamingDir?: string
-  /** Agent 终端空闲休眠时长，0 关闭；缺省 30 分钟，客户端可经 term.hibernate 修改 */
+  /** Agent 终端空闲休眠时长，0 关闭；缺省关闭，客户端可经 term.hibernate 修改 */
   hibernateMs?: number
   /** 确保专用目录存在（测试注入） */
   ensureRoamingDir?: (dir: string) => Promise<void>
@@ -221,6 +224,7 @@ const defaultForkClaudeSession: ForkClaudeSession = async (sessionId, options, c
 }
 
 interface Terminal {
+  checkpoint?: { sessionId: string; sendId: string; digest: string; at: number; snapshot: PendingCheckpoint }
   id: string
   cwd: string
   shell: string
@@ -285,6 +289,8 @@ interface Terminal {
   upgradeIdleSince?: number
   /** 原终端可能有未提交的输入，只有用户回车并确认开工才能解除保护。 */
   manualInput?: 'draft' | 'submitted'
+  codexMenuTail?: string
+  pausedGoalMenu?: 'open' | 'textRejected'
   /** 最近一次界面自动输入或改尺寸的时刻，紧随其后的输出只是重绘，不重新计时 */
   passiveAt?: number
   /** 因空闲休眠被结束：退出信息带 reason，客户端据此提示可接续 */
@@ -371,6 +377,7 @@ export class TerminalManager {
   private readonly forkClaudeSession: ForkClaudeSession
   private readonly piVersion = createTerminalVersionProbe(undefined, wrapPiCommand)
   private stopped = false
+  onThreadReturn?: (agent: AgentKind, threadId: string) => void
   private onWorkEnded?: () => void
 
   constructor(options: TerminalManagerOptions = {}) {
@@ -410,6 +417,17 @@ export class TerminalManager {
     this.resolveBackend = resolver
   }
 
+  checkpoints?: Pick<WorktreeCheckpoints, 'prepare'>
+
+  busyInWorkspace(matches: (cwd?: string) => boolean) {
+    for (const term of this.terminals.values()) {
+      if (!term.agent || !term.proc || !matches(term.agentCwd ?? term.cwd)) continue
+      if (term.hooks.hasWakeups || !confirmedIdle(this.status(term)) || term.program.root?.state === 'working' ||
+          term.program.root?.state === 'blocked' || term.manualInput === 'submitted' || term.chat && !term.chat.canUpgrade) return true
+    }
+    return false
+  }
+
   setWorkEndedListener(listener: (() => void) | undefined): void {
     this.onWorkEnded = listener
   }
@@ -419,6 +437,14 @@ export class TerminalManager {
     let count = this.opening.size
     for (const term of this.terminals.values()) if (term.proc || term.restarting) count++
     return count
+  }
+
+  /** 关系图只关心工作中的 Agent，排除普通 Shell、预热、待审批和已退出的终端。 */
+  get hasWorkingAgent(): boolean {
+    for (const term of this.terminals.values()) {
+      if (term.agent && term.proc && !term.closing && this.status(term)?.state === 'working') return true
+    }
+    return false
   }
 
   /** 仅用于升级。断线保活等仍按实际存活进程计算。 */
@@ -433,7 +459,7 @@ export class TerminalManager {
       if (term.manualInput || term.proc.pendingWriteBytes() || term.queue?.summary(session, now)) return true
       if (term.chat && !term.chat.canUpgrade) return true
       if (term.upgradeIdleSince === undefined || now - term.upgradeIdleSince < TERM_HIBERNATE_MIN_MS) return true
-      if (term.activity.busy || !confirmedIdle(this.status(term))) return true
+      if (term.hooks.hasWakeups || term.activity.busy || !confirmedIdle(this.status(term))) return true
       // Hook 可能先于 CLI 的审批面板上报完成。
       if (term.program.root?.state === 'blocked' || term.program.root?.state === 'working') return true
     }
@@ -453,8 +479,11 @@ export class TerminalManager {
       }
     }
     // 桌面与手机可能都刚查到空列表。按项目、配置目录和续接 id 合并并发请求。
-    const from = req.agent?.kind === 'claude' && !req.agent.fork ? req.agent.from : undefined
     const configDir = req.agent?.runtime?.claudeConfigDir ?? req.env.CLAUDE_CONFIG_DIR ?? this.env.CLAUDE_CONFIG_DIR
+    if (req.agent?.kind === 'claude' && req.agent.from && ctx.claudeSessionId) {
+      req = { ...req, agent: { ...req.agent, from: ctx.claudeSessionId(req.agent.from, configDir) } }
+    }
+    const from = req.agent?.kind === 'claude' && !req.agent.fork ? req.agent.from : undefined
     const resumeKey = from && JSON.stringify([prewarmPathKey(req.cwd), configDir, from])
     if (resumeKey) {
       const inFlight = this.resuming.get(resumeKey)
@@ -500,8 +529,8 @@ export class TerminalManager {
     return effort && TERMINAL_EFFORT_LEVELS.includes(effort) ? { ...req, agent: { ...agent, effort } } : req
   }
 
-  write(termId: string, data: Buffer): { acceptedBytes: number } {
-    return this.writeInput(this.require(termId), data, true)
+  write(termId: string, data: Buffer, shortcut?: boolean): { acceptedBytes: number } {
+    return this.writeInput(this.require(termId), data, true, shortcut)
   }
 
   private chatTarget(params: TerminalChatReadParams) {
@@ -575,6 +604,18 @@ export class TerminalManager {
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (!inherited && page.entries.length) delete term.forkTranscript
+    // 回车写出不等于 CLI 已接受。仅用 Hook 确认的本次提交、同一会话、唯一匹配的新记录绑定快照。
+    const pending = term.checkpoint
+    if (pending && !inherited && pending.sessionId === params.sessionId && chat.submitted === pending.sendId) {
+      const recent = page.entries.filter((entry) => entry.kind === 'user' && !entry.steering && entry.sentAt &&
+        entry.sentAt >= pending.at && entry.sentAt <= pending.at + 30_000)
+      const entry = recent[0]
+      if (recent.length === 1 && entry?.kind === 'user' &&
+          (entry.bodyDigest ?? promptDigest(withoutTerminalImageMarkers(entry.text, entry.imageCount ?? 0))) === pending.digest) {
+        delete term.checkpoint
+        await pending.snapshot.bind(entry.id).catch(() => {})
+      }
+    }
     // 旧版 CLI 或丢失提交事件时，用已确认属于当前会话的用户记录兜底。
     if (term.agent?.newChat && page.entries.some((entry) => entry.kind === 'user')) this.finishNewChat(term)
     if (skills && cwd !== (term.agentCwd ?? term.cwd)) skills.length = 0
@@ -697,6 +738,21 @@ export class TerminalManager {
     }
   }
 
+  async submitChatInput(params: TerminalChatInputParams) {
+    const term = this.terminals.get(params.termId)
+    const digest = term?.chat?.checkpointDigest(params)
+    if (!this.checkpoints || !digest || !term || term.agent?.sessionId !== params.sessionId) return this.chatInput(params)
+    const cwd = term.agentCwd ?? term.cwd
+    const snapshot = await this.checkpoints.prepare({ agent: 'claude', threadId: params.sessionId, cwd })
+    // 快照读取期间终端可能被接管，仍走原输入版本和屏幕检查。
+    const at = this.now()
+    const result = this.chatInput(params)
+    if (snapshot && cwd === (term.agentCwd ?? term.cwd)) {
+      term.checkpoint = { snapshot, at, digest, sessionId: params.sessionId, sendId: params.sendId }
+    }
+    return result
+  }
+
   chatInput(params: TerminalChatInputParams) {
     try {
       return this.writeChatInput(params)
@@ -765,13 +821,34 @@ export class TerminalManager {
     term.chatNotify.unref?.()
   }
 
-  private writeInput(term: Terminal, data: Buffer, user: boolean): { acceptedBytes: number } {
+  private writeInput(term: Terminal, data: Buffer, user: boolean, shortcut?: boolean): { acceptedBytes: number } {
     if (!term.proc || term.closing || term.restarting) throw termError('term_exited', '终端已退出')
     if (data.byteLength === 0) return { acceptedBytes: 0 }
     if (term.proc.pendingWriteBytes() + data.byteLength > MAX_WRITE_QUEUE_BYTES) {
       throw termError('term_backpressure', '终端写入积压，请稍后重试')
     }
     const text = data.toString('utf8')
+    // 快捷键的正文和回车可能分两次到达，菜单也可能在两帧之间出现。两帧都不能替用户做选择。
+    if (user && term.pausedGoalMenu) {
+      const reject = () => termError('params', '请先在终端选择是否恢复已暂停的目标，再发送消息')
+      if (shortcut) throw reject()
+      const enter = text === '\r' || text === '\n'
+      if (enter && term.pausedGoalMenu === 'textRejected') {
+        term.pausedGoalMenu = 'open'
+        throw reject()
+      }
+      // Codex 0.180.0 单按数字就会确认。旧客户端的数字可能来自快捷键，仍可用方向键和回车选择。
+      if (enter || text === '\x1b' || (shortcut === false && (text === '1' || text === '2'))) {
+        term.pausedGoalMenu = undefined
+        term.codexMenuTail = ''
+      } else if (/^\x1b(?:\[|O)[A-D]$/.test(text)) {
+        term.pausedGoalMenu = 'open'
+      } else if (!isTerminalReply(text) && !/^[\x00-\x1f\x7f]$/.test(text)) {
+        // 旧客户端不标记快捷键，即使正文被拒也会继续补发回车。屏蔽下一次回车，方向键重新选择后放行。
+        if (!/[\r\n]/.test(text)) term.pausedGoalMenu = 'textRejected'
+        throw reject()
+      }
+    }
     term.activity.input(this.now())
     if (user && isPassiveTerminalInput(text)) term.passiveAt = this.now()
     else {
@@ -1066,6 +1143,12 @@ export class TerminalManager {
     const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
     // 菜单没有 Hook，也不写会话文件，出现时主动通知聊天补读。
     if (term.chat?.decision?.menuOpen !== menuOpen) this.notifyChat(term)
+    if (term.agent?.kind === 'codex' && term.agent.from) {
+      // ConPTY 可能在提示词或控制序列中间分帧，保留有限的尾部再去除控制序列。
+      term.codexMenuTail = ((term.codexMenuTail ?? '') + text).slice(-4096)
+      if (!term.pausedGoalMenu && /Resumepausedgoal\?.*Resumegoal.*Leavepaused/i.test(
+        terminalPlainText(term.codexMenuTail).replace(/\s+/g, ''))) term.pausedGoalMenu = 'open'
+    }
     const seen = term.program.feed(text)
     if (seen.blocked) term.chat?.blockPicker()
     if (seen.query) this.answerProgramQuery(term)
@@ -1134,6 +1217,7 @@ export class TerminalManager {
   private onClaudeHook(term: Terminal, event: ClaudeHookEvent): void {
     if (term.restarting) return
     term.hookWatcher?.(event)
+    if (event.sessionId && !event.agentId && event.name === 'UserPromptSubmit') this.onThreadReturn?.('claude', event.sessionId)
     if (event.name === 'MessageDisplay') {
       // 只更新聊天里的临时正文，不参与状态、输入归属和会话跟随判断。
       if (event.sessionId === term.agent?.sessionId && term.liveReply.hook(event)) this.notifyChat(term)
@@ -1215,6 +1299,10 @@ export class TerminalManager {
   /** 状态或会话信息变化时才发 term.activity，隐藏终端只同步键。 */
   private refreshStatus(term: Terminal, withAgent = false): void {
     const status = this.status(term)
+    if (term.agent?.sessionId && (status?.state === 'blocked' || status?.state === 'error' ||
+      (status?.state === 'working' && term.manualInput === 'submitted'))) {
+      this.onThreadReturn?.(term.agent.kind, term.agent.sessionId)
+    }
     if (status?.backgroundTasks) this.ensureTaskTimer()
     if (confirmedIdle(status)) {
       term.upgradeIdleSince ??= this.now()
@@ -1430,7 +1518,7 @@ export class TerminalManager {
       if (!term.agent || !term.proc) continue
       const status = this.status(term)
       // 结束 CLI 会连同后台任务一起终止。
-      if (term.sessionStale || status?.backgroundTasks) {
+      if (term.sessionStale || term.hooks.hasWakeups || status?.backgroundTasks) {
         live = true
         continue
       }

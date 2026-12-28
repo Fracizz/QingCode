@@ -12,6 +12,8 @@ export type ProcSample = {
   memory: number
   /** 创建时刻（毫秒，仅在同一台机器内可比较），读不到为 undefined；用于识别 PID 复用 */
   startMs?: number
+  /** 已退出、等待父进程回收（仅 Linux 提供） */
+  zombie?: true
 }
 
 export type ProcSnapshot = {
@@ -62,6 +64,21 @@ function childrenOf(samples: readonly ProcSample[]): Map<number, ProcSample[]> {
     else children.set(parent.pid, [sample])
   }
   return children
+}
+
+/** 两次扫描中的同一 PID 是否为同一个进程。macOS 的启动时刻由 etime 反推，会有秒级抖动，所以按容忍值比较。 */
+export function isSameProcess(before: ProcSample, now: ProcSample): boolean {
+  return before.startMs === undefined || now.startMs === undefined
+    ? before.startMs === now.startMs
+    : Math.abs(before.startMs - now.startMs) <= START_TOLERANCE_MS
+}
+
+/** root 的全部后代，不含 root。root 不是 parentPid 的子进程时说明 PID 已被复用，返回空数组。 */
+export function descendantsOf(samples: readonly ProcSample[], root: number, parentPid: number): ProcSample[] {
+  const byPid = new Map(samples.map((sample) => [sample.pid, sample]))
+  if (byPid.get(root)?.ppid !== parentPid) return []
+  return collect(root, new Set(byPid.keys()), childrenOf(samples), new Set())
+    .filter((pid) => pid !== root).map((pid) => byPid.get(pid)!)
 }
 
 /** 从 root 出发收集未被认领的整棵子树；已认领的节点连同其子树都跳过。 */
@@ -139,11 +156,7 @@ export function usageOf(
     count += 1
     memory += now.memory
     const before = previous?.get(pid)
-    // macOS 的启动时刻由 etime 反推，两次快照之间会有秒级抖动，所以按容忍值比较。
-    const sameStart = before !== undefined && (before.startMs === undefined || now.startMs === undefined
-      ? before.startMs === now.startMs
-      : Math.abs(before.startMs - now.startMs) <= START_TOLERANCE_MS)
-    const same = before !== undefined && sameStart && now.cpuMs >= before.cpuMs
+    const same = before !== undefined && isSameProcess(before, now) && now.cpuMs >= before.cpuMs
     cpuMs += same ? now.cpuMs - before!.cpuMs : now.cpuMs
   }
   if (count === 0) return { ...EMPTY_USAGE }

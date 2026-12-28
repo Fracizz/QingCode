@@ -1,9 +1,9 @@
-import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
+import { claudeQuotaBlocked, codexQuotaBlocked, isPathUntrusted, projectPathKey, resolveAccessMode, t, type AccessSelection, type SessionAccessMode, type SessionAccessSelection } from '@qn/codex-client'
 import { accessPreferenceKey, accessSelectionOf, type AccessAddress, type AccessPref } from '../accessPrefs'
 import { sessionKey } from '../agents'
 import { prefsFor, type ModelPrefs } from '../models'
 import type { QueuedSend, MobileTurnAccess } from '../queuedSends'
-import type { AgentKind, Connection } from '../types'
+import type { AgentKind, Connection, Project } from '../types'
 import type { AppState } from '../store'
 
 export type SendAddress = AccessAddress
@@ -68,6 +68,20 @@ export function chatPathUntrusted(state: AppState, address = selectedSendAddress
   const cwd = thread?.cwd || (selected ? currentCwd(state) : '')
   return isPathUntrusted(state.projects.filter((item) => item.targetId === targetId && item.trusted === false)
     .map((item) => item.path), cwd)
+}
+
+export function sameDraftProject(saved: Project, current: Project): boolean {
+  return saved.targetId === current.targetId && saved.id === current.id && projectPathKey(saved.path) === projectPathKey(current.path)
+}
+
+export function selectedLocalDraftProjectTrusted(state: AppState): boolean {
+  const draft = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+  if (!draft || draft.desktopId !== state.activeId) return false
+  const { targetId, path } = draft.project
+  const projects = state.projects.filter((item) => item.targetId === targetId)
+  const current = projects.find((item) => sameDraftProject(draft.project, item))
+  return current?.trusted === true &&
+    !isPathUntrusted(projects.filter((item) => item.trusted === false).map((item) => item.path), path)
 }
 
 export function selectedAccessMode(state: AppState): SessionAccessMode {

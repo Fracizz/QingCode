@@ -1,5 +1,6 @@
 // T12 原生桥：request 同步返回 ack，真正结果 / 事件经 window.__qnNativeCallback 异步回传。
 import { t, type LocalePreference } from '@qn/codex-client'
+import type { MobileLinkDropReason } from '@qn/protocol'
 import type { GatewayEvent } from './types'
 
 export interface QnNativeLike {
@@ -7,6 +8,9 @@ export interface QnNativeLike {
   /** 旧版 APK 没有该方法。 */
   setLocale?(preference: string): void
   networkState?(): string
+  notificationVersion?(): number
+  launchSafeMode?(): boolean
+  shareVersion?(): number
 }
 
 export type NativePort = QnNativeLike
@@ -17,7 +21,7 @@ export type NativeReplyOk = { id: number; ok: true; result: unknown }
 export type NativeReplyErr = { id: number; ok: false; error: string; code?: string }
 export type NativeReply = NativeReplyOk | NativeReplyErr
 export type NativeStreamEvent = { stream: string; event: GatewayEvent }
-export type NativeStreamClosed = { stream: string; closed: true; error: string | null }
+export type NativeStreamClosed = { stream: string; closed: true; error: string | null; reason?: MobileLinkDropReason }
 export type NativeCallbackMessage = NativeReply | NativeStreamEvent | NativeStreamClosed
 
 declare global {
@@ -55,6 +59,8 @@ export function toCallbackMessage(value: unknown): NativeCallbackMessage | null 
       stream: value.stream,
       closed: true,
       error: typeof value.error === 'string' ? value.error : null,
+      ...(value.reason === 'peer_closed' || value.reason === 'heartbeat_timeout' || value.reason === 'interrupted'
+        ? { reason: value.reason } : {}),
     }
   }
   return null
@@ -223,6 +229,14 @@ export function installWindowCallbacks(hub: NativeCallbacks): () => void {
 export function getWindowNativePort(): NativePort | null {
   if (typeof window === 'undefined') return null
   return window.QnNative ?? null
+}
+
+export function inLaunchSafeMode(): boolean {
+  try {
+    return getWindowNativePort()?.launchSafeMode?.() === true
+  } catch {
+    return false
+  }
 }
 
 /** 让原生层的通知、Toast 跟随应用内语言；浏览器预览与旧版 APK 直接跳过。 */

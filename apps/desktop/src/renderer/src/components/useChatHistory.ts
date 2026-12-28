@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
-import { changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type UIEvent } from 'react'
+import { watchHistoryEdge } from '@qn/codex-client/browser/historyScroll'
+import { approachingHistoryStart, changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
 import { MOTION_LONG, playEnter, smoothScroll } from '../lib/motion'
@@ -57,8 +58,13 @@ function chatAnchorTop(scroll: HTMLElement, anchor: HTMLElement): number {
   return Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
 }
 
-function editingMessage(scroll: HTMLElement): boolean {
-  const editor = scroll.ownerDocument.activeElement?.closest('[data-chat-revision]')
+function pauseAutoScroll(scroll: HTMLElement): boolean {
+  // 拖选、复制和写批注时让正文留在鼠标下方，其他面板的选区不影响本对话。
+  if (scroll.hasAttribute('data-qn-select-scope')) return true
+  const document = scroll.ownerDocument
+  const selection = document.getSelection()
+  if (selection && !selection.isCollapsed && scroll.contains(selection.anchorNode)) return true
+  const editor = document.activeElement?.closest('[data-chat-revision], [data-qn-selection]')
   return !!editor && scroll.contains(editor)
 }
 
@@ -92,6 +98,9 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
+  const earlierButtonRef = useRef<HTMLButtonElement>(null)
+  const previousTop = useRef(0)
+  const loadingPage = useRef<{ key: string | null } | null>(null)
   const historyScroll = useRef<ReadingPosition | null>(null)
   const pendingJump = useRef<ChatJump | null>(null)
   const jumpToBottom = useRef(false)
@@ -143,6 +152,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     const previous = previousChat.current
     if (previous?.key === chatKey && previous.active === active && previous.threadId === animateFromThread) return stopScrollAnimation
     previousChat.current = { key: chatKey, active, threadId: animateFromThread }
+    previousTop.current = 0
     positioned.current = null
     follow(true)
     setHistoryStart(null)
@@ -178,7 +188,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (!visible || !scroll || !content || typeof ResizeObserver === 'undefined') return
     // 图片、折叠工具组和输入框都能改变视口，只有正在跟随最新消息时才自动贴底。
     const observer = new ResizeObserver(() => {
-      if (following.current && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
+      if (following.current && !pauseAutoScroll(scroll)) scroll.scrollTop = bottomOf(scroll)
     })
     observer.observe(scroll)
     observer.observe(content)
@@ -219,6 +229,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
         const delta = bounds.top - scroll.getBoundingClientRect().top - offset
         scroll.scrollTop += delta
       } else scroll.scrollTop = 0
+      previousTop.current = scroll.scrollTop
       if (restoreKey && !hasNewer && isAtBottom(scroll.scrollTop, scroll.scrollHeight, scroll.clientHeight)) {
         rememberReadingPosition(restoreKey)
         follow(true)
@@ -236,13 +247,18 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
         const destination = chatAnchorTop(scroll, anchor)
         stopScrollAnimation()
         scrollAnimation.current = smoothScroll(scroll, () => destination, {
+          // 搜索和刻度跳转经过顶部时不触发翻页。
+          onStep: () => { previousTop.current = scroll.scrollTop },
           onDone: () => {
             scrollAnimation.current = null
             follow(!hasNewer && isAtBottom(destination, scroll.scrollHeight, scroll.clientHeight, 1))
           },
         })
       }
-    } else if (following.current && !hasNewer && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
+    } else if (following.current && !hasNewer && !pauseAutoScroll(scroll)) {
+      scroll.scrollTop = bottomOf(scroll)
+      previousTop.current = scroll.scrollTop
+    }
   }, [flow, chatKey, active, visible, historyStart, hasEarlier, hasNewer, bottom, follow, stopScrollAnimation])
 
   const setStart = (index: number, offset = 0) => {
@@ -272,7 +288,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
   const jumpToAttention = (id: string) => jumpTo({ id, anchor: 'chatAttention' }, flow.length - 1)
 
   const showEarlier = async () => {
-    if (historyLoading) return
+    if (historyLoading || loadingPage.current?.key === chatKey) return
     const revision = ++navigationRevision.current
     const reveal = () => {
       if (navigationRevision.current !== revision) return
@@ -288,12 +304,15 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     }
     if (!hasEarlier) return
     const load = { key: chatKey }
+    loadingPage.current = load
     setHistoryLoad(load)
     try {
       await loadEarlierHistory(reveal)
       setHistoryLoad((current) => current === load ? null : current)
     } catch (error) {
       setHistoryLoad((current) => current === load ? { ...load, error: friendlyError(error, t('加载历史失败')) } : current)
+    } finally {
+      if (loadingPage.current === load) loadingPage.current = null
     }
   }
 
@@ -305,6 +324,15 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     setStart(Math.min(defaultStart, firstVisible + HISTORY_BATCH_SIZE))
   }
 
+  const autoLoadEarlier = () => {
+    if (visible && active && !historyError && earlierButtonRef.current?.disabled === false) void showEarlier()
+  }
+  const onHistoryEdge = useEffectEvent(autoLoadEarlier)
+  useEffect(() => {
+    const node = scrollRef.current
+    if (visible && active && node) return watchHistoryEdge(node, onHistoryEdge)
+  }, [chatKey, active, visible])
+
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     if (!visible) return
     const node = event.currentTarget
@@ -315,6 +343,9 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (following.current && !atLatest) setStart(firstVisible)
     if (!following.current && atLatest) navigationRevision.current++
     follow(atLatest)
+    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop, atLatest)
+    previousTop.current = node.scrollTop
+    if (approaching) autoLoadEarlier()
   }
 
   /** 从历史窗口回到最新消息时先挂载末尾，再平滑滚动。 */
@@ -332,7 +363,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
   }, [hasNewer, bottom, follow, stopScrollAnimation, readingKey])
 
   return {
-    chatKey, scrollRef, contentRef, pinned, firstVisible, visibleFlow, hasEarlier: firstVisible > 0 || hasEarlier,
+    chatKey, scrollRef, contentRef, earlierButtonRef, pinned, firstVisible, visibleFlow, hasEarlier: firstVisible > 0 || hasEarlier,
     hasNewer, historyLoading, historyError, stopScrollAnimation,
     jumpToTurn, jumpToEntry, jumpToAttention, showEarlier, showNewer, onScroll, scrollToBottom,
   }

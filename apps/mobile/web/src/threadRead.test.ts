@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { publishProjectTerminals, useAgentTerminals } from './agentTerminals'
 import { createGateway, setGateway } from './client'
-import { useApp } from './store'
+import { mobileAlerts, useApp } from './store'
 import { markResultsRead, setThreadUnread, unreadResultThreads } from './threadRead'
 import { clearToasts, useToasts } from './toast'
 import type { Connection } from './types'
@@ -26,6 +26,7 @@ beforeEach(() => {
     targetStates: { local: { state: 'ready' } } as unknown as typeof app.targetStates })
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   useApp.setState(app)
   useWorkspace.setState(workspace)
   useAgentTerminals.setState(terminals)
@@ -52,6 +53,7 @@ it('一键已读只处理已连接目标的新结果，并可撤销', async () =
 })
 
 it('部分回写失败时恢复失败项，旧 daemon 不支持时保留本地结果', async () => {
+  const read = vi.spyOn(mobileAlerts, 'resultRead')
   load([row('a'), row('b'), row('old')])
   rpc.mockImplementation(async (...args: unknown[]) => {
     const { threadId } = (args[2] as { params: { threadId: string } }).params
@@ -61,6 +63,7 @@ it('部分回写失败时恢复失败项，旧 daemon 不支持时保留本地�
   })
   await markResultsRead(conn.id, rows())
   expect(unreadIds()).toEqual(['b'])
+  expect(read.mock.calls.map(([address]) => address.threadId).sort()).toEqual(['a', 'old'])
   expect(useToasts.getState().items[0]).toMatchObject({ message: '已将 2 个对话标为已读，1 个失败', tone: 'warn' })
   load([row('b')])
   await markResultsRead(conn.id, rows())
@@ -70,6 +73,7 @@ it('部分回写失败时恢复失败项，旧 daemon 不支持时保留本地�
 })
 
 it('终端对话的完成标记一并清除，撤销后恢复', async () => {
+  const read = vi.spyOn(mobileAlerts, 'resultRead')
   load([row('term', { agent: 'claude', unread: false })])
   publishProjectTerminals(conn.id, { id: 'p', targetId: 'local' }, [{
     termId: 't1', cwd: '/p', shell: 'sh', args: [], pid: 1, backend: 'python', supportsResize: false, alive: true, lastSeq: 0,
@@ -79,6 +83,7 @@ it('终端对话的完成标记一并清除，撤销后恢复', async () => {
   await markResultsRead(conn.id, rows())
   expect(rpc).not.toHaveBeenCalled()
   expect(unreadResultThreads(conn.id, rows())).toHaveLength(0)
+  expect(read).toHaveBeenCalledWith({ desktopId: conn.id, targetId: 'local', projectId: 'p', termId: 't1' })
   useToasts.getState().items[0]!.onAction!()
   expect(unreadResultThreads(conn.id, rows())).toHaveLength(1)
   expect(rpc).not.toHaveBeenCalled()

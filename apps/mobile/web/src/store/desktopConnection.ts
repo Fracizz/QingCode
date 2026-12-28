@@ -1,10 +1,13 @@
 import { clearAgentAuthCache } from '../agentAuthCache'
-import { QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
+import { parseAccountInvite, QUOTA_POLL_CHECK_MS, t } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { mobileChatEnabled, DEFAULT_AGENT } from '../agents'
 import { callDevice, getGateway, isMockGateway, type Gateway } from '../client'
 import type { DraftImage } from '../composerLogic'
+import { offerAccountInvite } from '../accountState'
+import { noteLink, startLinkJournal } from '../linkJournal'
 import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import { useMobilePreferences } from '../mobilePreferences'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
@@ -47,6 +50,7 @@ let controller: EventStreamController | null = null
 /** 页面重载前关闭原生层事件流，否则旧连接会一直留到应用退出。 */
 export function releaseEventStream(): void {
   controller?.stop()
+  controller?.releaseParked()
 }
 
 export type FormState = {
@@ -103,7 +107,13 @@ export type DesktopConnectionActions = {
   routeViaHub: (id: string, host: string, port: number) => Promise<void>
   closeForm: () => void
   removeConnection: (id: string) => Promise<void>
-  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: { startup?: boolean }) => Promise<void>
+  /** 账户名单变化时整体替换连接列表，不涉及移除 */
+  replaceConnections: (connections: Connection[]) => Promise<void>
+  activate: (id: string, page?: 'connections' | 'workspace' | 'targets', options?: {
+    startup?: boolean; restore?: boolean
+    /** 临时改用另一条连接，下次启动仍用原来的 */
+    temporary?: boolean
+  }) => Promise<void>
   deactivate: () => void
   retryRecovery: (force?: boolean) => Promise<boolean>
 }
@@ -140,6 +150,46 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   removeQuotaReadings: (id: string) => void
 }
 
+/** 保留原生后台开关的选择。消息关闭时，只有用户再次单独开启才允许常驻服务。 */
+export function bindBackgroundConnection({ getState, setState, subscribe }: Pick<StoreApi<AppState>, 'getState' | 'setState' | 'subscribe'>) {
+  const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
+    && !state.connectionVersionErrors[state.activeId]
+  let syncing = Promise.resolve<unknown>(undefined)
+  const sync = (state: AppState) => {
+    const active = hasDesktop(state)
+    const enabled = state.backgroundConnectionEnabled
+    syncing = syncing.then(() => callDevice('background.connection', { active, enabled })).catch(() => undefined)
+  }
+  let revision = 0
+  function refresh() {
+    const current = ++revision
+    const prefs = useMobilePreferences.getState()
+    if (!prefs.chatNotifications && !prefs.backgroundWithoutNotifications) {
+      setState({ backgroundConnectionEnabled: false })
+      return
+    }
+    void callDevice<boolean>('background.get').then((enabled) => {
+      if (current === revision && typeof enabled === 'boolean') setState({ backgroundConnectionEnabled: enabled })
+    }).catch(() => undefined)
+  }
+  refresh()
+  if (hasDesktop(getState())) sync(getState())
+  const stopApp = subscribe((state, previous) => {
+    if (state.backgroundConnectionEnabled !== previous.backgroundConnectionEnabled) revision++
+    else if (hasDesktop(state) === hasDesktop(previous)) return
+    sync(state)
+  })
+  const stopPreferences = useMobilePreferences.subscribe((now, before) => {
+    if (now.chatNotifications !== before.chatNotifications ||
+      now.backgroundWithoutNotifications !== before.backgroundWithoutNotifications) refresh()
+  })
+  return () => {
+    revision++
+    stopApp()
+    stopPreferences()
+  }
+}
+
 export function createDesktopConnection({
   getState: get, setState: set, subscribe, navigationEpoch, beginNavigation, noImages, queueStorageWrite, hydrate,
   savedChat, modelPrefs, saveSavedChats, clearSavedChat, clearDesktopAccessPrefs, clearArchivedThreads,
@@ -159,6 +209,8 @@ export function createDesktopConnection({
   let syncRouteForRetry: (() => boolean) | undefined
   const connectionProbes = new Map<Connection, Promise<void>>()
   const lastProbeAt = new WeakMap<Connection, number>()
+  /** 换回设备时先显示上次的主机；事件流可复用时也一并恢复额度。 */
+  const parkedReadings = new WeakMap<Connection, Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>()
   let appPaused = false
   let suspendedForBackground = false
   let endpointWrite: { id: string; resume: boolean } | undefined
@@ -201,7 +253,7 @@ export function createDesktopConnection({
         set({ sessions: {}, viewer: null })
       }
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      pauseQueues([id], '电脑需要重新配对，队列已暂停')
+      pauseQueues([id], '需要重新配对，队列已暂停')
       controller?.stop()
     }
   }
@@ -372,17 +424,7 @@ export function createDesktopConnection({
       const mock = isMockGateway()
       set({ mock })
       if (!mock && typeof window !== 'undefined' && window.QnNative) {
-        void callDevice<boolean>('background.get').then((enabled) => {
-          if (typeof enabled === 'boolean') set({ backgroundConnectionEnabled: enabled })
-        }).catch(() => undefined)
-        let syncing = Promise.resolve<unknown>(undefined)
-        const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
-          && !state.connectionVersionErrors[state.activeId]
-        subscribe((state, previous) => {
-          const active = hasDesktop(state)
-          if (active === hasDesktop(previous)) return
-          syncing = syncing.then(() => callDevice('background.connection', { active })).catch(() => undefined)
-        })
+        bindBackgroundConnection({ getState: get, setState: set, subscribe })
       }
       let queueRetry: ReturnType<typeof setTimeout> | undefined
       const resumeQueues = (attempt = 0) => {
@@ -437,6 +479,7 @@ export function createDesktopConnection({
       const refreshVisibleQuota = () => {
         if (inBackground()) return
         for (const session of Object.values(get().sessions)) {
+          if (session.opened && session.agent === 'pi') void get().refreshPiQuota(session.targetId)
           if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
         }
       }
@@ -452,7 +495,7 @@ export function createDesktopConnection({
           }
           if (!gateway.browser && !keepBackgroundConnection() && !suspendedForBackground) {
             suspendedForBackground = true
-            controller?.stop()
+            controller?.stop('background')
             invalidateEventStream()
             set({ eventsConnected: false })
           }
@@ -625,7 +668,9 @@ export function createDesktopConnection({
           if (inBackground()) resumeBackgroundQueues()
         }, () => { if (reconnectTask === task) reconnectTask = null })
       }
+      startLinkJournal(gateway)
       controller = new EventStreamController(gateway, () => activeConnection(get()), {
+        onLink: (conn, entry) => noteLink(gateway, conn, entry),
         onEvent: (event) => get().handleGatewayEvent(event),
         onOpen: (reconnected) => {
           const conn = activeConnection(get())
@@ -696,9 +741,9 @@ export function createDesktopConnection({
             const gateway = getGateway()
             const probe = await (item.lan && gateway.probeConnection
               ? gateway.probeConnection(item)
-              : gateway.probe(item.host, item.port, item.fp))
+              : gateway.probe(item.host, item.port, item.fp, undefined, true))
             status = normalizeFingerprint(probe.fingerprint) === item.fp ? 'online' : 'mismatch'
-            if (status === 'online') latencyMs = Math.ceil(performance.now() - started)
+            if (status === 'online') latencyMs = Math.ceil(probe.rttMs ?? performance.now() - started)
           } catch (err) {
             if (errorCode(err) === 'incompatible_protocol') {
               versionError = friendlyError(err, t('版本不兼容'))
@@ -741,6 +786,14 @@ export function createDesktopConnection({
     openEditForm: (id) => {
       const conn = get().connections.find((item) => item.id === id)
       if (!conn) return
+      if (conn.accountNode) {
+        // 账户节点没有配对密码，只能重新登录；被移出账户时由「我的机器」给出指引。
+        const needsRepair = { ...get().needsRepair }
+        delete needsRepair[id]
+        set({ needsRepair })
+        void get().activate(id)
+        return
+      }
       beginNavigation()
       pendingRestore = null
       const page = get().page
@@ -788,9 +841,16 @@ export function createDesktopConnection({
       const form = get().form
       if (!form || form.saving) return false
       const info = parsePairingLink(form.paste)
+      if (!info && !getGateway().browser && parseAccountInvite(form.paste)) {
+        const link = form.paste
+        set({ form: { ...form, paste: '' } })
+        get().closeForm()
+        offerAccountInvite(link)
+        return false
+      }
       if (!info && hasHubLoginCode(form.paste)) {
         // 登录码是账号凭据，识别后不留在可见的粘贴框里。
-        set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「生成配对信息」，把配对信息导入手机。') } })
+        set({ form: { ...form, paste: '', testing: false, error: t('这是 Hub 登录码，请在电脑上用它登录 Hub，再点「添加手机」，把配对信息导入手机。') } })
         return false
       }
       if (!info) {
@@ -923,6 +983,7 @@ export function createDesktopConnection({
           desktopName: result.desktopName || draft.name,
           createdAt: previous?.createdAt ?? Date.now(),
           pairingId: makeId(),
+          ...(previous?.linkedNode && previous.fp === fp ? { linkedNode: previous.linkedNode } : {}),
           ...(lan ? { lan } : {}),
         }
         const connections = previous
@@ -1005,8 +1066,6 @@ export function createDesktopConnection({
         invalidateEventStream()
         set({ eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null })
         controller?.stop()
-        // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-        pauseQueues([previous.id], '电脑连接已切换，队列已暂停')
         if (suspendedForBackground) return
         controller?.start(true)
         if (routeAvailable === false) return
@@ -1044,7 +1103,7 @@ export function createDesktopConnection({
         void state.activate(id, 'targets')
         return
       }
-      // 正在使用的连接与 saveEdit 相同：暂停队列后从新地址重新拨号，避免请求落到旧事件流。
+      // 同一网关换线路时先废弃旧事件流，重连后按原队列会话核对回执。
       state.cancelPendingNavigation()
       invalidateEventStream()
       set({
@@ -1052,8 +1111,6 @@ export function createDesktopConnection({
         eventsConnected: false, eventsError: routeAvailable === false ? NETWORK_OFFLINE_MESSAGE : null, targets: [], error: null,
       })
       controller?.stop()
-      // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
-      pauseQueues([id], '电脑连接已切换，队列已暂停')
       void get().refreshStatuses('reuse')
       if (suspendedForBackground) return
       controller?.start(true)
@@ -1066,6 +1123,7 @@ export function createDesktopConnection({
     },
 
     removeConnection: async (id) => {
+      controller?.releaseParked(id)
       if (get().activeId === id && get().eventsConnected && hasVersionedQueue(id)) await takeBackQueues().catch(() => false)
       const wasActive = get().activeId === id
       const connections = get().connections.filter((item) => item.id !== id)
@@ -1103,6 +1161,7 @@ export function createDesktopConnection({
           eventsConnected: false,
           eventsError: null,
           sending: false,
+          slowSends: {},
           sendPreviews: {},
           draftText: '',
           draftImages: noImages,
@@ -1133,7 +1192,17 @@ export function createDesktopConnection({
       void get().refreshStatuses('reuse')
     },
 
-    activate: async (id, page = 'workspace', { startup = false } = {}) => {
+    replaceConnections: async (connections) => {
+      set({ connections })
+      try {
+        await persistConnections(connections)
+      } catch (err) {
+        set({ error: friendlyError(err, t('保存连接失败')) })
+      }
+      void get().refreshStatuses('reuse')
+    },
+
+    activate: async (id, page = 'workspace', { startup = false, restore = page === 'workspace', temporary = false } = {}) => {
       const state = get()
       const conn = state.connections.find((item) => item.id === id)
       if (!conn) return
@@ -1151,13 +1220,24 @@ export function createDesktopConnection({
         await takeBackQueues().catch(() => false)
         if (epoch !== desktopEpoch) return
       }
-      controller?.stop()
+      const previous = activeConnection(state)
+      const cachedTargets = state.targets.length ? state.targets : state.cachedQuotaTargets
+      if (previous && cachedTargets.length) {
+        parkedReadings.set(previous, {
+          quotaReadings: state.quotaReadings,
+          cachedQuotaTargets: cachedTargets,
+        })
+      }
+      controller?.park(Object.values(get().sessions).flatMap((session) => session.transport.pendingReplay() ?? []))
+      const readings = parkedReadings.get(conn)
+      // 刚切走又切回时沿用原连接，不等本地存储，界面不会闪过「连接中」。
+      const resumed = !restore && !suspendedForBackground && controller?.canResume(conn) ? readings : undefined
       const epoch = ++desktopEpoch
       beginNavigation()
       invalidateThreadRefresh()
       invalidateViewer()
       resetSessions()
-      pendingRestore = page === 'workspace' ? savedChat(id) ?? null : null
+      pendingRestore = restore ? savedChat(id) ?? null : null
       clearTimeout(restoreRetry)
       restoreRetry = undefined
       restoreTask = null
@@ -1186,7 +1266,8 @@ export function createDesktopConnection({
         rateLimits: {},
         claudeRateLimits: {},
         quotaReadings: {},
-        cachedQuotaTargets: [],
+        cachedQuotaTargets: readings?.cachedQuotaTargets ?? [],
+        ...resumed,
         claudeCosts: {},
         modelPrefs: modelPrefs(id) ?? {},
         selectedAgent: DEFAULT_AGENT,
@@ -1197,6 +1278,7 @@ export function createDesktopConnection({
         credential: null,
         directory: null,
         sending: false,
+        slowSends: {},
         sendPreviews: {},
         draftText: '',
         draftImages: noImages,
@@ -1206,20 +1288,25 @@ export function createDesktopConnection({
         error: null,
         notice: null,
       })
-      void persistActive(id)
+      if (!temporary) void persistActive(id)
       const chat = pendingRestore
-      const [quotaCache, restoredLocally] = await Promise.all([
-        restoreQuotaReadings(conn),
-        page === 'workspace' ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
-      ])
-      if (epoch !== desktopEpoch || get().activeId !== id) return
-      if (restoredLocally && pendingRestore === chat) pendingRestore = null
-      set(quotaCache)
+      if (!resumed) {
+        const [quotaCache, restoredLocally] = await Promise.all([
+          restoreQuotaReadings(conn),
+          restore ? get().restoreLocalConversation(chat ?? undefined).catch(() => false) : false,
+        ])
+        if (epoch !== desktopEpoch || get().activeId !== id) return
+        if (restoredLocally && pendingRestore === chat) pendingRestore = null
+        set((current) => ({
+          quotaReadings: quotaCache.quotaReadings,
+          cachedQuotaTargets: current.targets.length || current.cachedQuotaTargets.length ? current.cachedQuotaTargets : quotaCache.cachedQuotaTargets,
+        }))
+      }
       restoredDesktopEpoch = epoch
       // 读取本地缓存时可能已经锁屏，等回到前台由恢复流程统一接入。
       if (suspendedForBackground) return
       controller?.start(false)
-      if (routeAvailable !== false) await Promise.all([get().loadTargets(), get().loadAgentSettings()])
+      if (routeAvailable !== false) await Promise.all([get().loadTargets('activate'), get().loadAgentSettings()])
     },
 
     deactivate: () => {

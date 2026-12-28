@@ -29,6 +29,7 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
   let releaseRevert: (() => void) | undefined
   let reverted = false
   let rejectClaude = false
+  let rejectFirst = false
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
     const payload = params as { agent?: string; msg?: { id: string; method: string; params?: { threadId?: string } } }
@@ -45,6 +46,9 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
     }
     if (reverted && msg.method === 'thread/turns/list' && msg.params?.threadId === 't-demo') {
       return { reply: { id: msg.id, result: { data: [], nextCursor: null } } } as never
+    }
+    if (payload.agent === 'claude' && msg.method === 'thread/revert' && rejectFirst) {
+      return { reply: { id: msg.id, error: { code: -32602, message: 'Claude 暂不支持从首轮原地重新发送' } } } as never
     }
     if (rejectClaude && payload.agent === 'claude' && msg.method === 'turn/start') {
       return { reply: { id: msg.id, error: { code: -32603, message: '模拟发送被拒绝' } } } as never
@@ -84,20 +88,43 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
       },
     } } } } })
     const image = { type: 'image' as const, url: 'data:image/png;base64,cGljdHVyZQ==' }
-    const beforeAppend = rpc.mock.calls.length
-    expect(await advance(state().sendRevision('u-c-demo', '修改首轮消息', [image], 'append'))).toBe(true)
-    expect(rpc.mock.calls.slice(beforeAppend)).not.toContainEqual([conn, 'codex.send', expect.objectContaining({
-      msg: expect.objectContaining({ method: 'thread/revert' }),
-    })])
+    const beforeEdit = rpc.mock.calls.length
+    expect(await advance(state().sendRevision('u-c-demo', '修改首轮消息', [image], 'savedFirst'))).toBe(false)
+    expect(state().error).toContain('当前目标的 Claude SDK 无法回退')
+    const stopped = state().sessions[session.key]!.state.threads['c-demo']!
+    const show = (items: typeof stopped.items) => useApp.setState({ sessions: { ...state().sessions,
+      [session.key]: { ...session, state: { threads: { ...session.state.threads, 'c-demo': { ...stopped, items } } } },
+    } })
+    show(stopped.items.slice(0, 1))
+    rejectFirst = true
+    expect(await advance(state().sendRevision('u-c-demo', '修改首轮消息', [image], 'replace'))).toBe(false)
+    expect(state().error).toContain('Claude 暂不支持从首轮原地重新发送')
+    expect(rpc.mock.calls.slice(beforeEdit).filter(([, method, params]) =>
+      method === 'mobile.turn.start' || (params as { msg?: { method?: string } })?.msg?.method === 'turn/start')).toHaveLength(0)
+    expect(queue('claude', 'c-demo') ?? []).toHaveLength(0)
+    expect(state().sessions[session.key]!.state.threads['c-demo']!.items).toEqual(stopped.items.slice(0, 1))
+    rejectFirst = false
+    useApp.setState({ sessions: { ...state().sessions, [session.key]: { ...session, state: { threads: {
+      ...session.state.threads, 'c-demo': { ...stopped, claudeFirstTurnReset: true },
+    } } } } })
+    expect(await advance(state().sendRevision('u-c-demo', '重发首轮', [image], 'restart'))).toBe(true)
+    expect(state().selectedThreadId).toBe('c-demo')
+    expect(port.lastTurnParams?.input).toContainEqual(image)
+    await vi.advanceTimersByTimeAsync(1500)
+    const kept = state().sessions[session.key]!.state.threads['c-demo']!.items
+    expect(kept.filter((item) => item.kind === 'user')).toMatchObject([{ text: expect.stringContaining('重发首轮') }])
+    expect(kept.some((item) => item.id === 'u-c-demo' || item.id === 'a-c-demo')).toBe(false)
+    // 主动从输入框发起下一轮，验证有前序消息时的回退和发送失败恢复。
+    expect(await advance(state().send('第二轮消息', [image]))).toBe(true)
     expect(port.lastTurnParams?.input).toContainEqual(image)
     await vi.advanceTimersByTimeAsync(1500)
     const revisedView = state().sessions[session.key]!.state.threads['c-demo']!
-    const second = revisedView.items.find((item) => item.kind === 'user' && item.text.includes('修改首轮消息'))!
-    expect(revisedView.items[0]?.id).toBe('u-c-demo')
+    const second = revisedView.items.find((item) => item.kind === 'user' && item.text.includes('第二轮消息'))!
+    expect(revisedView.items[0]?.id).toBe(kept[0]?.id)
     rejectClaude = true
     expect(await advance(state().sendRevision(second.id, '原对话的修改', []))).toBe(false)
     expect(state().selectedThreadId).toBe('c-demo')
-    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.map(({ id }) => id)).toEqual(['u-c-demo', 'a-c-demo'])
+    expect(state().sessions['claude:local']?.state.threads['c-demo']?.items.map(({ id }) => id)).toEqual(kept.map(({ id }) => id))
     expect(rpc.mock.calls).toContainEqual([conn, 'mobile.turn.start', expect.objectContaining({
       agent: 'claude', accessMode: 'fullAccess',
       msg: expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: 'c-demo', input: [

@@ -1,8 +1,9 @@
 // 判断用户是否正看着通知对应的对话：窗口在前台，且该对话、侧聊或终端就显示在界面上。
 // 拿不准时按没看到处理，宁可多提醒一次。
+import { isDesktopWorkbench } from '../../lib/webWorkbench'
 import { useBrowserPreview } from '../../store/browserPreview'
 import { useCodex } from '../../store/codex'
-import { currentSideChat, isMainChat, viewingThread, type ChatAddress } from '../../store/codexState'
+import { currentSideChat, isMainChat, viewingThread, type ChatAddress, type CodexState } from '../../store/codexState'
 import { useDock } from '../../store/dock'
 import { terminalRowKey, threadKey } from '../../lib/threads'
 import { useSettingsDialog } from '../settings/dialogState'
@@ -11,14 +12,18 @@ import { splitGroupOf } from '../terminal/terminalSplit'
 import { terminalLink } from './openNotification'
 
 /** 窗口在前台，且工作区没有被设置页盖住。 */
-function workspaceShown(): boolean {
+export function workspaceShown(): boolean {
   return document.hasFocus() && !document.hidden && !useSettingsDialog.getState().open
 }
 
-export function isViewingChat(chat: ChatAddress): boolean {
+// 窗口最小化或切到设置页后，选中的会话仍挂载，不能提前向其他设备回写已读。
+export function readingThread(state: CodexState, chat: ChatAddress): boolean {
+  return isDesktopWorkbench() ? isViewingChat(chat, state) : viewingThread(state, chat)
+}
+
+export function isViewingChat(chat: ChatAddress, state = useCodex.getState()): boolean {
   const { view } = useDock.getState()
   if (!workspaceShown() || (view !== 'chat' && view !== 'preview') || isTerminalDockExpanded()) return false
-  const state = useCodex.getState()
   if (state.openingThread) return false
   if (isMainChat(state, chat)) return true
   const side = currentSideChat(state)

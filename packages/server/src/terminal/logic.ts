@@ -214,9 +214,10 @@ export function parseBase64(value: unknown, field: string, maxBytes: number, too
   return Buffer.from(value, 'base64')
 }
 
-export function parseWriteParams(p: Record<string, unknown>): { termId: string; data: Buffer } {
+export function parseWriteParams(p: Record<string, unknown>): { termId: string; data: Buffer; shortcut?: boolean } {
   const termId = parseTermId(p.termId, 'term.write')
-  return { termId, data: parseBase64(p.data, 'data', MAX_WRITE_BYTES, 'term_input_too_large') }
+  if (p.shortcut !== undefined && typeof p.shortcut !== 'boolean') throw paramsError('term.write 的 shortcut 必须是布尔值')
+  return { termId, data: parseBase64(p.data, 'data', MAX_WRITE_BYTES, 'term_input_too_large'), shortcut: p.shortcut }
 }
 
 export function parseResizeParams(p: Record<string, unknown>): { termId: string; cols: number; rows: number } {

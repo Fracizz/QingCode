@@ -82,7 +82,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
 function readPersisted(targetId: string, root: string): { expanded: string[]; showHidden: boolean } {
-  const empty = { expanded: [] as string[], showHidden: false }
+  const empty = { expanded: [] as string[], showHidden: true }
   try {
     if (typeof localStorage === 'undefined') return empty
     const raw = localStorage.getItem(`${STORAGE_PREFIX}${targetId}:${root}`)
@@ -94,7 +94,8 @@ function readPersisted(targetId: string, root: string): { expanded: string[]; sh
     const expanded = Array.isArray(record.expanded)
       ? record.expanded.filter((item): item is string => typeof item === 'string')
       : []
-    return { expanded, showHidden: record.showHidden === true }
+    // 旧字段 showHidden 会随展开状态一起写入旧默认值 false，分不清是否为用户所选，因此忽略。
+    return { expanded, showHidden: record.hideHidden !== true }
   } catch {
     // 本地状态损坏时按空状态重建，不让面板打不开。
     return empty
@@ -106,7 +107,7 @@ function writePersisted(targetId: string, root: string, tree: TreeState): void {
     if (typeof localStorage === 'undefined') return
     localStorage.setItem(
       `${STORAGE_PREFIX}${targetId}:${root}`,
-      JSON.stringify({ expanded: tree.expanded, showHidden: tree.showHidden }),
+      JSON.stringify({ expanded: tree.expanded, hideHidden: !tree.showHidden }),
     )
   } catch {
     // 隐私模式 / 配额不足时只是不持久化。

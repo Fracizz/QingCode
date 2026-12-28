@@ -5,7 +5,7 @@ import { claudeCandidates, resolveClaudeExecutable } from './resolve'
 
 describe('claude 可执行文件解析', () => {
   it('显式路径优先，且不会再去搜 PATH', () => {
-    expect(claudeCandidates('C:/tools/claude.exe')).toEqual(['C:/tools/claude.exe'])
+    expect(claudeCandidates('C:/tools/claude.exe', { platform: 'win32', pathValue: '', delimiter: ';', home: 'C:/Users/me' })).toEqual(['C:/tools/claude.exe'])
   })
 
   it('候选包含 PATH、~/.local/bin 与常见全局目录', () => {

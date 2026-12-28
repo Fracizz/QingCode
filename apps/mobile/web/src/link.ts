@@ -21,7 +21,7 @@ export type PairingDraft = {
 
 export const PAIR_SCHEME = 'qingcode-next://pair'
 // i18n-ignore: 与电脑端共用的连接信息文本，手机端仅 mock 与单测生成
-export const CONNECTION_INFO_TITLE = 'QingCode Next 手机连接'
+export const CONNECTION_INFO_TITLE = 'QingCode 手机连接'
 export const DEFAULT_PAIRING_PORT = 38500
 
 const PAIR_MARKER = `${PAIR_SCHEME}?`
@@ -174,7 +174,7 @@ export function buildConnectionInfo(info: PairingInfo): ConnectionInfo {
     CONNECTION_INFO_TITLE,
     `电脑：${info.name.trim() || '未命名电脑'}`, // i18n-ignore: 连接信息文本
     `地址：${formatAddress(info.host, info.port)}`, // i18n-ignore: 连接信息文本
-    '在 QingCode Next 手机版「添加连接」中粘贴即可导入：', // i18n-ignore: 连接信息文本
+    '在 QingCode 手机版「添加连接」中粘贴即可导入：', // i18n-ignore: 连接信息文本
     link,
   ].join('\n')
   return { text, link }

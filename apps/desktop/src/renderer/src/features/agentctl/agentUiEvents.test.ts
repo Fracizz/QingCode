@@ -70,12 +70,12 @@ it('主聊、侧聊和终端共用通知开关并带上对话标题，关闭后�
       ...['main', 'side', 'long', 'unknown'].map((threadId) => ({ targetId: 'local', agent: 'codex', threadId })), terminal, terminal,
     ])
     expect(showChatNotification.mock.calls.map(([body, title]) => [body, title])).toEqual([
-      ['Codex 已完成本轮任务', '修复 登录'],
-      ['Codex 已完成本轮任务', '侧聊问题'],
-      ['Codex 已完成本轮任务', `${'长'.repeat(60)}…`],
-      ['Codex 已完成本轮任务', undefined],
-      ['Codex 等待你审批', '终端对话'],
-      ['Codex 已完成本轮任务', '终端对话'],
+      ['Codex 对话已完成', '修复 登录'],
+      ['Codex 对话已完成', '侧聊问题'],
+      ['Codex 对话已完成', `${'长'.repeat(60)}…`],
+      ['Codex 对话已完成', undefined],
+      ['Codex 等你审批', '终端对话'],
+      ['Codex 对话已完成', '终端对话'],
     ])
   } finally {
     useSettings.setState(previous)

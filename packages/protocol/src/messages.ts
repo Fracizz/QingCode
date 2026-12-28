@@ -1,7 +1,9 @@
+import type { PreviewMethods } from './preview'
 import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
 import type { ScheduleMethods } from './schedule'
 import type { PluginMethods } from './plugins'
+import type { AccountNodeMethods } from './account'
 import type { AgentInstallParams, AgentInstallResult } from './agentInstall'
 import type { AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
 import type { SystemProcessesResult } from './systemProcesses'
@@ -15,6 +17,16 @@ export type WireError = { code: string | number; message: string }
 
 /** §11.2：缺省 agent 等同 codex，旧客户端不带该字段仍按 codex 处理。 */
 export type AgentKind = 'codex' | 'claude' | 'pi'
+
+/** 只在手机核对通知时查询，序号来自 codex.recv，不含任何请求或消息正文。 */
+export type NotificationSnapshot = {
+  instance: string
+  through: number
+  running: string[]
+  completed: number[]
+  requests: number[]
+  questionPending?: boolean
+}
 
 export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
 export const AGENT_AUTH_STATUS_MAX_AGE_MS = 60_000
@@ -35,6 +47,8 @@ export type Hello = {
   protocol: number
   token: string
   client: ClientInfo
+  /** 客户端能接收的压缩方式。旧 Server 忽略，继续发明文。 */
+  compression?: string[]
 }
 
 export type Welcome = {
@@ -45,6 +59,8 @@ export type Welcome = {
   /** Server 构建时间（毫秒）；旧 Server 不带 */
   builtAt?: number
   pid: number
+  /** 选用的压缩方式，welcome 之后 Server 发出的内容都按它压缩；缺省为明文。 */
+  compression?: string
 }
 
 export type Req = { t: 'req'; id: number; method: string; params?: unknown }
@@ -75,11 +91,13 @@ export type BackgroundTask = {
   itemId?: string
   runId?: string
   parentTaskId?: string
-  progress?: { summary?: string; lastTool?: string; toolCalls?: number }
+  progress?: { summary?: string; lastTool?: string; toolCalls?: number; tokens?: number; durationMs?: number }
 }
+/** 仅下发进程内计划的摘要。id 绑定当前这一批计划，防止旧页面停止后来的循环。 */
+export type WakeupSummary = { id: string; count: number; nextAt: number }
 export type BackgroundTaskSnapshot = {
   method: 'qingcode/backgroundTasks/snapshot'
-  params: { threads: { threadId: string; tasks: BackgroundTask[] }[] }
+  params: { threads: { threadId: string; tasks: BackgroundTask[]; wakeup?: WakeupSummary }[] }
 }
 export type AgentReplayCursor = { sinceSeq: number; throughSeq?: number; approvalsAfter?: number }
 export type AgentReplayPage = {
@@ -101,7 +119,10 @@ export type WireMessage = ClientMessage | ServerMessage
 
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
-export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, PluginMethods {
+/** 目标机盘符或挂载点。容量按字节计，total 为已用加用户可用空间。 */
+export type DiskUsage = { path: string; used: number; total: number }
+
+export interface ServerMethods extends PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
   ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
   'system.metrics': {
     params: void
@@ -110,6 +131,8 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
       cpuUsage: number | null
       memoryUsed: number
       memoryTotal: number
+      /** 旧服务或不支持采样的平台缺省。 */
+      disks?: DiskUsage[]
     }
   }
   /** 全机进程树的 CPU/内存按终端、对话 Agent、服务自身归集；不含进程名与命令行。 */
@@ -155,16 +178,26 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
     result: AgentReplayPage
   }
   'codex.status': {
-    params: { agent?: AgentKind }
-    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean }
+    /** 关系图一次查询整台机器。手机网关按终端授权选择范围。 */
+    params: {
+      agent?: AgentKind; chatActivity?: 'structured' | 'all'; notifications?: true
+      notificationQuestion?: { threadId: string; id: string }
+    }
+    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean; chatActive?: boolean; notifications?: NotificationSnapshot }
   }
   'codex.mcpReload': {
     params: { codexHome?: string }
     result: Record<string, never>
   }
+  /** 仅 IPC。检查时不返回账号，确认时必须携带同一进程、同一账号变化对应的标识。 */
+  'codex.accountSync': {
+    params: { confirm?: string }
+    result: { state: 'unchanged' | 'unknown' | 'restarted' } | { state: 'changed'; confirmation: string }
+  }
   'agent.restart': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }
-    result: Record<string, never>
+    /** stoppedPids 为已确认退出的 Agent 进程，原本未运行时为空。Claude 和 pi 在下次使用时才启动，没有 pid。旧服务返回空对象。 */
+    result: { stoppedPids?: number[]; pid?: number }
   }
   'agent.authStatus': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }
@@ -177,14 +210,27 @@ export interface ServerMethods extends WorkspaceMethods, ScheduleMethods, Plugin
   'agent.updates': { params: AgentUpdatesParams; result: AgentUpdatesResult }
   /** 用户确认后在目标机执行官方升级命令（白名单），以升级后的版本判定成败；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.update': { params: AgentUpdateParams; result: AgentUpdateResult }
+  /** 直连只提交官方签名的更新。目标机无法下载时，电脑经同一连接中转 Brotli 包。 */
+  'server.update': {
+    params: { manifest: string; archive?: string; runtime?: { offset: number; data: string; last: boolean; gzip: boolean } }
+    result: { status: 'current' | 'queued' | 'relay' | 'busy' | 'disabled' | 'cooldown' | 'incompatible' }
+      | { status: 'runtime'; platform: string; sha256: string; offset: number }
+  }
   'server.awaitIdle': { params: void; result: Record<string, never> }
   'server.shutdown': { params: { whenIdle: true } | void; result: Record<string, never> }
   /** Agent 经 `qn notify` 请求提醒用户；daemon 广播 evt `ui.notify`。 */
-  'ui.notify': { params: UiNotifyParams; result: { delivered: number } }
+  'ui.notify': {
+    params: UiNotifyParams
+    /** delivered 仅统计界面连接。forwarded 是另行转发的节点网关数，无法确认网关后的手机是否在线。 */
+    result: { delivered: number; forwarded?: number }
+  }
   /** Agent 经 `qn open` 请求在编辑器中打开文件；daemon 广播 evt `ui.open`。 */
   'ui.open': { params: UiOpenParams; result: { delivered: number } }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
-  'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[] } }
+  'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[]; tools?: import('./threadTools').ThreadTools } }
+  'thread.later.set': { params: { agent: AgentKind; threadId: string; at: number | null }; result: import('./threadTools').ThreadTools }
+  'thread.search': { params: import('./threadTools').ContentQuery; result: import('./threadTools').ContentPage }
+  'thread.search.cancel': { params: { searchId: string }; result: Record<string, never> }
   'thread.unread.set': {
     params: { agent?: AgentKind; threadId: string; unread: boolean; failedAt?: number }
     result: { changed: boolean }
@@ -205,7 +251,12 @@ export type ThreadAttentionEntry = {
   questions: number
   failed: boolean
   failedAt?: number
+  /** failed 是因为 daemon 或 Agent 意外退出，这一轮没有完成。 */
+  interrupted?: true
 }
+
+/** 历史中因进程意外退出而中断的轮次以此作为错误说明，客户端据此显示标题。 */
+export const UNFINISHED_TURN_MESSAGE = '目标机 Server 或 Agent 意外退出，这一轮没有完成。部分操作可能已经执行，确认后可点「继续」。'
 export type DismissedQuestions = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & { dismissed: string[] }
 export type ThreadAttentionEvent = Pick<ThreadAttentionEntry, 'agent' | 'threadId'> & {
   entry: ThreadAttentionEntry | null

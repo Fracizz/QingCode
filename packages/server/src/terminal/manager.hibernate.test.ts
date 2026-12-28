@@ -193,8 +193,15 @@ describe('Agent 终端空闲休眠', () => {
     expect(ptys[0]!.killed).toBe(1)
   })
 
-  it('默认空闲 30 分钟后结束 CLI，退出原因为 hibernated，列表里不再存活', async () => {
+  it('默认不休眠', async () => {
     const m = makeManager()
+    await m.open(req({ agent: { kind: 'claude' } }), makeCtx(1).ctx)
+    await elapse(24 * 60 * MIN)
+    expect(ptys[0]!.killed).toBe(0)
+  })
+
+  it('空闲满设定时长后结束 CLI，退出原因为 hibernated，列表里不再存活', async () => {
+    const m = makeManager(30 * MIN)
     const c = makeCtx(1)
     const opened = await m.open(req({ agent: { kind: 'claude' } }), c.ctx)
     await elapse(29 * MIN)

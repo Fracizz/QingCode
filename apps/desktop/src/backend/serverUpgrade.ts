@@ -1,7 +1,15 @@
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { brotliCompress, constants } from 'node:zlib'
 import type { AgentKind, ServerResult } from '@qn/protocol'
+import { runtimeFile, runtimeForPlatform } from './sshRuntimeAssets'
 import { ServerClientError } from './serverClient'
 import type { TargetLink } from './types'
 
+const compress = promisify(brotliCompress)
 const UPGRADE_CHECK_MS = 60_000
 const STATUS_TIMEOUT_MS = 3_000
 const IDLE_WAIT_MS = 60 * 60_000
@@ -81,4 +89,47 @@ export async function upgradeWhenIdle(
     if (idle && !signal.aborted && await retryUpgrade(signal).catch(() => false)) return
     await waitToRetry(signal)
   }
+}
+
+/** Hub ALPN 和普通 TLS 共用这条已经鉴权的连接。目标能自行下载时只传签名清单。 */
+export async function offerServerUpdate(
+  link: TargetLink, resources: string, expected: string, connected: () => boolean, userData?: string,
+): Promise<'queued' | 'unavailable' | 'current' | 'cooldown' | 'incompatible'> {
+  const dir = join(resources, 'server')
+  const manifest = await readFile(join(dir, 'qn-server-update.json'), 'utf8').catch(() => null)
+  if (!manifest || !connected()) return 'unavailable'
+  const info = JSON.parse(JSON.parse(manifest).payload)
+  if (info.runtimeVersion !== expected) return 'unavailable'
+  const offer = (params: object = {}) =>
+    link.request('server.update', { manifest, ...params }, 90_000) as Promise<ServerResult<'server.update'>>
+  let result = await offer()
+  if (result.status === 'runtime' && connected()) {
+    // 升级包提高最低 Node 版本且目标机离线时，按帧中转本地已校验的固定版本。
+    if (!userData || info.minNode <= 18 || result.offset !== 0) return 'incompatible'
+    const asset = await runtimeForPlatform(resources, result.platform)
+    if (!asset || asset.sha256 !== result.sha256 || !asset.archiveSha256) return 'incompatible'
+    const file = await runtimeFile(asset, userData, () => {})
+    const gzip = file.endsWith('.gz') && !file.endsWith('.tar.gz')
+    let offset = 0
+    const { size } = await stat(file)
+    for await (const bytes of createReadStream(file, { highWaterMark: 1024 * 1024 })) {
+      if (!connected()) return 'unavailable'
+      if (result.status !== 'runtime' || result.offset !== offset) break
+      const last = offset + bytes.length === size
+      result = await offer({ runtime: { data: bytes.toString('base64'), offset, last, gzip } })
+      offset += bytes.length
+    }
+  }
+  if (result.status === 'relay' && connected()) {
+    const bytes = await readFile(join(dir, 'qn-server.cjs'))
+    if (createHash('sha256').update(bytes).digest('hex') !== info.sha256) throw new Error('本地 server 包校验失败，已取消部署')
+    const compressed = await compress(bytes, { params: { [constants.BROTLI_PARAM_QUALITY]: 9 } })
+    if (!connected()) return 'unavailable'
+    result = await offer({ archive: compressed.toString('base64') })
+  }
+  const { status } = result
+  if (status === 'runtime') return 'incompatible'
+  if (status === 'busy') throw new Error('Server 正在准备其他更新')
+  if (status === 'disabled' || status === 'relay') return 'unavailable'
+  return status
 }

@@ -10,6 +10,9 @@ import java.io.PipedOutputStream;
 import java.io.StringReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Set;
@@ -49,6 +52,12 @@ public final class PureLogicTest {
     check(Fingerprints.normalize("zz") == null, "reject invalid fp");
     check(Fingerprints.normalize(null) == null, "reject null fp");
     verifyPairingLinks();
+    String application = "com.qingcode.companion";
+    check(NativeFileRules.sharedImageAddress("content", "media", "/external/images/1", application), "shared content URI accepted");
+    check(!NativeFileRules.sharedImageAddress("file", null, "/sdcard/photo.png", application), "shared file URI rejected");
+    check(!NativeFileRules.sharedImageAddress("content", application + ".provider", "/photo", application), "own provider rejected");
+    check(!NativeFileRules.sharedImageAddress("content", "docs", "/Android/data/" + application + "/photo", application), "own storage path rejected");
+    check(!NativeFileRules.sharedImageAddress("content", "10@media", "/photo", application), "cross-user URI rejected");
     check(DeviceNameRules.choose(" Xiaomi 14 ", "Xiaomi", "23127PN0CC").equals("Xiaomi 14"), "market name first");
     check(DeviceNameRules.choose("", "samsung", "SM-S9180").equals("samsung SM-S9180"), "manufacturer and model");
     check(DeviceNameRules.choose(null, "HUAWEI", "Huawei P60").equals("Huawei P60"), "no repeated manufacturer");
@@ -56,8 +65,10 @@ public final class PureLogicTest {
     check(DeviceNameRules.choose("x".repeat(79) + "\uD83D\uDCF1", null, null).equals("x".repeat(79)), "keep surrogate pairs whole");
     check(DeviceNameRules.headerValue("小米 14+").equals("%E5%B0%8F%E7%B1%B3%2014%2B"), "device name header");
     verifyHubLogin();
+    verifyAccountRules();
     verifyDownloadInputs();
     verifyProjectFileTransfer();
+    verifyDownloadRecovery();
     verifyApkTransfer();
     verifyApkSigners();
     verifyReleaseUrls();
@@ -125,6 +136,56 @@ public final class PureLogicTest {
     check(NativeFileRules.pairingLink("qingcode-next://pair?v=1#fragment") == null, "rejects fragments");
     check(NativeFileRules.pairingLink("qingcode-next://pair") == null, "requires pairing fields");
     check(NativeFileRules.pairingLink("qingcode-next://pair?") == null, "rejects empty query");
+    String invite = "qingcode-next://account?v=1&host=10.0.0.2&port=47391&code=abc";
+    check(invite.equals(NativeFileRules.pairingLink(invite)), "keeps account invites");
+    check(NativeFileRules.pairingLink("qingcode-next://accounts?v=1") == null, "rejects a similar host");
+    check(NativeFileRules.pairingLink("qingcode-next://account/path?v=1") == null, "rejects account paths");
+    check(NativeFileRules.pairingLink("qingcode-next://account") == null, "requires invite fields");
+  }
+
+  private static void verifyAccountRules() throws Exception {
+    for (String path : new String[] { "/account/enroll", "/account/challenge", "/account/login", "/account/roster", "/account/request" }) {
+      check(AccountRules.requestPath(path), "allows " + path);
+    }
+    for (String path : new String[] { null, "", "/rpc", "/account", "/account/", "/account/login/",
+      "/account/login?x=1", "/account/../rpc", "/Account/login" }) {
+      check(!AccountRules.requestPath(path), "rejects path " + path);
+    }
+
+    // 与电脑端 HubService.loginProof 相同输入的结果。
+    String hubKey = "k".repeat(43);
+    String proofData = "qn-account-join-v1-proof\n" + "a".repeat(64) + "\n" + "b".repeat(64);
+    check("jAMX7t24qn9b_pk9tv4IiJbPsm4ZqhjMcFEz_VlYi8M".equals(AccountRules.joinProof(hubKey, proofData)), "proves a join request");
+    check(AccountRules.joinProof(hubKey, "x" + proofData) == null, "proves nothing else with the Hub key");
+    check(AccountRules.joinProof(hubKey, proofData + "x".repeat(1024)) == null, "limits the proof content");
+    check(AccountRules.joinProof(hubKey, null) == null, "requires proof content");
+
+    String prefix = "qn-account-login-v1\n";
+    check(AccountRules.signable(prefix + "account\nfingerprint\nmember\nnonce"), "signs login content");
+    check(AccountRules.signable(prefix + "x".repeat(1024 - prefix.length())), "signs up to 1 KiB");
+    check(!AccountRules.signable(prefix + "x".repeat(1025 - prefix.length())), "rejects oversized content");
+    check(!AccountRules.signable(prefix + "中".repeat(400)), "limits UTF-8 bytes rather than characters");
+    check(!AccountRules.signable("qn-account-login-v1"), "requires the full prefix");
+    check(!AccountRules.signable("x" + prefix), "rejects a shifted prefix");
+    check(!AccountRules.signable(null), "rejects missing content");
+
+    java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("EC");
+    generator.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+    java.security.KeyPair pair = generator.generateKeyPair();
+    String data = "{\"v\":1,\"name\":\"书房电脑\"}";
+    java.security.Signature signer = java.security.Signature.getInstance("SHA256withECDSA");
+    signer.initSign(pair.getPrivate());
+    signer.update(data.getBytes(StandardCharsets.UTF_8));
+    String publicKey = AccountRules.base64Url(pair.getPublic().getEncoded());
+    String signature = AccountRules.base64Url(signer.sign());
+    check(publicKey.indexOf('=') < 0 && signature.indexOf('=') < 0, "omits base64url padding");
+    check(AccountRules.verify(publicKey, data, signature), "verifies a signature");
+    check(!AccountRules.verify(publicKey, data + " ", signature), "rejects changed content");
+    check(!AccountRules.verify(publicKey, data, AccountRules.base64Url(new byte[70])), "rejects a malformed signature");
+    check(!AccountRules.verify(AccountRules.base64Url(new byte[91]), data, signature), "rejects a malformed key");
+    check(!AccountRules.verify(publicKey + "=", data, signature), "rejects padded input");
+    check(!AccountRules.verify(publicKey, data, "+/"), "rejects standard base64");
+    check(!AccountRules.verify(publicKey, null, signature), "rejects missing data");
   }
 
   private static void verifyHubLogin() throws BridgeException {
@@ -175,6 +236,18 @@ public final class PureLogicTest {
     check("image/png".equals(NativeFileRules.imageMime(new byte[] { (byte) 0x89, 'P', 'N', 'G', 13, 10, 26, 10 })), "PNG signature");
     check("image/webp".equals(NativeFileRules.imageMime("RIFF0000WEBP".getBytes(java.nio.charset.StandardCharsets.US_ASCII))), "WebP signature");
     check(NativeFileRules.imageMime(new byte[] { '<', 's', 'v', 'g', '>' }) == null, "rejects unknown image payloads");
+    byte[] preview = { (byte) 0xff, (byte) 0xd8, (byte) 0xff, 0, 1 };
+    String encoded = Base64.getEncoder().encodeToString(preview);
+    check(Arrays.equals(preview, NativeFileRules.decodePreviewImage(encoded, "image/jpeg")), "preserves preview bytes");
+    String oversizedPng = "iVBORw0KGgoA" + "A".repeat(14 * 1024 * 1024);
+    for (String invalid : new String[] { encoded, "@@", "", oversizedPng }) {
+      try {
+        NativeFileRules.decodePreviewImage(invalid, "image/png");
+        throw new AssertionError("accepted invalid preview image");
+      } catch (BridgeException expected) {
+        check("bad_request".equals(expected.code), "invalid preview image error");
+      }
+    }
     byte[] heic = { 0, 0, 0, 24, 'f', 't', 'y', 'p', 'h', 'e', 'i', 'c', 0, 0, 0, 0, 'm', 'i', 'f', '1', 'h', 'e', 'i', 'c' };
     check(NativeFileRules.isHeif(heic, null), "HEIC major brand");
     byte[] compatible = { 0, 0, 0, 20, 'f', 't', 'y', 'p', 'a', 'b', 'c', 'd', 0, 0, 0, 0, 'm', 'i', 'f', '1' };
@@ -224,6 +297,56 @@ public final class PureLogicTest {
       } catch (BridgeException expected) {
         check(saved.size() == block, "reject invalid final chunk before writing");
       }
+    }
+  }
+
+  private static void verifyDownloadRecovery() throws Exception {
+    int block = NativeFileRules.DATA_CHUNK_BYTES;
+    int size = block + 3;
+    byte[] bytes = new byte[size];
+    bytes[0] = 7;
+    bytes[block] = 19;
+    bytes[size - 1] = 42;
+    Path file = Files.createTempFile("qn-transfer", ".part");
+    try {
+      try {
+        ProjectFileTransfer.stage(file.toFile(), size, null, (offset, version) -> {
+          if (offset != 0) throw new IOException("process stopped");
+          return new ProjectFileTransfer.Chunk(size, "v1", block,
+            Base64.getEncoder().encodeToString(Arrays.copyOf(bytes, block)));
+        }, written -> {});
+        throw new AssertionError("expected interruption");
+      } catch (IOException expected) {
+        check(Files.size(file) == block, "retain completed chunks");
+      }
+      Files.write(file, new byte[] { 99 }, StandardOpenOption.APPEND);
+      try {
+        ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+          check(offset == block && "v1".equals(version), "resume on a chunk boundary with original version");
+          return new ProjectFileTransfer.Chunk(size, "v2", 3, "AAAA");
+        }, written -> {});
+        throw new AssertionError("joined two file versions");
+      } catch (BridgeException expected) {
+        check("conflict".equals(expected.code) && Files.size(file) == block, "no partial or changed chunk");
+      }
+      ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+        check(offset == block && "v1".equals(version), "do not restart from zero");
+        return new ProjectFileTransfer.Chunk(size, "v1", 3,
+          Base64.getEncoder().encodeToString(Arrays.copyOfRange(bytes, block, size)));
+      }, written -> check(written == block || written == size, "resume progress"));
+      ProjectFileTransfer.stage(file.toFile(), size, "v1", (offset, version) -> {
+        throw new AssertionError("completed download must publish offline");
+      }, written -> check(written == size, "ready to publish"));
+      check(Arrays.equals(bytes, Files.readAllBytes(file)), "exact content after recovery");
+      ProjectFileTransfer.stage(file.toFile(), size, null, (offset, version) -> {
+        check(offset == 0 && version == null, "missing version discards stale bytes");
+        throw new IOException("offline");
+      }, written -> {});
+      throw new AssertionError("reused stale file");
+    } catch (IOException expected) {
+      check("offline".equals(expected.getMessage()) && Files.size(file) == 0, "no unversioned bytes");
+    } finally {
+      Files.deleteIfExists(file);
     }
   }
 

@@ -23,6 +23,7 @@ import {
 } from '../agentV2'
 import { rateLimitSnapshot } from './rateLimits'
 import { tokenBreakdown, tokenUsage } from './tokenUsage'
+import { agentRunUsage } from './controls'
 import { toolResultText, toolUseItem } from './toolItems'
 import { toolResultChange } from './toolResultChange'
 import { imageBlockToEcho } from './userInput'
@@ -300,7 +301,9 @@ function settleBackgroundCard(message: Json, ctx: MapContext, state: MapState, o
   const toolUseId = scalarText(message.tool_use_id)
   const card = state.sidechains.cards.get(toolUseId)
   if (!card) return
-  const item = settleActivity(card.item, message.status === 'completed' ? 'completed' : 'failed')
+  const usage = agentRunUsage(message.usage)
+  const settled = settleActivity(card.item, message.status === 'completed' ? 'completed' : 'failed')
+  const item = usage ? { ...settled, agentUsage: usage } : settled
   if (item === card.item) return
   emitCard({ turnId: card.turnId, item: saveCard(state, item) }, ctx, state, out)
 }
@@ -548,6 +551,8 @@ function mapUser(
     const details = results === 1 ? asRecord(message.tool_use_result) : null
     if (item.type === 'commandExecution' ? scalarText(details?.backgroundTaskId)
       : isSubagentItem(item) && details?.status === 'async_launched') item.background = true
+    const usage = isSubagentItem(item) && details?.status === 'completed' ? agentRunUsage(details) : undefined
+    if (usage) item.agentUsage = usage
     if (isSubagentItem(item) && item.toolUseId) item = saveCard(state, item)
     state.toolItems[toolId] = item
     recordItem(state, item)

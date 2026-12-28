@@ -25,7 +25,7 @@ import {
 } from './conversation'
 import type { ConversationState, ItemView, LoadableThread } from './conversation'
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
-import { backgroundWorkLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
+import { subagentProgressLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
 
@@ -48,6 +48,16 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   return s
 }
 
+it('重新打开对话时恢复历史累计用量，后续单次读数保留累计值', () => {
+  const sessionUsage = { totalTokens: 80, estimatedCostUsd: 0.2 }
+  const history = { id: 't1', tokenUsage: { sessionUsage }, turns: [] } as unknown as LoadableThread
+  const opened = loadThread(emptyState(), history)
+  const next = applyNotification(opened, note('thread/tokenUsage/updated', {
+    threadId: 't1', tokenUsage: { last: { totalTokens: 10 } },
+  }))
+  expect(next.threads.t1?.sessionUsage).toEqual(sessionUsage)
+})
+
 it('Codex 评审结果作为可见最终正文，过程仍能折叠', () => {
   const threadId = 'review-thread'
   const turn = { id: 'review-turn', status: 'completed', items: [
@@ -68,6 +78,16 @@ it('请求限定可选答复时，审批只保留这些选项', () => {
   } as unknown as Parameters<typeof applyServerRequest>[1]).threads.t!.pendingApprovals[0]!
   expect(ask({ availableDecisions: ['accept', 'decline', 'cancel'] }).decisions).toEqual(['accept', 'decline'])
   expect(ask({})).not.toHaveProperty('decisions')
+})
+
+it('Claude 首轮重发能力随新建和重读对话同步，旧服务不启用', () => {
+  const thread = { id: 'sdk', status: { type: 'idle' }, turns: [], claudeFirstTurnReset: true }
+  const started = applyNotification(emptyState(), note('thread/started', { thread }))
+  expect(started.threads.sdk?.claudeFirstTurnReset).toBe(true)
+  const loaded = loadThread(emptyState(), thread as unknown as LoadableThread)
+  expect(loaded.threads.sdk?.claudeFirstTurnReset).toBe(true)
+  expect(loadThread(loaded, { ...thread, claudeFirstTurnReset: undefined } as unknown as LoadableThread)
+    .threads.sdk?.claudeFirstTurnReset).toBeUndefined()
 })
 
 it('pi 会话通知不改变空闲状态，重读和新一轮用量保留会话统计', () => {
@@ -347,6 +367,24 @@ it('工具详情保留实时和历史中的状态与文本，并在最终回复�
   expect(groupTurns(view.items, view.turns, false)).toMatchObject([{ key: 'reply' }, { key: 'tool' }])
 })
 
+it('Codex 只在查阅的命令标出读取和搜索，工具步骤带上操作对象', () => {
+  const threadId = 't'
+  const command = (id: string, commandActions: unknown[]) => item('commandExecution', id, { command: id, status: 'completed', commandActions })
+  const state = reduce(emptyState(), [
+    note('turn/started', { threadId, turn: { id: 'turn', status: 'inProgress', items: [] } }),
+    note('item/completed', { threadId, turnId: 'turn', item: command('look', [
+      { type: 'read', name: 'a.ts', path: '/repo/a.ts' }, { type: 'search', query: 'foo', path: null }, { type: 'listFiles', path: 'src' },
+    ]) }),
+    note('item/completed', { threadId, turnId: 'turn', item: command('mixed', [{ type: 'read', name: 'a.ts', path: '/repo/a.ts' }, { type: 'unknown' }]) }),
+    note('item/started', { threadId, turnId: 'turn', item: item('dynamicToolCall', 'read', { tool: 'Read', arguments: { file_path: '/repo/b.ts' }, status: 'inProgress' }) }),
+    // 结束通知没有重复参数时保留已知的操作对象。
+    note('item/completed', { threadId, turnId: 'turn', item: item('dynamicToolCall', 'read', { tool: 'Read', status: 'completed' }) }),
+  ])
+  expect(itemOf(state, 'look', threadId)).toMatchObject({ explore: { reads: ['/repo/a.ts'], searches: 2 } })
+  expect(itemOf(state, 'mixed', threadId)).not.toHaveProperty('explore')
+  expect(itemOf(state, 'read', threadId)).toMatchObject({ status: 'completed', toolDetails: { name: 'Read', target: '/repo/b.ts' } })
+})
+
 describe('按需读取会话历史', () => {
   it('恢复对话时保留与最新页相接的已读历史，远端替换历史时不保留旧页', () => {
     const turn = (id: string, text = id) => ({
@@ -553,6 +591,20 @@ it('打开会话时采用 daemon 附带的用量，没带时沿用本机已有�
 })
 
 describe('跨端会话状态', () => {
+  it('中途接入只收到条目结束时沿用列表状态，收到明确的轮次状态后以实时通知为准', () => {
+    const partial = applyNotification(emptyState(), note('item/completed', {
+      threadId: 't1', turnId: 'turn', item: item('agentMessage', 'step', { text: '正在检查' }),
+    }))
+    expect(threadDisplayStatus(partial.threads, 't1', 'running')).toBe('running')
+    expect(threadDisplayStatus(partial.threads, 't1')).toBe('idle')
+    expect(sessionStatus(threadOf(partial))).toBe('idle')
+    const update = (status: Params) => applyNotification(partial, note('thread/status/changed', { threadId: 't1', status }))
+    const pending = update({ type: 'active', activeFlags: ['waitingOnApproval'] })
+    expect(threadDisplayStatus(pending.threads, 't1', 'running')).toBe('pending')
+    const idle = update({ type: 'idle' })
+    expect(threadDisplayStatus(idle.threads, 't1', 'running')).toBe('idle')
+  })
+
   it('从状态事件区分待审批、待输入和运行中', () => {
     const change = (activeFlags: string[]) => note('thread/status/changed', { threadId: 't1', status: { type: 'active', activeFlags } })
     const pending = applyNotification(emptyState(), change(['waitingOnApproval']))
@@ -723,36 +775,37 @@ describe('子代理条目', () => {
     })
     state = update(state, 'turn/completed', { threadId: 't1', turn: { id: 'parent-turn', status: 'interrupted' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 't1')).toBeUndefined()
 
     state = update(state, 'thread/started', { thread: { id: 'child', parentThreadId: 't1', status: { type: 'active' } } })
     state = update(state, 'turn/started', { threadId: 'child', turn: { id: 'child-turn', status: 'inProgress' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('running')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBe('子代理仍在处理…')
+    expect(subagentProgressLabel(state.threads, 't1')).toBe('子代理仍在处理…')
     expect(threadOf(state)).toMatchObject({ activity: 'interrupted', activeTurnId: null })
     expect(interruptTurnIdOf(threadOf(state))).toBeNull()
-    expect(backgroundWorkLabel(state.threads, 'unrelated')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 'unrelated')).toBeUndefined()
 
     state = update(state, method, { threadId: 'child', turn: { id: 'child-turn', status: 'completed' } })
     expect(threadDisplayStatus(state.threads, 't1')).toBe('interrupted')
-    expect(backgroundWorkLabel(state.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(state.threads, 't1')).toBeUndefined()
   })
 
-  it('Claude 的后台任务快照提供处理提示，pi 仍按自己的轮次同步', () => {
+  it('Claude 后台任务只更新会话状态，不重复显示子会话进度，pi 仍按自己的轮次同步', () => {
     const stopped = applyNotification(emptyState(), note('turn/completed', {
       threadId: 't1', turn: { id: 'turn', status: 'interrupted' },
     }))
     const tasks = (type: string) => applyNotification(stopped, note('qingcode/backgroundTasks/snapshot', {
       threads: [{ threadId: 't1', tasks: [{ id: 'task', type, description: '核对变更' }] }],
     }))
-    expect(backgroundWorkLabel(tasks('local_agent').threads, 't1')).toBe('子代理仍在处理…')
+    expect(subagentProgressLabel(tasks('local_agent').threads, 't1')).toBeUndefined()
     const bash = tasks('local_bash')
-    expect(backgroundWorkLabel(bash.threads, 't1')).toBe('后台任务仍在运行…')
+    expect(threadDisplayStatus(bash.threads, 't1')).toBe('running')
+    expect(subagentProgressLabel(bash.threads, 't1')).toBeUndefined()
     const cleared = applyNotification(bash, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
-    expect(backgroundWorkLabel(cleared.threads, 't1')).toBeUndefined()
+    expect(threadDisplayStatus(cleared.threads, 't1')).toBe('interrupted')
     const piRun = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress' } }))
     expect(threadDisplayStatus(piRun.threads, 't1')).toBe('running')
-    expect(backgroundWorkLabel(piRun.threads, 't1')).toBeUndefined()
+    expect(subagentProgressLabel(piRun.threads, 't1')).toBeUndefined()
   })
 
   it('区分调用已返回和子代理自己的状态', () => {
@@ -780,7 +833,7 @@ describe('子代理条目', () => {
     const state = loadThread(emptyState(), thread as unknown as LoadableThread)
     expect(threadOf(state).items).toEqual([
       { kind: 'subagent', id: 'activity', title: '子代理', status: '已完成', detail: '/root/review' },
-      { kind: 'subagent', id: 'delegate', toolCall: true, title: '委派给子代理', status: '调用失败', detail: '核对文档', name: '核对文档' },
+      { kind: 'subagent', id: 'delegate', toolCall: true, callOutcome: 'failed', title: '委派给子代理', status: '调用失败', detail: '核对文档', name: '核对文档' },
     ])
   })
 

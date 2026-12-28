@@ -3,10 +3,79 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { appendImageNote } from '@qn/codex-client'
-import type { QueuedSend } from '../queuedSends'
+import { restoreQueues, serializeQueues, type QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import { QueuedMessages } from './QueuedMessages'
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 切换线路后恢复原队列，不显示设备或手动继续提示', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const key = JSON.stringify(['desktop', 'local', agent, 'thread'])
+  const connections = [{ id: 'desktop', name: '电脑', host: 'localhost', port: 38500, fp: 'ab'.repeat(32),
+    token: 'mock-token', desktopName: '电脑', createdAt: 0 }]
+  const raw = serializeQueues({ [key]: [{
+    id: 'queued', text: '下一条', annotations: [], delegate: false, overrides: {}, attachments: [],
+    relayPending: true, relaySession: 'session', relayAccepted: true, error: '电脑连接已切换，队列已暂停',
+  }] }, connections)
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'desktop', selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: 'thread',
+        eventsConnected: true, queuedSends: restoreQueues(raw, connections, {}),
+      })
+      root.render(<QueuedMessages running canSteer />)
+    })
+    expect(host.textContent).toContain('下一条')
+    expect(host.textContent).not.toMatch(/电脑|已暂停|继续发送/)
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['claude', 'codex', 'pi'] as const)('%s 运行中关闭暂停提示后仍能继续排队，不触发引导或插入', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const retry = vi.fn().mockResolvedValue(undefined)
+  const steer = vi.fn()
+  const insert = vi.fn()
+  const key = JSON.stringify(['desktop', 'local', agent, 'thread'])
+  const message: QueuedSend = {
+    id: 'paused', text: '/project-check all', annotations: [], delegate: false, overrides: {}, attachments: [],
+    error: '上一轮未完成，队列已暂停',
+  }
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'desktop', selectedTargetId: 'local', selectedAgent: agent, selectedThreadId: 'thread',
+        eventsConnected: true, queuedSends: { [key]: [message] },
+        retryQueuedSend: retry, steerQueuedSend: steer, interruptQueuedSend: insert,
+      })
+      root.render(<QueuedMessages running canSteer />)
+    })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    expect(host.textContent).toContain('已暂停')
+    expect(host.textContent).not.toContain('立即发送')
+    const resume = [...host.querySelectorAll('button')].find((button) => button.textContent === '继续发送')!
+    expect(resume.disabled).toBe(false)
+    await act(() => resume.click())
+    expect(retry).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(steer).not.toHaveBeenCalled()
+    expect(insert).not.toHaveBeenCalled()
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(resume.disabled).toBe(true)
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
 
 it('行内只留引导、更多、移除，新会话入口在更多面板中且需确认后发送', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -44,7 +113,8 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
   }
   const skillOnly = { ...message, id: 'skill-only', text: '' }
   const plain = { ...message, id: 'plain', text: '/compact', attachments: [] }
-  const slashMessage = { ...plain, id: 'slash-message', text: '/project-check 补充说明', relayAccepted: true, relaySession: 'relay', relayPending: true } as const
+  const relayed = { relayAccepted: true, relaySession: 'relay', relayPending: true } as const
+  const slashMessage = { ...plain, id: 'slash-message', text: '/project-check 补充说明', ...relayed }
   const compact = { ...plain, id: 'compact', compact: true }
   const image = { type: 'image', url: 'data:image/png;base64,AA==' } as const
   const imageMessage = { ...plain, id: 'with-image', text: appendImageNote('看 [shot.png]', ['shot.png']), attachments: [image] }
@@ -55,7 +125,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => {
       useApp.setState({
         activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: 'thread',
-        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [message, slashMessage] },
+        eventsConnected: true, queuedSends: { [key('codex')]: [message, skillOnly, compact, plain, imageMessage], [key('claude')]: [{ ...message, ...relayed }, slashMessage] },
         beginQueuedEdit: () => release, editQueuedSend: save, sendQueuedInNewThread: send, removeQueuedSend: remove,
         retryQueuedSend: retry, steerQueuedSend: steer,
       })
@@ -99,6 +169,7 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenCalledExactlyOnceWith('message', 'continue')
 
     await act(() => useApp.setState({ selectedAgent: 'claude' }))
+    expect(host.querySelector('summary')?.textContent).toBe('2 条消息排队')
     const claudeSteerButtons = [...host.querySelectorAll<HTMLButtonElement>('li .qn-queue-steer')]
     expect(claudeSteerButtons).toHaveLength(2)
     expect(claudeSteerButtons.every((item) => !item.disabled)).toBe(true)
@@ -118,13 +189,15 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     expect(send).toHaveBeenLastCalledWith('message', 'continue')
 
     await act(() => useApp.setState({ eventsConnected: false }))
+    expect(host.querySelector('summary')?.textContent).toContain('等待重连')
     expect(button('移除排队消息 1').disabled).toBe(true)
     expect(button('移除排队消息 2').disabled).toBe(true)
     const relayMenu = host.querySelectorAll<HTMLButtonElement>('button[aria-label="更多操作"]')[1]!
     expect(relayMenu.disabled).toBe(false)
     await act(() => relayMenu.click())
     expect(host.querySelector('dialog blockquote')?.textContent).toBe(slashMessage.text)
-    expect(host.querySelector('dialog')?.textContent).toContain('电脑仍在代发，重连后可修改队列。')
+    expect(host.querySelector('dialog')?.textContent).toContain('重连后可修改队列。')
+    expect(host.textContent).not.toContain('代发')
     expect(button('重新编辑').disabled).toBe(true)
     expect(button('新对话开始').disabled).toBe(true)
     await act(() => button('关闭').click())

@@ -1,5 +1,5 @@
 import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
-import type { AgentConversationMode, AgentInstallSource, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
+import type { AgentConversationMode, AgentInstallSource, MobileProjectAction, MobileProjectAdd, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { ConfigExportParams, ConfigExportResult, ConfigImportParams, ConfigImportResult, ConfigOverview } from './configTransfer'
 import type { FontFamilyKey } from './fontFamilies'
 import type { FontSizeKey } from './fontSizes'
@@ -110,6 +110,8 @@ export type DirectTarget = {
   enabled?: boolean
   /** 证书 DER 的 SHA-256，小写十六进制 */
   fingerprint: string
+  /** 账户互联自动添加的节点（T61）：token 由账户登录取得；host/port 是 Hub 地址，lan 是局域网候选 `IPv4:端口`；name 是账户名单里的名称，用来区分用户是否单独改过名 */
+  node?: { memberId: string; name?: string; lan?: string[] }
 }
 
 export type DirectTargetInput = {
@@ -125,7 +127,7 @@ export type DirectTargetInput = {
   token?: string
 }
 
-export type LocalTarget = { id: 'local'; kind: 'local'; name: string }
+export type LocalTarget = { id: 'local'; kind: 'local'; name: string; enabled?: boolean }
 export type Target = LocalTarget | SshTarget | DirectTarget
 
 export const LOCAL_TARGET: LocalTarget = { id: 'local', kind: 'local', name: '本机' }
@@ -256,6 +258,70 @@ export type HubStatus = {
 }
 export type HubPairingInfo = MobileConnectionInfo & { rows: string[] }
 
+// 账户互联（T61 §5）。密钥、token、签名不出现在任何返回值中，例外只有恢复码和加入链接。
+/** lan 表示直连，hub 表示经 Hub 中转 */
+export type AccountLinkVia = 'local' | 'ssh' | 'lan' | 'hub'
+export type AccountMachine = {
+  memberId: string
+  name: string
+  platform?: string
+  /** 本机可用来管理它的连接 */
+  targetId?: string
+  /** 这台电脑的客户端身份，在 clients 里；界面把两者显示成一台设备 */
+  desktopId?: string
+  /** 节点证书指纹，用来对应 Hub 上的登记 */
+  fingerprint?: string
+  local: boolean
+  online: boolean
+  autostart?: boolean
+  autostartSupported?: boolean
+  addedAt: number
+  /** 正连着这台机器的成员，含本机。via 缺省表示线路未知 */
+  links: { memberId: string; via?: AccountLinkVia; chatActive?: boolean }[]
+  /** 连接过之后才有 */
+  projects?: AccountMachineProjects
+  error?: string
+}
+/** 其他设备上的项目怎么出现在这台电脑 */
+export type AccountMachineProjects = {
+  /** 那台设备上有、这台电脑没有添加的项目。项目组只列组本身，count 为成员数 */
+  available: { path: string; name: string; hidden?: boolean; count?: number }[]
+}
+/** syncAll 只补齐本次从该设备读到的项目，不订阅以后新增的项目。 */
+export type AccountProjectChoice = { syncAll?: boolean; add?: string[]; forget?: string[] }
+export type AccountClient = {
+  memberId: string; kind: 'phone' | 'desktop'; name: string; self: boolean; addedAt: number
+  /** 这台手机与本机的配对 id，最后一个是正在使用的；界面把配对和成员显示成一台设备 */
+  pairings?: string[]
+}
+export type AccountStatus = {
+  /** pending：早先版本加入的电脑，还没从其他电脑取得账户密钥，暂时不能增减设备 */
+  state: 'none' | 'pending' | 'ready'
+  accountId?: string
+  /** Hub 登录沿用现有 mobile.hubLogin */
+  hubEndpoint?: string
+  machines: AccountMachine[]
+  clients: AccountClient[]
+  /** 可以加入但尚未加入的连接 */
+  candidates: { targetId: string; name: string; connected: boolean }[]
+  /** 尚未收到最新名单的机器数 */
+  pendingSync: number
+  /** 其他设备的加入申请，核对数字后允许或拒绝 */
+  joinRequests?: AccountJoinPrompt[]
+  error?: string
+}
+export type AccountJoinPrompt = {
+  id: string; kind: 'phone' | 'desktop'; name: string; platform?: string
+  /** 与申请的设备上显示的数字一致才能允许 */
+  code: string
+  expiresAt: number
+}
+/** 本机发出的申请。每台在线的电脑各有一组数字，任意一台允许即可 */
+export type AccountJoinTicket = { peers: { name: string; code: string }[]; expiresAt: number }
+/** created 已自动创建；joined 本来就在账户中；exists 此 Hub 上已有账户；unverified 有电脑离线，无法确认 */
+export type AccountAutoCreateResult = 'created' | 'joined' | 'exists' | 'unverified'
+export type AccountInviteInfo = { link: string; rows: string[]; expiresAt: number }
+
 // 明文只存在于内存与 safeStorage 密文之间，禁止写入日志或普通 JSON。
 export type SavedSecret = {
   password?: string
@@ -371,7 +437,7 @@ export type AppSettings = {
   agentPresets?: AgentPresets
   /** 终端预热按目标 id 保存，默认开启：后台为当前项目准备 Shell 与默认方式为终端的 Agent。 */
   terminalPrewarm?: Record<string, boolean>
-  /** 按目标 id 设置 Agent 终端空闲休眠的分钟数，0 关闭；缺省 30 分钟，默认值不写入。 */
+  /** 按目标 id 设置 Agent 终端空闲休眠的分钟数，0 关闭；缺省关闭，默认值不写入。 */
   terminalHibernate?: Record<string, number>
   /** 电脑终端快捷键栏的自定义键；默认空栏不写入文件，手机经网关只读名称与文本。 */
   terminalShortcuts?: TerminalShortcutBar
@@ -385,7 +451,7 @@ export type AppSettingsPatch = {
   defaultAgents?: Partial<Record<string, SettingsAgentKind | null>>
   /** false 关闭该目标的终端预热。 */
   terminalPrewarm?: Record<string, boolean>
-  /** 目标 id → 空闲休眠分钟数，0 关闭；写入 30 即恢复默认。 */
+  /** 目标 id → 空闲休眠分钟数，0 关闭；写入 0 即恢复默认。 */
   terminalHibernate?: Record<string, number>
   /** 按目标替换该目标的预设，空数组表示清除。 */
   agentPresets?: AgentPresets
@@ -441,6 +507,8 @@ export interface BackendMethods {
   }
   /** 读取本机 ~/.ssh 的主机列表与默认私钥路径，不读取私钥内容 */
   'ssh.localHosts': { params: undefined; result: LocalSshHosts }
+  /** 用户点击眼睛图标时取回已保存的密码或口令明文。仅限电脑窗口，网页工作台和手机不可用 */
+  'target.revealSecret': { params: { id: string }; result: string }
   'target.forgetSecret': { params: { id: string }; result: void }
   /** 经 SSH 在远端开启直连并为本机签发授权，结果写回目标配置；之后连接优先直连 */
   'target.enableDirect': { params: EnableDirectParams; result: SshTarget }
@@ -469,6 +537,8 @@ export interface BackendMethods {
     params: { projects: Array<{ path: string; name?: string; lastUsedAt?: number }>; trusted: boolean }
     result: Project[]
   }
+  'mobile.projects.add': { params: MobileProjectAdd; result: Project }
+  'mobile.projects.manage': { params: { targetId: string; id: string; path: string; action: MobileProjectAction }; result: void }
   'projects.remove': { params: { id: string }; result: void }
   'legacy.detect': { params: { path?: string }; result: LegacyDetectResult }
   'legacy.import': {
@@ -505,6 +575,35 @@ export interface BackendMethods {
   'mobile.hubRevoke': { params: { id: string }; result: HubStatus }
   'mobile.hubLogout': { params: void; result: HubStatus }
   'mobile.hubPairingInfo': { params: void; result: HubPairingInfo }
+  /** live 让后端向各节点询问在线成员，结果经 account.changed 送达 */
+  'account.status': { params: { live?: boolean } | void; result: AccountStatus }
+  /** 需已登录 Hub。生成账户密钥，登记本机 desktop 成员，并把本机启用为节点 */
+  'account.create': { params: { autostart?: boolean }; result: AccountStatus }
+  /** 登录 Hub 后调用，确认此 Hub 上没有账户时自动创建 */
+  'account.autoCreate': { params: { autostart?: boolean }; result: { result: AccountAutoCreateResult } }
+  /** code 为加入链接或恢复码 */
+  'account.join': { params: { code: string; autostart?: boolean }; result: AccountStatus }
+  /** 向账户里在线的电脑申请加入，需已登录同一个 Hub */
+  'account.requestJoin': { params: void; result: AccountJoinTicket }
+  /** 用户确认两边数字一致后调用，等对方允许再加入。取消、被拒绝或过期时失败 */
+  'account.confirmJoin': { params: { autostart?: boolean }; result: AccountStatus }
+  'account.cancelJoin': { params: void; result: void }
+  /** 处理其他设备的加入申请 */
+  'account.answerJoin': { params: { id: string; allow: boolean }; result: AccountStatus }
+  /** 停用本机节点，删除本机保存的密钥 */
+  'account.leave': { params: void; result: AccountStatus }
+  /** 以下几项需要账户密钥，账户里的每台电脑都有 */
+  'account.recoveryCode': { params: void; result: { code: string } }
+  /** 24 小时内有效的单次链接。没用过的继续返回同一份，renew 时作废重来 */
+  'account.invite': { params: { renew?: boolean } | void; result: AccountInviteInfo }
+  'account.addMachine': { params: { targetId: string; autostart?: boolean }; result: AccountStatus }
+  /** 签发撤销并在 Hub 撤销设备 */
+  'account.removeMember': { params: { memberId: string }; result: AccountStatus }
+  /** 同一台电脑的客户端和节点一起改名，随名单同步 */
+  'account.rename': { params: { memberId: string; name: string }; result: AccountStatus }
+  /** 需已连接该设备。syncAll 补齐当前项目，add 按目录添加，forget 从设备的项目表清除，不影响其他电脑已添加的项目。 */
+  'account.chooseProjects': { params: { memberId: string } & AccountProjectChoice; result: AccountStatus }
+  'account.setAutostart': { params: { targetId: string; enabled: boolean }; result: AccountStatus }
   'settings.get': { params: void; result: AppSettings }
   'settings.save': { params: AppSettingsPatch; result: AppSettings }
   /** 配置明细：传 text 时读取配置文件，省略时读取这台电脑的当前配置 */
@@ -522,9 +621,14 @@ export type BackendResult<M extends BackendMethod> = BackendMethods[M]['result']
 
 export interface BackendEvents {
   'projects.changed': { targetId: string }
+  'account.changed': AccountStatus
+  /** 账户可用，已配对的手机可以加入 */
+  'account.ready': Record<string, never>
   'settings.access': { globalAccessModes: GlobalAccessModes }
   'settings.defaultAgents': Record<string, never>
   'target.state': TargetStateEvent
+  /** 正在从目标接收较大的回包，约每秒一次。等待该目标回复的界面据此续时。 */
+  'target.receiving': { targetId: string }
   'target.enabled': { id: string; enabled: boolean }
   'target.removed': { id: string }
   'browserPreview.closed': { id: string }

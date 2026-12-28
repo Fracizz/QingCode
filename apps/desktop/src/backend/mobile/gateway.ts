@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { STATUS_CODES, createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createServer as createHttpsServer } from 'node:https'
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import type { Duplex } from 'node:stream'
 import { isIP } from 'node:net'
 import type { TLSSocket } from 'node:tls'
@@ -16,7 +16,7 @@ import { clientIp, HttpGatewayError, isHubRequest, markHubRequest, MAX_REQUEST_B
 import { MobileGatewayListener } from './gatewayListener'
 import { isRecord, mobileEventFromRouter, parseBearerToken } from './gatewayPolicy'
 import { MobileWebPush } from './gatewayPush'
-import { MobileRpc, type RouterGateway } from './gatewayRpc'
+import { MobileRpc, type RouterGateway, type MobileAccountEnroll } from './gatewayRpc'
 import { readWebCookie, serveMobileWeb, webCookie, webHostMatches } from './gatewayWeb'
 import { sendMobileWebPage } from './gatewayWebPage'
 import { isSecureWebOrigin, WorkbenchChannels } from './gatewayWorkbench'
@@ -27,6 +27,20 @@ import { constantTimeEqual, normalizePairFailure, PAIR_FAILURE_WINDOW_MS, PAIR_L
 import { MobileTerminals } from './terminals'
 
 export type { RouterGateway } from './gatewayRpc'
+
+/** 账户节点在同一个 TLS 端口上附加账户接口和直连协议。 */
+export type GatewayExtension = {
+  /** 网关没有的路由；返回 false 时按未知路由处理。 */
+  handle(req: IncomingMessage, res: ServerResponse, path: string, source: 'https' | 'hub'): Promise<boolean>
+  /** 手机事件流增减后调用。 */
+  connectionsChanged?(): void
+  /** 附加到 /probe 响应的字段。 */
+  probe(): Record<string, unknown>
+  /** TLS 握手可协商的协议，须包含 http/1.1。 */
+  alpnProtocols: string[]
+  /** 返回 true 表示这条连接不走 HTTP，已由扩展接管。 */
+  takeSecureSocket(socket: TLSSocket): boolean
+}
 
 export type MobileGatewayOptions = {
   router: RouterGateway
@@ -45,6 +59,10 @@ export type MobileGatewayOptions = {
   operationDirectory?: string
   /** 桌面界面的构建目录与后端会话。缺省时不提供完整工作台。 */
   workbench?: { root: string; createSession: () => WorkbenchSession }
+  /** 已配对手机免扫码加入账户。 */
+  accountEnroll?: MobileAccountEnroll
+  /** 设置后不提供配对和手机网页。 */
+  extension?: GatewayExtension
 }
 
 export class MobileGateway {
@@ -75,10 +93,11 @@ export class MobileGateway {
     this.bindHost = options.bindHost ?? '0.0.0.0'
     this.maxBodyBytes = options.maxBodyBytes ?? MAX_REQUEST_BYTES
     this.events = new MobileEventStreams(options.devices, this.now, options.heartbeatMs ?? EVENT_HEARTBEAT_MS,
-      (deviceId) => this.terminals.disconnectDevice(deviceId))
+      (deviceId) => this.terminals.disconnectDevice(deviceId), () => options.extension?.connectionsChanged?.())
     this.rpc = new MobileRpc({ router: options.router, devices: options.devices, events: this.events,
       terminals: this.terminals, maxBodyBytes: this.maxBodyBytes,
-      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}) })
+      ...(options.operationDirectory ? { operations: new MobileOperationReceipts(options.operationDirectory, this.now) } : {}),
+      ...(options.accountEnroll ? { accountEnroll: options.accountEnroll } : {}) })
     this.downloads = new MobileWebDownloads(options.router, (id) => options.devices.isPaired(id), this.now)
     this.webPush = new MobileWebPush({
       ...(options.webPushDirectory ? { directory: options.webPushDirectory } : {}),
@@ -106,6 +125,7 @@ export class MobileGateway {
 
   setTerminalEnabled(enabled: boolean): void {
     this.terminals.setEnabled(enabled)
+    if (!enabled) this.rpc.previews.clear()
   }
 
   setWebOrigin(origin: string): void {
@@ -138,11 +158,12 @@ export class MobileGateway {
     if (this.listener) await this.stop()
     this.certificate = certificate
     const https = createHttpsServer(
-      { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2' },
+      { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2', ...this.extensionTlsOptions() },
       (req, res) => {
         void this.handle(req, res)
       }
     )
+    this.attachExtension(https)
     const http = createHttpServer((req, res) => { void this.handle(req, res, 'http') })
     https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'https') })
     http.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'http') })
@@ -155,6 +176,23 @@ export class MobileGateway {
       await this.stop()
       throw err
     }
+  }
+
+  private extensionTlsOptions(): { ALPNProtocols?: string[]; handshakeTimeout?: number } {
+    const { extension } = this.options
+    return extension ? { ALPNProtocols: extension.alpnProtocols, handshakeTimeout: 10_000 } : {}
+  }
+
+  /** 握手完成后先问扩展，未接管的连接照常交给 HTTP 解析器。 */
+  private attachExtension(server: HttpsServer): void {
+    const { extension } = this.options
+    if (!extension) return
+    const serve = server.listeners('secureConnection') as Array<(socket: TLSSocket) => void>
+    server.removeAllListeners('secureConnection')
+    server.on('secureConnection', (socket: TLSSocket) => {
+      if (extension.takeSecureSocket(socket)) return
+      for (const listener of serve) listener.call(server, socket)
+    })
   }
 
   get hubWebStatus(): HubWebStatus | null {
@@ -171,9 +209,10 @@ export class MobileGateway {
     const web = device && this.options.hubWebDirectory
       ? await loadHubWeb(this.options.hubWebDirectory, device) : undefined
     const https = createHttpsServer(
-      { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000 },
+      { key: certificate.key, cert: certificate.cert, minVersion: 'TLSv1.2', handshakeTimeout: 10_000, ...this.extensionTlsOptions() },
       (req, res) => { void this.handle(req, res, 'hub') }
     )
+    this.attachExtension(https)
     https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
     if (web?.context) https.addContext(new URL(web.status.origin).hostname, web.context)
     const listener = new MobileGatewayListener(createHttpServer(), https, () => false)
@@ -247,6 +286,10 @@ export class MobileGateway {
     this.events.closeAll()
   }
 
+  connectedDevices(): Array<{ deviceId: string; hub: boolean }> {
+    return this.events.connected()
+  }
+
   isDeviceOnline(id: string): boolean {
     return this.events.isConnected(id) || this.workbench?.isConnected(id) === true
   }
@@ -278,6 +321,10 @@ export class MobileGateway {
     const httpListener = source === 'http'
     try {
       const path = new URL(req.url ?? '/', 'http://localhost').pathname
+      const { extension } = this.options
+      if (extension && (path === '/pair' || path === '/web' || path.startsWith('/web/'))) {
+        return sendError(res, 404, 'not_found', '手机网关路由不存在')
+      }
       if (path === '/web' || path.startsWith('/web/')) {
         const origin = this.webRequestOrigin(req, httpListener)
         if (origin) return await this.handleWeb(req, res, path, origin, httpListener)
@@ -307,6 +354,7 @@ export class MobileGateway {
         if (device) this.events.open(req, res, device.id)
         return
       }
+      if (extension && await extension.handle(req, res, path, source === 'hub' ? 'hub' : 'https')) return
       return sendError(res, 404, 'not_found', '手机网关路由不存在')
     } catch (err) {
       if (res.headersSent) {
@@ -399,7 +447,7 @@ export class MobileGateway {
       this.disconnectDevice(device.id)
       return sendJson(res, 200, { ok: true }, { 'Set-Cookie': webCookie(null, origin) })
     }
-    if (path === '/web/rpc') return this.rpc.handle(req, res, device.id)
+    if (path === '/web/rpc') return this.rpc.handle(req, res, device.id, true)
     if (push) return this.webPush.handle(req, res, device.id, origin)
     if (download) return this.downloads.prepare(req, res, { deviceId: device.id, origin }, this.maxBodyBytes)
     if (ticket) return this.downloads.send(res, { deviceId: device.id, origin }, ticket)
@@ -415,6 +463,12 @@ export class MobileGateway {
     try {
       if (source === 'hub') markHubRequest(req)
       const { pathname, searchParams } = new URL(req.url ?? '/', 'http://localhost')
+      if (pathname === '/preview' && source !== 'http' && !this.isHubBrowser(req)) {
+        const key = req.headers['x-qingcode-preview']
+        if (req.method !== 'GET' || req.headers.origin || req.headers.upgrade !== 'qn-preview' ||
+            typeof key !== 'string' || !this.rpc.previews.upgrade(key, socket)) return reject(403)
+        return
+      }
       const origin = this.webRequestOrigin(req, source === 'http')
       if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
       if (req.headers.origin !== origin) return reject(403)
@@ -495,6 +549,7 @@ export class MobileGateway {
       version: this.options.version,
       protocol: 1,
       fingerprint,
+      ...this.options.extension?.probe(),
     })
   }
 

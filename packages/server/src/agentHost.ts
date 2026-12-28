@@ -1,5 +1,8 @@
 import path from 'node:path'
-import { agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
+import { randomUUID } from 'node:crypto'
+import type { NotificationSnapshot } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -8,12 +11,18 @@ import { PendingRequests } from './pendingRequests'
 import { ReplayBuffer } from './replayBuffer'
 import { ThreadUsage } from './threadUsage'
 import { TurnTiming } from './turnTiming'
+import { markUnfinishedHistory, type UnfinishedTurn } from './unfinishedTurns'
 
 export interface AgentHostHub {
+  checkpoints?: Pick<WorktreeCheckpoints, 'prepare'> & Partial<Pick<WorktreeCheckpoints, 'reserveRewind'>>
   replay?: ReplayBuffer
   send(clientId: number, msg: ServerMessage): void
   broadcastRecv(seq: number, msg: Record<string, unknown>): void
   broadcastEvt(name: string, payload: Record<string, unknown>): void
+  /** 该会话因进程意外退出而没有完成的轮次；测试替身可省略。 */
+  lostTurn?(threadId: string): UnfinishedTurn | undefined
+  /** SDK 的拒绝事件属于具体轮次，不使用其它会话的额度快照。 */
+  rejectedTurn?(threadId: string, turnId: string, snapshot: Record<string, unknown>): void
   log(message: string, level?: 'warn'): void
 }
 
@@ -26,6 +35,8 @@ export interface AgentOpenResult {
 
 export interface AgentOpenOptions {
   metadataOnly?: boolean
+  /** 其他客户端的只读访问，不代表目标已切到终端模式 */
+  keepSdkMode?: boolean
   codexPath?: unknown
   claudePath?: unknown
   piPath?: unknown
@@ -34,25 +45,31 @@ export interface AgentOpenOptions {
   codexBackgroundTasks?: boolean
   claudeConfigDir?: unknown
   requireSameConfiguration?: boolean
+  scheduledClaudeSdk?: true
 }
 
 export interface AgentHost {
   readonly lastSeq: number
   readonly activeTurns: number
+  busyInWorkspace?(matches: (cwd?: string) => boolean): boolean
   readonly hasPendingTurns?: boolean
+  /** 已经在等待下一轮的进程内任务，空闲退出和自动升级须等它结束。 */
+  readonly hasScheduledWork?: boolean
   /** 轮次外仍在运行的后台任务数；不支持后台任务的 agent 省略。 */
   readonly backgroundTasks?: number
   backgroundTaskSnapshot?(): BackgroundTaskSnapshot
   pendingInteractionIds(): JsonRpcId[] | undefined
+  notificationSnapshot?(): NotificationSnapshot
   open(options?: AgentOpenOptions): Promise<AgentOpenResult>
   attach(clientId: number, sinceSeq: number): { lastSeq: number; truncated: boolean }
   replayPage(cursor: AgentReplayCursor, budget?: number): Omit<AgentReplayPage, 'accessModes'>
-  handleClientMessage(clientId: number, msg: unknown, direct?: boolean, historyPageSize?: number): void
+  handleClientMessage(clientId: number, msg: unknown, direct?: boolean, historyPageSize?: number, historyPageBytes?: number): void
   detach(clientId: number): void
   status(): { running: boolean; pid?: number; activeTurns: number }
   /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
   processRoots?(): { pids: number[]; unattributed: number }
-  retire(): Promise<void>
+  /** 结束 Agent 并确认进程已退出，返回结束的 Agent 进程 PID；仍有进程存活时抛错，可再次调用重试。 */
+  retire(accountChanged?: boolean): Promise<number[]>
   shutdown(): void
 }
 
@@ -124,9 +141,14 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private turns = 0
   private closed = false
   private readonly ids = new IdMapper()
+  // 只保留短期标识，不缓存正文、附件或跨连接复用旧轮次状态。断开客户端时仍须挡住同一次重投。
+  private readonly submissions = new Map<string, { requestId: string; expires: number }>()
   private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
-  private readonly turnTiming = new TurnTiming()
+  private readonly instance = randomUUID()
+  private readonly runningThreads = new Set<string>()
+  private readonly completedSeq = new Map<string, number>()
+  protected readonly turnTiming: TurnTiming
   private readonly threadUsage: ThreadUsage
 
   constructor(
@@ -136,6 +158,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     /** 给出时会话用量落盘，daemon 重启后打开历史会话仍有读数。 */
     usageStateDir?: string,
   ) {
+    this.turnTiming = new TurnTiming(eventName, isAgentKind(eventName) && AGENT_CAPABILITIES[eventName].tokenSpeed
+      ? (note) => this.emit(note) : undefined)
     this.buffer = hub.replay ?? new ReplayBuffer()
     this.threadUsage = new ThreadUsage({ stateDir: usageStateDir, agent: eventName, log: (message) => hub.log(message) })
   }
@@ -146,6 +170,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   get activeTurns(): number {
     return this.turns
+  }
+
+  protected get hasPendingActivity(): boolean {
+    return this.ids.size > 0 || this.pending.size > 0 || this.runningThreads.size > 0
   }
 
   protected get isClosed(): boolean {
@@ -202,6 +230,15 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return Buffer.byteLength(JSON.stringify(ids)) <= 64 * 1024 ? ids : undefined
   }
 
+  notificationSnapshot(): NotificationSnapshot {
+    return {
+      instance: this.instance, through: this.lastSeq,
+      running: [...this.runningThreads], completed: [...this.completedSeq.values()],
+      requests: this.pending.snapshot().flatMap(({ msg, seq }) =>
+        typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [seq] : []),
+    }
+  }
+
   replayPage({ sinceSeq, throughSeq, approvalsAfter }: AgentReplayCursor, budget = REPLAY_PAGE_BYTES): Omit<AgentReplayPage, 'accessModes'> {
     const lastSeq = Math.min(throughSeq ?? this.lastSeq, this.lastSeq)
     const page = approvalsAfter === undefined
@@ -228,7 +265,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return { events: page.messages, lastSeq, truncated: page.truncated, next: null }
   }
 
-  handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number): void {
+  handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number, historyPageBytes?: number): void {
     if (!isRecord(msg)) return
     const kind = classifyJsonRpc(msg)
     if (kind === 'invalid') {
@@ -265,12 +302,29 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
       const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
         (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      const userId = params?.clientUserMessageId
+      const submissionKey = method === 'turn/start' && typeof threadId === 'string' && threadId.length <= 512 &&
+        typeof userId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId)
+        ? JSON.stringify([threadId, userId]) : undefined
+      if (submissionKey && (this.submissions.get(submissionKey)?.expires ?? 0) > Date.now()) {
+        this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: {
+          code: -32000, message: '该消息已提交，请核对对话，避免重复发送。', data: { code: 'delivery_unconfirmed' },
+        } } })
+        return
+      }
       const daemonId = this.ids.allocate(clientId, originalId, {
+        submissionKey,
         remoteMethod: direct ? method : undefined,
         historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
         firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
-          ? { threadId, limit: historyPageSize } : undefined,
+          ? { threadId, limit: historyPageSize, bytes: historyPageBytes } : undefined,
+        historyPage: historyPage(outgoing, historyPageBytes),
       })
+      if (submissionKey) {
+        this.submissions.delete(submissionKey)
+        this.submissions.set(submissionKey, { requestId: daemonId, expires: Date.now() + 120_000 })
+        if (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value!)
+      }
       this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
@@ -288,8 +342,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       if (!fields || !isRecord(msg.result) || !Object.keys(msg.result).some((key) => fields.includes(key)) ||
           Object.keys(msg.result).some((key) => !fields.includes(key))) return
     }
+    // 通知按钮与最终提交之间，另一个客户端可能已处理请求，Agent 甚至可能重用同一 id。
+    const guard = msg.qingcodeNotification
+    if (guard !== undefined && (!isRecord(guard) || guard.instance !== this.instance ||
+      !Number.isSafeInteger(guard.seq) || this.pending.get(id)?.seq !== guard.seq)) return
     if (!this.pending.resolve(id)) return
-    this.sendToAgent(msg)
+    this.sendToAgent(guard === undefined ? msg : { id, result: msg.result })
   }
 
   detach(clientId: number): void {
@@ -300,22 +358,25 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   shutdown(): void {
     this.closed = true
     this.turns = 0
+    this.runningThreads.clear()
+    this.completedSeq.clear()
     this.pending.clear()
     this.ids.clear()
+    this.submissions.clear()
     this.turnTiming.clear()
     this.threadUsage.clear()
     this.closeAgent()
   }
 
-  async retire(): Promise<void> {
+  async retire(accountChanged = false): Promise<number[]> {
     if (!this.closed) {
-      this.emitExit({ code: null, signal: null }, true)
+      this.emitExit({ code: null, signal: null }, true, accountChanged)
       this.closed = true
       // 客户端保留回放游标，下一实例继续使用同一套递增序号。
       this.clearReplay()
       this.threadUsage.clear()
     }
-    await this.stopAgentForRestart()
+    return this.stopAgentForRestart()
   }
 
   /** 子类把 agent→client 的原始 JSON-RPC 交给这里统一分配 seq、回放与广播。 */
@@ -329,13 +390,18 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'response') {
       const forwarded = this.ids.take(msg.id)
       if (!forwarded) return
+      // 明确拒绝后允许原队列项重试。过期请求的回包不能释放新请求的标识。
+      const key = forwarded.submissionKey
+      if (key && msg.error && this.submissions.get(key)?.requestId === forwarded.daemonId) this.submissions.delete(key)
       const result = this.decorateHistory(
-        this.threadUsage.history(this.turnTiming.history(msg.result, forwarded.historyThreadId)), forwarded.historyThreadId,
+        this.threadUsage.history(this.turnTiming.history(this.markLostTurn(msg.result, forwarded.historyThreadId), forwarded.historyThreadId)),
+        forwarded.historyThreadId,
       )
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
       if (forwarded.firstPage && this.requestFirstPage(forwarded, response)) return
+      if (this.shrinkHistoryPage(forwarded, response)) return
       const { clientId, metadata } = forwarded
       if (metadata && isRecord(response)) {
         const qingcodeHistoryPage = 'error' in response ? { error: response.error } : { result: response.result }
@@ -356,6 +422,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'notification') {
       msg = this.turnTiming.notification(msg)
       this.threadUsage.notification(msg)
+    } else if (kind === 'request' && isRecord(msg.params)) {
+      // 暂停可产生最后一份测速通知，先发完再为审批分配序号。
+      this.turnTiming.meter(msg.params)?.pause()
     }
     const seq = this.buffer.push(msg).seq
     if (kind === 'request') {
@@ -377,7 +446,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   private requestFirstPage(forwarded: ForwardedRequest, response: unknown): boolean {
     if (!forwarded.firstPage || !isRecord(response) || !isRecord(response.result)) return false
-    const { threadId, limit } = forwarded.firstPage
+    const { threadId, limit, bytes } = forwarded.firstPage
     const { thread, turnsBackwardsCursor } = response.result
     if (!isRecord(thread) || thread.id !== threadId ||
       (thread.turns != null && (!Array.isArray(thread.turns) || thread.turns.length))) return false
@@ -391,8 +460,23 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       remoteMethod: forwarded.remoteMethod ? method : undefined,
       historyThreadId: threadId,
       metadata: { ...response, result: response.result },
+      historyPage: historyPage(outgoing, bytes),
     })
     this.sendToAgent({ ...outgoing, id })
+    return true
+  }
+
+  /** 游标由 Agent 生成，缩短一页时按能放下的轮数重读，不在本地截断。单轮超限时原样返回。 */
+  private shrinkHistoryPage(forwarded: ForwardedRequest, response: unknown): boolean {
+    const page = forwarded.historyPage
+    if (!page || !isRecord(response) || !isRecord(response.result) || !Array.isArray(response.result.data)) return false
+    let bytes = 0
+    const overflow = response.result.data.findIndex((turn) => (bytes += Buffer.byteLength(JSON.stringify(turn))) > page.bytes)
+    const keep = Math.max(1, overflow)
+    if (overflow < 0 || keep === response.result.data.length) return false
+    const { clientId, originalId, remoteMethod, historyThreadId, metadata } = forwarded
+    const id = this.ids.allocate(clientId, originalId, { remoteMethod, historyThreadId, metadata })
+    this.sendToAgent({ ...page.request, params: { ...page.request.params, limit: keep }, id })
     return true
   }
 
@@ -406,14 +490,20 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
   }
 
+  private markLostTurn(result: unknown, pageThreadId?: string): unknown {
+    return this.hub.lostTurn ? markUnfinishedHistory(result, pageThreadId, (threadId) => this.hub.lostTurn?.(threadId)) : result
+  }
+
   protected decorateHistory(result: unknown, _threadId?: string): unknown {
     return result
   }
 
   /** 进程/SDK 退出：未完成请求全部报错，并广播退出事件。 */
-  protected emitExit(info: AgentExitInfo, restarting = false): void {
+  protected emitExit(info: AgentExitInfo, restarting = false, accountChanged = false): void {
     if (this.closed) return
     this.turns = 0
+    this.runningThreads.clear()
+    this.completedSeq.clear()
     this.pending.clear()
     this.turnTiming.clearRunning()
     for (const forwarded of this.ids.clear()) {
@@ -433,6 +523,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       code: info.code ?? null,
       signal: info.signal ?? null,
       ...(restarting ? { restarting: true } : {}),
+      ...(accountChanged ? { accountChanged: true } : {}),
       ...(info.message ? { message: redact(info.message) } : {}),
     })
   }
@@ -443,6 +534,19 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   private trackTurn(msg: Record<string, unknown>): void {
+    const id = isRecord(msg.params) ? msg.params.threadId : undefined
+    if (typeof id === 'string' && id && id.length <= 512) {
+      if (msg.method === 'turn/started') {
+        this.completedSeq.delete(id)
+        this.runningThreads.add(id)
+        if (this.runningThreads.size > 512) this.runningThreads.delete(this.runningThreads.values().next().value!)
+      } else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
+        this.runningThreads.delete(id)
+        this.completedSeq.delete(id)
+        this.completedSeq.set(id, this.lastSeq)
+        if (this.completedSeq.size > 512) this.completedSeq.delete(this.completedSeq.keys().next().value!)
+      }
+    }
     if (msg.method === 'turn/started') this.turns += 1
     else if (msg.method === 'turn/completed' || msg.method === 'turn/aborted') {
       this.turns = Math.max(0, this.turns - 1)
@@ -454,9 +558,17 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected abstract sendToAgent(msg: Record<string, unknown>): void
   protected abstract detachAgent(clientId: number): void
   protected abstract closeAgent(): void
-  protected stopAgentForRestart(): void | Promise<void> {
+  protected async stopAgentForRestart(): Promise<number[]> {
+    const { pid } = this.agentStatus()
     this.closeAgent()
+    return pid === undefined ? [] : [pid]
   }
+}
+
+function historyPage(request: Record<string, unknown>, bytes: number | undefined) {
+  const { method, params } = request
+  return bytes && method === 'thread/turns/list' && isRecord(params) && params.itemsView === 'full'
+    ? { bytes, request: { ...request, params } } : undefined
 }
 
 function deriveAgentVersion(initialize: unknown): string | undefined {

@@ -1,7 +1,7 @@
 <resources>
     <string name="chat_notification_channel">对话通知</string>
-    <string name="desktop_connection_channel">电脑连接</string>
-    <string name="desktop_connection_title">QingCode 已开启后台连接</string>
+    <string name="desktop_connection_channel">后台连接通知</string>
+    <string name="desktop_connection_return">回到 QingCode</string>
     <string name="install_confirm_unavailable">无法打开系统安装确认，请回到应用重试</string>
     <string name="install_rejected">Android 拒绝安装此更新</string>
     <string name="download_channel">文件下载</string>
@@ -14,4 +14,16 @@
     <string name="download_check_connection_storage">请检查网络连接和可用存储空间后重试</string>
     <string name="download_retry">请打开 QingCode 重试下载</string>
     <string name="download_cancel">取消</string>
+    <string name="chat_allow">允许</string>
+    <string name="chat_deny">拒绝</string>
+    <string name="chat_reply">回复</string>
+    <string name="chat_running">%1$d 个对话正在进行</string>
+    <string name="chat_pending">%2$d 个对话等你处理</string>
+    <string name="chat_activity">%2$d 个对话等你处理，另有 %1$d 个正在进行</string>
+    <string name="preview_back">后退</string>
+    <string name="preview_reload">刷新</string>
+    <string name="preview_close">关闭</string>
+    <string name="launch_safe_renderer_gone">安全模式下未能打开工作台。</string>
+    <string name="launch_safe_retry">重试</string>
+    <string name="share_inbox_unavailable">无法暂存这次分享，请先处理已有分享后重试。</string>
 </resources>

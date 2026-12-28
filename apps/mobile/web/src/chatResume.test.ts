@@ -130,6 +130,21 @@ it.each(['codex', 'claude', 'pi'] as const)('解锁后恢复 %s 对话，保留�
     for (const text of desktopMessages) {
       expect(view()?.items.filter((item) => item.kind === 'agent' && item.text.startsWith(`收到：${text}`))).toHaveLength(1)
     }
+
+    // 电脑上强制重启时说明中断原因，进程自行退出时沿用原提示。
+    for (const [restarting, reason] of [[true, '的运行任务因强制重启已中断'], [false, '进程已退出']] as const) {
+      useApp.setState((current) => {
+        const currentSession = current.sessions[key]!
+        const { threads } = currentSession.state
+        return { sessions: { ...current.sessions, [key]: {
+          ...currentSession, state: { threads: { ...threads, 't-demo': { ...threads['t-demo']!, status: 'running' } } },
+        } } }
+      })
+      state().handleGatewayEvent({ name: 'server.evt', payload: {
+        targetId: 'local', name: 'codex.exited', payload: { agent, ...(restarting ? { restarting } : {}) },
+      } })
+      expect(view()).toMatchObject({ status: 'error', error: expect.stringContaining(reason) })
+    }
   } finally {
     await advance(state().removeConnection(conn.id))
     setGateway(null)

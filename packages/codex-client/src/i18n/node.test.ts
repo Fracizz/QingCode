@@ -89,8 +89,8 @@ describe('node.en 词典', () => {
     ['codex app-server 已退出（退出码 3）', 'codex app-server has exited (exit code 3)'],
     ['pi-rpc 未运行', 'pi-rpc is not running'],
     [
-      'QingCode Next 手机连接\n电脑：未命名电脑\n地址：192.168.1.2:38500\n在 QingCode Next 手机版「添加连接」中粘贴即可导入：\nqingcode-next://pair?v=1',
-      'QingCode Next mobile connection\nComputer: Unnamed computer\nAddress: 192.168.1.2:38500\nPaste into "Add connection" in QingCode Next mobile to import:\nqingcode-next://pair?v=1',
+      'QingCode 手机连接\n电脑：未命名电脑\n地址：192.168.1.2:38500\n在 QingCode 手机版「添加连接」中粘贴即可导入：\nqingcode-next://pair?v=1',
+      'QingCode mobile connection\nComputer: Unnamed computer\nAddress: 192.168.1.2:38500\nPaste into "Add connection" in QingCode mobile to import:\nqingcode-next://pair?v=1',
     ],
   ])('翻译 %s', (source, english) => {
     expect(translateMessage(source)).toBe(english)

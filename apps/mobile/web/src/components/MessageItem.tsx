@@ -1,7 +1,8 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
-import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal } from 'lucide-react'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, subscribeToReplyDay, workSummaryLabel, type ItemView, t, translateMessage } from '@qn/codex-client'
-import { useRef, useSyncExternalStore } from 'react'
+import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Workflow } from 'lucide-react'
+import { outputSpeedLabel } from '@qn/codex-client'
+import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
@@ -21,6 +22,11 @@ function ReplyTime({ completedAtMs, inline = false }: { completedAtMs: number; i
   const time = formatReplyTime(completedAtMs, day)
   return time && <time className={`${inline ? 'shrink-0 whitespace-nowrap' : 'mb-1 block'} text-xs tabular-nums text-qn-muted`}
     dateTime={time.dateTime} title={time.full}>{time.label}</time>
+}
+
+function ToolName({ name, target }: { name: string; target?: string }) {
+  const label = toolTargetLabel(target, useContext(FileActionsContext)?.cwd)
+  return <>{name}{label && <> <span className="qn-mono text-qn-muted">{label}</span></>}</>
 }
 
 /** 连续工具步骤折叠后的摘要行，展开后逐条显示。 */
@@ -49,14 +55,18 @@ export function ToolGroup({ items, onQuote, trail = false }: {
 }
 
 export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (text: string) => void }) {
+  const output = outputSpeedLabel(work.tokenSpeed)
+  const expandable = work.entries.length > 0
+  const Row = expandable ? 'summary' : 'div'
+  const summary = <Row className="qn-tool-row max-w-full flex-wrap">
+    <span>{workSummaryLabel(work.durationMs)}</span>
+    {expandable && <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />}
+    {output && <span className="text-xs tabular-nums" aria-label={output}>{outputSpeedLabel(work.tokenSpeed, true)}</span>}
+    {work.reply?.completedAtMs !== undefined && <ReplyTime completedAtMs={work.reply.completedAtMs} inline />}
+  </Row>
+  if (!expandable) return <div className="qn-tool-group qn-work-group">{summary}</div>
   return (
-    <LazyDetails className="qn-tool-group qn-work-group" entryKey={work.key} summary={
-      <summary className="qn-tool-row">
-        <span>{workSummaryLabel(work.durationMs)}</span>
-        <ChevronDown size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
-        {work.reply?.completedAtMs !== undefined && <ReplyTime completedAtMs={work.reply.completedAtMs} inline />}
-      </summary>
-    }>
+    <LazyDetails className="qn-tool-group qn-work-group" entryKey={work.key} summary={summary}>
       <ToolPages items={work.entries} className="space-y-2"
         renderItem={(entry) => entry.kind === 'tools'
           ? <ToolGroup key={entry.key} items={entry.items} onQuote={onQuote} />
@@ -68,9 +78,9 @@ export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (t
 export function MessageItem({
   item,
   onQuote,
+  onReply,
   agentName,
   active,
-  showStreamingDots,
   onResend,
   imageSupport,
   onOpenRewindMenu,
@@ -85,16 +95,17 @@ export function MessageItem({
 }: {
   item: ItemView
   onQuote?: (text: string) => void
+  /** 回复整条 Agent 消息，参数为可直接加入草稿的引用文字。 */
+  onReply?: (quote: string) => void
   agentName?: string
   active?: boolean
-  showStreamingDots?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
   onResend?: Resend
   imageSupport?: ImageSupport
   onOpenRewindMenu?: () => void
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
-  resendNote?: string
+  resendNote?: MessageRevisionNote
   submission?: { onCancel?: () => void }
   continueAction?: ContinueAction
   retryAction?: ContinueAction
@@ -113,11 +124,11 @@ export function MessageItem({
       return (
         <div className="px-1 py-1" aria-label={agentName}>
           {!replyTimeInSummary && !item.streaming && item.completedAtMs !== undefined && item.text.trim() && <ReplyTime completedAtMs={item.completedAtMs} />}
-          <div ref={markdownRef} className={`qn-markdown break-words text-sm${item.streaming && showStreamingDots ? ' qn-streaming' : ''}`}>
+          <div ref={markdownRef} className="qn-markdown break-words text-sm">
             <Markdown text={item.text} streaming={item.streaming === true} />
           </div>
           {showActions && !item.streaming && (
-            <MessageActions text={item.text} model={item.model} onQuote={onQuote} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
+            <MessageActions text={item.text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
           )}
         </div>
       )
@@ -140,7 +151,23 @@ export function MessageItem({
       return <CommandItem item={item} onQuote={onQuote} />
     case 'fileChange':
       return <FileChangeItem item={item} onQuote={onQuote} />
-    case 'notice':
+    case 'notice': {
+      // Hook 每次发送都可能附带大段说明，收成一行；警告和错误仍直接显示。
+      const hook = item.tone === 'info' && !item.images?.length ? parseHookNotice(item.text) : null
+      if (hook) return (
+        <LazyDetails className="group min-w-0 qn-surface text-xs" summary={
+          <summary className="flex min-h-11 list-none items-center gap-2 px-3 py-1.5 text-qn-muted [&::-webkit-details-marker]:hidden">
+            <Workflow size={14} className="shrink-0" aria-hidden />
+            <span className="min-w-0 flex-1 truncate">{`${t('Hook 提示')} · ${hook.summary}`}</span>
+            <ChevronDown size={14} className="shrink-0 transition-transform group-open:rotate-180" aria-hidden />
+          </summary>
+        }>
+          <div className="qn-scroll qn-limit-body min-w-0 border-t border-qn-divider px-3 py-2 text-qn-muted">
+            <div className="mb-1 wrap-anywhere font-mono">{hook.event}</div>
+            <div className="whitespace-pre-wrap wrap-anywhere text-sm">{hook.body}</div>
+          </div>
+        </LazyDetails>
+      )
       if (item.tone) return <div role="status" className={`whitespace-pre-wrap wrap-anywhere rounded-xl bg-qn-panel px-3 py-2 text-sm ${
         item.tone === 'error' ? 'text-qn-danger' : item.tone === 'warning' ? 'text-qn-warn' : 'text-qn-muted'}`}>
         {item.text}
@@ -157,6 +184,7 @@ export function MessageItem({
           <span className="h-px flex-1 bg-qn-border" aria-hidden />
         </div>
       )
+    }
     case 'backgroundTask': {
       const label = backgroundTaskLabel(item.status)
       // Claude 的后台任务通知可能把整段结果放进摘要：标题最多两行，全文收进展开区，避免一条通知占满屏幕。
@@ -186,8 +214,8 @@ export function MessageItem({
     }
     case 'subagent':
       return (
-        <SubagentDetails item={item} Markdown={Markdown} renderItem={(child, showDots) => (
-          <FileActionsContext.Provider key={child.id} value={null}><MessageItem item={child} showStreamingDots={showDots} /></FileActionsContext.Provider>
+        <SubagentDetails item={item} Markdown={Markdown} renderItem={(child) => (
+          <FileActionsContext.Provider key={child.id} value={null}><MessageItem item={child} /></FileActionsContext.Provider>
         )} />
       )
     case 'other':
@@ -218,7 +246,7 @@ export function MessageItem({
           <LazyDetails className="qn-tool" summary={
             <summary className="qn-tool-row">
               <ListChecks size={14} className="shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{item.toolDetails.name}</span>
+              <span className="min-w-0 flex-1 truncate"><ToolName {...item.toolDetails} /></span>
               <ToolStatusIcon status={status} />
               <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
             </summary>

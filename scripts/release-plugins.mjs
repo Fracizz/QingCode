@@ -8,7 +8,8 @@ import { parseArgs } from 'node:util'
 import {
   isOfflinePluginTool, isRgPluginPlatform, isRgPluginVersion, offlinePluginAssetName, RG_PLUGIN_PLATFORMS,
 } from '../packages/protocol/src/plugins.ts'
-import { giteeReleaseClient } from './gitee-release-client.mjs'
+import { giteeReleaseClient, listGiteeReleaseItems } from './gitee-release-client.mjs'
+import { ensureGiteeReleaseCapacity } from './gitee-release-quota.mjs'
 import {
   checkPluginDirectory, checkPluginPair, gh, matchesIntegrity, pickEntry, readArchive, readLimitedFile, repository, root,
   sha256, viewRelease, writePluginPackage,
@@ -214,24 +215,31 @@ async function publishGitee(tool, version, directory, names) {
   if (!expected) throw new Error(`GitHub 上还没有标签 ${tag}，请先用 --publish 公开 GitHub Release`)
   if (lsRemote(`https://gitee.com/${repo}.git`) !== expected) throw new Error(`Gitee 镜像尚未同步标签 ${tag}，稍后重试`)
   const { request, upload } = giteeReleaseClient(repo, token)
-  const release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true }) ??
-    await request('/releases', { json: {
-      tag_name: tag, name: `QingCode Next 插件 · ${tool} ${version}`, body: releaseNotes(tool, version),
-      prerelease: false, target_commitish: expected.split('\t')[0],
-    } })
-  if (release?.tag_name !== tag || !Number.isSafeInteger(release.id) || release.id <= 0) throw new Error('Gitee Release 响应无效')
-  const endpoint = `/releases/${release.id}/attach_files`
-  const existing = await request(`${endpoint}?per_page=100`)
-  if (!Array.isArray(existing)) throw new Error('Gitee 附件列表无效')
+  let release = await request(`/releases/tags/${encodeURIComponent(tag)}`, { allowMissing: true })
+  const validRelease = (value) => value?.tag_name === tag && Number.isSafeInteger(value.id) && value.id > 0
+  if (release && !validRelease(release)) throw new Error('Gitee Release 响应无效')
+  const existing = release ? await listGiteeReleaseItems(request, `/releases/${release.id}/attach_files`) : []
+  const pending = new Map()
   for (const name of names) {
     for (const { name: file, bytes } of await checkPluginPair(directory, name)) {
       const prior = existing.find((item) => item.name === file)
       if (prior && prior.size !== bytes.length) throw new Error(`Gitee 已有同名但大小不同的附件：${file}`)
-      if (prior) continue
-      const uploaded = await upload(endpoint, join(directory, file))
-      if (uploaded.name !== file || uploaded.size !== bytes.length) throw new Error(`Gitee 未确认上传 ${file}`)
-      console.log(`Gitee 已上传 ${file}`)
+      if (!prior) pending.set(file, bytes.length)
     }
+  }
+  await ensureGiteeReleaseCapacity(request, {
+    tag, additionalBytes: [...pending.values()].reduce((total, size) => total + size, 0),
+  })
+  release ??= await request('/releases', { json: {
+    tag_name: tag, name: `QingCode Next 插件 · ${tool} ${version}`, body: releaseNotes(tool, version),
+    prerelease: false, target_commitish: expected.split('\t')[0],
+  } })
+  if (!validRelease(release)) throw new Error('Gitee Release 响应无效')
+  const endpoint = `/releases/${release.id}/attach_files`
+  for (const [file, size] of pending) {
+    const uploaded = await upload(endpoint, join(directory, file))
+    if (uploaded.name !== file || uploaded.size !== size) throw new Error(`Gitee 未确认上传 ${file}`)
+    console.log(`Gitee 已上传 ${file}`)
   }
   console.log(`Gitee 附件同步完成 https://gitee.com/${repo}/releases/tag/${tag}`)
 }

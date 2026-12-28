@@ -8,7 +8,7 @@ export const giteeReleaseRepository = repositoryPattern.test(configuredRepositor
   ? configuredRepository : 'FrancizTest_admin/qing-code'
 
 export type UpdateSource = 'GitHub' | 'Gitee'
-export type UpdatePlatform = 'windows' | 'android'
+export type UpdatePlatform = 'windows' | 'windows-offline' | 'android'
 export type UpdateNotes = { zh?: string; en?: string }
 type UpdatePart = { url: string; size?: number }
 export type UpdateAsset = {
@@ -125,7 +125,7 @@ function assetDetails(raw: unknown, name: string, repository: Repository, tag: s
 }
 
 async function readOffers(
-  repository: Repository, current: string, platform: UpdatePlatform, read: ReadMetadata,
+  repository: Repository, current: string, platform: UpdatePlatform, read: ReadMetadata, allowBeta: boolean,
 ): Promise<AppUpdate[]> {
   const base = repository.source === 'GitHub' ? 'https://api.github.com/repos' : 'https://gitee.com/api/v5/repos'
   const url = `${base}/${repository.slug}/releases`
@@ -138,12 +138,14 @@ async function readOffers(
     if (typeof tag !== 'string' || !tag.startsWith('next-v')) return []
     const version = tag.slice('next-v'.length)
     if (!versionParts(version) || compareUpdateVersions(version, current) <= 0) return []
-    if (!current.includes('-beta.') && (version.includes('-beta.') || release.prerelease)) return []
+    if (!allowBeta && (version.includes('-beta.') || release.prerelease)) return []
     return [{ release, tag, version }]
   }).sort((a, b) => compareUpdateVersions(b.version, a.version))
 
+  const windows = platform !== 'android'
+  const suffix = platform === 'android' ? 'android.apk' : platform === 'windows-offline' ? 'x64-offline.exe' : 'x64.exe'
   const getOffer = async ({ release, tag, version }: typeof candidates[number]): Promise<AppUpdate | undefined> => {
-    const name = `QingCode-Next-${version}-${platform === 'windows' ? 'x64.exe' : 'android.apk'}`
+    const name = `QingCode-Next-${version}-${suffix}`
     const checksum = `SHA256SUMS-${version}.txt`
     const findAsset = (files: unknown[], fileName: string) => files.map((entry) => assetDetails(entry, fileName, repository, tag)).find(Boolean)
     let files = Array.isArray(release.assets) ? release.assets : []
@@ -164,20 +166,20 @@ async function readOffers(
       }
     }
     if (repository.source === 'Gitee') {
-      if (!asset && manifest && platform === 'windows') asset = splitInstaller()
-      if ((!asset || (platform === 'windows' && !asset.sha256 && !manifest)) &&
+      if (!asset && manifest && windows) asset = splitInstaller()
+      if ((!asset || (windows && !asset.sha256 && !manifest)) &&
           Number.isSafeInteger(id) && Number(id) > 0) {
         // 已在发行版列表提供附件时直接使用，旧镜像只有源码归档时再读取附件接口。
         const attachments = await read(`${url}/${id}/attach_files?per_page=100`).catch(() => undefined)
         if (Array.isArray(attachments)) {
           files = [...attachments, ...files]
           manifest = findAsset(files, checksum)
-          asset = findAsset(files, name) ?? (manifest && platform === 'windows' ? splitInstaller() : undefined)
+          asset = findAsset(files, name) ?? (manifest && windows ? splitInstaller() : undefined)
         }
       }
     }
     if (!asset) return undefined
-    if (platform === 'windows' && !asset.sha256 && !manifest) return undefined
+    if (windows && !asset.sha256 && !manifest) return undefined
     return {
       version,
       notes: parseUpdateNotes(typeof release.body === 'string' ? release.body : ''),
@@ -198,11 +200,13 @@ async function readOffers(
 
 export async function findAppUpdate(
   current: string, platform: UpdatePlatform, read: ReadMetadata, gitee = giteeReleaseRepository,
+  allowBeta = current.includes('-beta.'),
 ): Promise<AppUpdate | null> {
   if (!versionParts(current)) return null
   const repositories: Repository[] = [{ source: 'GitHub', slug: githubReleaseRepository }]
-  if (gitee && repositoryPattern.test(gitee)) repositories.push({ source: 'Gitee', slug: gitee })
-  const results = await Promise.allSettled(repositories.map((repo) => readOffers(repo, current, platform, read)))
+  if (platform !== 'windows-offline' && gitee && repositoryPattern.test(gitee)) repositories.push({ source: 'Gitee', slug: gitee })
+  const results = await Promise.allSettled(repositories.map((repo) =>
+    readOffers(repo, current, platform, read, platform !== 'windows-offline' && allowBeta)))
   const responses = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : [])
   if (!responses.length) throw new Error('Could not read QingCode releases')
   const updates = responses.flat().sort((a, b) => compareUpdateVersions(b.version, a.version))

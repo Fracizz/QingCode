@@ -1,0 +1,2 @@
+# Git Bash 按 LF 解析钩子的 shebang，检出成 CRLF 会报找不到 node。
+.githooks/* text eol=lf

@@ -44,6 +44,7 @@ type SendOptions = {
   /** 完整输入（含图片/附件/技能）；不传则只发 text。 */
   input?: UserInput[]
   mode?: SendMode
+  onLateDelivery?: () => void
   onThreadCreated?: (threadId: string) => void
   sideKey?: string
   delegate?: boolean
@@ -308,6 +309,7 @@ export type CodexState = {
   threadLists: Record<string, ThreadListState>
   /** 主聊变更按 pendingSendKey 互斥，侧栏与发送、侧聊共用同一份状态。 */
   threadChanges: ReadonlyMap<string, ThreadChange>
+  slowSends?: Record<string, () => void>
   sending: boolean
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
   sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null

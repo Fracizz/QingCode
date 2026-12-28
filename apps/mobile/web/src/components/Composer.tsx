@@ -1,16 +1,16 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
-import { ComposerResize } from '../../../../desktop/src/renderer/src/features/composer/ComposerResize'
-import { MOBILE_COMPOSER_MIN_HEIGHT } from '../../../../desktop/src/renderer/src/features/composer/composerHeight'
+import { MobileComposerResize, setComposerHeight } from './MobileComposerResize'
+import { useStopSendGuard } from '../../../../desktop/src/renderer/src/features/composer/useStopSendGuard'
 import {
   AGENT_CAPABILITIES, applyMention, mentionToken, attachmentTextPattern, canCompleteTerminalSkill, chatCommandQuery, composeAttachmentText, exactChatCommand, hasSkillToken, imagePlaceholder,
   inputHistory, inputHistoryDirection, stepInputHistory, type InputHistoryPosition,
-  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
+  insertImagePlaceholders, insertSkillToken, isChatCommandDraft, matchingChatCommands, planCommandTask, quoteView, removePlaceholder, runningSendMode, skillBadgeLabel, splitComposerTokens, t,
   takeSkillTokens, uniqueImageName, type ChatCommandId, type PiExtensionUi, type SlashCommandView, type TerminalChatState, type UserInput,
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, X } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, Reply, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -91,6 +91,7 @@ export type ComposerProps = ({
   quoteDraft: string | null
   onConfirmQuote: (quote: string, comment: string) => void
   onCancelQuote: () => void
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   placeholder?: string
   promptSuggestion?: string
   piExtensionUi?: PiExtensionUi
@@ -140,7 +141,7 @@ function fitTextarea(input: HTMLTextAreaElement) {
 
 export function Composer({
   draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, resizeHint, disabled, imageUnavailable,
-  project, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
+  project, inputRef, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
 }: ComposerProps) {
@@ -150,6 +151,9 @@ export function Composer({
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const defaultMode = runningSendMode(useMobilePreferences((state) => state.runningSend))
   const [comment, setComment] = useState('')
+  const pendingQuotes = annotations.map((annotation) => ({ id: annotation.id, annotation, view: quoteView(annotation.quote) }))
+  const replies = pendingQuotes.filter(({ view }) => view.reply)
+  const quotes = pendingQuotes.filter(({ view }) => !view.reply)
   const [showAnnotations, setShowAnnotations] = useState(false)
   const [pickedSkills, setPickedSkills] = useState(() => skillDrafts.get(draftKey) ?? NO_SKILLS)
   const [picking, setPicking] = useState(false)
@@ -161,7 +165,7 @@ export function Composer({
   const [activeCommand, setActiveCommand] = useState(0)
   const commandList = useRef<HTMLDivElement>(null)
   const localInput = useRef<HTMLTextAreaElement>(null)
-  const textarea = terminal?.input ?? localInput
+  const textarea = terminal?.input ?? inputRef ?? localInput
   const canEditHistory = !(disabled || sending || picking || terminal?.busy || terminal?.uploading)
   function setComposing(active: boolean) {
     setImeActive(active)
@@ -377,6 +381,8 @@ export function Composer({
   const canSend = terminal?.canSend ?? (!disabled && !sending && !picking &&
     (!imageUnavailable || images.length === 0) && Boolean(text.trim() || images.length || annotations.length))
   const busy = running || !!compacting
+  const showSend = !running || canSend || sending || (terminal && (text.trim() || terminal.images.length > 0 || annotations.length > 0))
+  const stopGuard = useStopSendGuard(draftKey, running, running && !showSend, true)
   // 没有待发内容时才接管发送键，有草稿仍按正常发送。
   const continuing = !!continueAction && !busy && !canSend && !text.trim() && !images.length && !annotations.length
   const suggestedText = AGENT_CAPABILITIES[agent].promptSuggestions && !text && !busy && !sending && !disabled &&
@@ -562,18 +568,28 @@ export function Composer({
           </div>
         </div>
       )}
-      {annotations.length > 0 && (
+      {replies.map(({ id, view }) => (
+        <div key={id} className="mb-2 flex min-h-[44px] items-center gap-2 rounded-card bg-qn-card pl-3 text-sm text-qn-muted">
+          <Reply size={14} className="shrink-0" aria-hidden />
+          <span className="shrink-0 font-medium text-qn-text">{view.label}</span>
+          <span className="min-w-0 flex-1 truncate">{view.text.replace(/\s+/g, ' ').slice(0, 120)}</span>
+          <Button variant="ghost" className="qn-icon-button size-[44px]" aria-label={t('取消回复')} onClick={() => onRemoveAnnotation(id)}>
+            <X size={16} aria-hidden />
+          </Button>
+        </div>
+      ))}
+      {quotes.length > 0 && (
         <div className="mb-2 rounded-card bg-qn-card text-sm">
           <Button variant="ghost" className="group min-h-[44px] w-full justify-between px-3 text-left" aria-expanded={showAnnotations} onClick={() => setShowAnnotations(!showAnnotations)}>
             <span className="inline-flex items-center gap-1 font-medium">
               <MessageSquareText size={14} className="shrink-0 text-qn-muted" aria-hidden />
-              {annotations.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: annotations.length })}
+              {quotes.length === 1 ? t('1 条引用') : t('{count} 条引用', { count: quotes.length })}
             </span>
             <ChevronDown size={14} className="shrink-0 text-qn-muted group-aria-expanded:rotate-180" aria-hidden />
           </Button>
           {showAnnotations && (
             <ul className="max-h-40 space-y-2 overflow-y-auto overscroll-contain px-3 pb-2">
-              {annotations.map((annotation) => (
+              {quotes.map(({ annotation }) => (
                 <li key={annotation.id}>
                   <figure className="qn-sent-source relative pr-[48px]">
                     <figcaption className="qn-sent-label text-xs"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
@@ -632,7 +648,7 @@ export function Composer({
       {!queuedEdit && <PiWidgetLines lines={piExtensionUi?.above} />}
       <div className="qn-composer" data-compact={compact && !text && !previews.length && !planMode && !queuedEdit && !suggestedText || undefined}
         data-resize-hint={resizeHint || undefined} {...fileTransferHandlers(receiveFiles)}>
-        {!queuedEdit && <MobileComposerResize />}
+        {!queuedEdit && <MobileComposerResize key={draftKey} />}
         {planMode && (
           <div className="qn-plan-mode" role="status">
             <ListTodo size={15} aria-hidden />
@@ -723,10 +739,11 @@ export function Composer({
             </Button>
           )}
           {suggestedText && (
-            <div className="pointer-events-none absolute inset-x-[18px] top-0 flex">
+            // 拉高后右上角有恢复高度按钮，让出位置；高度也够，两行建议从正文首行的位置开始。
+            <div className={`pointer-events-none absolute left-[18px] top-0 flex ${resized ? 'right-11' : 'right-[18px]'}`}>
               <button type="button" onClick={acceptPromptSuggestion}
                 aria-label={t('填入建议：{text}', { text: suggestedText })}
-                className="pointer-events-auto flex min-h-11 min-w-0 items-center gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover"
+                className={`pointer-events-auto flex min-h-11 min-w-0 gap-2 rounded-sm text-left text-[length:var(--chat-font,16px)] leading-5 text-qn-muted focus-visible:outline focus-visible:outline-qn-outline-hover ${resized ? 'items-start pt-[13px]' : 'items-center'}`}
               >
                 <span className="line-clamp-2 min-w-0 wrap-anywhere">{suggestedText}</span>
                 <span className="shrink-0 rounded-sm bg-qn-raised px-1.5 py-0.5 text-xs" aria-hidden>{t('填入')}</span>
@@ -768,14 +785,17 @@ export function Composer({
             </Button>}
             {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
-                aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))} onClick={onInterrupt}>
+                aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))}
+                onClick={() => { stopGuard.markStop(); onInterrupt?.() }}>
                 {interrupting ? <LoadingIcon size={14} /> : <span className="size-[14px] rounded-[3px] bg-current" aria-hidden />}
               </Button>
             )}
-            {(!running || canSend || sending || (terminal && (text.trim() || previews.length > 0 || annotations.length > 0))) && (
+            {!!showSend && (
               <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
                 canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint} canInsert={terminal?.canInsert}
+                onPress={stopGuard.pointerDown}
+                ignoreClick={stopGuard.ignore}
                 onSend={(mode) => continuing ? continueAction!.onClick() : void submit(mode)} />
             )}
           </div>
@@ -794,14 +814,6 @@ export function Composer({
   )
 }
 
-const setComposerHeight = (composerHeight: number | null) => { useMobilePreferences.getState().update({ composerHeight }) }
-
-/** 单独订阅高度，拖动时不重绘整个输入框。 */
-function MobileComposerResize() {
-  const height = useMobilePreferences((state) => state.composerHeight)
-  return <ComposerResize height={height} min={MOBILE_COMPOSER_MIN_HEIGHT} onChange={setComposerHeight} />
-}
-
 function PiWidgetLines({ lines }: { lines?: readonly string[] }) {
   if (!lines?.length) return null
   return <div className="qn-scroll my-1 max-h-16 overflow-y-auto whitespace-pre-wrap wrap-anywhere px-3 text-xs text-qn-muted">
@@ -814,7 +826,7 @@ const LONG_PRESS_MS = 450
 const MODE_LABELS: Record<SendMode, string> = { steer: t('引导'), queue: t('排队'), immediate: t('插入') }
 
 /** 发送键：空闲时直接发送；运行中点按走设置里的“运行中发送”，长按（或右键）临时选择发送方式。 */
-function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, canInsert = true, steerHint = t('补充到当前一轮'), onSend }: {
+function SendButton({ running, actualMode, sending, continuing, disabled, canSteer, canInsert = true, steerHint = t('补充到当前一轮'), onSend, onPress, ignoreClick }: {
   running: boolean
   /** 输入框为空且上一轮被停止：点按继续上一轮。 */
   continuing?: boolean
@@ -827,6 +839,8 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
   steerHint?: string
   /** 不传方式表示按设置发送。 */
   onSend: (mode?: SendMode) => void
+  onPress: (event: ReactPointerEvent<HTMLButtonElement>) => void
+  ignoreClick: (event: MouseEvent<HTMLButtonElement>) => boolean
 }) {
   const [open, setOpen] = useState(false)
   const timer = useRef<number | undefined>(undefined)
@@ -851,7 +865,8 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
         title={running ? t('点按{action}，长按选择发送方式', { action: MODE_LABELS[actualMode] }) : undefined}
         aria-haspopup={running ? 'dialog' : undefined}
         disabled={disabled}
-        onPointerDown={() => {
+        onPointerDown={(event) => {
+          onPress(event)
           longPressed.current = false
           if (!running || disabled) return
           cancelPress()
@@ -868,12 +883,12 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
           if (!longPressed.current && !disabled) setOpen(true)
           longPressed.current = true
         }}
-        onClick={() => {
+        onClick={(event) => {
           if (longPressed.current) {
             longPressed.current = false
             return
           }
-          onSend()
+          if (!ignoreClick(event)) onSend()
         }}>
         {sending ? <LoadingIcon size={16} /> : continuing
           ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}

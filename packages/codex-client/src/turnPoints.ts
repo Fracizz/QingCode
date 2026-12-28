@@ -1,5 +1,7 @@
 // 按用户消息定位轮次：文件回滚与编辑重发共用。
 
+import type { AgentKind } from '../../protocol/src/messages'
+import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { CodexRpcError } from './rpc'
 import { t } from '../../protocol/src/i18n'
@@ -83,6 +85,31 @@ export function interruptedContinueUserId(view: ThreadView | undefined): string 
   }
 }
 
+/** 中断后没有任何输出的开场消息，Claude 的会话记录里可能没有它。 */
+function interruptedWithoutOutput(view: ThreadView | undefined): Extract<ItemView, { kind: 'user' }> | undefined {
+  const id = interruptedContinueUserId(view)
+  const index = id === undefined ? -1 : view!.items.findIndex((item) => item.id === id)
+  const item = view?.items[index]
+  if (item?.kind !== 'user') return
+  return view!.items.slice(index + 1).every((later) => later.kind === 'notice' || isContinuePrompt(later)) ? item : undefined
+}
+
+export type InterruptedResend = { text: string; attachments: UserInput[]; input: UserInput[] }
+
+/**
+ * Claude 刚收到消息就被中断时，会话记录里可能没有这条消息，只发"继续"它看不到原文和图片。
+ * 中断后没有任何输出时，返回原消息供"继续"重发。已有输出说明消息已保存，仍发"继续"。
+ */
+export function interruptedResend(agent: AgentKind, view: ThreadView | undefined): InterruptedResend | undefined {
+  if (agent !== 'claude') return
+  const item = interruptedWithoutOutput(view)
+  if (!item || item.answeredQuestions) return
+  const attachments: UserInput[] = [...item.inputExtras ?? []]
+  if (!item.text.trim() && !attachments.length) return
+  const input: UserInput[] = item.text.trim() ? [{ type: 'text', text: item.text, text_elements: [] }, ...attachments] : attachments
+  return { text: item.text, attachments, input }
+}
+
 /**
  * 去掉紧接在被中断轮次之后的"继续"消息。往前找最近一条已归属轮次的条目，
  * 它所在的轮次被中断、且与这条消息不是同一轮时才隐藏；本地占位消息尚无轮次也适用。
@@ -138,16 +165,30 @@ export function canReviseMessage(
   return !running && caps.revert && (caps.revertSteeredTurn || turnOpeners.has(itemId))
 }
 
-export type MessageRevisionMode = 'revert' | 'append'
+export type MessageRevisionMode =
+  | 'revert'
+  /** 只有目标确认没保存过原消息，才可替换。 */
+  | 'replace'
+  | 'restart'
+  | 'savedFirst'
+  | 'unavailable'
 
-export function messageRevisionNote(mode: MessageRevisionMode): string {
-  return mode === 'append' ? t('修改后的消息将在当前对话开启新一轮。') : t('这条消息及之后的旧对话将被替换。')
+export type MessageRevisionNote = { text: string; blocked?: boolean }
+
+export function messageRevisionNote(mode: MessageRevisionMode): MessageRevisionNote {
+  switch (mode) {
+    case 'revert': return { text: t('这条消息及之后的旧对话将被替换。') }
+    case 'replace': return { text: t('仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。') }
+    case 'restart': return { text: t('将在当前对话中从头开始。若首轮已保存，Claude 会启用新会话。原消息和回复将从此处移除，文件保持不变。') }
+    case 'savedFirst': return { blocked: true, text: t('当前目标的 Claude SDK 无法回退到已保存的首条消息之前。可复制修改后的内容，在新对话中发送。') }
+    case 'unavailable': return { blocked: true, text: t('无法回退到这条消息之前。可复制修改后的内容，在新对话中发送。') }
+  }
 }
 
-/** 中断的消息可以重发。没有可回退的历史边界时，在原对话开启新一轮。 */
+/** 中断时保留编辑入口。无法回退的消息只允许编辑和复制，不能按普通消息发送。 */
 export function messageRevisionModes(
   view: ThreadView | undefined,
-  caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean },
+  caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean; claudeFirstTurnReset?: boolean },
   ephemeral = false,
 ): ReadonlyMap<string, MessageRevisionMode> {
   const modes = new Map<string, MessageRevisionMode>()
@@ -159,6 +200,7 @@ export function messageRevisionModes(
   const owners = turnsByItem(view.turns)
   const stoppedOpener = (id: string) => id === stoppedOpening || (id === stoppedMessage && owners.get(id)?.outcome === 'interrupted')
   const first = caps.revertFirstTurn ? undefined : view.items.find((item) => openers.has(item.id) || stoppedOpener(item.id))?.id
+  const silent = caps.revert && !ephemeral ? interruptedWithoutOutput(view)?.id : undefined
   const firstPoint = first ? branchPoint(view, first) : undefined
   for (const item of view.items) {
     const stopped = stoppedOpener(item.id)
@@ -167,8 +209,11 @@ export function messageRevisionModes(
       (item.id !== first || (firstPoint !== null && firstPoint?.kind !== 'start'))
     if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
       modes.set(item.id, 'revert')
+    } else if (!ephemeral && firstPoint?.kind === 'start' && item.id === first && caps.revert) {
+      if (caps.claudeFirstTurnReset && view.claudeFirstTurnReset) modes.set(item.id, 'restart')
+      else if (item.id === stoppedMessage) modes.set(item.id, item.id === silent ? 'replace' : 'savedFirst')
     } else if (item.id === stoppedMessage) {
-      modes.set(item.id, 'append')
+      modes.set(item.id, 'unavailable')
     }
   }
   return modes

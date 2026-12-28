@@ -1,18 +1,18 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
-import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, terminalSessionId, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
-import { AGENTS, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
+import { AGENTS, hasListedTitle, isAgentKind, mobileTerminalView, type MobileAgentSettings } from './agents'
 import { getGateway } from './client'
 import { projectConnection, projectRpc } from './projectApi'
-import { syncTerminalNotifications, useApp } from './store'
+import { syncTerminalNotifications, useApp, watchVisibleTerminal } from './store'
 import { subscribeTerminalEvents } from './terminalEvents'
 import { readTerminalSeen, saveTerminalSeen } from './terminalPreferences'
 import type { AgentKind, Project } from './types'
 import { hasWorkspaceTitle, refreshTerminalThreads } from './workspace'
-import { visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
+import { localDraftThread, visibleWorkspaceThreads, workspaceProjectKey, workspaceThreadKey, type WorkspaceThread } from './workspaceModel'
 
 /** 有项目对话列表或对话页在显示时，按此间隔同步该项目的终端列表。 */
 export const AGENT_TERMINAL_POLL_MS = 15_000
@@ -21,7 +21,7 @@ export const TERMINAL_TITLE_RETRY_MS = 3_000
 const TERMINAL_TITLE_RETRIES = 5
 
 type TerminalRow = { thread: WorkspaceThread; kind: 'terminal' | 'newChat' | 'fork' }
-type ProjectLinks = ReturnType<typeof terminalThreadLinks> & { chats: TerminalRow[] }
+type ProjectLinks = ReturnType<typeof terminalThreadLinks> & { chats: TerminalRow[]; exited: Set<string> }
 
 // 兼容首发后仍保留 newChat 的旧目标。已有轮次的终端只给正式行提供状态。
 function hasTerminalTurn({ busy, status }: Pick<TerminalThreadInfo, 'busy' | 'status'>): boolean {
@@ -62,10 +62,16 @@ export function terminalListParams(desktopId: string | null, targetId: string): 
 export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId: string, project: Pick<Project, 'id' | 'targetId'>, terminals: readonly T[]): void {
   const key = projectKey(desktopId, project.targetId, project.id)
   const links = terminalThreadLinks(terminals)
+  const exited = new Set<string>()
   const chats: ProjectLinks['chats'] = []
   for (const info of terminals) {
     const agent = info.agent
-    if (!info.terminalChat || !info.alive || !agent?.sessionId || !isAgentKind(agent.kind)
+    if (!info.alive) {
+      const id = terminalSessionId(info)
+      if (agent && id) exited.add(terminalThreadKey(agent.kind, id))
+      continue
+    }
+    if (!info.terminalChat || !agent?.sessionId || !isAgentKind(agent.kind)
       || !AGENT_CAPABILITIES[agent.kind].terminalChat) continue
     // 续接只更新原会话。其他终端的临时入口随目标的对话模式切换。
     if (agent.from && !agent.fork) continue
@@ -81,7 +87,7 @@ export function publishProjectTerminals<T extends TerminalThreadInfo>(desktopId:
   }
   const done = new Set(terminals.filter(({ status }) => status?.state === 'done').map(({ termId }) => termId))
   useAgentTerminals.setState((state) => ({
-    projects: { ...state.projects, [key]: { ...links, chats } },
+    projects: { ...state.projects, [key]: { ...links, chats, exited } },
     seen: forgetSeen(state.seen, key, (termId) => done.has(termId)),
   }))
 }
@@ -108,6 +114,12 @@ export function setTerminalSeen(desktopId: string, { targetId, projectId }: Term
 /** 终端或其只读对话页正在显示：本轮完成的结果记为看过。应用在后台时等回到前台再记。 */
 export function useMarkTerminalSeen(desktopId: string | null, targetId: string | undefined, projectId: string | undefined,
   termId: string | undefined, done: boolean): void {
+  const foreground = useApp((s) => s.foregroundSince)
+  useEffect(() => {
+    if (foreground !== null && desktopId && targetId && projectId && termId) {
+      return watchVisibleTerminal({ desktopId, targetId, projectId, termId })
+    }
+  }, [foreground, desktopId, targetId, projectId, termId])
   useEffect(() => {
     if (!desktopId || !targetId || !projectId || !termId || !done) return
     const mark = () => {
@@ -184,7 +196,10 @@ function useTerminalChatDiscovery(projects: Project[], threads: WorkspaceThread[
   }, [desktopId, missing])
 }
 
-/** 首条消息写入前，终端本身就是对话入口。历史到达后整行使用正式记录，避免保留临时操作限制。 */
+/**
+ * 首条消息写入前，终端本身就是对话入口。历史到达后整行使用正式记录，避免保留临时操作限制。
+ * 手机新建的对话在首条消息送达前只有本机记录，同样要列出，否则此时返回列表会找不到它。
+ */
 export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects: Project[], discover = false): WorkspaceThread[] {
   useTerminalChatDiscovery(discover ? projects : [], threads)
   const desktopId = useApp((s) => s.activeId)
@@ -193,8 +208,19 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
   const connected = useApp((s) => s.eventsConnected)
   const targets = useApp((s) => s.targetStates)
   const links = useAgentTerminals((s) => s.projects)
+  const localDrafts = useApp((s) => s.localDrafts)
+  const fingerprint = useApp((s) => s.connections.find(({ id }) => id === s.activeId)?.fp)
   return useMemo(() => {
     const rows = new Map(threads.map((thread) => [workspaceThreadKey(thread), thread]))
+    const projectKeys = new Set(projects.map(workspaceProjectKey))
+    for (const draft of Object.values(localDrafts)) {
+      const { pending } = draft
+      if (!pending || draft.desktopId !== desktopId || draft.fp !== fingerprint || !projectKeys.has(workspaceProjectKey(draft.project))) continue
+      const row = localDraftThread(draft)
+      // 送达后正式行先出现，本机记录随后才删完，这期间只显示正式行。
+      const sent = pending.threadId && !pending.error ? rows.get(workspaceThreadKey({ ...row, id: pending.threadId })) : undefined
+      if (!sent || !hasListedTitle(sent)) rows.set(workspaceThreadKey(row), row)
+    }
     if (desktopId && connected && settings?.agentTerminals && settings.terminalEnabled !== false) {
       for (const project of projects) {
         if (targets[project.targetId]?.state !== 'ready') continue
@@ -206,7 +232,7 @@ export function useVisibleWorkspaceThreads(threads: WorkspaceThread[], projects:
       }
     }
     return visibleWorkspaceThreads([...rows.values()], desktopId, archived)
-  }, [threads, projects, desktopId, archived, settings, connected, targets, links])
+  }, [threads, projects, desktopId, archived, settings, connected, targets, links, localDrafts, fingerprint])
 }
 
 export function terminalLinkOf(state: AgentTerminalsState, desktopId: string | null, targetId: string | undefined,
@@ -245,7 +271,7 @@ export async function closeThreadTerminal(desktopId: string, thread: WorkspaceTh
     if (!links) return state
     const running = Object.fromEntries(Object.entries(links.running).filter(([, item]) => item.termId !== termId))
     const chats = links.chats.filter((row) => row.thread.terminalOnlyId !== termId)
-    return { projects: { ...state.projects, [key]: { ...links, running, chats } } }
+    return { projects: { ...state.projects, [key]: { ...links, running, chats, exited: new Set(links.exited).add(session) } } }
   })
   return 'closed'
 }
@@ -254,6 +280,12 @@ export async function closeThreadTerminal(desktopId: string, thread: WorkspaceTh
 export function useTerminalThreadLink(desktopId: string | null, targetId: string | undefined, projectId: string | undefined,
   agent: AgentKind, threadId: string | null | undefined): TerminalThreadLink | undefined {
   return useAgentTerminals((state) => terminalLinkOf(state, desktopId, targetId, projectId, agent, threadId))
+}
+
+/** 终端退出后，保留期内仍按终端会话提供分支操作。 */
+export function useTerminalThreadExited(desktopId: string | null, thread: WorkspaceThread): boolean {
+  return useAgentTerminals((state) => !!desktopId && !!state.projects[projectKey(desktopId, thread.targetId, thread.projectId)]
+    ?.exited.has(terminalThreadKey(thread.agent, thread.id)))
 }
 
 /** 会话的终端是否因空闲休眠结束（daemon 保留期内）。 */
@@ -326,12 +358,13 @@ async function syncProject(desktopId: string, project: Pick<Project, 'id' | 'tar
   if (watch.inflight || document.visibilityState === 'hidden') return
   watch.inflight = true
   const key = projectKey(desktopId, project.targetId, project.id)
-  const previous = useAgentTerminals.getState().projects[key]?.chats
+  const previous = useAgentTerminals.getState().projects[key]
   try {
     const result = await projectRpc<{ terminals?: TermInfo[] }>(project, 'mobile.term.list', terminalListParams(desktopId, project.targetId), desktopId)
-    if (Array.isArray(result?.terminals)) syncTerminalNotifications(desktopId, project.targetId, result.terminals)
-    // 轮询发出后终端页可能刚新建或关闭终端，旧快照不能覆盖新列表。
-    if (Array.isArray(result?.terminals) && watches.get(key) === watch && useAgentTerminals.getState().projects[key]?.chats === previous) {
+    // 状态推送可能只更新 running。旧轮询不能覆盖新状态，也不能用它清除当前通知。
+    if (watches.get(key) !== watch || useApp.getState().activeId !== desktopId) return
+    if (Array.isArray(result?.terminals) && useAgentTerminals.getState().projects[key] === previous) {
+      syncTerminalNotifications(desktopId, project.targetId, result.terminals, project.id)
       publishProjectTerminals(desktopId, project, result.terminals)
     }
     void syncTitles(desktopId, project, watch)

@@ -184,6 +184,22 @@ describe('v2 形状构造', () => {
     }
   })
 
+  it('按模型合并 SDK 累计快照，推理包含在输出里，单轮和最近一次各自保留', () => {
+    const model = { inputTokens: 25, outputTokens: 15, cacheReadInputTokens: 50, cacheCreationInputTokens: 10 }
+    const result = { usage: { input_tokens: 20, output_tokens: 10 }, total_cost_usd: 0.5,
+      modelUsage: { main: { ...model, thinkingTokens: 5 }, child: model } }
+    const last = { totalTokens: 12 }
+    expect(tokenUsage(result, { last })).toMatchObject({
+      last, total: { totalTokens: 30 }, sessionUsage: {
+        totalTokens: 200, inputTokens: 170, cachedInputTokens: 100, cacheWriteInputTokens: 20,
+        outputTokens: 30, reasoningOutputTokens: 5, estimatedCostUsd: 0.5,
+      },
+    })
+    expect(tokenUsage({ ...result, modelUsage: { main: model, child: {} } }).sessionUsage).toEqual({ estimatedCostUsd: 0.5 })
+    expect(tokenUsage({ usage: {} }).estimatedCostUsd).toBeUndefined()
+    expect(tokenUsage({ usage: {} }).sessionUsage).toBeUndefined()
+  })
+
   it('tokenUsage 汇总 token 并把成本标为估算', () => {
     const usage = tokenUsage({
       usage: {

@@ -40,7 +40,7 @@ export function localizeSplash(): void {
   const splash = splashElement()
   if (!splash) return
   splashStartedAt = performance.now()
-  splash.setAttribute('aria-label', t('QingCode Next 正在启动'))
+  splash.setAttribute('aria-label', t('QingCode 正在启动'))
   const tagline = splash.querySelector('.qn-splash__tagline')
   if (tagline) tagline.textContent = t('远程 CODEX · CLAUDE · PI 编程工作台')
   setSplashStatus('starting')

@@ -1,4 +1,4 @@
-import { includeWorkSummary, t, type ThreadView } from '@qn/codex-client'
+import { approachingHistoryStart, includeWorkSummary, t, type ThreadView } from '@qn/codex-client'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { nearBottom } from '../composerLogic'
 import type { ReadingPosition } from '../offlineHistory'
@@ -42,13 +42,16 @@ export function useChatScroll({
   chatKey, timeline, historyCursor, approvalCount, progress, interrupted, turnError, pendingSteerCount, loadEarlierHistory,
   readingPosition, saveReadingPosition,
 }: ChatScrollOptions) {
-  const [historyStart, setHistoryStart] = useState<{ key: string; index: number; entry?: string } | null>(null)
+  const [historyStart, setHistoryStart] = useState<{ key: string; index: number; entry?: string; offset?: number } | null>(null)
   const [historyLoad, setHistoryLoad] = useState<{ key: string; error?: string } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const historyScroll = useRef<{ key: string; anchor?: ReadingPosition['anchor'] } | null>(null)
   const following = useRef(true)
   const contentRef = useRef<HTMLDivElement>(null)
   const [awayFromBottom, setAwayFromBottom] = useState(false)
+  const previousTop = useRef(0)
+  const loadingPage = useRef<{ key: string | null } | null>(null)
+  const navigationRevision = useRef(0)
   const previousChat = useRef(chatKey)
   const readingPositions = useRef(new Map<string, ReadingPosition>())
   const positionedChats = useRef(new Set<string>())
@@ -87,7 +90,8 @@ export function useChatScroll({
   // 搜索会继续向前载入历史，用起始消息 ID 保持结果所在的窗口。
   const startEntry = historyStart?.key === chatKey ? historyStart.entry : undefined
   const anchoredStart = startEntry ? timeline.findIndex((entry) => entry.key === startEntry) : -1
-  const revealedStart = anchoredStart >= 0 ? anchoredStart : historyStart?.key === chatKey ? historyStart.index : defaultStart
+  const revealedStart = anchoredStart >= 0 ? Math.max(0, anchoredStart + (historyStart?.offset ?? 0))
+    : historyStart?.key === chatKey ? historyStart.index : defaultStart
   const requestedStart = Math.min(defaultStart, revealedStart, savedStart < 0 ? defaultStart : savedStart)
   // 翻阅过旧页再回到末尾后，实时增长的时间线仍必须把最新消息留在挂载范围里。
   const followingTail = following.current && previousChat.current === chatKey && savedStart < 0
@@ -111,6 +115,7 @@ export function useChatScroll({
   useLayoutEffect(() => {
     const node = scrollRef.current
     if (previousChat.current !== chatKey || (storedPosition && savedStart >= 0)) {
+      navigationRevision.current++
       previousChat.current = chatKey
       following.current = true
       if (node && saved && savedStart >= 0) {
@@ -129,6 +134,7 @@ export function useChatScroll({
       alignPosition(node, saved?.anchor)
     }
     if (node && following.current && !hasNewer) node.scrollTop = node.scrollHeight
+    if (node) previousTop.current = node.scrollTop
     if (node && !following.current) setAwayFromBottom(hasNewer || isAwayFromBottom(node))
   }, [chatKey, timeline, firstVisible, lastVisible, approvalCount, progress, interrupted, turnError, pendingSteerCount, storedPosition])
 
@@ -138,6 +144,7 @@ export function useChatScroll({
     const scroll = scrollRef.current
     if (scroll && previous?.key === chatKey) {
       if (!alignPosition(scroll, previous.anchor)) scroll.scrollTop = 0
+      previousTop.current = scroll.scrollTop
     }
   }, [chatKey, firstVisible, historyCursor, historyStart])
 
@@ -170,10 +177,12 @@ export function useChatScroll({
     return true
   }
 
-  function updateScroll() {
+  function updateScroll(canLoadEarlier = false) {
     const node = scrollRef.current
     if (!node) return
-    following.current = !hasNewer && nearBottom(node)
+    const atLatest = !hasNewer && nearBottom(node)
+    if (!following.current && atLatest) navigationRevision.current++
+    following.current = atLatest
     const firstKey = timeline[firstVisible]?.key
     const positions = readingPositions.current
     positions.delete(chatKey)
@@ -189,12 +198,16 @@ export function useChatScroll({
     // 离底部超过约半屏才显示回到底部，贴底附近的小幅滚动不闪按钮。
     const away = hasNewer || isAwayFromBottom(node)
     setAwayFromBottom((current) => current === away ? current : away)
+    const approaching = approachingHistoryStart(previousTop.current, node.scrollTop, atLatest)
+    previousTop.current = node.scrollTop
+    if (approaching && canLoadEarlier && !historyError) void showEarlier()
   }
 
   async function showEarlier() {
-    if (historyLoading) return
+    if (historyLoading || loadingPage.current?.key === chatKey) return
+    const revision = navigationRevision.current
     const reveal = () => {
-      if (previousChat.current !== chatKey) return
+      if (previousChat.current !== chatKey || revision !== navigationRevision.current) return
       const node = scrollRef.current
       const top = node?.getBoundingClientRect().top ?? 0
       const anchor = findAnchor(contentRef.current, top)
@@ -202,23 +215,29 @@ export function useChatScroll({
       historyScroll.current = { key: chatKey,
         ...(anchor && key !== undefined ? { anchor: { key, offset: anchor.getBoundingClientRect().top - top } } : {}) }
       following.current = false
-      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE) })
+      // 一页可能超过整个挂载窗口。从原首条往前展示一批，保留正在阅读的消息。
+      setHistoryStart({ key: chatKey, index: Math.max(0, firstVisible - HISTORY_BATCH_SIZE),
+        entry: timeline[firstVisible]?.key, offset: -HISTORY_BATCH_SIZE })
     }
     if (firstVisible > 0) {
       reveal()
       return
     }
     const load = { key: chatKey }
+    loadingPage.current = load
     setHistoryLoad(load)
     try {
       await loadEarlierHistory(reveal)
       setHistoryLoad((current) => current === load ? null : current)
     } catch (error) {
       setHistoryLoad((current) => current === load ? { ...load, error: friendlyError(error, t('加载历史失败')) } : current)
+    } finally {
+      if (loadingPage.current === load) loadingPage.current = null
     }
   }
 
   function showNewer() {
+    navigationRevision.current++
     readingPositions.current.delete(chatKey)
     rememberPosition(undefined)
     historyScroll.current = { key: chatKey }
@@ -228,6 +247,7 @@ export function useChatScroll({
   function jumpToEntry(key: string) {
     const index = timeline.findIndex((entry) => entry.key === key)
     if (index < 0 || previousChat.current !== chatKey) return
+    navigationRevision.current++
     following.current = false
     readingPositions.current.delete(chatKey)
     positionedChats.current.add(chatKey)
@@ -239,6 +259,7 @@ export function useChatScroll({
   function jumpToLatest() {
     const node = scrollRef.current
     if (!node || previousChat.current !== chatKey) return
+    navigationRevision.current++
     following.current = true
     historyScroll.current = null
     readingPositions.current.delete(chatKey)

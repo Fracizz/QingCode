@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import type { TerminalSubagent, TerminalTranscriptEntry } from '../../protocol/src/terminalTranscript'
+import { collectSubagents } from './subagents'
 import { terminalSubagentEntries, terminalTaskCards, terminalTaskTree } from './terminalTaskTree'
 import { terminalTranscriptItems } from './terminalTranscript'
 
@@ -65,4 +66,9 @@ it('子代理面板按先序列出全部可达任务，嵌套任务紧跟父任�
     { key: 'terminal:nested', name: 'Plan', role: '', status: '已完成', result: 'done' },
   ])
   expect(entries).toHaveLength(2)
+})
+
+it('聊天卡片与子代理面板使用同一条目标识，头像保持一致', () => {
+  const card = terminalTaskCards([agent]).get('call')!
+  expect(collectSubagents([{ ...card, id: 'spawn' }])[0]?.key).toBe(terminalSubagentEntries([agent])[0]?.key)
 })

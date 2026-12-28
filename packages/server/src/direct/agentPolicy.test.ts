@@ -15,3 +15,11 @@ describe('Claude 额度读取的直连授权', () => {
     expect(directAgentRequest('claude', method, { id: 1, method, params })).toBeNull()
   })
 })
+
+it('直连查询 OpenCode Go 只保留 pi 提供方 ID', () => {
+  const method = 'qingcode/pi/quota/read'
+  const msg = { id: 1, method, params: { provider: 'opencode-go', url: 'https://example.invalid', piPath: '/other' } }
+  expect(directAgentRequest('pi', method, msg)).toEqual({ id: 1, method, params: { provider: 'opencode-go' } })
+  expect(directAgentRequest('claude', method, msg)).toBeNull()
+  expect(directAgentRequest('pi', method, { ...msg, params: { provider: 'other' } })).toBeNull()
+})

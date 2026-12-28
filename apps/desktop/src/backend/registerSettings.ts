@@ -8,7 +8,7 @@ import { RouterError, type BackendRouter } from './router'
 import { mergeAppSettings, sanitizeSettingsPatch } from './settings/appSettings'
 import { readAppSettings, writeAppSettings } from './settings/settingsStore'
 
-const APP_NAME = 'QingCode Next'
+const APP_NAME = 'QingCode'
 
 let pendingSave: Promise<unknown> = Promise.resolve()
 

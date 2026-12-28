@@ -3,9 +3,9 @@ import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -263,6 +263,29 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     }
   }, 30_000)
 
+  it('两个连接同步稍后时间、取消和到期后的未读标记', async () => {
+    const a = new Bridge(bundle, stateDir)
+    const b = new Bridge(bundle, stateDir)
+    try {
+      await Promise.all([a.hello(token), b.hello(token)])
+      const thread = { agent: 'pi', threadId: 'later-test' }
+      const entry = { ...thread, at: Date.now() + 60000 }
+      await a.req('thread.later.set', entry)
+      expect(await b.take((f) => f.t === 'evt' && f.name === 'thread.tools')).toMatchObject({ payload: { later: [entry] } })
+      expect(await b.req('thread.unread.list')).toMatchObject({ tools: { later: [entry], search: true, landed: true } })
+      await b.req('thread.later.set', { ...thread, at: null })
+      expect(await a.req('thread.unread.list')).toMatchObject({ tools: { later: [] } })
+      await b.req('thread.later.set', { ...thread, at: Date.now() + 300 })
+      expect(await a.take((f) => f.t === 'evt' && f.name === 'thread.unread'))
+        .toMatchObject({ payload: { ...thread, unread: true } })
+      expect(await a.req('thread.unread.list')).toMatchObject({ tools: { later: [] }, threads: [thread] })
+      await a.req('thread.unread.set', { ...thread, unread: false })
+    } finally {
+      a.close()
+      b.close()
+    }
+  })
+
   it('token 文件丢失或被改写后，ensure 仍能连回正在运行的 daemon', () => {
     const tokenFile = path.join(stateDir, 'run', 'token')
     for (const damage of [() => fs.rmSync(tokenFile), () => fs.writeFileSync(tokenFile, `${'0'.repeat(64)}\n`)]) {
@@ -486,6 +509,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       const status = await a.req('codex.status')
       return status.running === true && Number(status.activeTurns) >= 1
     })
+    // 关系图按机器聚合，查询 pi 时也能看见 Codex 的活动；单个 Agent 的计数不变。
+    expect(await a.req('codex.status', { agent: 'pi', chatActivity: 'structured' }))
+      .toMatchObject({ activeTurns: 0, chatActive: true })
 
     // 两个客户端响应同一审批：第一个生效，其余忽略。
     a.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'accept' } } })
@@ -501,6 +527,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     expect(lines[0]).toContain('accept')
 
     await until(async () => Number((await a.req('codex.status')).activeTurns) === 0)
+    expect(await a.req('codex.status', { chatActivity: 'all' })).toMatchObject({ running: true, chatActive: false })
 
     // 记录断开时的 seq，断开期间假 codex 继续产生 tick，再用新连接回放。
     const since = a.lastSeq
@@ -549,6 +576,43 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     bridge.close()
   }, 60_000)
 
+  it('外部换号只提示，确认后再次检查账号，等待审批时不重启', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    const fixture = fakeLog + '.email'
+    try {
+      await bridge.hello(token)
+      const opened = await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: opened.lastSeq })
+      const before = await bridge.req('codex.status')
+      const check = (confirm?: unknown) => bridge.req('codex.accountSync', { confirm })
+      expect(await check()).toEqual({ state: 'unchanged' })
+      fs.writeFileSync(fixture, 'second@example.test')
+      const changed = await check()
+      expect(changed).toEqual({ state: 'changed', confirmation: expect.any(String) })
+      expect((await bridge.req('codex.status')).pid).toBe(before.pid)
+      fs.writeFileSync(fixture, 'third@example.test')
+      const current = await check(changed.confirmation)
+      expect(current.state).toBe('changed')
+      expect(current.confirmation).not.toBe(changed.confirmation)
+      bridge.send({ t: 'codex.send', msg: { id: 111, method: 'thread/start' } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      await expect(check(current.confirmation)).rejects.toThrow('任务结束后重试')
+      expect((await bridge.req('codex.status')).pid).toBe(before.pid)
+      bridge.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).method === 'turn/completed')
+      expect(await check(current.confirmation)).toEqual({ state: 'restarted' })
+      expect(await bridge.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+        payload: { agent: 'codex', restarting: true, accountChanged: true },
+      })
+      expect((await bridge.req('codex.status')).pid).not.toBe(before.pid)
+      expect(await check(current.confirmation)).toEqual({ state: 'unchanged' })
+      expect(JSON.stringify(bridge.all)).not.toContain('@example.test')
+    } finally {
+      fs.rmSync(fixture, { force: true })
+      bridge.close()
+    }
+  }, 30_000)
+
   it('强制重启正在运行的 Codex，取消未决请求并延续回放序号', async () => {
     const bridge = new Bridge(bundle, stateDir)
     const observer = new Bridge(bundle, stateDir)
@@ -566,7 +630,9 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await expect(bridge.req('agent.restart', { agent: 'codex', codexPath, codexHome: 'relative' }))
         .rejects.toThrow('CODEX_HOME')
       expect(await bridge.req('codex.status')).toEqual(before)
-      await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      const restarted = await bridge.req('agent.restart', { agent: 'codex', codexPath })
+      expect(restarted).toEqual({ stoppedPids: [before.pid], pid: expect.any(Number) })
+      expect(restarted.pid).not.toBe(before.pid)
       expect(await observer.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
         payload: { agent: 'codex', restarting: true },
       })
@@ -585,6 +651,41 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     } finally {
       bridge.close()
       observer.close()
+    }
+  }, 60_000)
+
+  it('强制重启经外壳启动的 Codex，外壳内的 app-server 忽略 stdin 关闭也要退出', async () => {
+    const pidFile = path.join(root, 'native-codex.pid')
+    const native = path.join(root, 'native-codex.mjs')
+    const shim = path.join(root, 'shim-codex.mjs')
+    // npm 安装的 codex 就是这种结构：Node 外壳继承 stdio 启动原生程序。
+    fs.writeFileSync(native, `
+      import fs from 'node:fs'
+      fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid))
+      // 模拟卡住的 app-server：stdin 关闭或 stdout 断开都不退出。
+      process.exit = () => {}
+      process.stdout.on('error', () => {})
+      await import(${JSON.stringify(pathToFileURL(fakeCodex).href)})
+    `)
+    fs.writeFileSync(shim, `
+      import { spawn } from 'node:child_process'
+      spawn(process.execPath, [${JSON.stringify(native)}], { stdio: 'inherit', windowsHide: true })
+        .on('exit', (code) => process.exit(code ?? 1))
+    `)
+    const shimPath = JSON.stringify([process.execPath, shim])
+    const bridge = new Bridge(bundle, stateDir)
+    try {
+      await bridge.hello(token)
+      await bridge.req('agent.restart', { agent: 'codex', codexPath: shimPath }, 15_000)
+      const shimPid = (await bridge.req('codex.status')).pid as number
+      const nativePid = Number(fs.readFileSync(pidFile, 'utf8'))
+      expect(nativePid).not.toBe(shimPid)
+      const restarted = await bridge.req('agent.restart', { agent: 'codex', codexPath }, 15_000)
+      expect(restarted.stoppedPids).toEqual([shimPid])
+      expect(alive(shimPid)).toBe(false)
+      expect(alive(nativePid)).toBe(false)
+    } finally {
+      bridge.close()
     }
   }, 60_000)
 
@@ -680,6 +781,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
             return Array.isArray(terminals) && terminals[0]?.status?.state === 'done'
           })
           await expect(bridge.req('server.shutdown', { whenIdle: true })).rejects.toThrow('有进行中的')
+          // 默认关闭空闲休眠时，存活终端始终阻止升级。显式启用后再验证已完成的可续接终端。
+          await bridge.req('term.hibernate', { idleMs: 30 * 60_000 })
           const idle = bridge.req('server.awaitIdle')
           await bridge.req('ping')
           fs.writeFileSync(advanceClock, '')
@@ -846,6 +949,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await client.req('codex.open', { codexPath: executable })
       await client.req('codex.attach', { sinceSeq: 0 })
       await client.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'scheduled-approval')
+      await expect(client.req('thread.later.set', { agent: 'codex', threadId, at: Date.now() + 60000 }))
+        .rejects.toThrow('请先处理对话中的待办事项')
       if (continuing) {
         const text = 'synthetic private turn text'
         client.send({ t: 'codex.send', msg: { id: 99, method: 'turn/start',
@@ -871,6 +976,55 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       if (alive(info.pid)) process.kill(info.pid)
     }
   }, 30_000)
+
+  it('daemon 被强行结束后，未完成的对话进入待处理并在历史中标为中断', async () => {
+    const crashState = path.join(root, 'crash-state')
+    const start = () => {
+      const result = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', crashState],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+      expect(result.stderr).toBe('')
+      return JSON.parse(result.stdout.trim()) as { pid: number; token: string }
+    }
+    const turnStart = { t: 'codex.send', msg: { id: 1, method: 'turn/start', params: { threadId: 'crash-thread', input: [] } } }
+    const connect = async (accessToken: string) => {
+      const bridge = new Bridge(bundle, crashState)
+      expect((await bridge.hello(accessToken)).t).toBe('welcome')
+      await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: 0 })
+      return bridge
+    }
+    let info = start()
+    try {
+      const first = await connect(info.token)
+      first.send(turnStart)
+      await first.take((frame) => recvMsg(frame).method === 'turn/started')
+      process.kill(info.pid, 'SIGKILL')
+      await until(() => !alive(info.pid))
+      first.close()
+
+      info = start()
+      const second = await connect(info.token)
+      expect(await second.req('thread.attention.list')).toMatchObject({
+        threads: [{ agent: 'codex', threadId: 'crash-thread', failed: true, interrupted: true }],
+      })
+      expect(await second.req('thread.unread.list')).toMatchObject({ threads: [{ threadId: 'crash-thread' }] })
+      second.send({ t: 'codex.send', msg: { id: 2, method: 'thread/turns/list', params: { threadId: 'crash-thread' } } })
+      expect(recvMsg(await second.take((frame) => recvMsg(frame).id === 2)))
+        .toMatchObject({ result: { data: [{ status: 'interrupted', error: { message: UNFINISHED_TURN_MESSAGE } }] } })
+
+      // 用户主动停止后再退出，不再提示。
+      second.send(turnStart)
+      await second.take((frame) => recvMsg(frame).method === 'turn/started')
+      second.send({ t: 'codex.send', msg: { id: 3, method: 'turn/interrupt', params: { threadId: 'crash-thread', turnId: 'crash-turn' } } })
+      await second.req('ping')
+      process.kill(info.pid, 'SIGKILL')
+      await until(() => !alive(info.pid))
+      second.close()
+      expect(JSON.parse(fs.readFileSync(path.join(crashState, 'unfinished-turns.json'), 'utf8'))).toEqual([])
+    } finally {
+      if (alive(info.pid)) process.kill(info.pid, 'SIGKILL')
+    }
+  }, 60_000)
 
   it('token 错 / protocol 不符 / 第二个 daemon 自动退出 / server.shutdown', async () => {
     const badToken = new Bridge(bundle, stateDir)

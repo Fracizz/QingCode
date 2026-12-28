@@ -7,8 +7,10 @@ import org.json.JSONObject;
 import org.json.JSONTokener;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
@@ -30,6 +32,8 @@ final class PinnedHttps {
   private static final String FINGERPRINT_MARKER = "QN_FINGERPRINT_MISMATCH";
   private static final int CONNECT_TIMEOUT_MS = 8000;
   private static final int READ_TIMEOUT_MS = 30000;
+  // 探测的回应很小，迟迟不来说明复用的连接已失效或电脑已休眠。
+  private static final int PROBE_READ_TIMEOUT_MS = 10000;
   private static final String EVENT_CLIENT_HEADER = "X-QingCode-Event-Client";
   private static final String DEVICE_NAME_HEADER = "X-QingCode-Device-Name";
   private static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -86,7 +90,57 @@ final class PinnedHttps {
     return new URL("https://" + host + ":" + port + path);
   }
 
-  static JSONObject probe(URL target) throws Exception {
+  /**
+   * 已知指纹时沿用固定证书的共用连接，随后的事件流和 RPC 可以直接接着用。
+   * measure 再在这条连接上请求一次，得到不含握手的单次往返耗时。
+   */
+  static JSONObject probe(URL target, String expected, boolean measure) throws Exception {
+    if (expected == null) return probe(target);
+    JSONObject info;
+    try {
+      info = pinnedProbe(target, expected);
+    } catch (Exception error) {
+      // 证书不符时改为采集，让页面得到实际指纹并提示重新配对。
+      if (isFingerprintFailure(error)) return probe(target);
+      throw error;
+    }
+    JSONObject result = probeResult(info, expected);
+    if (measure) {
+      long started = System.nanoTime();
+      try {
+        exchangeJson(target, expected, null, null);
+        result.put("rttMs", (System.nanoTime() - started) / 1e6);
+      } catch (Exception ignored) {
+        // 首次探测已确认在线，测不到往返时由页面使用总耗时。
+      }
+    }
+    return result;
+  }
+
+  private static JSONObject pinnedProbe(URL target, String fingerprint) throws Exception {
+    boolean reused = FACTORIES.contains(sharedKey(target, fingerprint), SystemClock.elapsedRealtime());
+    Object parsed;
+    try {
+      parsed = exchangeJson(target, fingerprint, null, null);
+    } catch (IOException error) {
+      // 旧连接可能刚被对端关闭。探测没有副作用，换新连接重试一次；超时不重试，避免等两遍。
+      if (!reused || error instanceof SocketTimeoutException || isFingerprintFailure(error)) throw error;
+      parsed = exchangeJson(target, fingerprint, null, null);
+    }
+    return parsed instanceof JSONObject ? (JSONObject) parsed : new JSONObject();
+  }
+
+  private static JSONObject probeResult(JSONObject info, String fingerprint) throws JSONException {
+    JSONObject result = new JSONObject();
+    result.put("fingerprint", fingerprint);
+    result.put("name", info.optString("name", ""));
+    result.put("version", info.optString("version", ""));
+    if (info.has("desktopName")) result.put("desktopName", info.optString("desktopName", ""));
+    if (info.has("protocol")) result.put("protocol", info.opt("protocol"));
+    return result;
+  }
+
+  private static JSONObject probe(URL target) throws Exception {
     ProbeTrustManager recorder = new ProbeTrustManager();
     HttpsURLConnection connection = null;
     try {
@@ -100,13 +154,7 @@ final class PinnedHttps {
       if (fingerprint == null) {
         throw new BridgeException("network", "未能读取电脑证书指纹");
       }
-      JSONObject result = new JSONObject();
-      result.put("fingerprint", fingerprint);
-      result.put("name", info.optString("name", ""));
-      result.put("version", info.optString("version", ""));
-      if (info.has("desktopName")) result.put("desktopName", info.optString("desktopName", ""));
-      if (info.has("protocol")) result.put("protocol", info.opt("protocol"));
-      return result;
+      return probeResult(info, fingerprint);
     } finally {
       if (connection != null) connection.disconnect();
     }
@@ -119,15 +167,24 @@ final class PinnedHttps {
   /** eventClient 标明请求来自哪条页面事件流，网关据此只向该流补发回放。 */
   static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, String eventClient)
     throws Exception {
+    return exchangeJson(target, fingerprint, token, body, eventClient, MAX_RESPONSE_BYTES);
+  }
+
+  /** maxBytes 限制解压后的响应正文，账户接口用比 RPC 更小的上限。 */
+  static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body, int maxBytes)
+    throws Exception {
+    return exchangeJson(target, fingerprint, token, body, null, maxBytes);
+  }
+
+  private static Object exchangeJson(URL target, String fingerprint, String token, JSONObject body,
+    String eventClient, int maxBytes) throws Exception {
     HttpsURLConnection connection = null;
-    // 只有发往电脑网关的 RPC 复用连接，配对与 Hub 管理请求仍各用各的。
-    boolean reusable = "/rpc".equals(target.getPath());
+    // 发往电脑网关的探测、RPC 和账户请求复用连接，配对与 Hub 管理请求仍各用各的。
+    String path = target.getPath();
+    boolean reusable = "/rpc".equals(path) || "/probe".equals(path) || AccountRules.requestPath(path);
     boolean keep = false;
-    String shared = fingerprint + ' ' + target.getAuthority();
     try {
-      SSLSocketFactory factory = reusable
-        ? FACTORIES.get(shared, SystemClock.elapsedRealtime(),
-          () -> HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint))))
+      SSLSocketFactory factory = reusable ? sharedFactory(target, fingerprint)
         : socketFactory(new PinnedTrustManager(fingerprint));
       connection = open(target, factory, token, body == null ? "GET" : "POST", false, eventClient);
       if (body != null) {
@@ -142,15 +199,16 @@ final class PinnedHttps {
           output.close();
         }
       }
-      ensureSuccess(connection);
-      String text = readLimited(body(connection));
+      ensureSuccess(connection, maxBytes);
+      String text = readLimited(body(connection), maxBytes);
       // 响应已读完，连接交还系统留给下一次 RPC；disconnect 会直接关闭它。
       keep = reusable;
+      if (keep) FACTORIES.keepAlive(sharedKey(target, fingerprint), connection.getHeaderField("Keep-Alive"));
       return unwrap(parseJson(text));
     } finally {
       if (!keep) {
         if (connection != null) connection.disconnect();
-        if (reusable) FACTORIES.drop(shared);
+        if (reusable) FACTORIES.drop(sharedKey(target, fingerprint));
       }
     }
   }
@@ -160,7 +218,7 @@ final class PinnedHttps {
     HttpsURLConnection connection = prepareEvents(target, fingerprint, token, eventClient);
     boolean ok = false;
     try {
-      ensureSuccess(connection);
+      connectEvents(connection, target, fingerprint);
       ok = true;
       return connection;
     } finally {
@@ -168,9 +226,38 @@ final class PinnedHttps {
     }
   }
 
+  /** 发出事件流请求并核对状态。失败后弃用这批共用连接，下一次重连从新连接开始。 */
+  static void connectEvents(HttpsURLConnection connection, URL target, String fingerprint) throws Exception {
+    boolean ok = false;
+    try {
+      ensureSuccess(connection);
+      ok = true;
+    } finally {
+      if (!ok) FACTORIES.drop(sharedKey(target, fingerprint));
+    }
+  }
+
+  /** 换网后调用，之后的请求都从新连接开始。 */
+  static void forgetConnections() {
+    FACTORIES.clear();
+  }
+
+  private static String sharedKey(URL target, String fingerprint) {
+    return fingerprint + ' ' + target.getAuthority();
+  }
+
+  static SSLSocketFactory previewFactory(URL target, String fingerprint) throws Exception {
+    return HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint)));
+  }
+
+  private static SSLSocketFactory sharedFactory(URL target, String fingerprint) throws Exception {
+    return FACTORIES.get(sharedKey(target, fingerprint), SystemClock.elapsedRealtime(),
+      () -> HubIpRoute.routed(target, socketFactory(new PinnedTrustManager(fingerprint))));
+  }
+
   static HttpsURLConnection prepareEvents(URL target, String fingerprint, String token, String eventClient)
     throws Exception {
-    return open(target, new PinnedTrustManager(fingerprint), token, "GET", true, eventClient);
+    return open(target, sharedFactory(target, fingerprint), token, "GET", true, eventClient);
   }
 
   static boolean isFingerprintFailure(Throwable error) {
@@ -207,7 +294,7 @@ final class PinnedHttps {
     connection.setHostnameVerifier(ANY_HOST);
     connection.setConnectTimeout(CONNECT_TIMEOUT_MS);
     // 网关每 20 秒发心跳，事件流也应有读超时，避免握手卡住或换网后一直等不到数据。
-    connection.setReadTimeout(READ_TIMEOUT_MS);
+    connection.setReadTimeout("/probe".equals(target.getPath()) ? PROBE_READ_TIMEOUT_MS : READ_TIMEOUT_MS);
     connection.setInstanceFollowRedirects(false);
     connection.setUseCaches(false);
     connection.setRequestMethod(method);
@@ -262,10 +349,14 @@ final class PinnedHttps {
     return true;
   }
 
-  static void ensureSuccess(HttpsURLConnection connection) throws Exception {
+  private static void ensureSuccess(HttpsURLConnection connection) throws Exception {
+    ensureSuccess(connection, MAX_RESPONSE_BYTES);
+  }
+
+  private static void ensureSuccess(HttpsURLConnection connection, int maxBytes) throws Exception {
     int status = connection.getResponseCode();
     if (status < 200 || status >= 300) {
-      String text = readLimited(GzipBody.open(connection.getErrorStream(), connection.getContentEncoding()));
+      String text = readLimited(GzipBody.open(connection.getErrorStream(), connection.getContentEncoding()), maxBytes);
       throw httpFailure(status, text);
     }
   }
@@ -276,6 +367,10 @@ final class PinnedHttps {
   }
 
   private static String readLimited(InputStream stream) throws Exception {
+    return readLimited(stream, MAX_RESPONSE_BYTES);
+  }
+
+  private static String readLimited(InputStream stream, int maxBytes) throws Exception {
     if (stream == null) return "";
     ByteArrayOutputStream out = new ByteArrayOutputStream();
     byte[] buffer = new byte[8192];
@@ -284,7 +379,7 @@ final class PinnedHttps {
       int count;
       while ((count = input.read(buffer)) != -1) {
         total += count;
-        if (total > MAX_RESPONSE_BYTES) {
+        if (total > maxBytes) {
           throw new BridgeException("protocol", "电脑返回的数据过大");
         }
         out.write(buffer, 0, count);

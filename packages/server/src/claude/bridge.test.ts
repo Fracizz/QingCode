@@ -3,7 +3,7 @@
  * → approval → turn/completed → interrupt，同时验证 seq/回放与 agent host 的中继规则。
  */
 import type { Options, PermissionMode, PermissionResult, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk'
-import { COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
+import { COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, UNFINISHED_TURN_MESSAGE, type ServerMessage } from '@qn/protocol'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -12,6 +12,7 @@ import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
 import { ProjectExtraDirs } from '../projectDirs'
+import { UnfinishedTurns } from '../unfinishedTurns'
 import type { ClaudeAgentsSkills } from './agentsSkills'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
@@ -42,8 +43,9 @@ class FakeQuery implements QueryLike {
     this.interrupted += 1
   }
 
-  async setPermissionMode(mode: PermissionMode): Promise<void> {
+  async setPermissionMode(mode: PermissionMode): Promise<{ mode?: PermissionMode } | undefined> {
     this.permissionChanges.push(mode)
+    return undefined
   }
 
   async supportedCommands(): Promise<unknown[]> {
@@ -103,6 +105,50 @@ it('Claude 保留原会话 ID，并在 daemon 重开后从已保存的回退边�
   }
 })
 
+it('首条消息未保存就中断时用原进程重发，已保存时换用新会话', async () => {
+  let saved: unknown[] = []
+  const h = harness({ getSessionMessages: async () => saved })
+  const send = async (id: string, threadId: string, text: string, uuid: string) => {
+    const { result } = await call(h, id, 'turn/start', { threadId, clientUserMessageId: uuid, input: [{ type: 'text', text }] })
+    return (result as { turn: { id: string } }).turn.id
+  }
+  const interrupt = async (id: string, threadId: string, turnId: string) => {
+    request(h, id, 'turn/interrupt', { threadId, turnId })
+    h.queries[0]!.emit({ type: 'result', subtype: 'error_during_execution', session_id: threadId })
+    await response(h, id)
+  }
+  const marker = { uuid: 'marker', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } }
+  const first = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const second = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000002'
+  try {
+    await h.bridge.open({})
+    const { result } = await call(h, 'start', 'thread/start', { cwd: '/work' })
+    const threadId = (result as { thread: { id: string } }).thread.id
+    const firstTurn = await send('send-1', threadId, '首条消息', first)
+    await interrupt('stop-1', threadId, firstTurn)
+    saved = [marker]
+    expect((await call(h, 'revert-1', 'thread/revert', { threadId, beforeTurnId: firstTurn })).result)
+      .toMatchObject({ thread: { id: threadId, turns: [] } })
+    expect(h.recv.find(({ msg }) => msg.method === 'thread/reverted')?.msg.params)
+      .toMatchObject({ threadId, beforeTurnId: firstTurn, beforeItemId: first })
+    expect((await call(h, 'read', 'thread/read', { threadId, includeTurns: true })).result).toMatchObject({ thread: { turns: [] } })
+
+    const secondTurn = await send('send-2', threadId, '修改后的消息', second)
+    expect(h.queries).toHaveLength(1)
+    await interrupt('stop-2', threadId, secondTurn)
+    saved = [marker, { uuid: second, message: { role: 'user', content: [{ type: 'text', text: '修改后的消息' }] } }]
+    // 后面的轮次已经保存时，不能只从界面移除更早的消息。
+    expect((await call(h, 'revert-late', 'thread/revert', { threadId, beforeTurnId: firstTurn })).error?.code).toBe(-32602)
+    saved = saved.slice(1)
+    expect((await call(h, 'revert-2', 'thread/revert', { threadId, beforeTurnId: secondTurn })).result)
+      .toMatchObject({ thread: { id: threadId, turns: [] } })
+    expect(h.queries[0]?.closed).toBe(true)
+    expect(h.bridge.nativeSessionId(threadId)).not.toBe(threadId)
+  } finally {
+    h.bridge.shutdown()
+  }
+})
+
 it('MCP 状态只从运行中的 query 读取，不返回服务配置', async () => {
   const h = harness()
   try {
@@ -140,12 +186,139 @@ interface Harness {
   queries: FakeQuery[]
 }
 
+it('首轮重发跨重启保留对话 ID，列表去重，后续恢复、分支、重命名和删除只操作新会话', async () => {
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-binding-'))
+  const threadId = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const info = (sessionId: string, summary: string) => ({ sessionId, summary, cwd: '/work', lastModified: 1000 })
+  const infos = [info(threadId, '原问题')]
+  const message = (uuid: string, role: string, text: string) =>
+    ({ uuid, message: { id: uuid, role, content: [{ type: 'text', text }] } })
+  const original = [message('old-user', 'user', '原问题'), message('old-reply', 'assistant', '旧回复')]
+  const saved = new Map([[threadId, original]])
+  const forkSession = vi.fn(async () => ({ sessionId: 'fork' }))
+  const renameSession = vi.fn(async () => {})
+  const deleteSession = vi.fn(async () => {})
+  const options = {
+    stateDir, forkSession, renameSession, deleteSession,
+    listSessions: async ({ limit, offset = 0 } = {} as { limit?: number; offset?: number }) =>
+      infos.slice(offset, limit ? offset + limit : undefined),
+    getSessionInfo: async (id: string) => infos.find((row) => row.sessionId === id),
+    getSessionMessages: async (id: string) => saved.get(id) ?? [],
+  }
+  let h = harness(options)
+  const reopen = async () => {
+    h.bridge.shutdown()
+    h = harness(options)
+    await h.bridge.open({})
+  }
+  const read = async (id: string) => (await call(h, id, 'thread/read', { threadId, includeTurns: true })).result
+  const list = async (id: string, limit?: number) => (await call(h, id, 'thread/list', { cwd: '/work', limit })).result
+  const reset = async (id: string, beforeTurnId: string) => call(h, id, 'thread/revert', { threadId, beforeTurnId })
+  try {
+    await h.bridge.open({})
+    expect(await read('old')).toMatchObject({ thread: { id: threadId, claudeFirstTurnReset: true, turns: [{ id: `turn-${threadId}-0` }] } })
+    expect((await reset('cut', `turn-${threadId}-0`)).result).toMatchObject({ thread: { id: threadId, turns: [] } })
+    const native = h.bridge.nativeSessionId(threadId)
+    expect(native).not.toBe(threadId)
+    expect(h.bridge.nativeSessionId(threadId, '/other')).toBe(threadId)
+    expect(await list('pending')).toMatchObject({ data: [{ id: threadId, preview: '' }] })
+    await reopen()
+    expect(await read('empty')).toMatchObject({ thread: { id: threadId, turns: [] } })
+    const input = [{ type: 'text', text: '修订' }]
+    expect((await call(h, 'send', 'turn/start', { threadId, input })).error).toBeUndefined()
+    const query = h.queries[0]!
+    expect(query.options?.sessionId).toBe(native)
+    expect(query.options?.resume).toBeUndefined()
+    const { value } = await (query.prompt as AsyncIterable<SDKUserMessage>)[Symbol.asyncIterator]().next()
+    expect(value.session_id).toBe(native)
+    expect(h.recv.find(({ msg }) => msg.method === 'turn/started')?.msg.params).toMatchObject({ threadId })
+    infos.push(info(native, '修订'))
+    saved.set(native, [message(value.uuid, 'user', '修订'), message('new-reply', 'assistant', '新回复')])
+    query.emit({ type: 'result', subtype: 'success', session_id: native })
+    await until(() => hasNote(h, 'turn/completed'))
+    expect(await list('listed', 1)).toMatchObject({ data: [{ id: threadId, preview: '修订' }] })
+    await reopen()
+    expect(await list('again')).toMatchObject({ data: [{ id: threadId, preview: '修订' }] })
+    const fresh = await read('current')
+    expect(fresh).toMatchObject({ thread: { id: threadId, turns: [{ id: `turn-${native}-0` }] } })
+    expect(JSON.stringify(fresh)).not.toContain('旧回复')
+    expect((await reset('stale', `turn-${threadId}-0`)).error?.code).toBe(-32602)
+    expect((await call(h, 'fork', 'thread/fork', { threadId, excludeTurns: true })).error).toBeUndefined()
+    expect(forkSession).toHaveBeenCalledWith(native, expect.objectContaining({ dir: '/work' }))
+    await call(h, 'rename', 'thread/name/set', { threadId, name: '手动标题' })
+    expect(renameSession).toHaveBeenCalledWith(native, '手动标题', { dir: '/work' })
+    await call(h, 'next', 'turn/start', { threadId, input })
+    expect(h.queries[0]?.options?.resume).toBe(native)
+    h.queries[0]!.emit({ type: 'result', subtype: 'success', session_id: native })
+    await until(() => hasNote(h, 'turn/completed'))
+    expect((await reset('cut-again', `turn-${native}-0`)).error).toBeUndefined()
+    const latest = h.bridge.nativeSessionId(threadId)
+    expect(latest).not.toBe(native)
+    infos.push(info(latest, '再次重发'))
+    await reopen()
+    expect(await list('repeated')).toMatchObject({ data: [{ id: threadId, preview: '再次重发' }] })
+    await call(h, 'delete', 'thread/delete', { threadId })
+    expect(deleteSession).toHaveBeenCalledExactlyOnceWith(latest, { dir: '/work' })
+    await reopen()
+    expect(await list('removed')).toMatchObject({ data: [] })
+    expect((await call(h, 'missing', 'thread/read', { threadId })).error?.code).toBe(-32602)
+    expect(saved.get(threadId)).toBe(original)
+  } finally {
+    h.bridge.shutdown()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+it('首轮重发无法写入映射时保留原对话，不通知客户端清空历史', async () => {
+  const stateDir = mkdtempSync(path.join(tmpdir(), 'qn-claude-binding-'))
+  const threadId = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000001'
+  const h = harness({
+    stateDir,
+    getSessionInfo: async () => ({ sessionId: threadId, cwd: '/work', summary: '原问题', lastModified: 1000 }),
+    getSessionMessages: async () => [{ uuid: 'u', message: { role: 'user', content: '原问题' } }],
+  })
+  try {
+    await h.bridge.open({})
+    const read = async (id: string) => (await call(h, id, 'thread/read', { threadId, includeTurns: true })).result
+    const original = await read('original')
+    expect(original).toMatchObject({ thread: { turns: [{ id: `turn-${threadId}-0` }] } })
+    writeFileSync(path.join(stateDir, 'claude-bindings'), 'blocked')
+    const reset = await call(h, 'cut', 'thread/revert', { threadId, beforeTurnId: `turn-${threadId}-0` })
+    expect(reset.error?.code).toBe(-32603)
+    expect(hasNote(h, 'thread/reverted')).toBe(false)
+    expect(h.bridge.nativeSessionId(threadId)).toBe(threadId)
+    expect(await read('after')).toMatchObject({ thread: { turns: [{ id: `turn-${threadId}-0` }] } })
+  } finally {
+    h.bridge.shutdown()
+    rmSync(stateDir, { recursive: true, force: true })
+  }
+})
+
+it('Claude SDK 普通发送前保存快照并绑定用户消息 UUID', async () => {
+  const bind = vi.fn(async (_id: string) => {})
+  const prepare = vi.fn(async () => ({ bind }))
+  const h = harness({ checkpoints: { prepare } })
+  try {
+    await h.bridge.open({})
+    const { result } = await call(h, 'start', 'thread/start', { cwd: '/work' })
+    const threadId = (result as { thread: { id: string } }).thread.id
+    const uuid = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    await call(h, 'send', 'turn/start', { threadId, clientUserMessageId: uuid, input: [{ type: 'text', text: '你好' }] })
+    expect(prepare).toHaveBeenCalledWith({ agent: 'claude', cwd: '/work', threadId })
+    expect(bind).toHaveBeenCalledWith(uuid)
+  } finally { h.bridge.shutdown() }
+})
+
 function harness(options: {
+  checkpoints?: AgentHostHub['checkpoints']
   failResolve?: boolean
   version?: string
   loadSdk?: boolean
   accountInfo?: QueryLike['accountInfo']
   listSessions?: ClaudeDeps['listSessions']
+  getSessionInfo?: ClaudeDeps['getSessionInfo']
+  renameSession?: ClaudeDeps['renameSession']
+  deleteSession?: ClaudeDeps['deleteSession']
   getSessionMessages?: ClaudeDeps['getSessionMessages']
   forkSession?: ClaudeDeps['forkSession']
   sessionReader?: ClaudeBridgeOptions['sessionReader']
@@ -154,6 +327,7 @@ function harness(options: {
   commands?: unknown[]
   extraDirs?: ProjectExtraDirs
   agentsSkills?: ClaudeAgentsSkills
+  lostTurn?: AgentHostHub['lostTurn']
 } = {}): Harness {
   const sent: Harness['sent'] = []
   const recv: Harness['recv'] = []
@@ -164,6 +338,8 @@ function harness(options: {
     broadcastRecv: (seq, msg) => recv.push({ seq, msg }),
     broadcastEvt: (name, payload) => events.push({ name, payload }),
     log: () => {},
+    lostTurn: options.lostTurn,
+    checkpoints: options.checkpoints,
   }
   const oldSession = { sessionId: 'old-1', summary: '历史对话', cwd: '/work', lastModified: 1_700_000_000_000 }
   const deps: ClaudeDeps = {
@@ -175,7 +351,9 @@ function harness(options: {
       return query
     },
     listSessions: options.listSessions ?? (async () => [oldSession]),
-    getSessionInfo: async (id) => id === oldSession.sessionId ? oldSession : undefined,
+    getSessionInfo: options.getSessionInfo ?? (async (id) => id === oldSession.sessionId ? oldSession : undefined),
+    renameSession: options.renameSession,
+    deleteSession: options.deleteSession,
     forkSession: options.forkSession,
     getSessionMessages: options.getSessionMessages ?? (async () => [
       {
@@ -855,6 +1033,46 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it('进程意外退出后，历史里没跑完的那一轮显示为中断', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'qn-claude-lost-'))
+    const transcript: { uuid?: string; message: unknown }[] = [
+      { uuid: 'old-user', message: { role: 'user', content: '之前的问题' } },
+      { uuid: 'old-reply', message: { id: 'old', role: 'assistant', content: [{ type: 'text', text: '之前的回答' }] } },
+    ]
+    const threadId = 'old-1'
+    const getSessionMessages = async () => transcript
+    const before = harness({ getSessionMessages })
+    const unfinished = new UnfinishedTurns(dir, () => undefined)
+    try {
+      await before.bridge.open({})
+      const clientUserMessageId = '00000000-0000-4000-8000-000000000009'
+      request(before, 'send', 'turn/start', { threadId, input: [{ type: 'text', text: '跑测试' }], clientUserMessageId })
+      await response(before, 'send')
+      transcript.push({ uuid: clientUserMessageId, message: { role: 'user', content: '跑测试' } })
+      const reply = { id: 'msg-lost', role: 'assistant', content: [{ type: 'text', text: '开始' }] }
+      before.queries[0]!.emit({ type: 'assistant', uuid: 'lost-reply', message: reply })
+      transcript.push({ uuid: 'lost-reply', message: reply })
+      await until(() => hasNote(before, 'item/completed'))
+      for (const { msg } of before.recv) unfinished.observe('claude', msg)
+    } finally {
+      before.bridge.shutdown()
+    }
+
+    unfinished.lose()
+    const after = harness({ getSessionMessages, lostTurn: (id) => unfinished.lost('claude', id) })
+    try {
+      await after.bridge.open({})
+      request(after, 'read', 'thread/read', { threadId })
+      expect((await response(after, 'read')).result).toMatchObject({ thread: { turns: [
+        { status: 'completed', error: null },
+        { status: 'interrupted', error: { message: UNFINISHED_TURN_MESSAGE } },
+      ] } })
+    } finally {
+      after.bridge.shutdown()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('压缩走 SDK 原生命令，收到压缩边界才报告成功', async () => {
     const supported = vi.spyOn(FakeQuery.prototype, 'supportedCommands').mockResolvedValue([{ name: 'compact' }])
     const h = harness()
@@ -970,6 +1188,30 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     }
   })
 
+  it('按分类读取上下文占用，会话进程未运行时不启动 Claude', async () => {
+    const read = vi.fn(async () => ({ rawMaxTokens: 200_000, categories: [{ id: 'messages', name: 'Messages', tokens: 1200, kind: 'used', color: 'x' }] }))
+    Object.assign(FakeQuery.prototype, { getContextUsage: read })
+    const h = harness()
+    try {
+      await h.bridge.open({})
+      request(h, 'idle', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'idle')).result).toEqual({ available: false })
+      expect(h.queries).toHaveLength(0)
+      request(h, 'turn', 'turn/start', { threadId: 'old-1', input: [{ type: 'text', text: '你好' }] })
+      await response(h, 'turn')
+      request(h, 'usage', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'usage')).result).toEqual({ available: true, window: 200_000,
+        categories: [{ id: 'messages', name: 'Messages', tokens: 1200, kind: 'used' }] })
+      expect(read).toHaveBeenLastCalledWith({ detail: 'summary' })
+      read.mockRejectedValueOnce(new Error('busy'))
+      request(h, 'failed', 'qingcode/contextUsage/read', { threadId: 'old-1' })
+      expect((await response(h, 'failed')).error).toMatchObject({ code: -32603, message: '无法读取上下文占用' })
+    } finally {
+      h.bridge.shutdown()
+      delete (FakeQuery.prototype as Partial<QueryLike>).getContextUsage
+    }
+  })
+
   it('元数据预读一次历史以回报会话模型，分页从最近轮次回读并复用同一份 SDK 快照', async () => {
     const readMessages = vi.fn(async () => [0, 1, 2].flatMap((index) => [
       { message: { id: `u${index}`, role: 'user', content: [{ type: 'text', text: `问题 ${index}` }] } },
@@ -1035,6 +1277,39 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       expect(result).not.toHaveProperty('emptySessionIds')
       expect(read).toHaveBeenCalledTimes(2)
       expect(h.queries).toHaveLength(0)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('只有图片的自动标题换成图片后面的正文，找到后不再重读历史', async () => {
+    const image = { type: 'image' }
+    const user = (content: unknown, extra = {}) => ({ message: { role: 'user', content }, ...extra })
+    const text = (value: string) => ({ type: 'text', text: value })
+    const sessions = [
+      { sessionId: 'later', customTitle: 'Image', lastModified: 5_000, fileSize: 1 },
+      { sessionId: 'cli', summary: '[Image #1]', lastModified: 4_000, fileSize: 1 },
+      { sessionId: 'none', customTitle: 'Image attachment', lastModified: 3_000, fileSize: 1 },
+      { sessionId: 'failed', customTitle: 'Image', lastModified: 2_000, fileSize: 1 },
+      { sessionId: 'titled', customTitle: '[Image #2]偶现问题', lastModified: 1_000, fileSize: 1 },
+    ]
+    const read = vi.fn(async (id: string) => {
+      if (id === 'failed') throw new Error('unavailable')
+      if (id === 'none') return [user([image])]
+      if (id === 'cli') return [user('后台通知', { origin: { kind: 'task-notification' } }), user([text('[Image #1] 对齐按钮\n第二行'), image], { origin: { kind: 'human' } })]
+      return [user([image]), user([text('[Image: source: C:\\\\1.png]')], { isMeta: true }), user([image, text('[image.png] 这是啥？')])]
+    })
+    const h = harness({ listSessions: async () => sessions, getSessionMessages: read })
+    await h.bridge.open({})
+    try {
+      const list = async (id: string) => (await call(h, id, 'thread/list', { cwd: '/work' })).result as { data: Array<{ name: string | null; preview: string }> }
+      const titles = ({ data }: Awaited<ReturnType<typeof list>>) => data.map(({ name, preview }) => name || preview)
+      const expected = ['这是啥？', '对齐按钮', 'Image attachment', 'Image', '偶现问题']
+      expect(titles(await list('first'))).toEqual(expected)
+      read.mockClear()
+      sessions[0]!.lastModified++
+      expect(titles(await list('again'))).toEqual(expected)
+      expect(read.mock.calls.map(([id]) => id)).toEqual(['failed'])
     } finally {
       h.bridge.shutdown()
     }
@@ -1873,6 +2148,32 @@ describe('Claude 后台任务与自行续跑', () => {
     }
   })
 
+  it('权限模式未按请求生效时，下一轮重新设置所选模式', async () => {
+    const h = harness()
+    try {
+      const { threadId, query } = await startedTurn(h)
+      const requested: string[] = []
+      let effective: 'default' | 'auto' = 'default'
+      query.setPermissionMode = async (mode) => {
+        requested.push(mode)
+        return { mode: effective }
+      }
+      const next = async (id: string) => {
+        query.emit({ type: 'result', subtype: 'success' })
+        await until(() => h.bridge.activeTurns === 0)
+        request(h, id, 'turn/start', { threadId, input: [{ type: 'text', text: id }], claudePermissionMode: 'auto' })
+        expect(await response(h, id)).toHaveProperty('result')
+      }
+      await next('未生效')
+      effective = 'auto'
+      await next('重新设置')
+      await next('已生效')
+      expect(requested).toEqual(['auto', 'auto'])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
   it('发送准备期间 Claude 自行开始一轮时，输入并入该轮', async () => {
     const h = harness()
     try {
@@ -1882,6 +2183,7 @@ describe('Claude 后台任务与自行续跑', () => {
       query.setPermissionMode = async () => {
         query.emit(messageStart())
         await until(() => notes('turn/started').length === 2)
+        return undefined
       }
       request(h, 'race', 'turn/start', {
         threadId, input: [{ type: 'text', text: '追加' }], claudePermissionMode: 'acceptEdits',
@@ -2384,6 +2686,91 @@ describe('Claude 会话空闲状态', () => {
       query.emit(idle)
       await until(() => h.bridge.activeTurns === 0)
       expect(notes('turn/started')).toHaveLength(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+})
+
+describe('Claude 进程内唤醒保活', () => {
+  function schedule(query: FakeQuery) {
+    query.emit({ type: 'assistant', message: { content: [
+      { type: 'tool_use', id: 'wake', name: 'ScheduleWakeup', input: { delaySeconds: 2400 } },
+    ] } })
+    query.emit({ type: 'user', tool_use_result: { scheduledFor: Date.now() + 2400_000 }, message: {
+      content: [{ type: 'tool_result', tool_use_id: 'wake', content: 'ok' }],
+    } })
+  }
+
+  it('空闲计时不会关闭 CLI，重连可见，触发后的轮次结束再回收', async () => {
+    const h = harness({ idleTimeoutMs: 40 })
+    try {
+      const { query, threadId, notes } = await startedTurn(h)
+      schedule(query)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => h.bridge.activeTurns === 0)
+      await sleep(85)
+      expect(query.closed).toBe(false)
+      expect(h.bridge.hasScheduledWork).toBe(true)
+      expect(h.bridge.backgroundTaskSnapshot().params.threads).toMatchObject([{ threadId, tasks: [],
+        wakeup: { id: expect.stringMatching(/^wake-/), count: 1, nextAt: expect.any(Number) } }])
+      const submit = query.options!.hooks!.UserPromptSubmit![0]!.hooks.at(-1)!
+      await submit({ hook_event_name: 'UserPromptSubmit', session_id: threadId, transcript_path: '', cwd: '/work',
+        source: 'loop_wakeup', prompt: '' }, undefined, { signal: new AbortController().signal })
+      expect(h.bridge.hasScheduledWork).toBe(false)
+      expect(h.bridge.activeTurns).toBe(1)
+      expect(notes('turn/started')).toHaveLength(2)
+      query.emit({ type: 'result', subtype: 'success' })
+      await until(() => query.closed)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('40 分钟单次唤醒未发生时预留 10 分钟，再完整等待 30 分钟才关闭', async () => {
+    const minute = 60_000
+    const h = harness({ idleTimeoutMs: 30 * minute })
+    try {
+      const { query } = await startedTurn(h)
+      vi.useFakeTimers()
+      schedule(query)
+      query.emit({ type: 'result', subtype: 'success' })
+      await vi.advanceTimersByTimeAsync(50 * minute - 1)
+      expect(h.bridge.hasScheduledWork).toBe(true)
+      expect(query.closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(h.bridge.hasScheduledWork).toBe(false)
+      await vi.advanceTimersByTimeAsync(30 * minute - 1)
+      expect(query.closed).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(query.closed).toBe(true)
+    } finally {
+      h.bridge.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['stop', 'interrupt', 'exit'])('停止等待、用户中断与 CLI 退出后移除状态（%s）', async (mode) => {
+    const h = harness()
+    try {
+      const { query, threadId, turnId } = await startedTurn(h)
+      schedule(query)
+      await until(() => h.bridge.hasScheduledWork)
+      if (mode === 'stop') {
+        const taskId = h.bridge.backgroundTaskSnapshot().params.threads[0]!.wakeup!.id
+        const stop = (id: string) => call(h, id, 'qingcode/backgroundTasks/stop', { threadId, taskId })
+        expect((await stop('busy')).error?.code).toBe(-32602)
+        query.emit({ type: 'result', subtype: 'success' })
+        await until(() => h.bridge.activeTurns === 0)
+        expect((await stop('now')).result).toEqual({})
+        expect(query.closed).toBe(true)
+        expect((await stop('stale')).error?.code).toBe(-32602)
+      } else if (mode === 'interrupt') {
+        query.interrupt = async () => query.emit({ type: 'result', subtype: 'error_during_execution' })
+        expect((await call(h, 'interrupt', 'turn/interrupt', { threadId, turnId })).result).toEqual({})
+      } else query.messages.close()
+      await until(() => !h.bridge.hasScheduledWork)
+      expect(h.bridge.backgroundTaskSnapshot().params.threads).toEqual([])
     } finally {
       h.bridge.shutdown()
     }

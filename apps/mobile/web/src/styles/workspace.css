@@ -157,6 +157,7 @@
 .qn-search label > svg { flex-shrink: 0; }
 
 .qn-search input {
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
   height: 44px;
@@ -171,13 +172,42 @@
   display: none;
 }
 
-.qn-search button {
+.qn-search > button {
   display: grid;
   flex: 0 0 44px;
   height: 44px;
   place-items: center;
   border-radius: inherit;
   outline-offset: -2px;
+}
+
+/* 选中底留出内边距，实际触控区覆盖搜索框整高。 */
+.qn-search > .qn-search-scope {
+  --qn-segment-thumb: transparent;
+  display: flex;
+  flex: none;
+  padding: 0 6px 0 0;
+  background: transparent;
+}
+
+.qn-search > .qn-search-scope > button {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 13px;
+  background: transparent;
+}
+
+.qn-search-scope > button > span {
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 999px;
+}
+
+.qn-search-scope > button:active > span { background: var(--qn-press); }
+.qn-search-scope > button[aria-pressed="true"] > span {
+  background: var(--color-qn-accent);
+  color: var(--color-qn-primary-text);
 }
 
 .qn-project-filter {
@@ -245,6 +275,15 @@
 
 .qn-project-filter-option[aria-pressed="true"] .qn-project-host-icon { color: var(--color-qn-accent); }
 
+/* 正在筛选时换成强调色，提醒列表只显示了一部分。 */
+.qn-project-filter[data-active] {
+  background: var(--color-qn-nav-selected);
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+.qn-project-filter > svg { color: var(--color-qn-muted); }
+.qn-project-filter[data-active] > svg { color: inherit; }
+
 .qn-project-filter:is(:active, [aria-expanded="true"]) { background: var(--color-qn-control-active); }
 
 .qn-project-filter-option:active { background: var(--color-qn-control-active); }
@@ -276,7 +315,25 @@
 
 /* 项目页按主机分组：主机名、地址和项目数同一行。 */
 .qn-host-heading { gap: 8px; padding-inline: 4px; }
+.qn-add-project {
+  flex: none;
+  min-height: 44px;
+  color: var(--color-qn-accent);
+}
+.qn-add-project > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  background: var(--color-qn-control);
+  font-size: 13px;
+  font-weight: 550;
+}
+.qn-add-project:active > span { background: var(--color-qn-control-active); }
 .qn-host-title {
+  min-width: 0;
   display: flex;
   flex: 1;
   flex-wrap: wrap;
@@ -399,23 +456,24 @@
 .qn-session-toolbar {
   justify-content: flex-start;
   align-items: center;
-  margin-inline: 0;
+  flex-wrap: wrap;
+  gap: 0 4px;
+  margin: 2px -6px 0 0;
 }
 
-.qn-session-toolbar .qn-thread-list-toggle { padding-inline: 0; }
+.qn-session-toolbar .qn-thread-list-toggle { margin-inline-end: auto; padding-inline: 0; }
 .qn-session-toolbar .qn-thread-list-toggle:active { background: transparent; }
 .qn-session-toolbar .qn-thread-list-toggle:active > svg {
   color: color-mix(in srgb, var(--color-qn-muted), var(--color-qn-text));
 }
 
-/* 按钮本身保留 44px 触控区，只绘制内部与标题文字同高的胶囊，避免高亮时出现大方块。 */
+/* 排序和全部已读保留 44px 触控区，仅在按下或键盘聚焦时标出边界。 */
 .qn-workspace-sort {
   display: grid;
   flex: none;
   place-items: center;
   min-width: 44px;
   height: 44px;
-  margin-inline-start: 4px;
   padding: 0;
   background: transparent;
   color: var(--color-qn-muted);
@@ -428,9 +486,8 @@
   justify-content: center;
   gap: 4px;
   height: 28px;
-  padding-inline: 8px 10px;
+  padding-inline: 4px;
   border-radius: 999px;
-  background: var(--color-qn-raised);
   font-size: 12px;
   font-weight: 500;
   line-height: 1;
@@ -438,14 +495,39 @@
 }
 
 .qn-workspace-sort[aria-pressed="true"] { color: var(--color-qn-accent); }
-.qn-workspace-sort[aria-pressed="true"] > .qn-workspace-sort-chip {
+.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--qn-press); }
+.qn-workspace-read { color: var(--color-qn-accent); }
+
+.qn-thread-filter {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--color-qn-muted);
+}
+.qn-thread-filter[data-active] {
+  color: var(--color-qn-accent);
   background: var(--color-qn-nav-selected);
 }
+.qn-thread-filter:active { background: var(--qn-press); }
 
-.qn-workspace-sort:active > .qn-workspace-sort-chip { background: var(--color-qn-control-active); }
-
-/* 一键已读靠右。 */
-.qn-workspace-read { margin-inline-start: auto; color: var(--color-qn-accent); }
+@media (max-width: 359px) {
+  .qn-workspace-read-label { display: none; }
+}
+@media (max-width: 419px) {
+  .qn-workspace-read-label:lang(en) { display: none; }
+}
+@media (max-width: 379px) {
+  .qn-workspace-sort[aria-pressed]:lang(en) .qn-workspace-sort-chip {
+    white-space: normal;
+    line-height: 1.15;
+    padding-inline: 2px;
+  }
+  .qn-workspace-sort[aria-pressed]:lang(en) .qn-workspace-sort-chip > span {
+    max-width: 60px;
+  }
+}
 
 .qn-workspace-sort-dot {
   position: absolute;
@@ -469,6 +551,9 @@
   flex: 1;
   min-width: 0;
 }
+
+.qn-machine-switcher + .qn-workspace-tools:has(.qn-session-toolbar, .qn-search-scope) { margin-top: 10px; }
+.qn-workspace-tools:has(.qn-session-toolbar) + .qn-attention { margin-top: 0; }
 
 /* 待处理卡片：直接写明是哪条对话、在等什么，点一下进入处理。 */
 .qn-attention {
@@ -637,6 +722,7 @@
   -webkit-touch-callout: default;
   user-select: auto;
 }
+.qn-group-sort > .qn-sortable-item:first-child { padding-top: 0; }
 .qn-group-sort .qn-workspace-group { margin-top: 0; }
 .qn-group-sort .qn-group-title { -webkit-touch-callout: none; user-select: none; }
 .qn-group-sort > .qn-sortable-item > .qn-workspace-group > .qn-group-heading {
@@ -866,6 +952,23 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
   padding: 0;
   color: var(--color-qn-muted);
 }
+/* 外观保持 38px，上下补出触控区，单手点按不容易落空。 */
+.qn-list-action { position: relative; }
+.qn-list-action::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+/* 目标行右侧的去向：文字加箭头，和状态标签区分开。 */
+.qn-target-open {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
 
 .qn-segment {
   /* 圆角随按钮高度调整，轨道四周保留同样的内圈。 */
@@ -953,7 +1056,65 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
   transform: rotate(90deg);
 }
 
-@media (orientation: landscape) and (max-height: 500px) {
-  .qn-nav-button { min-height: 47px; }
-  .qn-workspace-title { padding-bottom: 12px; }
+/* 手机横屏高度紧张：底部导航移到左侧竖排，工具行与搜索合成一行。竖屏键盘展开后也可能宽大于高，用最小宽度排除。 */
+@media (orientation: landscape) and (min-width: 560px) and (max-height: 500px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-app:has(> .qn-nav) {
+      /* 让按钮左侧的空白与安全区重叠，图标和中文标签仍留出约 5px，安全区外至少可点 44px。 */
+      --qn-rail-width: 56px;
+      --qn-rail-left: max(0px, var(--qn-left) - 12px);
+      --qn-bleed-left: calc(var(--qn-rail-left) + var(--qn-rail-width));
+      position: relative;
+      padding-left: var(--qn-bleed-left);
+    }
+
+    /* 英文 Connections 占满按钮宽度，整列避开安全区。 */
+    .qn-app:lang(en):has(> .qn-nav) {
+      --qn-rail-width: 76px;
+      --qn-rail-left: var(--qn-left);
+    }
+
+    .qn-app > .qn-nav {
+      position: absolute;
+      inset: var(--qn-top) auto 0 var(--qn-rail-left);
+      width: var(--qn-rail-width);
+      grid-auto-flow: row;
+      align-content: safe center;
+      padding: 4px 0;
+      overflow-y: auto;
+      background: none;
+      scrollbar-width: none;
+    }
+
+    .qn-app > .qn-nav::before { display: none; }
+    .qn-nav-button { font-size: 11px; }
+
+    .qn-workspace { padding-bottom: var(--qn-bottom-control-padding); }
+    .qn-workspace-home { padding-top: 0; }
+    .qn-workspace-title { padding-bottom: 12px; }
+
+    .qn-workspace-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 16px;
+    }
+    .qn-workspace-tools > .qn-session-toolbar { margin-top: 0; }
+    .qn-workspace-tools > .qn-workspace-search { flex: 1 1 260px; min-width: 0; }
+  }
+}
+
+.qn-later-picker button {
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  color: var(--color-qn-text);
+}
+
+.qn-later-picker button:active {
+  background: var(--qn-press);
+}
+
+.qn-later-picker button:disabled {
+  color: var(--color-qn-muted);
 }

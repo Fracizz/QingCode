@@ -21,7 +21,7 @@ final class EventStream implements Runnable {
   interface Sink {
     void event(String stream, JSONObject event);
     void events(String stream, JSONArray events);
-    void closed(String stream, String error);
+    void closed(String stream, String error, String reason);
   }
 
   // 历史回包最多占一个 16 MiB 协议帧，网关还会附加目标和事件字段。
@@ -51,11 +51,15 @@ final class EventStream implements Runnable {
     // 服务端每 20 秒发心跳；60 秒没有完整行说明链路已黑，主动断开让页面重连。
     long since = lastData.get();
     if (since != 0 && !closed.get() && now - since > 60000L) {
-      stop("事件流 60 秒无数据，已断开", true);
+      stop("事件流 60 秒无数据，已断开", true, "heartbeat_timeout");
     }
   }
 
   void stop(String error, boolean notify) {
+    stop(error, notify, "interrupted");
+  }
+
+  private void stop(String error, boolean notify, String reason) {
     if (closed.compareAndSet(false, true)) {
       try {
         connection.disconnect();
@@ -65,7 +69,7 @@ final class EventStream implements Runnable {
       synchronized (this) {
         if (notify) {
           flush();
-          sink.closed(id, error);
+          sink.closed(id, error, reason);
         } else {
           if (flushTimer != null) flushTimer.cancel(false);
           flushTimer = null;
@@ -80,6 +84,7 @@ final class EventStream implements Runnable {
     if (closed.get()) return;
     lastData.set(System.currentTimeMillis());
     String error = null;
+    String reason = "interrupted";
     InputStream input = null;
     try {
       input = PinnedHttps.body(connection);
@@ -88,6 +93,7 @@ final class EventStream implements Runnable {
         String line = reader.next();
         if (line == null) {
           error = "事件流已断开";
+          reason = "peer_closed";
           break;
         }
         lastData.set(System.currentTimeMillis());
@@ -107,7 +113,7 @@ final class EventStream implements Runnable {
           // 连接已由 stop() 负责断开。
         }
       }
-      stop(error, true);
+      stop(error, true, reason);
     }
   }
 

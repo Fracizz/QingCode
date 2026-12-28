@@ -1,4 +1,4 @@
-import { groupTurns, mergeAdjacentStops, t, type ItemView, type TurnEntry, type TurnMeta } from '@qn/codex-client'
+import { countToolSteps, groupTurns, mergeAdjacentStops, t, toolStepLabels, type ItemView, type TurnEntry, type TurnMeta } from '@qn/codex-client'
 
 export { streamingReplyId } from '@qn/codex-client'
 
@@ -53,12 +53,8 @@ export function groupChatItems(items: readonly ItemView[]): ChatBlock[] {
 
 /** 摘要文案：「已运行 3 条命令 · 改动 2 个文件 · 1 个失败」，仍在运行时改为进行时。 */
 export function toolSummary(items: readonly ItemView[]): string {
-  const commands = items.filter((item) => item.kind === 'command').length
-  const files = items
-    .filter((item) => item.kind === 'fileChange')
-    .reduce((total, item) => total + (item.kind === 'fileChange' ? Math.max(1, item.changes.length) : 0), 0)
-  const thoughts = items.filter((item) => item.kind === 'reasoning').length
-  const others = items.length - commands - items.filter((item) => item.kind === 'fileChange').length - thoughts
+  const counts = countToolSteps(items)
+  const { command: commands, edit: files, reasoning: thoughts } = counts
   const failed = items.filter((item) => toolStatus(item) === 'failed').length
   const running = items.some((item) => toolStatus(item) === 'running')
   const parts: string[] = []
@@ -70,8 +66,8 @@ export function toolSummary(items: readonly ItemView[]): string {
   }
   if (files) parts.push(files === 1 ? t('改动 1 个文件') : t('改动 {count} 个文件', { count: files }))
   if (thoughts && parts.length === 0) parts.push(thoughts === 1 ? t('思考了 1 次') : t('思考了 {count} 次', { count: thoughts }))
-  if (others) parts.push(others === 1 ? t('1 个其它步骤') : t('{count} 个其它步骤', { count: others }))
   if (failed) parts.push(t('{count} 个失败', { count: failed }))
+  parts.push(...toolStepLabels(counts))
   return parts.join(' · ') || (items.length === 1 ? t('1 个步骤') : t('{count} 个步骤', { count: items.length }))
 }
 

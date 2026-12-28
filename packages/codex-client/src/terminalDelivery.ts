@@ -5,9 +5,12 @@ export type TerminalDelivery = 'sending' | 'submitted' | 'queued' | 'verified' |
 
 type UserEntry = Extract<TerminalTranscriptEntry, { kind: 'user' }>
 
+/** 转录已核对出本次正文后，再等提交 Hook 的时长。Hook 通常先于转录到达。 */
+const HOOK_GRACE_MS = 2000
+
 /**
  * 只消费本次提交之后的新记录。回执和转录可能以任意顺序到达。
- * 普通发送始终以本次发送 ID 的 Hook 回执为前提（见 result）。增量游标失效时按已知记录重新定界并继续核对；
+ * 普通发送以本次发送 ID 的 Hook 回执为准，回执丢失时须由目标确认写出回车且转录正文一致（见 result）。增量游标失效时按已知记录重新定界并继续核对；
  * 实在无法定界就降级为仅由 Hook 确认，不因读取方式的问题要求用户去终端检查。
  */
 export class TerminalDeliveryCheck {
@@ -16,6 +19,7 @@ export class TerminalDeliveryCheck {
   private readonly expected: string
   private readonly previousSend?: string
   private readonly inheritedCursor?: string
+  private verifiedAt?: number
   echoedId?: string
 
   constructor(
@@ -114,7 +118,10 @@ export class TerminalDeliveryCheck {
   private settle(row: UserEntry) {
     const same = this.matchesUser(row)
     this.outcome = same ? 'verified' : 'mismatch'
-    if (same) this.echoedId = row.id
+    if (same) {
+      this.echoedId = row.id
+      this.verifiedAt = Date.now()
+    }
   }
 
   matchesUser(row: UserEntry): boolean {
@@ -125,9 +132,16 @@ export class TerminalDeliveryCheck {
     return same && (row.imageCount ?? 0) === this.images
   }
 
-  result(submitted?: string): TerminalDelivery {
+  /**
+   * entered：目标已确认为本次发送写出回车。提交 Hook 可能超时或被代理拦下，CLI 却已收下消息；
+   * 此时发送前游标之后出现的同文新记录就是本次发送，不再因缺少回执判为未确认。
+   */
+  result(submitted?: string, entered = false): TerminalDelivery {
     if (this.steering && (this.outcome === 'queued' || this.outcome === 'unknown' || this.outcome === 'mismatch')) return this.outcome
-    if (submitted !== this.sendId) return 'sending'
+    if (submitted !== this.sendId) {
+      return entered && !this.steering && this.outcome === 'verified' && this.verifiedAt !== undefined &&
+        Date.now() - this.verifiedAt >= HOOK_GRACE_MS ? 'verified' : 'sending'
+    }
     return this.outcome === 'waiting' ? 'submitted' : this.outcome
   }
 }

@@ -7,6 +7,7 @@ export interface RemoteProbe {
   nodePath: string
   nodeVersion: string
   sha256sumPath: string
+  libc?: string
 }
 
 export interface ServerManifest {
@@ -19,7 +20,7 @@ export interface ServerManifest {
 
 export interface RuntimeManifest {
   version: string
-  targets: Record<string, { file: string; sha256: string }>
+  targets: Record<string, { version?: string; file: string; sha256: string; archiveSha256?: string }>
 }
 
 export interface EnsureResult {
@@ -30,10 +31,17 @@ export interface EnsureResult {
   endpoint: string
   /** 旧版 daemon 仍在运行，后续可替换。 */
   stale?: true
+  /** 新版启动失败、已恢复旧版的原因。 */
+  upgradeFailed?: string
 }
 
 /** 旧版 daemon 未能替换时给用户的提示（连接仍可用）。 */
 export const STALE_SERVER_NOTICE = '旧版 Server 仍在运行，保持连接时将在空闲后自动更新'
+
+/** 恢复旧版后短期内不会自动重试，不能再提示"空闲后自动更新"。 */
+export function staleServerNotice({ upgradeFailed }: Pick<EnsureResult, 'upgradeFailed'>): string {
+  return upgradeFailed ? `新版 Server 启动失败，已恢复旧版：${upgradeFailed}` : STALE_SERVER_NOTICE
+}
 
 const PROBE_PREFIX = 'QN_'
 const TOKEN_PATTERN = /^[0-9a-f]{64}$/
@@ -63,7 +71,8 @@ export function buildProbeCommand(): string {
       `major=\${version#v}; major=\${major%%[.+-]*}; ` +
       `case "$major" in ''|*[!0-9]*) continue ;; esac; ` +
       `[ "$major" -ge 18 ] || continue; ` +
-      `printf 'QN_NODE=%s\\nQN_NODE_VER=%s\\n' "$node" "$version"; break; done`,
+      `printf 'QN_NODE=%s\\nQN_NODE_VER=%s\\n' "$node" "$version"; exit 0; done`,
+    `if [ "$(uname -s)" = Linux ]; then case "$(ldd --version 2>&1)" in *musl*) echo QN_LIBC=musl ;; *) printf 'QN_LIBC=%s\\n' "$(getconf GNU_LIBC_VERSION 2>/dev/null || true)" ;; esac; fi`,
   ].join('; ')
   // SSH 默认 shell 可能是 Fish，统一用 POSIX sh 解释探测脚本。
   return `sh -c ${posixQuote(probe)}`
@@ -105,7 +114,8 @@ export function parseProbe(stdout: string): RemoteProbe {
   if (/^(mingw|msys|cygwin|windows)/i.test(os) || /^windows/i.test(os)) {
     throw new Error('远端需要 POSIX 主机')
   }
-  return { os, home, arch, nodePath, nodeVersion, sha256sumPath }
+  const libc = fields.get('LIBC')
+  return { os, home, arch, nodePath, nodeVersion, sha256sumPath, ...(libc ? { libc } : {}) }
 }
 
 export function serverInstallPath(home: string, version: string, sha256: string): string {
@@ -151,8 +161,20 @@ export function buildMkdirCommand(dir: string): string {
   return `mkdir -p ${posixQuote(dir)} && chmod 700 ${posixQuote(dir)}`
 }
 
-export function buildUploadCommand(tmp: string, dest: string): string {
-  return `chmod 600 ${posixQuote(tmp)} && mv -f ${posixQuote(tmp)} ${posixQuote(dest)}`
+/** 解压上传的 server 包并就位，输出落盘内容的校验值（格式同 sha256sum）。Node 18 起自带 brotli，不依赖远端工具。 */
+function installScript(tmp: string, dest: string): string {
+  return [
+    "const fs = require('fs')",
+    `const tmp = ${JSON.stringify(tmp)}, dest = ${JSON.stringify(dest)}, out = tmp + '.out'`,
+    "fs.writeFileSync(out, require('zlib').brotliDecompressSync(fs.readFileSync(tmp)), { mode: 0o600 })",
+    'fs.renameSync(out, dest)',
+    'fs.unlinkSync(tmp)',
+    "console.log(require('crypto').createHash('sha256').update(fs.readFileSync(dest)).digest('hex') + '  qn')",
+  ].join('\n')
+}
+
+export function buildInstallCommand(nodePath: string, tmp: string, dest: string): string {
+  return `${posixQuote(nodePath)} -e ${posixQuote(nodeExpression(installScript(tmp, dest)))}`
 }
 
 export type EnsureFlag = '--replace' | '--force-replace' | ''
@@ -206,7 +228,7 @@ export function parseEnsureResult(stdout: string): EnsureResult {
       continue
     }
     if (!isRecord(parsed)) continue
-    const { token, version, pid, started, endpoint, stale } = parsed
+    const { token, version, pid, started, endpoint, stale, upgradeFailed } = parsed
     if (typeof token !== 'string' || !TOKEN_PATTERN.test(token)) continue
     if (typeof endpoint !== 'string' || endpoint.length === 0) continue
     return {
@@ -216,6 +238,7 @@ export function parseEnsureResult(stdout: string): EnsureResult {
       started: started === true,
       endpoint,
       ...(stale === true ? { stale: true as const } : {}),
+      ...(typeof upgradeFailed === 'string' && upgradeFailed ? { upgradeFailed: redactToken(upgradeFailed).slice(0, 500) } : {}),
     }
   }
   throw new Error('无法解析远端 daemon 的启动结果')
@@ -255,7 +278,18 @@ export function parseRuntimeManifest(raw: unknown): RuntimeManifest {
         /^[A-Za-z]:/.test(file)) {
       throw new Error('内置 Node 清单无效')
     }
-    targets[key] = { file, sha256: value.sha256 }
+    // 兼容旧清单的全局版本，新目标可单独指定版本。
+    const entry: RuntimeManifest['targets'][string] = { file, sha256: value.sha256 }
+    if (value.version !== undefined) {
+      if (typeof value.version !== 'string' || !/^v\d+\.\d+\.\d+$/.test(value.version)) throw new Error('内置 Node 清单无效')
+      entry.version = value.version
+    }
+    if (file.endsWith('.gz') || file.endsWith('.zip')) {
+      const archiveSha256 = value.archiveSha256
+      if (typeof archiveSha256 !== 'string' || !SHA256_PATTERN.test(archiveSha256)) throw new Error('内置 Node 清单无效')
+      entry.archiveSha256 = archiveSha256
+    }
+    targets[key] = entry
   }
   return { version: raw.version, targets }
 }
@@ -387,8 +421,8 @@ export function buildWindowsShaCommand(file: string, nodePath?: string, prepareD
   ].join('\n'), nodePath)
 }
 
-export function buildWindowsUploadCommand(tmp: string, dest: string, nodePath?: string): string {
-  return nodeEval(`require('fs').renameSync(${JSON.stringify(tmp)}, ${JSON.stringify(dest)})`, nodePath)
+export function buildWindowsInstallCommand(tmp: string, dest: string, nodePath?: string): string {
+  return nodeEval(installScript(tmp, dest), nodePath)
 }
 
 export function buildWindowsEnsureCommand(script: string, nodePath = 'node', flag: EnsureFlag = '--replace'): string {

@@ -37,6 +37,19 @@ describe('watchDownload', () => {
     expect(notify.mock.calls[0]![0].state).toBe('done')
   })
 
+  it('原生端已不再保留旧任务时，停止轮询并解除文件页占用', async () => {
+    vi.useFakeTimers()
+    const poll = vi.fn(async () => null)
+    const listener = vi.fn()
+    const notify = vi.fn()
+    watchDownload('expired', poll, notify)
+    subscribeDownload('expired', listener)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(listener).toHaveBeenCalledExactlyOnceWith(null)
+    expect(notify).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
   it('文件页共享在途状态读取，重开时复用进度，退出后继续提醒', async () => {
     vi.useFakeTimers()
     const id = 'shared'

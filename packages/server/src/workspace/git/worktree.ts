@@ -1,10 +1,11 @@
+import { LandedReader } from './landed'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { ManagedGitWorktree } from '@qn/protocol'
 import { WorkspaceError, type WorkspaceHandlers } from '../registry'
 import { gitRoot, runGit } from './run'
 
-type RecordOnDisk = Omit<ManagedGitWorktree, 'projectCwd'> & { commonDir: string; base: string; relativeProject?: string }
+type RecordOnDisk = Omit<ManagedGitWorktree, 'projectCwd'> & { commonDir: string; base: string; targetRef?: string; relativeProject?: string }
 const WORKTREE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const exists = (name: string) => fs.access(name).then(() => true, () => false)
@@ -14,7 +15,8 @@ async function commonGitDir(cwd: string): Promise<string> {
   return fs.realpath(result.stdout.trim())
 }
 
-export function createWorktreeHandlers(stateDir: string, busy: () => boolean): WorkspaceHandlers {
+export function createWorktreeHandlers(stateDir: string, busy: () => boolean, removed?: (root: string) => Promise<void>): WorkspaceHandlers {
+  const landed = new LandedReader(stateDir)
   const directory = path.join(stateDir, 'worktrees')
   const metadataDir = path.join(stateDir, 'worktree-metadata')
   const writing = new Set<string>()
@@ -41,6 +43,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
           typeof value.base !== 'string' || !/^[a-f0-9]{40,64}$/.test(value.base)) return null
       const relativeProject = value.relativeProject
       return { id, cwd: value.cwd, root: value.root, branch: value.branch, commonDir: value.commonDir, base: value.base,
+        ...(typeof value.targetRef === 'string' ? { targetRef: value.targetRef } : {}),
         ...(typeof relativeProject === 'string' && !path.isAbsolute(relativeProject) && !relativeProject.split(path.sep).includes('..')
           ? { relativeProject } : {}) }
     } catch (error) {
@@ -71,7 +74,26 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
     try { return await action() } finally { writing.delete(id) }
   }
 
+  async function managed(cwd: string, id: unknown) {
+    const record = await read(validateId(id))
+    return record && record.commonDir === await commonGitDir(cwd) && await matches(record) ? record : null
+  }
+
   return {
+    'git.pr.status': async (params) => {
+      const cwd = validate(params)
+      const dir = params.id === undefined ? cwd : (await managed(cwd, params.id))?.cwd
+      return dir ? landed.pullDetails(dir, params.failureFor) : { status: null }
+    },
+    'git.worktree.landed': async (params) => {
+      const cwd = validate(params)
+      // 旧客户端可能仍按主项目路径轮询。没有管理标识时不执行任何 Git 比较。
+      if (params.id === undefined) return { status: null }
+      const record = await managed(cwd, params.id)
+      const target = params.targetRef ?? record?.targetRef
+      if (!record || typeof target !== 'string') return { status: null }
+      return { status: await landed.read(record.cwd, target) }
+    },
     'git.worktree.list': async (params) => {
       const cwd = validate(params)
       const commonDir = await commonGitDir(cwd)
@@ -107,9 +129,14 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
         const commit = old?.base ?? (await runGit(root, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`],
           { readOnly: true })).stdout.trim()
         const relativeProject = path.relative(await fs.realpath(root), await fs.realpath(cwd))
-        const record = old ?? { id, root, cwd: worktree, branch, base: commit, commonDir, ...(relativeProject ? { relativeProject } : {}) }
-        // Git 执行前登记，客户端重试时沿用同一目录与分支。
-        if (!old) {
+        // 固定创建提交用于重试，另存分支引用用于比较。提交号、标签或游离 HEAD 不能推断合入目标。
+        let record = old
+        if (!record) {
+          const ref = await runGit(root, ['rev-parse', '--symbolic-full-name', '--verify', '--end-of-options', base],
+            { readOnly: true }).then((result) => result.stdout.trim(), () => '')
+          const targetRef = /^refs\/(heads|remotes)\//.test(ref) ? ref : undefined
+          record = { id, root, cwd: worktree, branch, base: commit, commonDir, targetRef,
+            ...(relativeProject ? { relativeProject } : {}) }
           const tmp = `${metadata(id)}.tmp`
           await fs.writeFile(tmp, `${JSON.stringify(record)}\n`, { mode: 0o600 })
           await fs.rename(tmp, metadata(id))
@@ -129,6 +156,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
         if (!record) return {}
         if (await commonGitDir(cwd) !== record.commonDir) throw new WorkspaceError('permission', '工作区不属于当前仓库')
         if (!await exists(record.cwd)) {
+          await removed?.(record.cwd)
           await fs.unlink(metadata(id))
           return {}
         }
@@ -137,6 +165,7 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean): W
         if (status.stdout !== '' || status.truncated) throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
         if (busy()) throw new WorkspaceError('conflict', '此目标仍有任务或终端在运行，请结束后再清理独立工作区')
         await runGit(cwd, ['worktree', 'remove', '--', record.cwd], { timeoutMs: 25_000 })
+        await removed?.(record.cwd)
         await fs.unlink(metadata(id))
         return {}
       })

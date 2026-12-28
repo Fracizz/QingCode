@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, isOpenCodeGoProvider, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -49,6 +49,7 @@ import {
   type MapResult,
   type MapState,
 } from './items'
+import { createOpenCodeGoReader } from './openCodeGo'
 import { resolvePiExecutable, type PiExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
 import { PiRpcProcess, type PiRpcOptions, type RpcRecord } from './rpc'
@@ -57,6 +58,7 @@ import { PiModelCatalog } from './modelCatalog'
 import { listPiSessions, sameCwd, type PiSessionInfo } from './sessions'
 import { piCommands, piSkills } from './skills'
 import { resolvePiPrompt } from './turnInput'
+import { generatePiTitle, titleArgs, titleTopic } from './autoTitle'
 import { userEcho } from './userText'
 import { PI_REVERT_COMMAND, piRevertArgs } from './historyRevert'
 import {
@@ -89,6 +91,7 @@ interface PiSession extends PiHistorySession {
   awaitingPrompt?: { turnId: string; task: Promise<RpcRecord>; interrupted?: true }
   /** pi 会等首条对话消息才创建文件。 */
   unsaved?: true
+  autoTitle?: { turnId?: string; topic?: string; model?: { provider: string; modelId: string } }
   pendingUserItem?: UserMessageIdentity
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   initialNotices?: Json[]
@@ -130,6 +133,7 @@ export function createPiHost(
 }
 
 export class PiHost extends JsonRpcAgentHost {
+  private readOpenCodeGo = createOpenCodeGoReader()
   private opened = false
   private pi: PiExecutable | null = null
   private configuredPath: string | undefined
@@ -162,6 +166,13 @@ export class PiHost extends JsonRpcAgentHost {
     }, options.createRpc)
   }
 
+  busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
+    for (const session of this.sessions.values()) {
+      if ((session.turnId || session.preparingTurn || session.runActive) && matches(session.meta.cwd)) return true
+    }
+    return false
+  }
+
   get hasPendingTurns(): boolean {
     for (const session of this.sessions.values()) {
       if (session.preparingTurn) return true
@@ -169,7 +180,7 @@ export class PiHost extends JsonRpcAgentHost {
     return false
   }
 
-  /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、无额度。 */
+  /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、按提供方读取额度。 */
   override async open(
     options: AgentOpenOptions = {},
   ): Promise<AgentOpenResult & { capabilities: AgentCapabilities }> {
@@ -230,6 +241,7 @@ export class PiHost extends JsonRpcAgentHost {
 
   protected closeAgent(): void {
     this.opened = false
+    this.readOpenCodeGo = createOpenCodeGoReader()
     this.models.close()
     this.historyPages.clear()
     this.historyMessages.clear()
@@ -241,10 +253,12 @@ export class PiHost extends JsonRpcAgentHost {
     this.sessions.clear()
   }
 
-  protected override async stopAgentForRestart(): Promise<void> {
+  protected override async stopAgentForRestart(): Promise<number[]> {
     this.opened = false
+    const pids = [...this.rpcProcesses].flatMap(({ pid }) => pid === undefined ? [] : [pid])
     await Promise.all([this.models.stopForRestart(), ...[...this.rpcProcesses].map((rpc) => rpc.forceClose())])
     this.closeAgent()
+    return pids
   }
 
   private async dispatch(msg: RpcRecord): Promise<void> {
@@ -316,6 +330,9 @@ export class PiHost extends JsonRpcAgentHost {
         return this.turnSteer(params)
       case 'turn/interrupt':
         return this.turnInterrupt(params)
+      case 'qingcode/pi/quota/read':
+        if (!this.pi || !isOpenCodeGoProvider(params.provider)) throw new AgentRpcError(-32602, 'Agent RPC 参数无效')
+        return this.readOpenCodeGo(this.pi, params.provider)
       case 'model/list':
         // 只列出用户已在 pi 里配置好的模型（官方 get_available_models），不新增提供方、不碰凭据。
         return this.modelList(params)
@@ -375,6 +392,7 @@ export class PiHost extends JsonRpcAgentHost {
     const id = scalarText(data.sessionId)
     const sessionFile =
       typeof data.sessionFile === 'string' && data.sessionFile ? data.sessionFile : undefined
+    if (!ephemeral && !data.sessionName) session.autoTitle = {}
     if (sessionFile && !ephemeral) session.unsaved = true
     if (id !== pendingId) this.sessions.delete(pendingId)
     session.meta = {
@@ -404,6 +422,7 @@ export class PiHost extends JsonRpcAgentHost {
       pages: this.historyPages,
       messages: this.historyMessages,
       reportContextUsage: (turnId) => this.reportContextUsage(session, turnId, null),
+      lost: () => this.hub.lostTurn?.(threadId) !== undefined,
       touch: () => this.touch(session),
     })
   }
@@ -411,6 +430,7 @@ export class PiHost extends JsonRpcAgentHost {
   private async threadFork(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     if (!threadId) throw new AgentRpcError(-32602, 'threadId 不能为空')
+    if (params.ephemeral === true) throw new AgentRpcError(-32601, 'pi 不支持临时分支')
     const meta = await this.metaFor(threadId)
     const source = this.sessionFor(threadId, meta)
     const turnId = scalarText(params.lastTurnId)
@@ -568,28 +588,37 @@ export class PiHost extends JsonRpcAgentHost {
     try {
       const rpc = await this.ensureRpc(session)
       await this.applyModel(session, rpc, params)
+      const checkpoint = !meta.ephemeral && this.hub.checkpoints
+        ? await this.hub.checkpoints.prepare({ agent: 'pi', threadId, cwd: meta.cwd }) : undefined
       // 准备期间 pi 可能已自行开跑（扩展触发或排队续跑），此时发 prompt 会被拒绝。
       if (session.turnId || session.stopping?.forcing) throw busyError()
       session.turnId = turnId
       delete session.promptSuggestion
-      session.pendingUserItem = { id: userItemId, clientId }
+      session.pendingUserItem = { id: userItemId, clientId, ...(checkpoint ? { checkpoint: true } : {}) }
       session.state = emptyMapState()
       session.state.items[userItemId] = userItem
       session.state.order.push(userItemId)
       this.notify({ method: 'turn/started', params: { threadId, turn } })
       const nativeCommand = prompt.message.trimStart().startsWith('/')
+      if (session.autoTitle && !nativeCommand && !session.autoTitle.turnId) {
+        session.autoTitle = { turnId, topic: titleTopic(params.input) }
+      }
       if (nativeCommand) session.refreshModelsAfterRun = true
       const request = rpc.command('prompt', prompt as unknown as RpcRecord)
       pendingPrompt = session.awaitingPrompt = { turnId, task: request }
       const response = await request.finally(() => { delete session.awaitingPrompt })
+      if (response.success !== false) void checkpoint?.bind(userItemId).catch(() => {})
       // 原生命令可以由扩展处理并改变当前模型或默认强度。
       if (nativeCommand) this.models.invalidate(rpc)
       // 回执到达前本轮可能已经结束，这时的 turnId 属于另一次运行，不能动。
       if (session.turnId === turnId) {
         if (response.success === false) {
-          this.finishTurn(session, 'failed', scalarText(response.error) || 'pi 拒绝了 prompt')
+          const message = scalarText(response.error) || 'pi 拒绝了 prompt'
+          this.finishTurn(session, 'failed', message)
           // 因 pi 正在运行而被拒时，另建轮次接住它，保证能看到、能停止。
           if (session.runActive) this.startAutonomousTurn(session)
+          // 预览已结束，原生拒绝不能继续返回成功的 turn/start 回包，否则客户端会清除草稿。
+          throw new AgentRpcError(-32602, message)
         } else if (scalarText(asRecord(response.data)?.disposition) === 'handled') {
           // handled 表示本次输入没有启动 run，必须自行收尾；扩展命令另行启动的运行则等 agent_settled。
           if (session.runActive) delete session.pendingUserItem
@@ -607,6 +636,34 @@ export class PiHost extends JsonRpcAgentHost {
     return { turn }
   }
 
+  private async nameFirstTurn(session: PiSession, turnId: string): Promise<void> {
+    const job = session.autoTitle
+    const rpc = session.rpc
+    const pi = this.pi
+    if (!job || job.turnId !== turnId || !rpc || !pi) return
+    const { id, cwd } = session.meta
+    const current = () => session.autoTitle === job && this.opened && session.rpc === rpc &&
+      this.sessions.get(id) === session && !session.meta.name && !this.metas.get(id)?.name
+    try {
+      if (!job.topic || !job.model || !current()) return
+      const options: PiRpcOptions = { command: pi, cwd, extraArgs: titleArgs, log: () => {} }
+      const worker = this.options.createRpc?.(options) ?? new PiRpcProcess(options)
+      this.rpcProcesses.add(worker)
+      worker.onExit(() => this.rpcProcesses.delete(worker))
+      const name = await generatePiTitle(worker, job.topic, job.model)
+      if (!name || !current()) return
+      // 扩展也可能直接给原生会话改名，写入前再核对身份和名称。
+      const state = await rpc.command('get_state')
+      const data = asRecord(state.data)
+      if (state.success !== true || data?.sessionId !== id || data.sessionName || !current()) return
+      await this.saveName(session, rpc, name)
+    } catch {
+      // 标题失败保留首条消息预览，不改变已完成轮次的状态。
+    } finally {
+      if (session.autoTitle === job) delete session.autoTitle
+    }
+  }
+
   private async threadRename(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     const name = scalarText(params.name).trim()
@@ -614,10 +671,18 @@ export class PiHost extends JsonRpcAgentHost {
     const meta = await this.metaFor(threadId)
     if (meta.ephemeral) throw new AgentRpcError(-32602, '临时对话不能重命名')
     const session = this.sessionFor(threadId, meta)
+    // 手动改名一经发起就取消自动写入，包括等待 RPC 回执的窗口。
+    delete session.autoTitle
     const rpc = await this.ensureRpc(session)
+    return this.saveName(session, rpc, name)
+  }
+
+  private async saveName(session: PiSession, rpc: PiRpcProcess, name: string): Promise<Json> {
+    const threadId = session.meta.id
     const response = await rpc.command('set_session_name', { name })
     if (response.success !== true) throw new AgentRpcError(-32603, 'pi 未能重命名对话')
-    meta.name = name
+    const meta = this.metas.get(threadId)
+    if (meta) meta.name = name
     session.meta.name = name
     this.touch(session)
     this.notify({ method: 'thread/name/updated', params: { threadId, threadName: name } })
@@ -1063,6 +1128,15 @@ export class PiHost extends JsonRpcAgentHost {
       if (message?.role === 'user') this.onUserMessage(session, session.turnId, message)
     }
     const ctx = { threadId: session.meta.id, turnId: session.turnId, cwd: session.meta.cwd }
+    if (event.type === 'message_update' || event.type === 'message_end') this.turnTiming.meter(ctx)?.pi(event, performance.now())
+    if (session.autoTitle?.turnId === ctx.turnId && event.type === 'message_end') {
+      const message = asRecord(event.message)
+      if (message?.role === 'assistant' && message.stopReason === 'stop') {
+        const provider = scalarText(message.provider)
+        const modelId = scalarText(message.model)
+        if (provider && modelId) session.autoTitle.model = { provider, modelId }
+      }
+    }
     const mapped = mapPiEventSafe(event, ctx, session.state)
     session.state = mapped.state
     for (const note of mapped.notifications) this.notify(note)
@@ -1074,7 +1148,11 @@ export class PiHost extends JsonRpcAgentHost {
       if (mapped.turnEnd.status === 'completed' && !session.meta.ephemeral && session.stopping?.turnId !== ctx.turnId) {
         session.promptSuggestion = { ...session.promptSuggestion, turnId: ctx.turnId, userItemId: openingUserItemId(session.state) }
         this.notifyPromptSuggestion(session)
-      } else delete session.promptSuggestion
+        void this.nameFirstTurn(session, ctx.turnId)
+      } else {
+        delete session.promptSuggestion
+        if (session.autoTitle?.turnId === ctx.turnId) session.autoTitle = {}
+      }
       delete session.pendingUserItem
       this.historyPages.clear(session.meta.id)
       this.historyMessages.clear(session.meta.id)
@@ -1158,12 +1236,12 @@ export class PiHost extends JsonRpcAgentHost {
     const key = String(timestamp)
     const previous = session.userItemIds.get(key)
     session.userItemIds.set(key, previous === undefined ? identity : null)
-    if (identity.steering || previous?.steering) this.persistSteers(session)
+    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint) this.persistSteers(session)
   }
 
   private persistSteers(session: PiSession): void {
     if (session.meta.ephemeral) return
-    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering ? [[key, identity] as const] : [])
+    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint ? [[key, identity] as const] : [])
     this.steerHistory.write(session.meta.id, entries)
   }
 
@@ -1193,6 +1271,7 @@ export class PiHost extends JsonRpcAgentHost {
   private finishTurn(session: PiSession, status: string, error: string | null): void {
     const turnId = session.turnId
     if (!turnId) return
+    if (session.autoTitle?.turnId === turnId) session.autoTitle = {}
     const ctx = { threadId: session.meta.id, turnId, cwd: session.meta.cwd }
     if (session.compacting && status === 'interrupted') {
       const item = session.state.items[`${turnId}-compact`]

@@ -110,6 +110,10 @@ it('按目录分组显示文件名和行数，目录可折叠，切到平铺后�
   expect(unstaged.firstElementChild!.textContent).toBe('未暂存3+13−3')
   expect(section('已暂存').firstElementChild!.textContent).toBe('已暂存1+7')
   expect(row('a.ts')!.parentElement!.textContent).toBe('Ma.ts+12−3')
+  // 透明行数与操作按钮叠放，不能截获鼠标点击。
+  for (const path of ['a.ts', 'a.ts.bak']) {
+    expect(row(path)!.parentElement!.querySelector('.tabular-nums')?.classList.contains('pointer-events-none')).toBe(true)
+  }
   expect(row('logo.png')!.parentElement!.textContent).toBe('Mlogo.png')
 
   const dir = [...unstaged.querySelectorAll('button')].find((item) => item.textContent === 'apps/desktop/src')!

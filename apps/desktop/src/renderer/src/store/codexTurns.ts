@@ -1,6 +1,6 @@
 import {
-  addOptimisticUser, applyNotification, confirmedModelConfig, dropOptimisticUsers, inheritedModelPrefs,
-  interruptTurn, linkOptimisticUserToTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, sendInput, sentModelPrefs,
+  acceptOptimisticUser, addOptimisticUser, applyNotification, confirmedModelConfig, dropOptimisticUsers, inheritedModelPrefs,
+  interruptTurn, linkOptimisticUserToTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, sendInput, sendWithReceipt, sentModelPrefs,
   t, turnModelNote, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
@@ -12,13 +12,14 @@ import { prefsFor, useModels } from './models'
 import { EMPTY_PREFS, resolveSelection, triggerLabel } from '../lib/models'
 import { isCwdUntrusted } from './projectTrust'
 import {
-  threadCwd, type ChatAddress, type CodexStore, type PendingUser, type TargetSession,
+  pendingSendKey, threadCwd, viewingThread, type ChatAddress, type CodexStore, type PendingUser, type TargetSession,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
 
-export function createCodexTurns({ get }: CodexStore, {
-  patchSession, pausePending,
+export function createCodexTurns({ get, set }: CodexStore, {
+  patchSession, pausePending, ensureOpen,
 }: {
+  ensureOpen: ReturnType<typeof createCodexSessions>['ensureOpen']
   patchSession: ReturnType<typeof createCodexSessions>['patchSession']
   pausePending: (chat: ChatAddress, error: string, afterSending: boolean) => void
 }) {
@@ -55,9 +56,31 @@ export function createCodexTurns({ get }: CodexStore, {
     }
   }
 
+  function delivery(session: TargetSession, threadId: string, clientId: string, late?: (message: string) => void) {
+    const { agent, targetId, rpc } = session
+    const key = pendingSendKey({ targetId, agent, threadId })
+    return {
+      agent, rpc, threadId, clientId,
+      disconnected: () => !get().sessions[session.key]?.opened,
+      late: late && ((message: string) => {
+        patchSession(session.key, value => ({
+          ...value, state: acceptOptimisticUser(value.state, threadId, clientId),
+        }))
+        late(message)
+      }),
+      view: () => get().sessions[session.key]?.state.threads[threadId],
+      slow: (stop?: () => void) => set(state => {
+        const slowSends = { ...state.slowSends }
+        if (stop) slowSends[key] = stop
+        else delete slowSends[key]
+        return { slowSends }
+      }),
+    }
+  }
+
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
-    onSubmit?: () => void,
+    onSubmit?: () => void, late?: (message: string) => void,
   ) {
     const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
     if (quotaCheck) await quotaCheck
@@ -72,10 +95,11 @@ export function createCodexTurns({ get }: CodexStore, {
     })
     try {
       // 未信任项目里 Agent 只能用默认权限，忽略总控与会话档位。
-      const mode = isCwdUntrusted(session.targetId, threadCwd(get(), session.targetId, session.agent, threadId))
+      const currentMode = () => isCwdUntrusted(session.targetId, threadCwd(get(), session.targetId, session.agent, threadId))
         ? 'default'
         : getAccessMode(get().access, { targetId: session.targetId, agent: session.agent, threadId },
           useSettings.getState().settings.general.globalAccessModes)
+      const mode = currentMode()
       const access = turnAccessOverride(session.agent, mode)
       if (access && session.openedConfig?.accessModes !== true) {
         throw new Error(t('目标服务暂不支持当前访问模式，请升级目标服务后重试'))
@@ -93,11 +117,27 @@ export function createCodexTurns({ get }: CodexStore, {
         (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
       addPendingUser(session.key, threadId, pendingUser)
       onSubmit?.()
-      const { turn } = access
-        ? await session.rpc.request('turn/start', {
+      const receipt = delivery(session, threadId, clientUserMessageId, late)
+      // 只等原目标正在进行的重连。接回同一 Agent、配置、会话与权限后才补交未转发的消息。
+      const recoverUnsent = async () => {
+        const { agent, targetId, key, rpc, openedConfig } = session
+        const chat = { targetId, agent, threadId }
+        if (!viewingThread(get(), chat) || get().sessions[key]?.rpc !== rpc) return false
+        patchSession(key, value => ({ ...value, opened: false }))
+        if (!await ensureOpen(targetId, agent, false)) return false
+        const live = get().sessions[key]
+        const current = live?.state.threads[threadId]
+        return live?.rpc === rpc && live.opened && live.openedConfig?.directory === openedConfig?.directory &&
+          live.openedConfig?.claudeSdk === openedConfig?.claudeSdk && (!access || live.openedConfig?.accessModes === true) &&
+          !live.threadsAwaitingResume.has(threadId) && currentMode() === mode && viewingThread(get(), chat) &&
+          current?.status === 'idle' && current.items.some(item => item.id === clientUserMessageId && item.kind === 'user' && item.pending)
+      }
+      const { turn, turnId } = await sendWithReceipt({ ...receipt, recoverUnsent }, () => access
+        ? session.rpc.request('turn/start', {
           threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId,
         })
-        : await sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId)
+        : sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId))
+      if (get().sessions[session.key]?.rpc !== session.rpc) return turnId
       if (confirmed) {
         patchSession(session.key, (value) => ({
           ...value,
@@ -106,7 +146,7 @@ export function createCodexTurns({ get }: CodexStore, {
       }
       useModels.getState().markThreadSent(session.targetId, session.agent, threadId, sent, confirmed)
       // 快速完成的轮次可能在 RPC 回包前已收到事件，不要把它重新标成运行中。
-      if (!observed.has(turn.id)) {
+      if (turn && !observed.has(turn.id)) {
         const method = turn.status === 'inProgress' ? 'turn/started' : 'turn/completed'
         patchSession(session.key, (value) => ({
           ...value,
@@ -118,10 +158,10 @@ export function createCodexTurns({ get }: CodexStore, {
       }
       patchSession(session.key, (value) => {
         if (value.rpc !== session.rpc) return value
-        const state = linkOptimisticUserToTurn(value.state, threadId, turn.id, clientUserMessageId)
+        const state = linkOptimisticUserToTurn(value.state, threadId, turnId, clientUserMessageId)
         return state === value.state ? value : { ...value, state }
       })
-      return turn.id
+      return turnId
     } finally {
       unsubscribe()
     }
@@ -170,5 +210,5 @@ export function createCodexTurns({ get }: CodexStore, {
       saved ? { ...prefs, seen: { ...saved } } : prefs)
   }
 
-  return { addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs }
+  return { delivery, addPendingUser, removePendingUser, reopenThreadForSending, startTurn, interruptAndWait, inheritThreadPrefs }
 }

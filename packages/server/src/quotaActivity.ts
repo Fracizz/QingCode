@@ -10,7 +10,7 @@ export class QuotaActivity {
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   observe(agent: AgentKind, method: unknown, host: HostActivity): ServerMessage | undefined {
-    if (!AGENT_CAPABILITIES[agent].rateLimits) return
+    if (!AGENT_CAPABILITIES[agent].rateLimits && !AGENT_CAPABILITIES[agent].openCodeGoQuota) return
     if (method === 'qingcode/backgroundTasks/updated') {
       const count = host.backgroundTasks ?? 0
       const previous = this.backgroundTasks.get(agent) ?? 0
@@ -24,7 +24,7 @@ export class QuotaActivity {
   }
 
   snapshot(agent: AgentKind, host: HostActivity, attached: boolean): ServerMessage | undefined {
-    if (!AGENT_CAPABILITIES[agent].rateLimits) return
+    if (!AGENT_CAPABILITIES[agent].rateLimits && !AGENT_CAPABILITIES[agent].openCodeGoQuota) return
     const last = this.lastActivity.get(agent)
     return {
       t: 'evt', name: QUOTA_ACTIVITY_EVENT, payload: {

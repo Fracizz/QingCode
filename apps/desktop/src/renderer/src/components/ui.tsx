@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentPropsWithRef, ReactNode } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, Minus, X } from 'lucide-react'
 import { Checkbox as RadixCheckbox, Dialog } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -87,6 +87,7 @@ export function EmptyState({ children, className }: { children: ReactNode; class
  * 高度封顶在 680px / 视口减 80px，超出部分只滚动正文，标题与底部操作始终可见。
  */
 export function Modal({
+  icon,
   title,
   description,
   children,
@@ -99,6 +100,8 @@ export function Modal({
   onOpenAutoFocus,
   onCloseAutoFocus,
 }: {
+  /** 标题左侧的图形，如产品图标；与标题、说明两行一起垂直居中。 */
+  icon?: ReactNode
   title: string
   description?: ReactNode
   children: ReactNode
@@ -119,7 +122,8 @@ export function Modal({
       className={cn('qn-dialog max-h-[min(680px,calc(100vh-80px))] w-full', width, className)}
     >
       <div className="flex shrink-0 items-start justify-between gap-3 px-5 pb-2 pt-4">
-        <div className="min-w-0">
+        {icon && <div className="shrink-0 self-center">{icon}</div>}
+        <div className={cn('min-w-0', icon && 'flex-1 self-center')}>
           <Dialog.Title className="text-ui-lg font-semibold text-qn-text">{title}</Dialog.Title>
           {description && (
             <Dialog.Description className="mt-1 text-ui text-qn-muted">{description}</Dialog.Description>
@@ -143,12 +147,15 @@ export function Modal({
 
 export function Checkbox({
   checked,
+  indeterminate = false,
   onChange,
   children,
   disabled,
   className,
 }: {
   checked: boolean
+  /** 下级只选中一部分；点击后按全选处理 */
+  indeterminate?: boolean
   onChange: (value: boolean) => void
   children: ReactNode
   disabled?: boolean
@@ -158,13 +165,13 @@ export function Checkbox({
   return (
     <label className={cn('flex items-center gap-2 text-ui text-qn-text', disabled && 'cursor-not-allowed opacity-55', className)}>
       <RadixCheckbox.Root
-        checked={checked}
+        checked={indeterminate ? 'indeterminate' : checked}
         disabled={disabled}
         onCheckedChange={(value) => onChange(value === true)}
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-qn-outline bg-qn-field text-white outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent"
+        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border border-qn-outline bg-qn-field text-white outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=checked]:border-qn-outline-hover data-[state=checked]:bg-qn-accent data-[state=indeterminate]:border-qn-outline-hover data-[state=indeterminate]:bg-qn-accent"
       >
         <RadixCheckbox.Indicator className="qn-check-indicator">
-          <Check size={12} strokeWidth={3} />
+          {indeterminate ? <Minus size={12} strokeWidth={3} /> : <Check size={12} strokeWidth={3} />}
         </RadixCheckbox.Indicator>
       </RadixCheckbox.Root>
       <span>{children}</span>

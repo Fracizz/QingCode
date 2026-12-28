@@ -1,8 +1,8 @@
-// 「Agent 终端空闲休眠」按连接（目标 id）设置分钟数：0 关闭，缺省 30 分钟。
+// 「Agent 终端空闲休眠」按连接（目标 id）设置分钟数：0 关闭，缺省 0。
 // 只保存与默认不同的连接，旧设置文件保持原样。
 export type TerminalHibernate = Record<string, number>
 
-export const TERMINAL_HIBERNATE_DEFAULT_MINUTES = 30
+export const TERMINAL_HIBERNATE_DEFAULT_MINUTES = 0
 /** 设置页可选的分钟数，0 表示关闭 */
 export const TERMINAL_HIBERNATE_MINUTES: readonly number[] = [0, 15, 30, 60, 120]
 

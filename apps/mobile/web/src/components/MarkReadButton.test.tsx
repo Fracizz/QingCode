@@ -55,7 +55,7 @@ afterEach(async () => {
 })
 
 it('有新结果时显示数量，点按后全部已读并隐藏', async () => {
-  expect(button()?.textContent).toBe('2')
+  expect(button()?.textContent).toBe('全部已读2')
   await act(async () => button()!.click())
   expect(unread()).toEqual([false, false, false])
   expect(button()).toBeNull()

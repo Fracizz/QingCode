@@ -3,7 +3,7 @@ import { constants, type Stats } from 'node:fs'
 import { lstat, open, realpath, type FileHandle } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName } from '@qn/protocol'
+import { AGENT_CAPABILITIES, isTerminalModelId, isTerminalModelLabel, isTerminalSkillName, toolTarget } from '@qn/protocol'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../../protocol/src/projectBridge'
 import { withoutTerminalImageMarkers, type TerminalTaskEnd, type TerminalTranscriptEntry, type TerminalTranscriptPage } from '../../../protocol/src/terminalTranscript'
 import { unifiedDiff } from '../agentToolDiff'
@@ -243,6 +243,8 @@ function toolEntry(id: string, block: JsonRecord, row: JsonRecord): Tool | undef
       tool.change = { path: file, kind: name === 'Write' ? 'add' : 'update', ...(diff ? { diff } : {}) }
     }
   }
+  const target = tool.command === undefined && !tool.change ? toolTarget(input) : undefined
+  if (target) tool.target = target
   // CLI 在同一批里写计划文件并请求批准时，ExitPlanMode 的参数为空，正文只在写文件的记录里。
   const plan = name === 'ExitPlanMode' ? string(input?.plan)
     : name === 'Write' && /[\\/]plans[\\/][^\\/]+\.md$/iu.test(string(input?.file_path) ?? '') ? string(input?.content) : undefined
@@ -474,6 +476,12 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
   }
   const id = identifier(row.uuid) ?? `offset:${line.start}`
   if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
+  if (AGENT_CAPABILITIES.claude.terminalChatRecap && row.type === 'system' && row.subtype === 'away_summary' && !row.agentId) {
+    // 只剥离 CLI 固定的提示和标题，正文提及 /config 时原样显示。
+    const text = string(row.content)?.trim().replace(/^Recap:\s*/iu, '')
+      .replace(/\(turn off recaps in \/config\)$/iu, '').trim()
+    return text ? [{ id, kind: 'recap', text: clip(text) }] : []
+  }
   if (row.type === 'attachment' && row.sessionId && !row.agentId && !row.isMeta && !row.isSynthetic) {
     const attachment = record(row.attachment)
     // CLI 消费本轮引导时用附件保存原文。只采纳明确来自人的正文，不使用模型收到的 rendered 提示。

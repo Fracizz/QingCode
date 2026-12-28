@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { NODE_GATEWAY_CLIENT } from '../account/control'
 import { IpcClient } from '../client'
 import { resolvePaths } from '../paths'
 
@@ -23,6 +24,11 @@ let runId = ''
 const desktopFrames: Frame[] = []
 let qnEnv: Record<string, string> = {}
 
+async function connectDesktop(): Promise<void> {
+  desktop = await IpcClient.connectEndpoint(endpoint, token, 3000, 'e2e-desktop')
+  desktop.onFrame = (frame) => desktopFrames.push(frame)
+}
+
 async function until<T>(read: () => T | undefined | Promise<T | undefined>, timeoutMs = 8000): Promise<T> {
   const deadline = Date.now() + timeoutMs
   for (;;) {
@@ -33,10 +39,10 @@ async function until<T>(read: () => T | undefined | Promise<T | undefined>, time
   }
 }
 
-function qn(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+function qn(args: string[], locale = 'zh_CN.UTF-8'): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
     execFile(process.execPath, [bundle, 'qn', ...args], {
-      cwd: root, env: { ...process.env, ...qnEnv }, timeout: 30_000, windowsHide: true, encoding: 'utf8',
+      cwd: root, env: { ...process.env, ...qnEnv, LC_ALL: locale }, timeout: 30_000, windowsHide: true, encoding: 'utf8',
     }, (err, stdout, stderr) => {
       const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 1) : 0
       resolve({ code, stdout, stderr })
@@ -58,8 +64,7 @@ describe('qn 端到端（真实 daemon）', () => {
     daemonPid = parsed.pid
     endpoint = resolvePaths(stateDir).endpoint
 
-    desktop = await IpcClient.connectEndpoint(endpoint, token, 3000, 'e2e-desktop')
-    desktop.onFrame = (frame) => desktopFrames.push(frame)
+    await connectDesktop()
     // daemon 拉起的子进程（这里用运行配置代替 Agent）继承到的 qn 环境。
     const dump = path.join(root, 'dump-env.cjs')
     fs.writeFileSync(dump, `const keys = Object.keys(process.env).filter((k) => k.startsWith('QN_') || k.toUpperCase() === 'PATH')
@@ -108,12 +113,53 @@ console.log('\\x1b[32mdone\\x1b[0m')
     expect(notify.stdout).toContain('已提醒用户')
     const evt = await until(() => desktopFrames.find((f) => f.t === 'evt' && f.name === 'ui.notify'))
     expect(evt.payload).toEqual({ body: '构建完成', title: 'CI' })
+    expect(JSON.parse((await qn(['notify', '构建完成', '--json'])).stdout)).toEqual({ delivered: 1 })
 
     const open = await qn(['open', 'src/a.ts', '--line', '3'])
     expect(open.code).toBe(0)
     const opened = await until(() => desktopFrames.find((f) => f.t === 'evt' && f.name === 'ui.open'))
     expect(opened.payload).toEqual({ path: path.resolve(root, 'src/a.ts'), line: 3 })
   })
+
+  it('节点网关只收到提醒，转发与界面送达分开统计', async () => {
+    const gateway = await IpcClient.connectEndpoint(endpoint, token, 3000, NODE_GATEWAY_CLIENT)
+    const frames: Frame[] = []
+    gateway.onFrame = (frame) => frames.push(frame)
+    desktop.close()
+    try {
+      const only = await qn(['notify', '检查结果', '--json'])
+      expect(JSON.parse(only.stdout)).toEqual({ delivered: 0, forwarded: 1 })
+      const zh = await qn(['notify', '检查结果'])
+      expect(zh.stdout).toContain('无法确认手机是否收到提醒')
+      expect(zh.stdout).not.toContain('已提醒用户')
+      const en = await qn(['notify', 'Check results'], 'en_US.UTF-8')
+      expect(en.stdout.trim()).toBe('Forwarded to 1 node gateway. Delivery to phones cannot be confirmed.')
+      const open = await qn(['open', 'src/a.ts', '--json'])
+      expect(JSON.parse(open.stdout)).toEqual({ path: path.resolve(root, 'src/a.ts'), delivered: 0 })
+      await gateway.request('ping')
+      expect(frames.some((frame) => frame.name === 'ui.open')).toBe(false)
+    } finally {
+      gateway.close()
+      await connectDesktop()
+    }
+  }, 30_000)
+
+  it('电脑与节点网关同时在线时，提醒分别计数，且网关收到相同的标题和正文', async () => {
+    const gateway = await IpcClient.connectEndpoint(endpoint, token, 3000, NODE_GATEWAY_CLIENT)
+    const frames: Frame[] = []
+    gateway.onFrame = (frame) => frames.push(frame)
+    try {
+      const mixed = await qn(['notify', '构建完成', '--title', 'CI', '--json'])
+      expect(JSON.parse(mixed.stdout)).toEqual({ delivered: 1, forwarded: 1 })
+      const evt = await until(() => frames.find((f) => f.t === 'evt' && f.name === 'ui.notify'))
+      expect(evt.payload).toEqual({ body: '构建完成', title: 'CI' })
+      const message = await qn(['notify', '检查结果'])
+      expect(message.stdout).toContain('已提醒用户')
+      expect(message.stdout).toContain('已转发给 1 个节点网关')
+    } finally {
+      gateway.close()
+    }
+  }, 30_000)
 
   it('qn run list / output 只读查看运行配置', async () => {
     const list = await qn(['run', 'list'])

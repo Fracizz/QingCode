@@ -1,4 +1,4 @@
-import { isJsonRpcRequest, isJsonRpcResponse, type AgentKind, type JsonRpcId, type TargetStateEvent } from '@qn/protocol'
+import { isJsonRpcRequest, isJsonRpcResponse, type AgentKind, type JsonRpcId, type MobileLinkDrop, type TargetStateEvent } from '@qn/protocol'
 import { logId, turnLogFields, type Logger } from '../../../../packages/server/src/log'
 import type { BackendEvents } from '../shared/backendApi'
 
@@ -40,6 +40,10 @@ export class BackendDiagnostics {
     const entry = `mobile.recovery phase=${phase} outcome=${result} elapsedMs=${Math.round(elapsedMs)}`
     if (errorCode === undefined) this.logger.info(entry)
     else this.logger.warn(entry)
+  }
+
+  mobileLinkDrop({ at, route, elapsedMs, reason }: MobileLinkDrop): void {
+    this.logger.info(`mobile.linkDrop at=${new Date(at).toISOString()} route=${route} elapsedMs=${elapsedMs} reason=${reason}`)
   }
 
   startTurn(source: 'desktop' | 'mobile', targetId: string, agent: AgentKind, msg: unknown, timeoutMs: number): Complete | undefined {

@@ -30,6 +30,25 @@ describe('nodeInstallDirs', () => {
     ])
   })
 
+  it.each(['node-0123456789abcdef/bin', 'installed'])('私有 %s 不参与开发环境，新装 nvm 后用户版本可用', (suffix) => {
+    const dir = `/home/u/.qingcode-next/runtimes/${suffix}`
+    const input = { home: '/home/u', execPath: `${dir}/node` }
+    const installed = { [input.execPath]: '', [`${dir}/pi`]: SCRIPT }
+    const files = fakeFs(installed)
+    const env = { PATH: SSH_PATH }
+    extendDaemonPath(env, 'linux', input, files)
+    expect(env.PATH).not.toContain('runtimes')
+    expect(companionNodeDir(`${dir}/pi`, env.PATH, 'linux', files)).toBeUndefined()
+    const user = `${NVM}/v23.0.0/bin`
+    installed[`${user}/node`] = ''
+    extendDaemonPath(env, 'linux', input, files)
+    expect(env.PATH).toBe(`${SSH_PATH}:/home/u/.local/bin:/home/u/.npm-global/bin:${user}`)
+    const chosen = { PATH: `/project/bin:${SSH_PATH}` }
+    extendDaemonPath(chosen, 'linux', input, files)
+    expect(chosen.PATH.startsWith('/project/bin:')).toBe(true)
+    expect(chosen.PATH).not.toContain('runtimes')
+  })
+
   it('Electron 以 node 模式运行时不把程序目录当成 Node 目录', () => {
     expect(nodeInstallDirs({ home: '/home/u', env: {}, execPath: '/opt/QingCode/qingcode' }, fakeFs({})))
       .toEqual(['/home/u/.local/bin', '/usr/local/bin', '/home/u/.npm-global/bin'])

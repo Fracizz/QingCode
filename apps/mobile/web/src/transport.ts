@@ -1,6 +1,8 @@
 // CodexTransport 适配 + 事件流重连：纯逻辑与 IO 分离，可在 Node 下注入假网关单测。
 import { t, type CodexTransport } from '@qn/codex-client'
+import type { MobileLinkDropReason, MobileLinkRoute } from '@qn/protocol'
 import type { Gateway } from './client'
+import { isHubHost } from './link'
 import type { NativeStreamClosed, NativeStreamEvent } from './native'
 import { connectionRepairReason, errorCode, friendlyError, makeId, type RepairReason } from './state'
 import type { AgentKind, Connection, GatewayEvent } from './types'
@@ -102,9 +104,9 @@ export class MobileCodexTransport implements CodexTransport {
     }).catch((err: unknown) => this.handleSendError(msg, err))
   }
 
-  async respond(id: string | number, result: unknown): Promise<void> {
+  async respond(id: string | number, result: unknown, guard?: { seq: number; instance: string }): Promise<void> {
     if (this.disposed) throw new Error(t('对话连接已切换'))
-    await this.sendMessage({ id, result })
+    await this.sendMessage({ id, result, ...(guard ? { qingcodeNotification: { seq: guard.seq, instance: guard.instance } } : {}) })
   }
 
   onMessage(cb: MessageListener): () => void {
@@ -173,6 +175,11 @@ export class MobileCodexTransport implements CodexTransport {
 
   cancelReplay(ready: Promise<boolean>): void {
     if (this.replayReady === ready) void this.beginReplay(true)
+  }
+
+  /** 正在等回放结束事件时返回对应的通道键。 */
+  pendingReplay(): string | null {
+    return this.replayReady ? replayKey(this.targetId, this.agent) : null
   }
 
   /** 最近一次收到回放帧或结束事件的时间，没有收到过时为 0。 */
@@ -274,7 +281,12 @@ export function reconnectDelay(attempt: number, baseMs = 1000, maxMs = 30_000): 
   return Math.min(maxMs, baseMs * 2 ** safe)
 }
 
-export type EventStreamGateway = Pick<Gateway, 'openEvents' | 'closeEvents' | 'onStream'>
+const replayKey = (targetId: unknown, agent: unknown) => JSON.stringify([targetId, agent ?? 'codex'])
+
+export type EventStreamGateway = Pick<Gateway, 'openEvents' | 'closeEvents' | 'onStream' | 'resumeEvents' | 'eventStreamRoute'>
+
+export type LinkEvent = { phase: 'connecting' | 'connected' | 'reconnecting' | 'disconnected' | 'reconnected' | 'failed'
+  route: MobileLinkRoute; at: number; elapsedMs: number; reason?: MobileLinkDropReason }
 
 export type EventStreamHandlers = {
   onEvent: (event: GatewayEvent) => void
@@ -283,6 +295,7 @@ export type EventStreamHandlers = {
   onUnavailable?: () => void
   onRepair?: (reason: RepairReason, message: string) => void
   onIncompatibleProtocol?: (message: string) => void
+  onLink?: (conn: Connection, entry: LinkEvent) => void
 }
 
 type TimerHandle = ReturnType<typeof setTimeout>
@@ -293,9 +306,24 @@ const STALE_STREAM_MS = 45_000
 const RESUME_STALE_MS = 25_000
 const WATCHDOG_INTERVAL_MS = 15_000
 const STALLED_DIAL_RETRY_MS = 10_000
+/** 切到别的设备后，原设备的事件流保留这么久，切回来直接沿用。 */
+const PARKED_STREAM_MS = 60_000
+const MAX_PARKED_STREAMS = 2
+
+type ParkedStream = {
+  conn: Connection
+  stream: string
+  lastMessageAt: number
+  /** 切走时还没结束的回放。结束前电脑会拒绝同一 Agent 再次接入。 */
+  replays: Set<string>
+  off: () => void
+  timer: TimerHandle
+}
 
 export class EventStreamController {
   private stream: string | null = null
+  private streamConn: Connection | null = null
+  private readonly parked = new Map<string, ParkedStream>()
   private off: (() => void) | null = null
   private timer: TimerHandle | null = null
   private watchdog: TimerHandle | null = null
@@ -308,6 +336,8 @@ export class EventStreamController {
   private foreground = true
   private firstFailureAt: number | null = null
   private reportedUnavailable = false
+  private streamOpenedAt = 0
+  private streamRoute: MobileLinkRoute = 'lan'
 
   constructor(
     private readonly gateway: EventStreamGateway,
@@ -320,10 +350,79 @@ export class EventStreamController {
   start(reconnected = false): void {
     this.stop()
     this.stopped = false
-    this.open(reconnected)
+    if (!this.resumeParked(reconnected)) this.open(reconnected)
   }
 
-  stop(): void {
+  /** 切换设备时代替 stop：当前流先留着，短时间内切回来不必重新连接。 */
+  park(pendingReplays: Iterable<string> = []): void {
+    const { stream, streamConn: conn, lastMessageAt } = this
+    if (stream && conn && this.gateway.resumeEvents && this.foreground && this.networkOnline) {
+      this.recordClose('switched')
+      this.off?.()
+      this.off = null
+      this.stream = null
+      this.releaseParked(conn.id)
+      const oldest = this.parked.keys().next()
+      if (this.parked.size >= MAX_PARKED_STREAMS && !oldest.done) this.releaseParked(oldest.value)
+      const entry: ParkedStream = {
+        conn, stream, lastMessageAt, replays: new Set(pendingReplays),
+        // 期间的事件不处理，切回时各列表会重新读取。
+        off: this.gateway.onStream((msg) => {
+          if (msg.stream !== stream) return
+          if (!('event' in msg) || msg.event.name === 'unauthorized') {
+            this.releaseParked(conn.id)
+            return
+          }
+          entry.lastMessageAt = Date.now()
+          const { name, payload } = msg.event
+          if (name === 'mobile.replay.complete' && isRecord(payload)) entry.replays.delete(replayKey(payload.targetId, payload.agent))
+        }),
+        timer: this.schedule(() => this.releaseParked(conn.id), PARKED_STREAM_MS),
+      }
+      this.parked.set(conn.id, entry)
+    }
+    this.stop()
+  }
+
+  /** 这台设备的流仍在，start 会立即接上。 */
+  canResume(conn: Connection): boolean {
+    const entry = this.parked.get(conn.id)
+    return entry !== undefined && entry.conn === conn && entry.replays.size === 0 && this.foreground && this.networkOnline
+      && Date.now() - entry.lastMessageAt <= RESUME_STALE_MS
+  }
+
+  /** 关闭保留的流，不传 id 时关闭全部。 */
+  releaseParked(id?: string): void {
+    for (const key of id === undefined ? [...this.parked.keys()] : [id]) {
+      const entry = this.takeParked(key)
+      if (entry) void this.gateway.closeEvents(entry.stream).catch(() => undefined)
+    }
+  }
+
+  private takeParked(id: string): ParkedStream | undefined {
+    const entry = this.parked.get(id)
+    if (!entry) return undefined
+    this.parked.delete(id)
+    entry.off()
+    this.cancel(entry.timer)
+    return entry
+  }
+
+  private resumeParked(reconnected: boolean): boolean {
+    const conn = this.getConnection()
+    if (!conn) return false
+    if (!this.canResume(conn)) {
+      this.releaseParked(conn.id)
+      return false
+    }
+    const entry = this.takeParked(conn.id)!
+    // 流若刚好已断，原生层会补发关闭事件，按普通断线重连。
+    void this.gateway.resumeEvents?.(entry.stream).catch(() => undefined)
+    this.adopt(conn, entry.stream, entry.lastMessageAt, reconnected)
+    return true
+  }
+
+  stop(reason: MobileLinkDropReason = 'switched'): void {
     this.stopped = true
     this.invalidateDial()
     this.clearTimer()
@@ -331,22 +430,24 @@ export class EventStreamController {
     this.attempts = 0
     this.firstFailureAt = null
     this.reportedUnavailable = false
-    this.closeStream()
+    this.closeStream(reason)
   }
 
   /** 返回 true 表示正在或将要重新打开事件流，恢复由 onOpen 接手。 */
   setForeground(foreground: boolean, force = false): boolean {
+    // 后台只维持当前设备的连接。
+    if (!foreground) this.releaseParked()
     // 锁屏期间的失败不计入提示，回到前台后重新确认。WebView 挂起时可能漏掉进后台的通知，因此先于状态比较。
     this.firstFailureAt = null
     this.reportedUnavailable = false
     if (foreground === this.foreground) {
-      return foreground && force ? this.wake(true) : Boolean(this.opening) || !this.stream
+      return foreground && force ? this.wake(true, RESUME_STALE_MS, 'background') : Boolean(this.opening) || !this.stream
     }
     this.foreground = foreground
     if (foreground) {
       this.attempts = 0
       if (force && this.opening) this.invalidateDial()
-      const reconnecting = this.wake(force, RESUME_STALE_MS)
+      const reconnecting = this.wake(force, RESUME_STALE_MS, 'background')
       this.armWatchdog()
       return reconnecting
     }
@@ -356,11 +457,12 @@ export class EventStreamController {
 
   networkLost(): void {
     this.networkOnline = false
+    this.releaseParked()
     this.invalidateDial()
     this.clearTimer()
     this.clearWatchdog()
     if (this.stream) {
-      this.closeStream()
+      this.closeStream('network_changed')
       this.handlers.onClose()
     }
   }
@@ -369,22 +471,23 @@ export class EventStreamController {
     const replaced = !this.networkOnline || routeChanged
     this.networkOnline = true
     if (replaced) {
+      this.releaseParked()
       // 旧网络的握手或错误即使迟到，也不能覆盖新路由的连接。失败时长也按新路由重新计。
       this.invalidateDial()
       this.firstFailureAt = null
       this.reportedUnavailable = false
     }
-    if (dial) this.wake(replaced)
+    if (dial) this.wake(replaced, STALE_STREAM_MS, replaced ? 'network_changed' : 'heartbeat_timeout')
   }
 
   /** 手动刷新跳过退避，显式重试可以替换长时间未响应的拨号。 */
   async retry(force: boolean): Promise<void> {
-    this.wake(force)
+    this.wake(force, STALE_STREAM_MS, force ? 'switched' : 'heartbeat_timeout')
     await this.opening?.ready
   }
 
   /** 返回 true 表示事件流不可用或正在重连。 */
-  wake(force = false, staleMs = STALE_STREAM_MS): boolean {
+  wake(force = false, staleMs = STALE_STREAM_MS, reason: MobileLinkDropReason = 'heartbeat_timeout'): boolean {
     if (this.stopped || !this.networkOnline) return true
     if (force) {
       this.attempts = 0
@@ -394,7 +497,7 @@ export class EventStreamController {
     // 网关 20 秒一次心跳，休眠后原有 socket 可能还没报告断开。
     if (force || !this.stream || Date.now() - this.lastMessageAt > staleMs) {
       if (this.stream) {
-        this.closeStream()
+        this.closeStream(reason)
         this.handlers.onClose()
       }
       this.clearTimer()
@@ -410,35 +513,29 @@ export class EventStreamController {
     const generation = this.generation
     const controller = new AbortController()
     const startedAt = Date.now()
+    this.emitLink(conn, reconnected ? 'reconnecting' : 'connecting', this.primaryRoute(conn), 0)
     const cancelled = new Promise<void>((resolve) => {
       controller.signal.addEventListener('abort', () => resolve(), { once: true })
     })
-    const ready = Promise.race([this.openStream(conn, generation, reconnected, controller.signal), cancelled]).finally(() => {
+    const ready = Promise.race([this.openStream(conn, generation, reconnected, controller.signal, startedAt), cancelled]).finally(() => {
       if (this.opening?.controller === controller) this.opening = null
     })
     if (generation === this.generation) this.opening = { controller, ready, startedAt }
   }
 
-  private async openStream(conn: Connection, generation: number, reconnected: boolean, signal: AbortSignal): Promise<void> {
+  private async openStream(conn: Connection, generation: number, reconnected: boolean, signal: AbortSignal, startedAt: number): Promise<void> {
     try {
       const stream = await this.gateway.openEvents(conn, signal)
       if (this.stopped || generation !== this.generation) {
         void this.gateway.closeEvents(stream).catch(() => undefined)
         return
       }
-      this.stream = stream
-      this.lastMessageAt = Date.now()
-      this.off?.()
-      this.off = this.gateway.onStream((msg) => this.handleStream(stream, msg))
-      this.attempts = 0
-      this.firstFailureAt = null
-      this.reportedUnavailable = false
-      this.armWatchdog()
-      this.handlers.onOpen(reconnected)
+      this.adopt(conn, stream, Date.now(), reconnected, startedAt)
     } catch (err) {
       if (this.stopped || generation !== this.generation) return
       const message = friendlyError(err, '')
       const reason = connectionRepairReason(err)
+      this.emitLink(conn, 'failed', this.primaryRoute(conn), Date.now() - startedAt, reason === 'unauthorized' ? 'unauthorized' : 'interrupted')
       if (reason && this.handlers.onRepair) {
         this.stop()
         this.handlers.onRepair(reason, message)
@@ -461,6 +558,22 @@ export class EventStreamController {
     }
   }
 
+  private adopt(conn: Connection, stream: string, lastMessageAt: number, reconnected: boolean, startedAt = Date.now()): void {
+    this.stream = stream
+    this.streamConn = conn
+    this.lastMessageAt = lastMessageAt
+    this.streamOpenedAt = Date.now()
+    this.streamRoute = this.gateway.eventStreamRoute?.(conn, stream) ?? this.primaryRoute(conn)
+    this.emitLink(conn, reconnected ? 'reconnected' : 'connected', this.streamRoute, this.streamOpenedAt - startedAt)
+    this.off?.()
+    this.off = this.gateway.onStream((msg) => this.handleStream(stream, msg))
+    this.attempts = 0
+    this.firstFailureAt = null
+    this.reportedUnavailable = false
+    this.armWatchdog()
+    this.handlers.onOpen(reconnected)
+  }
+
   private invalidateDial(): void {
     this.generation += 1
     this.opening?.controller.abort()
@@ -471,8 +584,15 @@ export class EventStreamController {
     if (msg.stream !== stream || this.stream !== stream) return
     if ('event' in msg) {
       this.lastMessageAt = Date.now()
+      if (msg.event.name === 'unauthorized' && this.getConnection()?.accountNode) {
+        // 账户节点先用账户重新登录，登录也被拒绝时再由 openStream 报告。
+        this.closeStream('unauthorized')
+        this.handlers.onClose()
+        this.scheduleRetry()
+        return
+      }
       if (msg.event.name === 'unauthorized' && this.handlers.onRepair) {
-        this.stop()
+        this.stop('unauthorized')
         this.handlers.onRepair('unauthorized', t('设备已被撤销，请重新配对'))
         return
       }
@@ -480,6 +600,7 @@ export class EventStreamController {
       return
     }
     if (this.stopped) return
+    this.recordClose(msg.reason ?? (!this.foreground ? 'background' : 'interrupted'))
     this.stream = null
     this.off?.()
     this.off = null
@@ -487,10 +608,23 @@ export class EventStreamController {
     this.scheduleRetry()
   }
 
-  private closeStream(): void {
+  private primaryRoute(conn: Connection): MobileLinkRoute {
+    return isHubHost(conn.host) || !!conn.lan ? 'hub' : 'lan'
+  }
+
+  private emitLink(conn: Connection, phase: LinkEvent['phase'], route: MobileLinkRoute, elapsedMs: number, reason?: MobileLinkDropReason): void {
+    this.handlers.onLink?.(conn, { phase, route, at: Date.now(), elapsedMs: Math.max(0, elapsedMs), ...(reason ? { reason } : {}) })
+  }
+
+  private recordClose(reason: MobileLinkDropReason): void {
+    if (this.stream && this.streamConn) this.emitLink(this.streamConn, 'disconnected', this.streamRoute, Date.now() - this.streamOpenedAt, reason)
+  }
+
+  private closeStream(reason: MobileLinkDropReason): void {
     this.off?.()
     this.off = null
     const stream = this.stream
+    this.recordClose(reason)
     this.stream = null
     if (stream) void this.gateway.closeEvents(stream).catch(() => undefined)
   }

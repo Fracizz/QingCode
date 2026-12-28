@@ -18,9 +18,13 @@ import {
 import { addEnglishMessages, resolveLocale, setLocale, t } from '@qn/protocol'
 import nodeMessages from '../../../../packages/codex-client/src/i18n/node.en'
 import { isWebLink } from '../../../../packages/codex-client/src/externalLinks'
+import { resolvePaths } from '../../../../packages/server/src/paths'
+import { DAY_MS } from '../../../../packages/server/src/storagePolicy'
+import { createStorage } from './storage'
 import { registerAppUpdates } from './appUpdates'
 import { registerBrowserPreviewIpc } from './browserPreview'
 import { registerAppMetricsHandler } from './appMetrics'
+import { registerMobilePreview } from './mobilePreview'
 import { registerConfigFile } from './configFile'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
@@ -34,11 +38,14 @@ addEnglishMessages(nodeMessages)
 const smoke = process.argv.includes('--smoke')
 const isDev = !app.isPackaged
 if (process.platform === 'win32' && !isDev) {
-  // 安装器沿用 Rust 的应用标识，Electron 继续读取已经发布的 Next 用户目录。
   app.setAppUserModelId('com.qingcode.app')
+}
+// Electron 默认按产品名选择目录。改显示名后继续读取原有配置、会话和浏览器存储。
+if (!app.commandLine.hasSwitch('user-data-dir')) {
   const userData = join(app.getPath('appData'), 'QingCode Next')
   mkdirSync(userData, { recursive: true })
   app.setPath('userData', userData)
+  app.setPath('sessionData', userData)
 }
 const appRoot = app.getAppPath()
 const preloadDirectory = join(appRoot, 'out', 'preload')
@@ -111,6 +118,7 @@ function startBackend(): void {
   childSpawned = false
   registerSecretHandlers(forked)
   registerAppMetricsHandler(forked)
+  registerMobilePreview(forked)
 
   forked.on('spawn', () => {
     childSpawned = true
@@ -160,7 +168,7 @@ const CHROME_SYMBOL = '#a1a1aa'
 // 与 styles.css 各主题的 --color-qn-chrome 保持一致，系统窗口按钮区才不会出现色块。
 const THEME_CHROME: Record<string, { color: string; symbolColor: string }> = {
   dark: { color: CHROME_COLOR, symbolColor: CHROME_SYMBOL },
-  gray: { color: '#1e1e1e', symbolColor: '#a4a4a4' },
+  gray: { color: '#222222', symbolColor: '#a6a6a6' },
   light: { color: '#f5f5f7', symbolColor: '#4a4a4a' },
 }
 const TITLEBAR_HEIGHT = 38
@@ -185,8 +193,11 @@ function createWindow(): void {
   // 进场页固定深色，Windows 窗口按钮的原生悬停底色也从深色主题起步。
   if (process.platform === 'win32') nativeTheme.themeSource = 'dark'
   const window = new BrowserWindow({
-    width: 1280,
-    height: 800,
+    title: 'QingCode',
+    // Windows 开发预览按内容视口对齐 1080p，避免窗口边框占用预览尺寸。
+    ...(isDev && process.platform === 'win32'
+      ? { width: 1920, height: 1080, useContentSize: true }
+      : { width: 1280, height: 800 }),
     minWidth: 900,
     minHeight: 600,
     // 先隐藏，等进场页首帧绘制完成再显示，避免白屏闪烁。
@@ -221,7 +232,9 @@ function createWindow(): void {
       keepAwake?.release()
     }
   })
-  window.webContents.on('render-process-gone', () => keepAwake?.release())
+  window.webContents.on('render-process-gone', () => {
+    keepAwake?.release()
+  })
   window.webContents.on('did-finish-load', () => {
     windowReady = true
     createChannel()
@@ -240,7 +253,7 @@ function createWindow(): void {
     window.hide()
     if (!trayHintShown && process.platform === 'win32') {
       trayHintShown = true
-      tray.displayBalloon({ title: t('QingCode Next 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
+      tray.displayBalloon({ title: t('QingCode 仍在后台运行'), content: t('可从托盘菜单打开、重启或退出。'), iconType: 'info' })
     }
   })
   window.on('closed', () => {
@@ -273,7 +286,7 @@ function createTray(): void {
   const iconPath = isDev ? join(appRoot, 'src', 'renderer', 'public', 'icon.png') : join(appRoot, 'out', 'renderer', 'icon.png')
   const icon = nativeImage.createFromPath(iconPath)
   tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 16, height: 16 }))
-  tray.setToolTip('QingCode Next')
+  tray.setToolTip('QingCode')
   updateTrayMenu()
   tray.on('click', showWindow)
   tray.on('double-click', showWindow)
@@ -300,7 +313,21 @@ const chatNotifications = new Set<Notification>()
 const MAX_CHAT_NOTIFICATIONS = 50
 
 function registerIpc(): void {
-  registerAppUpdates(() => win?.webContents, smoke)
+  const updateInUse = registerAppUpdates(() => win?.webContents, smoke)
+  const storage = createStorage(app.getPath('userData'), resolvePaths().stateDir, updateInUse)
+  for (const method of ['inspect', 'save', 'clean'] as const) {
+    ipcMain.handle('storage:' + method, (event, policy) => {
+      if (!win || event.senderFrame !== win.webContents.mainFrame) throw new Error('Invalid storage request')
+      return method === 'save' ? storage.save(policy) : storage[method]()
+    })
+  }
+  if (!smoke) {
+    const maintain = () => { void storage.maintain().catch(() => console.warn('Storage maintenance failed')) }
+    maintain()
+    const timer = setInterval(maintain, DAY_MS)
+    timer.unref()
+    app.once('will-quit', () => clearInterval(timer))
+  }
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)

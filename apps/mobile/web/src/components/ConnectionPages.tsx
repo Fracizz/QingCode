@@ -10,6 +10,9 @@ import { errorCode, friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import type { ConnectionStatus } from '../types'
+import { useAccount } from '../accountState'
+import { useDevices } from '../devices'
+import { AccountEntry, AccountMachines, DeviceSort, Latency } from './AccountMachines'
 import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
@@ -37,6 +40,10 @@ function probeTone(status: ConnectionStatus): 'warn' | 'danger' | 'muted' {
 
 export function ConnectionsPage() {
   const connections = useApp((s) => s.connections)
+  const hasAccount = useAccount((s) => s.accountId !== null)
+  const devices = useDevices()
+  // 账户机器单独成组，下面的列表只放不在账户里的配对电脑。
+  const paired = devices.filter((device) => !device.node).flatMap((device) => device.routes)
   const statuses = useApp((s) => s.connectionStatus)
   const versionErrors = useApp((s) => s.connectionVersionErrors)
   const latencies = useApp((s) => s.connectionLatencyMs)
@@ -108,9 +115,12 @@ export function ConnectionsPage() {
         label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
-            <span className="text-[13px]">{[webRepair || connections.length === 0 ? t('尚未配对电脑') : connections.length === 1 ? t('已配对 1 台电脑')
-              : t('已配对 {count} 台电脑', { count: connections.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+            {hasAccount ? <h1 className="qn-hero-title text-qn-text">QingCode</h1> : (
+              <span className="text-[13px]">{[webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
+                : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
+            )}
             <div className="flex">
+              {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
                   <WorkspaceIcon name="refresh" />
@@ -121,11 +131,12 @@ export function ConnectionsPage() {
               </Button>
             </div>
           </div>
-          {(browserBuild || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
+          {!hasAccount && (browserBuild || connections.length > 0) && <h1 className="qn-hero-title">QingCode</h1>}
+          {hasAccount && mock && <span className="text-[13px] text-qn-muted">{t('浏览器预览')}</span>}
         </header>
         {booting ? <Loading text={t('正在读取已保存的连接…')} /> : browserBuild && (webRepair || connections.length === 0) ? (
           <BrowserLoginForm needsRepair={webRepair} loadError={webRepair ? null : loadError} />
-        ) : connections.length === 0 ? (
+        ) : connections.length === 0 && !hasAccount ? (
           <div className="qn-onboard">
             <h1 className="qn-hero-title">QingCode</h1>
             <p className="qn-onboard-lead">{t('用手机接着跟电脑上的 AI 对话。先在电脑上做这三步：')}</p>
@@ -134,11 +145,11 @@ export function ConnectionsPage() {
               <button type="button" aria-pressed={viaHub} onClick={() => setViaHub(true)}>{t('不在一起')}</button>
             </div>}
             {viaHub ? <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开「设置 → 远程访问 → QingCode Hub」，粘贴登录码登录')}</li>
-              <li><span>2</span>{t('打开「通过 Hub 共享这台电脑」，再点「生成配对信息」')}</li>
+              <li><span>1</span>{t('打开「设置 → 远程访问 → 我的设备」，粘贴登录码登录')}</li>
+              <li><span>2</span>{t('在「我的设备」点「添加手机」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开 QingCode Next，点左下角的手机图标')}</li>
+              <li><span>1</span>{t('打开 QingCode，点左下角的手机图标')}</li>
               <li><span>2</span>{t('打开「启用手机直连」，设一个配对密码并保存')}</li>
               <li><span>3</span>{canScan ? t('在「Android 配对」里点「二维码」，再用手机扫它') : t('点「复制连接信息」，再回到这里粘贴')}</li>
             </ol>}
@@ -149,14 +160,18 @@ export function ConnectionsPage() {
             <button type="button" className="qn-empty-action qn-pressable" onClick={openAddForm}>
               <Plus size={17} aria-hidden />{t('手动添加')}
             </button>
-            <p className="qn-onboard-hint">{viaHub
+            <p className="qn-onboard-hint">{(viaHub
               ? t('通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。')
-              : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。')}</p>
+              : t('手机和电脑要连同一个 Wi-Fi，电脑上的 QingCode 需要一直开着。'))
+              .split(/(?<=[，。])/).map((part) => <span key={part}>{part}</span>)}</p>
+            {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，在「我的设备」点「添加手机」，扫码后自动加入账户。')}</p>}
           </div>
         ) : (
           <>
+            {!browserBuild && <AccountMachines onMenu={setMenu} />}
+            {hasAccount && paired.length > 0 && <h2 className="qn-machines-title">{t('单独配对的电脑')}</h2>}
             <div className="qn-connection-list">
-              {connections.map((conn) => {
+              {paired.map((conn) => {
                 const current = conn.id === activeId
                 const repair = needsRepair[conn.id]
                 const incompatible = !!versionErrors[conn.id]
@@ -174,10 +189,11 @@ export function ConnectionsPage() {
                       </span>
                       <span className="qn-row-copy qn-connection-details">
                         <span className="qn-list-primary qn-clamp-2">{connectionName(conn.name)}</span>
-                        <span className="qn-subtitle qn-connection-address">{current && connections.length > 1 ? t('当前电脑 · ') : ''}{isHubHost(conn.host) ? 'Hub · ' : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
+                        <span className="qn-subtitle qn-connection-address">{isHubHost(conn.host) ? 'Hub · ' : ''}{formatConnectionAddress(conn.host, conn.port)}</span>
                         <span className="qn-connection-status">
                           <Badge tone={tone}>{label}</Badge>
-                          {latency != null && <span className="text-[11px] text-qn-muted tabular-nums" title={t('手机到电脑的 HTTPS 探测耗时')}>{latency} ms</span>}
+                          {latency != null && <Latency ms={latency} />}
+                          {current && !connected && connections.length > 1 && <span className="text-[11px] text-qn-muted">{t('当前电脑')}</span>}
                         </span>
                       </span>
                     </button>
@@ -192,19 +208,20 @@ export function ConnectionsPage() {
             </div>
           </>
         )}
-        {!browserBuild && !booting && (nativeHub || connections.length > 0) && <div className="qn-list-group qn-connection-actions">
+        {!browserBuild && !booting && (nativeHub || hasAccount || connections.length > 0) && <div className="qn-list-group qn-connection-actions">
+          <AccountEntry />
           {nativeHub && (
             <button type="button" className="qn-row-trigger" aria-haspopup="dialog" aria-label={t('管理 Hub 设备')}
               aria-describedby="qn-hub-entry-hint" onClick={() => setShowHub(true)}>
               <span className="qn-connection-icon" aria-hidden><Network size={20} strokeWidth={1.75} /></span>
               <span className="qn-row-copy qn-connection-details">
                 <span className="qn-list-primary">{t('管理 Hub 设备')}</span>
-                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{t('可选，查看在线电脑或改走 Hub 线路')}</span>
+                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{hasAccount ? t('可选，查看在线电脑或改走 Hub 线路') : t('用 Hub 登录码申请加入我的设备')}</span>
               </span>
               <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
           )}
-          {connections.length > 0 && (
+          {(hasAccount || connections.length > 0) && (
             <button type="button" className="qn-row-trigger" onClick={openAddForm}>
               <span className="qn-connection-icon" aria-hidden><Plus size={20} strokeWidth={1.75} /></span>
               <span className="qn-row-copy qn-list-primary">{t('添加连接')}</span>
@@ -233,7 +250,8 @@ export function ConnectionsPage() {
       )}
       {pendingDelete && (
         <Dialog title={browserBuild ? t('退出登录') : t('删除连接')} onClose={() => { if (!signingOut) setPendingDelete(null) }}>
-          <p className="mb-4 text-sm text-qn-muted">{browserBuild ? t('退出后需要重新登录才能访问这台电脑。') : t('删除后需要重新配对才能访问这台电脑。')}</p>
+          <p className="mb-4 text-sm text-qn-muted">{browserBuild ? t('退出后需要重新登录才能访问这台电脑。') : devices.some((device) => device.node && device.routes.some((conn) => conn.id === pendingDelete))
+            ? t('删除后仍可通过账户连接这台电脑，但看不到经它连接的 SSH 主机。需要时重新配对。') : t('删除后需要重新配对才能访问这台电脑。')}</p>
           <div className="flex gap-2">
             <Button className="flex-1" disabled={signingOut} onClick={() => setPendingDelete(null)}>{t('取消')}</Button>
             <Button className="flex-1" variant="danger" disabled={signingOut} onClick={() => void confirmRemoval(pendingDelete)}>
@@ -308,7 +326,7 @@ export function ConnectionFormPage() {
         {!isEdit && (!imported || reimport) && (
           <Card className="mb-3">
             <p className="mb-3 text-sm">{t('在同一 Wi-Fi 时用直连。在电脑上打开「设置 → 远程访问 → 直连访问」，扫「Android 配对」的二维码，或点「复制连接信息」后在这里导入。')}</p>
-            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「QingCode Hub」页点「生成配对信息」，手机无需登录 Hub。两种方式选一种即可。')}</p>
+            <p className="mb-3 text-xs text-qn-muted">{t('不在同一 Wi-Fi 时用 Hub。在电脑的「我的设备」页点「添加手机」，手机无需登录 Hub。两种方式选一种即可。')}</p>
             {getWindowNativePort() && (
               <Button className="mb-2 w-full" disabled={scanning} onClick={() => void scan()}>
                 {scanning ? t('正在扫码…') : t('扫码导入')}

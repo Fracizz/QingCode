@@ -34,7 +34,7 @@ it('按日历日跨月筛选，缺失当天与报表的零值有区别', () => {
   expect(summary.totals.totalTokens).toBe(60)
   expect(importedUsageMetrics(summary).tiles.map(({ value }) => value)).toEqual(['暂无记录', '20', '60'])
   const withZero = importedUsageSummary({ ...report, daily: [day('2026-12-01', 0)] }, now)
-  expect(importedUsageMetrics(withZero).tiles[0]?.value).toBe('0')
+  expect(importedUsageMetrics(withZero).tiles[0]).toMatchObject({ label: '目标机今日用量', value: '0' })
 })
 
 it('最近 3、7、15、30 天共用日历边界，明细随范围变化', () => {
@@ -72,11 +72,11 @@ it('今日优先取账号日桶，目标机报表缺省时用破折号', () => {
   })!
   const report = { importedAt: now.getTime(), daily: [day('2026-12-01', 25)] }
   expect(todayAccountUsageMetric({ ...usage, daily: [...usage.daily, { date: '2026-12-01', tokens: 0 }] }, report, now))
-    .toMatchObject({ label: '今日用量', value: '0', unit: 'tokens', source: undefined })
+    .toMatchObject({ label: '账号今日用量', value: '0', unit: 'tokens', source: undefined })
   expect(todayAccountUsageMetric(usage, report, now))
     .toMatchObject({ label: '目标机今日用量', value: '25', unit: 'tokens', source: '来源 ccusage 导入报表' })
   expect(todayAccountUsageMetric(null, { source: 'ccusage', readAt: now.getTime(), daily: [day('2026-12-01', 0)] }, now))
     .toMatchObject({ label: '目标机今日用量', value: '0', unit: 'tokens', source: '来源 ccusage' })
   expect(todayAccountUsageMetric(usage, report, new Date(2026, 11, 2, 0, 5)))
-    .toMatchObject({ label: '今日用量', value: '—', unit: '', source: undefined })
+    .toMatchObject({ label: '账号今日用量', value: '—', unit: '', source: undefined })
 })

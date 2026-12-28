@@ -3,6 +3,7 @@ import { toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import type { MobileAgentSettings } from '../agents'
 import { GatewayClient, setGateway } from '../client'
 import { useApp, type AppState } from '../store'
 import { closeTerminalLaunch, useTerminalLaunch } from '../terminalLaunch'
@@ -25,7 +26,7 @@ function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCre
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const conn = { id: crypto.randomUUID(), name: '电脑', host: '192.0.2.1', port: 38500, fp: '', token: '', desktopName: '电脑', createdAt: 0 }
-  const settings = { defaultAgent: 'codex', agents: {} } as const
+  const settings: MobileAgentSettings = { defaultAgent: 'codex', agents: {} }
   const gateway = new GatewayClient({ call: vi.fn(), onStream: () => () => {} })
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (_conn, method, request) => {
     if (method === 'mobile.agentAuth') {
@@ -42,12 +43,15 @@ function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCre
   const project = { id: 'demo', name: 'Demo', path: '/demo', targetId: 'local', lastOpenedAt: 0 }
   return {
     rpc,
+    settings,
     openLocalDraft,
-    render: () => act(() => {
+    render: (chooseProject = false) => act(() => {
       useApp.setState({ connections: [conn], activeId: conn.id, eventsConnected: true,
         targetStates: { local: { id: 'local', state: 'ready' } }, agentSettings: settings, agentAuth: {}, models: {}, openLocalDraft,
       })
-      root.render(<NewSessionButton project={project} onCreated={onCreated} />)
+      root.render(chooseProject
+        ? <NewSessionButton projects={[project, { ...project, id: 'other', name: '其他项目', targetId: 'remote' }]} onCreated={onCreated} />
+        : <NewSessionButton project={project} onCreated={onCreated} />)
     }),
     open: () => act(async () => host.querySelector('button')!.click()),
     async cleanup() {
@@ -63,6 +67,146 @@ function setupPicker(openLocalDraft = vi.fn<AppState['openLocalDraft']>(), onCre
     },
   }
 }
+
+it.each(['codex', 'claude', 'pi'] as const)('只有 %s 可点时直接进入草稿，不弹出选择框', async (agent) => {
+  const onCreated = vi.fn()
+  const { render, open, settings, openLocalDraft, cleanup, rpc } = setupPicker(undefined, onCreated)
+  settings.agents.local = {
+    codex: { enabled: agent === 'codex' },
+    // 没开手机终端时，启用但只能在终端运行的 Claude 仍会出现在列表中。
+    claude: { enabled: true, terminalView: agent === 'claude' ? 'sdk' : 'chat' },
+    pi: { enabled: agent === 'pi' },
+  }
+  openLocalDraft.mockResolvedValue(true)
+  const show = vi.spyOn(HTMLDialogElement.prototype, 'showModal')
+  try {
+    await render()
+    await open()
+    expect(openLocalDraft).toHaveBeenCalledTimes(1)
+    expect(openLocalDraft.mock.calls[0]?.[0]).toBe(agent)
+    expect(onCreated).toHaveBeenCalledTimes(1)
+    expect(show).not.toHaveBeenCalled()
+    expect(rpc.mock.calls.map(([, method]) => method)).toEqual(['mobile.agents'])
+  } finally {
+    show.mockRestore()
+    await cleanup()
+  }
+})
+
+it('先选项目，再按该项目所在目标的唯一选项打开', async () => {
+  const { render, open, settings, openLocalDraft, cleanup } = setupPicker()
+  settings.agents.remote = { codex: { enabled: false } }
+  openLocalDraft.mockResolvedValue(true)
+  try {
+    await render(true)
+    await open()
+    expect(openLocalDraft).not.toHaveBeenCalled()
+    const project = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent?.includes('其他项目'))!
+    await act(() => project.click())
+    expect(openLocalDraft.mock.calls[0]?.[0]).toBe('pi')
+    expect(openLocalDraft.mock.calls[0]?.[1].project.id).toBe('other')
+    expect(document.querySelector('dialog')).toBeNull()
+  } finally {
+    await cleanup()
+  }
+})
+
+it('离线时不启动终端，直接打开唯一可用的普通草稿', async () => {
+  const { render, open, settings, openLocalDraft, rpc, cleanup } = setupPicker()
+  settings.agentTerminals = true
+  settings.agents.local = { pi: { enabled: false } }
+  openLocalDraft.mockResolvedValue(true)
+  try {
+    await render()
+    await act(() => useApp.setState({ eventsConnected: false }))
+    await open()
+    expect(openLocalDraft.mock.calls[0]?.[0]).toBe('codex')
+    expect(rpc).not.toHaveBeenCalled()
+  } finally {
+    await cleanup()
+  }
+})
+
+it('唯一选项是 Claude 终端聊天时只启动一次终端', async () => {
+  const { render, open, settings, openLocalDraft, rpc, cleanup } = setupPicker()
+  settings.agentTerminals = true
+  settings.agents.local = { codex: { enabled: false }, pi: { enabled: false } }
+  try {
+    await render()
+    await open()
+    expect(rpc.mock.calls.filter(([, method]) => method === 'mobile.term.open')).toHaveLength(1)
+    expect(useTerminalLaunch.getState().request?.launch).toEqual({ kind: 'claude', newChat: true })
+    expect(openLocalDraft).not.toHaveBeenCalled()
+    expect(document.querySelector('dialog')).toBeNull()
+  } finally {
+    closeTerminalLaunch()
+    await cleanup()
+  }
+})
+
+it('读取设置期间不把临时的 Codex 当成唯一选项，出现多个选项后不自动跳转', async () => {
+  const { render, open, openLocalDraft, cleanup } = setupPicker()
+  const pending = Promise.withResolvers<void>()
+  try {
+    await render()
+    await act(() => useApp.setState({ agentSettings: null, loadAgentSettings: () => pending.promise }))
+    await open()
+    expect(openLocalDraft).not.toHaveBeenCalled()
+    await act(async () => {
+      useApp.setState({ agentSettings: { defaultAgent: 'pi', agents: {} } })
+      pending.resolve()
+    })
+    expect(document.querySelector('dialog')?.textContent).toContain('Codex')
+    await act(() => useApp.setState({ agentSettings: { defaultAgent: 'pi', agents: { local: { codex: { enabled: false } } } } }))
+    expect(openLocalDraft).not.toHaveBeenCalled()
+  } finally {
+    await cleanup()
+  }
+})
+
+it('只有一个 Agent 但还有可用预设时保留选择', async () => {
+  const { render, open, settings, openLocalDraft, cleanup } = setupPicker()
+  settings.agents.local = { pi: { enabled: false } }
+  settings.agentPresets = { local: [{ id: 'a', name: '我的预设', agent: 'codex', model: null, effort: null, accessMode: 'default' }] }
+  try {
+    await render()
+    await open()
+    expect(document.querySelector('dialog')?.textContent).toContain('我的预设')
+    expect(openLocalDraft).not.toHaveBeenCalled()
+  } finally {
+    await cleanup()
+  }
+})
+
+it('没有可选 Agent 时显示原因', async () => {
+  const { render, open, settings, openLocalDraft, cleanup } = setupPicker()
+  settings.agents.local = { pi: { enabled: false }, codex: { enabled: false } }
+  try {
+    await render()
+    await open()
+    expect(document.querySelector('dialog')?.textContent).toContain('只在终端中运行')
+    expect(openLocalDraft).not.toHaveBeenCalled()
+  } finally {
+    await cleanup()
+  }
+})
+
+it('直接打开失败后允许手动重试', async () => {
+  const { render, open, settings, openLocalDraft, cleanup } = setupPicker()
+  settings.agents.local = { pi: { enabled: false } }
+  openLocalDraft.mockResolvedValueOnce(false).mockResolvedValue(true)
+  try {
+    await render()
+    await open()
+    expect(document.querySelector('dialog')?.textContent).toContain('无法新建对话')
+    const button = [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((item) => item.textContent?.includes('Codex'))!
+    await act(() => button.click())
+    expect(openLocalDraft).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('dialog')).toBeNull()
+  } finally {
+    await cleanup()
+  }
+})
 
 it.each([undefined, 'chat', 'terminal'] as const)('Claude 新对话按设置 %s 决定是否标记终端聊天来源', async (terminalView) => {
   const { render, open, rpc, cleanup } = setupPicker(undefined, undefined, { claude: { status: 'apiKey' } })

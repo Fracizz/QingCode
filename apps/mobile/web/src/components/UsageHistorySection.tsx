@@ -15,7 +15,7 @@ import {
   type UsageChart,
   type UsageChartDay,
   usageReportSource,
-  usageReportTime,
+  usageReportDetails,
   type AccountUsageDay,
   type UsageReport,
   type UsageReportRange,
@@ -53,16 +53,16 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
   const { tiles, breakdown, breakdownTitle } = importedUsageMetrics(summary)
   return (
     <>
-      <p className="qn-usage-note">{usageReportTime(report)}</p>
-      {summary.first && <p className="qn-usage-note">{t('记录范围 {range}', { range: `${summary.first} – ${summary.last}` })}</p>}
       {report.daily.length === 0 ? <p className="qn-usage-empty-text">{t('报表中没有用量记录')}</p> : <>
-        <div role="group" aria-label={t('统计范围')} className="grid grid-cols-4 gap-1">
-          {USAGE_REPORT_RANGES.map((days) => <Button key={days} variant={range === days ? 'primary' : 'ghost'}
-            className="min-w-0 px-1" aria-pressed={range === days} onClick={() => setRange(days)}>
-            {t('近 {days} 天', { days })}
-          </Button>)}
+        <div className="qn-usage-range">
+          <div role="group" aria-label={t('统计范围')} className="qn-segment">
+            {USAGE_REPORT_RANGES.map((days) => <button type="button" key={days}
+              aria-pressed={range === days} onClick={() => setRange(days)}>
+              {t('近 {days} 天', { days })}
+            </button>)}
+          </div>
+          <p className="qn-usage-note">{summary.since} – {summary.until}</p>
         </div>
-        <p className="qn-usage-note">{summary.since} – {summary.until}</p>
         <dl className="qn-usage-stats">
           {tiles.map(({ label, value, unit }, index) => <div key={label} className={index === 0 ? 'qn-usage-stat qn-usage-stat-today' : 'qn-usage-stat'}>
             <dt>{label}</dt><dd><strong>{value}</strong>{unit && <span>{unit}</span>}</dd>
@@ -76,6 +76,11 @@ function ImportedUsageDetails({ report }: { report: UsageReport }) {
           </dl>
         </> : <p className="qn-usage-empty-text">{t('所选范围暂无用量记录')}</p>}
       </>}
+      <dl className="qn-usage-metadata">
+        {usageReportDetails(report, summary).map(({ label, value }) => (
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+        ))}
+      </dl>
     </>
   )
 }

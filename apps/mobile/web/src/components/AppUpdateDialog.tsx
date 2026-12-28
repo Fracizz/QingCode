@@ -10,12 +10,23 @@ import { toast } from '../toast'
 import { formatBytes } from '../viewer'
 import { Button, Dialog, LoadingIcon, Note } from './ui'
 
-type Phase = 'checking' | 'starting' | 'installing'
+type Phase = 'checking' | 'starting' | 'cancelling' | 'installing'
 type DownloadStatus = UpdateProgress & { version: string; source?: UpdateSource } & (
   { state: 'running' | 'current' } | { state: 'ready'; id: string } | { state: 'failed'; error: string }
 )
 const ReleaseNotes = lazy(() => import('react-markdown'))
 export { checkForAppUpdates } from '@qn/codex-client'
+
+async function stopDownload(timeoutMessage: string) {
+  await callDevice('updates.cancel', {}, 5_000)
+  // 原生服务先中断请求，下载线程退出后才会释放任务。
+  for (let attempt = 0; ; attempt++) {
+    const status = await callDevice<DownloadStatus | null>('updates.progress', {}, 2_000)
+    if (status?.state !== 'running') return status
+    if (attempt >= 120) throw new Error(timeoutMessage)
+    await new Promise((resolve) => window.setTimeout(resolve, 250))
+  }
+}
 
 async function checkUpdates() {
   const { versionName } = await callDevice<{ versionName: string }>('updates.status')
@@ -117,6 +128,24 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     lastDownloadState.current = downloadStatus?.state
   }, [downloadStatus, open, staged])
 
+  const cancelDownload = async () => {
+    if (phase || activeOperation.current || downloadStatus?.state !== 'running') return
+    activeOperation.current = true
+    setPhase('cancelling')
+    setError(undefined)
+    try {
+      const status = await stopDownload(t('取消下载失败'))
+      setDownloadStatus(status)
+      // 页面重建后可能只接回了原生进度，取消后重新获取下载入口。
+      if (!status && !update) setRequest({ trigger: 'manual' })
+    } catch (err) {
+      setError(friendlyError(err, t('取消下载失败')))
+    } finally {
+      activeOperation.current = false
+      setPhase(undefined)
+    }
+  }
+
   const download = async ({ source, url, size, sha256 }: UpdateAsset) => {
     if (!update || phase || activeOperation.current) return
     // 下载中可改选另一来源：先让原生层取消旧下载，等下载线程退出后再从新来源下载。
@@ -127,15 +156,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     setStartingSource(source)
     setError(undefined)
     try {
-      if (running) {
-        await callDevice('updates.cancel', {}, 5_000)
-        for (let attempt = 0; ; attempt++) {
-          const status = await callDevice<DownloadStatus | null>('updates.progress', {}, 2_000)
-          if (status?.state !== 'running') break
-          if (attempt >= 120) throw new Error(t('无法切换下载来源，请稍后重试。'))
-          await new Promise((resolve) => window.setTimeout(resolve, 250))
-        }
-      }
+      if (running) await stopDownload(t('无法切换下载来源，请稍后重试。'))
       setDownloadStatus(null)
       const status = await callDevice<DownloadStatus>(
         'updates.releaseDownload', { version: update.version, url, source, size, sha256 },
@@ -175,14 +196,14 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const percent = progress?.total ? Math.floor(progress.received * 100 / progress.total) : undefined
   const activeSource = startingSource ?? progress?.source
   const assets = offer ? orderUpdateSources(offer.assets, getLocale()) : []
-  const alternatives = progress ? assets.filter((asset) => asset.source !== activeSource) : []
+  const alternatives = progress && !phase ? assets.filter((asset) => asset.source !== activeSource) : []
   const downloadLabel = percent === 100 ? t('正在校验安装包…')
     : activeSource ? t('正在从 {source} 下载', { source: activeSource }) : t('正在下载并验证更新…')
   const downloadError = downloadStatus?.state === 'failed' ? downloadStatus.error : undefined
   const message = error ?? (downloadError ? friendlyError({ message: downloadError }, t('下载或校验更新失败，请重试。')) : undefined)
 
   return (
-    <Dialog title={version ? t('QingCode Next {version} 可更新', { version }) : t('软件更新')}
+    <Dialog title={version ? t('QingCode {version} 可更新', { version }) : t('软件更新')}
       className="qn-app-update" onClose={() => setOpen(false)}>
       <div className="qn-app-update-body qn-scroll space-y-3">
         {offer && offer.version === version && <>
@@ -227,6 +248,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
                 {t('改从 {source} 下载', { source: asset.source })}
               </Button>
             ))}
+            {progress && percent !== 100 && (
+              <Button variant="ghost" disabled={Boolean(phase)} onClick={() => void cancelDownload()}>
+                {phase === 'cancelling' ? t('正在取消下载…') : t('取消下载')}
+              </Button>
+            )}
             {downloading && <Button variant="ghost" onClick={() => setOpen(false)}>{t('后台下载')}</Button>}
             {staged ? (
               <Button variant="primary" disabled={Boolean(phase)} onClick={() => void install()}>

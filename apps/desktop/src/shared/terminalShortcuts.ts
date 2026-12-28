@@ -127,8 +127,19 @@ export function isReservedTerminalShortcut(shortcut: string): boolean {
   return RESERVED_SHORTCUTS.has(canonicalizeTerminalShortcut(shortcut))
 }
 
+/** 只声明用到的字段：节点网关经设置模块引用本文件，server 包的类型检查没有 DOM。 */
+type ShortcutKeyEvent = {
+  key: string
+  code: string
+  isComposing: boolean
+  ctrlKey: boolean
+  altKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}
+
 /** 优先按物理键码匹配，避开输入法与非美式布局下 event.key 的变化。 */
-export function terminalShortcutFromEvent(event: KeyboardEvent): string | null {
+export function terminalShortcutFromEvent(event: ShortcutKeyEvent): string | null {
   if (event.isComposing) return null
   const key = (event.code ? normalizeShortcutKey(event.code) : null) ?? normalizeShortcutKey(event.key ?? '')
   if (!key) return null

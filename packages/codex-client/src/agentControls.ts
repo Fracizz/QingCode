@@ -1,6 +1,6 @@
 // qingcode/* 扩展请求：后台任务、原生斜杠命令与文件回滚。入口按 AGENT_CAPABILITIES 决定是否提供。
 
-import { t } from '../../protocol/src/i18n'
+import { getLocale, t } from '../../protocol/src/i18n'
 import type { AgentKind, BackgroundTask, McpControlAction } from '../../protocol/src/messages'
 import type { CodexRpcLike } from './api'
 import { chatCommandsForAgent } from './chatCommands'
@@ -144,9 +144,9 @@ export function mcpSetupHint(agent: AgentKind): string | undefined {
   return undefined
 }
 
-export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
+export function parseBackgroundTasks(value: unknown, wakeup?: unknown): BackgroundTaskView[] {
   if (!Array.isArray(value)) return []
-  return value.flatMap((entry) => {
+  const tasks: BackgroundTaskView[] = value.flatMap((entry) => {
     if (!isRecord(entry) || !text(entry.id)) return []
     const itemId = text(entry.itemId)
     const runId = text(entry.runId)
@@ -154,11 +154,25 @@ export function parseBackgroundTasks(value: unknown): BackgroundTaskView[] {
     const raw = isRecord(entry.progress) ? entry.progress : undefined
     const summary = text(raw?.summary)
     const lastTool = text(raw?.lastTool)
-    const toolCalls = typeof raw?.toolCalls === 'number' && Number.isFinite(raw.toolCalls) && raw.toolCalls >= 0 ? raw.toolCalls : undefined
+    const reported = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+    const toolCalls = reported(raw?.toolCalls)
+    const tokens = reported(raw?.tokens)
+    const durationMs = reported(raw?.durationMs)
     return [{ id: text(entry.id), type: text(entry.type), description: text(entry.description),
       ...(itemId ? { itemId } : {}), ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
-      ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls } } : {}) }]
+      ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls,
+        ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}) } } : {}) }]
   })
+  if (isRecord(wakeup) && typeof wakeup.id === 'string' && wakeup.id.startsWith('wake-') &&
+    typeof wakeup.nextAt === 'number' && wakeup.nextAt > 0 && wakeup.nextAt <= 8.64e15 &&
+    typeof wakeup.count === 'number' && Number.isSafeInteger(wakeup.count) && wakeup.count > 0) {
+    const time = new Date(wakeup.nextAt).toLocaleString(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit',
+    })
+    tasks.push({ id: wakeup.id, type: 'claude_wakeup', description: t('等待下次唤醒 · 预计 {time}', { time }),
+      progress: { summary: t('此对话有 {count} 项唤醒计划', { count: wakeup.count }) } })
+  }
+  return tasks
 }
 
 export function backgroundTaskRows(tasks: readonly BackgroundTaskView[]) {
@@ -225,6 +239,7 @@ export function backgroundTaskOutputPreview(output: string): string {
 
 /** type 取自 Agent 的任务类型，未收录的原样显示。 */
 export function backgroundTaskTypeLabel(type: string): string {
+  if (type === 'claude_wakeup') return t('定时唤醒')
   if (type === 'local_bash') return t('命令')
   if (type === 'local_agent' || type === 'remote_agent') return t('子代理')
   if (type === 'local_workflow') return t('工作流')
@@ -234,7 +249,7 @@ export function backgroundTaskTypeLabel(type: string): string {
 /** 只读目标服务记录的任务，不会启动 Agent。 */
 export async function listBackgroundTasks(rpc: CodexRpcLike, threadId: string): Promise<BackgroundTaskView[]> {
   const result = await rpc.request('qingcode/backgroundTasks/list', { threadId })
-  return parseBackgroundTasks(result?.tasks)
+  return parseBackgroundTasks(result?.tasks, result?.wakeup)
 }
 
 export async function stopBackgroundTask(rpc: CodexRpcLike, threadId: string, taskId: string): Promise<void> {

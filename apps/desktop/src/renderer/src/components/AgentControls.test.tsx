@@ -9,6 +9,8 @@ import { PlanPanel } from './PlanPanel'
 import { RewindDialog } from './RewindDialog'
 import { UserInputCard } from './UserInputCard'
 
+const checkpointRpc = vi.hoisted(() => vi.fn())
+vi.mock('../features/workspace/serverCall', () => ({ serverCall: checkpointRpc, onServerEvt: vi.fn() }))
 const rewind = vi.hoisted(() => vi.fn<(chat: unknown, turnId: string, dryRun: boolean) => Promise<FileRewindResult>>())
 
 vi.mock('../store/codex', () => ({
@@ -28,6 +30,7 @@ let root: Root
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   rewind.mockReset()
+  checkpointRpc.mockReset()
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -114,6 +117,29 @@ describe('回滚文件确认框', () => {
   const result = (patch: Partial<FileRewindResult> = {}): FileRewindResult =>
     ({ canRewind: true, filesChanged: ['src/a.ts'], insertions: 3, deletions: 1, ...patch })
   const render = () => act(async () => { root.render(<RewindDialog chat={chat} turnId="turn-1" onClose={vi.fn()} />) })
+
+  it('SDK 不可用时重新预览工作区的全部影响，撤销也需要再次确认', async () => {
+    rewind.mockResolvedValue(result({ canRewind: false }))
+    const preview = { ...result(), shared: true, confirmation: 'preview' }
+    checkpointRpc.mockResolvedValueOnce(preview).mockResolvedValueOnce({ ...result(), undoId: 'undo' })
+      .mockResolvedValueOnce({ ...preview, confirmation: 'again' }).mockResolvedValueOnce(result())
+    await act(async () => {
+      root.render(<RewindDialog chat={chat} turnId="turn" checkpoint={{ cwd: '/repo', id: 'user' }} onClose={vi.fn()} />)
+    })
+    expect(checkpointRpc).not.toHaveBeenCalled()
+    await act(async () => { button('查看工作区快照')!.click() })
+    expect(host.textContent).toContain('此工作区有其他对话')
+    expect(host.textContent).toContain('超过 8 MB')
+    expect(checkpointRpc.mock.calls[0]?.[2]).toEqual({ agent: 'claude', threadId: 't', cwd: '/repo', turnId: 'user' })
+    await act(async () => { button('确认回滚')!.click() })
+    expect(checkpointRpc.mock.calls[1]?.[2]).toMatchObject({ confirmation: 'preview' })
+    await act(async () => { button('撤销文件回滚')!.click() })
+    expect(checkpointRpc.mock.calls[2]?.[2]).toMatchObject({ undoId: 'undo' })
+    expect(checkpointRpc).toHaveBeenCalledTimes(3)
+    await act(async () => { button('确认撤销回滚')!.click() })
+    expect(checkpointRpc.mock.calls[3]?.[2]).toMatchObject({ confirmation: 'again', undoId: 'undo' })
+    expect(host.textContent).toContain('已撤销文件回滚')
+  })
 
   it('先试运行并说明范围，确认后才真正回滚', async () => {
     rewind.mockResolvedValueOnce(result({ error: '有 1 个链接类文件未恢复' })).mockResolvedValueOnce(result({ filesChanged: [] }))

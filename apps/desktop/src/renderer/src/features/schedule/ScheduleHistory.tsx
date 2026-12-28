@@ -12,6 +12,7 @@ import { onServerEvt } from '../workspace/serverCall'
 import {
   AGENTS, describeTime, formatTime, kindLabels, runTime, scheduleCall, scheduleError, warmupText, type ScheduleProject,
 } from './scheduleApi'
+import { ScheduleName } from './ScheduleName'
 import { ScheduleRunStatusText } from './ScheduleRunStatus'
 
 function useScheduleData<T>(targetId: string, load: () => Promise<T>) {
@@ -74,7 +75,7 @@ export function HistoryDialog({ targetId, project, task, close }: {
   const cwd = project?.path ?? task.cwd
   const load = useCallback(() => scheduleCall(targetId, 'schedule.runs', { id: task.id, cwd }), [targetId, task.id, cwd])
   const { data, error } = useScheduleData(targetId, load)
-  return <Modal title={t('运行记录')} description={task.name} onClose={close}>
+  return <Modal title={t('运行记录')} description={<ScheduleName targetId={targetId} task={task} />} onClose={close}>
     {error && <p role="alert" className="text-qn-danger">{error}</p>}
     {!data && !error && <EmptyState>{t('正在加载…')}</EmptyState>}
     {data?.length === 0 && <EmptyState>{t('暂无运行记录')}</EmptyState>}

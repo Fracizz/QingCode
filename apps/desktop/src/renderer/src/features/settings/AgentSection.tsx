@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronRight, CircleAlert, Copy, Download, Monitor, Server } from 'lucide-react'
-import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type WorkspaceMethods } from '@qn/protocol'
+import { AGENT_CAPABILITIES, type AgentInstallResult, type AgentInstallSource, type AgentUpdateInfo, type AgentUpdatesParams, type ServerParams, type ServerResult, type WorkspaceMethods } from '@qn/protocol'
 import { agentAuthStatusLabel, agentCapabilityGuidance, isTargetDisabled, piModelProvider, preferredTerminalView, t, translateMessage, type AgentAuthStatus } from '@qn/codex-client'
 import type {
   AgentPrefs,
@@ -10,6 +10,7 @@ import type {
 } from '../../../../shared/backendApi'
 import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { AgentIcon } from '../../components/AgentIcon'
+import { CodexAccountChange } from '../../components/CodexAccountChange'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { Select } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
@@ -54,6 +55,14 @@ function targetAddress(target: Target): string | undefined {
   const host = target.host.includes(':') && !target.host.startsWith('[') ? `[${target.host}]` : target.host
   const address = `${host}:${target.port}`
   return target.kind === 'ssh' ? `${target.username}@${address}` : address
+}
+
+/** 只陈述目标服务确认过的结果。旧服务不返回 PID，沿用原提示。 */
+function restartSummary({ stoppedPids, pid }: ServerResult<'agent.restart'>): string {
+  if (!stoppedPids) return t('已重启')
+  const old = stoppedPids.join(', ')
+  if (pid === undefined) return old ? t('已结束旧进程（PID {old}），下次使用时启动', { old }) : t('原本未运行，下次使用时启动')
+  return old ? t('已重启（PID {old} → {pid}）', { old, pid }) : t('原本未运行，已启动（PID {pid}）', { pid })
 }
 
 function AgentRow({
@@ -103,8 +112,9 @@ function AgentRow({
   const connection = useTargets((state) => state.states[targetId])
   const [auth, setAuth] = useState<{ key: string; connection: typeof connection; status: AgentAuthStatus }>()
   const [checkingAuth, setCheckingAuth] = useState(false)
+  const [accountRevision, setAccountRevision] = useState(0)
   const [confirmRestart, setConfirmRestart] = useState(false)
-  const [restart, setRestart] = useState<{ busy?: boolean; done?: boolean; error?: string }>({})
+  const [restart, setRestart] = useState<{ busy?: boolean; done?: string; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
   const installButton = useRef<HTMLButtonElement>(null)
   const [installOpen, setInstallOpen] = useState(false)
@@ -139,6 +149,7 @@ function AgentRow({
   }
 
   const detectAuth = async () => {
+    if (AGENT_CAPABILITIES[info.id].accountSync) setAccountRevision((value) => value + 1)
     setCheckingAuth(true)
     try {
       const status = await queryAgentAuth(targetId, info.id, { path: pathDraft, configDir: configDraft }, provider, true)
@@ -167,8 +178,9 @@ function AgentRow({
     }
     setRestart({ busy: true })
     try {
-      await call('server.req', { targetId, method: 'agent.restart', params })
-      setRestart({ done: true })
+      const result = await call('server.req', { targetId, method: 'agent.restart', params }) as ServerResult<'agent.restart'>
+      setRestart({ done: restartSummary(result) })
+      if (AGENT_CAPABILITIES[info.id].accountSync) setAccountRevision((value) => value + 1)
       setProbe({ busy: false })
       setAuth(undefined)
       setConfirmRestart(false)
@@ -309,7 +321,7 @@ function AgentRow({
           )}
           {restart.done && (
             <span role="status" className="inline-flex items-center gap-1.5 text-ui-sm text-qn-muted">
-              <Check size={14} className="text-qn-ok" aria-hidden />{t('已重启')}
+              <Check size={14} className="text-qn-ok" aria-hidden />{restart.done}
             </span>
           )}
           {probe.busy && <span role="status" className="text-ui-sm text-qn-muted">{t('正在检测 Agent…')}</span>}
@@ -329,6 +341,8 @@ function AgentRow({
             {t('强制重启')}
           </button>
         </div>
+        {open && !expanded && AGENT_CAPABILITIES[info.id].accountSync && connected && restartAllowed &&
+          <CodexAccountChange targetId={targetId} revision={accountRevision} />}
         <div role="status" className="empty:hidden">
           {!probe.busy && probe.result?.found && (
             <span className="flex items-start gap-1.5 break-all text-ui-sm text-qn-muted">
@@ -436,7 +450,7 @@ function AgentRow({
           title={t('强制重启 {agent}', { agent: info.label })}
           description={t('将结束「{target}」上 {agent} 的运行中对话和后台任务，并保留已保存的对话历史。', {
             target: targetName, agent: info.label,
-          })}
+          }) + (info.id === 'claude' ? t('Claude 会话内的定时唤醒和循环将丢失。') : '')}
           width="max-w-md"
           onClose={restart.busy ? undefined : () => setConfirmRestart(false)}
           onCloseAutoFocus={(event) => {
@@ -688,7 +702,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
               ))}
             </ul>
             <p className="mt-2">
-              {t('「检测安装」只运行可执行文件的 --version，「检测认证」只运行官方程序的登录状态命令。两者都不会开启对话或消耗额度，QingCode 也不会读取登录凭据。')}
+              {t('「检测安装」只查询版本，「检测认证」通过官方程序查询登录状态。切换 Codex 账号后，可在这里或用量详情中检查并重启空闲的 Codex。检测不会开启对话或读取登录凭据。')}
             </p>
             {onCheckAgents && (
               <button type="button" className="qn-button-subtle qn-button-sm mt-2.5" onClick={onCheckAgents}>

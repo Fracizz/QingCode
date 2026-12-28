@@ -16,6 +16,7 @@ export interface WorkspaceContext {
   clientId: number
   protocol?: number
   resolveRg?(): Promise<string[]>
+  claudeSessionId?(threadId: string, directory?: string): string
   /** 只发给本连接的 evt（fs.searchResult、fs.changed） */
   emit(name: string, payload: unknown): void
   onClose(cleanup: () => void): void

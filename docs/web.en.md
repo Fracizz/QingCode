@@ -16,7 +16,7 @@ There are two interfaces:
 
 ## Open the mobile web app
 
-1. On the computer, enable the gateway in **Settings → Mobile access** and set a pairing password.
+1. On the computer, enable the gateway in **Settings → Mobile access → Direct access** and set a pairing password.
 2. Under **Direct access → Mobile web app**, turn on **Enable web HTTP on the same port as Android** and save.
 3. Connect the phone to the same local network as the computer. Scan the web QR code or open the copied link, such as `http://192.168.1.23:38500/web/`, then enter the pairing password.
 
@@ -26,12 +26,12 @@ HTTP is not encrypted, so use it only on a trusted local network. For access fro
 
 The full workbench requires a version later than v0.0.10. It can run terminal commands, change files, and manage connections. **It grants the same access as sitting at the computer**, so it is off by default. Enable it only for your own devices.
 
-1. Enter an HTTPS address in **Mobile access → Addresses → External web app address** and save. On a local network, you can use `https://<computer IP>:38500`.
+1. Enter an HTTPS address in **Mobile access → Direct access → Addresses → External web app address** and save. On a local network, you can use `https://<computer IP>:38500`.
 2. Open `/web/` at that address in the browser and sign in. If you use the computer's self-signed certificate, check and trust it the first time.
-3. On the computer, turn on **Full workbench** for that browser in **Mobile access → Paired devices**.
+3. On the computer, open **Mobile access → My devices**, select **⋯** next to that browser, then choose **Allow full workbench** and confirm.
 4. Refresh the page and choose **Full workbench** on the **Connect** page.
 
-Turning the switch off or revoking the device disconnects the page immediately.
+Revoking the permission or removing the device disconnects the page immediately.
 
 ## Differences from the desktop app
 

@@ -223,16 +223,30 @@ export function createProjectId(): string {
 }
 
 export async function readProjects(userData: string): Promise<Project[]> {
+  return await readSavedProjects(userData) ?? []
+}
+
+/** 文件缺失或损坏时返回 null，供需要区分「没有项目」与「列表丢失」的调用方使用。 */
+export async function readSavedProjects(userData: string): Promise<Project[] | null> {
   try {
     const text = await readFile(join(userData, PROJECTS_FILE), 'utf8')
     return normalizeProjects(JSON.parse(text) as unknown)
   } catch (error) {
     // 文件缺失或 JSON 损坏时沿用空列表。读取失败必须中止更新，避免覆盖已有项目。
-    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === 'ENOENT') return null
     throw error
   }
 }
 
+const writeListeners = new Set<(userData: string) => void>()
+
+/** 所有写入路径都经过 writeProjects；账户项目归位靠它得知本机改动。 */
+export function onProjectsWritten(listener: (userData: string) => void): () => void {
+  writeListeners.add(listener)
+  return () => { writeListeners.delete(listener) }
+}
+
 export async function writeProjects(userData: string, projects: readonly Project[]): Promise<void> {
   await writeFileAtomically(join(userData, PROJECTS_FILE), serializeProjects(projects))
+  for (const listener of writeListeners) listener(userData)
 }

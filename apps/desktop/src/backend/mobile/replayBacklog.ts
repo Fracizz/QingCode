@@ -1,4 +1,4 @@
-import { isJsonRpcRequest } from '@qn/protocol'
+import { isJsonRpcRequest, TOKEN_SPEED_METHOD } from '@qn/protocol'
 import { isRecord } from './gatewayPolicy'
 
 /** 积压超过该大小时改发精简回放，缺少的正文由手机补读历史。 */
@@ -11,7 +11,7 @@ type OpenItem = { seqs: number[]; startedHere: boolean }
 
 // 只有最后一份有意义的整份状态。
 const LATEST_ONLY = new Set([
-  'thread/tokenUsage/updated', 'thread/status/changed', 'thread/name/updated', 'turn/plan/updated',
+  TOKEN_SPEED_METHOD, 'thread/tokenUsage/updated', 'thread/status/changed', 'thread/name/updated', 'turn/plan/updated',
   'account/rateLimits/updated', 'qingcode/backgroundTasks/updated',
 ])
 

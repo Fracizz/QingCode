@@ -1,5 +1,5 @@
 import {
-  asyncQuestionReply, chatQuestions, t, translateMessage, USER_INPUT_METHOD, type ApprovalView, type ItemView, type QuestionGroup, type ThreadView,
+  asyncQuestionReply, chatQuestions, t, translateMessage, USER_INPUT_METHOD, type ApprovalView, type ItemView, type QuestionGroup, type QueuedAnswer, type ThreadView,
 } from '@qn/codex-client'
 import { ChevronDown, ChevronLeft, ChevronRight, LocateFixed, MessageCircleQuestion } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
@@ -15,7 +15,9 @@ type Options = {
   width?: string
   items: readonly ItemView[]
   approvals: readonly ApprovalView[]
-  queue?: readonly { text: string; error?: unknown }[]
+  queue?: readonly QueuedAnswer[]
+  /** 移除排队中的旧答案。 */
+  withdraw: (id: QueuedAnswer['id']) => void
   asyncEnabled: boolean
   /** 已关闭的异步题。 */
   dismissed: readonly string[]
@@ -27,7 +29,8 @@ type Options = {
   sending: boolean
   submitting: (id: RequestId) => boolean
   respond: (id: RequestId, answers: Record<string, string[]>) => void
-  reply: (text: string) => void
+  /** replaced 是要替换的排队答案。 */
+  reply: (text: string, replaced: QueuedAnswer['id'][]) => void
   jump: (id: string) => void
   latest: () => void
 }
@@ -155,7 +158,11 @@ export function useQuestionPanel(options: Options) {
   const [closing, setClosing] = useState<{ key: string; failed?: true }>()
   // 先确认再调用原发送函数，取消或切换会话时不触碰编辑器草稿。
   const [confirmation, setConfirmation] = useState<{ resolve: (skip: boolean) => void }>()
-  const index = Math.max(0, keys.indexOf(selected ?? ''))
+  const unanswered = (entry: QuestionGroup) => entry.request ? !options.submitting(entry.request.requestId)
+    : !entry.submitting && !entry.retained
+  const chosen = keys.indexOf(selected ?? '')
+  // 未指定时先答没答过的题，退回的答案不抢占面板。
+  const index = chosen >= 0 ? chosen : Math.max(0, groups.findIndex(unanswered))
   const group = groups[index]
   const currentKey = keys[index]!
   useEffect(() => {
@@ -182,10 +189,11 @@ export function useQuestionPanel(options: Options) {
   const request = group?.request
   const closingState = closing?.key === currentKey ? closing : undefined
   const busy = request ? options.submitting(request.requestId) : group?.submitting || (!!closingState && !closingState.failed)
-  async function close(ids: string[]) {
+  async function close(ids: string[], retained?: QueuedAnswer['id'][]) {
     setClosing({ key: currentKey })
     try {
       await options.dismiss(ids)
+      retained?.forEach((id) => options.withdraw(id))
       setClosing(undefined)
     } catch {
       setClosing({ key: currentKey, failed: true })
@@ -214,12 +222,15 @@ export function useQuestionPanel(options: Options) {
       </>}>
       <UserInputCard draftKey={{ scope, key: currentKey }} embedded mobile={mobile}
         approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }}
-        submitting={busy} offline={offline || (!request && sending)} retained={group.retained}
+        submitting={busy} offline={offline || (!request && sending)} savedAnswers={group.retained?.answers}
         onSubmit={(answers) => {
+          const reply = request ? '' : asyncQuestionReply(group.questions, answers)
+          if (!request && !reply) return void close(group.questions.map(({ id }) => id), group.retained?.queueIds)
+          // 提交后转到下一组未答的题。固定选择，避免这组退回时打断正在填写的题。
+          const next = [...groups.slice(index + 1), ...groups.slice(0, index)].find(unanswered)
+          setSelected(next ? keys[groups.indexOf(next)] : currentKey)
           if (request) return options.respond(request.requestId, answers)
-          const reply = asyncQuestionReply(group.questions, answers)
-          if (reply) options.reply(reply)
-          else void close(group.questions.map(({ id }) => id))
+          options.reply(reply, group.retained?.queueIds ?? [])
         }} />
       {closingState?.failed && <p role="alert" className="mt-2 text-right text-xs text-qn-danger">
         {t('未能关闭提问，请检查连接，或更新目标服务后重试。')}
@@ -229,8 +240,8 @@ export function useQuestionPanel(options: Options) {
       confirmation.resolve(skip)
       setConfirmation(undefined)
       if (!skip) {
-        const unanswered = groups.find((entry) => !entry.request && !entry.submitting)
-        if (unanswered) open(unanswered)
+        const target = groups.find((entry) => !entry.request && unanswered(entry))
+        if (target) open(target)
       }
     }} />}
   </>

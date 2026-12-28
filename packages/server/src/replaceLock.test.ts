@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { tryAcquireReplaceLock } from './replaceLock'
+import { REPLACE_LOCK_STALE_MS, tryAcquireReplaceLock } from './replaceLock'
 
 let dir = ''
 const lockFile = () => path.join(dir, 'replace.lock')
@@ -31,12 +31,12 @@ describe('tryAcquireReplaceLock', () => {
 
     fs.rmSync(lockFile())
     tryAcquireReplaceLock(dir, { pid: 3, now: () => 0 })
-    expect(tryAcquireReplaceLock(dir, { pid: 4, now: () => 61_000, isAlive: () => true })).not.toBeNull()
+    expect(tryAcquireReplaceLock(dir, { pid: 4, now: () => REPLACE_LOCK_STALE_MS + 1_000, isAlive: () => true })).not.toBeNull()
   })
 
   it('被接管后旧持有者释放不会删除新锁', () => {
     const stale = tryAcquireReplaceLock(dir, { pid: 1, now: () => 0 })
-    const fresh = tryAcquireReplaceLock(dir, { pid: 2, now: () => 61_000, isAlive: () => true })
+    const fresh = tryAcquireReplaceLock(dir, { pid: 2, now: () => REPLACE_LOCK_STALE_MS + 1_000, isAlive: () => true })
     stale?.release()
     expect(fs.existsSync(lockFile())).toBe(true)
     fresh?.release()
@@ -46,6 +46,6 @@ describe('tryAcquireReplaceLock', () => {
   it('内容未写完的新锁不被误删', () => {
     fs.writeFileSync(lockFile(), '')
     expect(tryAcquireReplaceLock(dir, { pid: 1, now: () => Date.now() })).toBeNull()
-    expect(tryAcquireReplaceLock(dir, { pid: 1, now: () => Date.now() + 61_000 })).not.toBeNull()
+    expect(tryAcquireReplaceLock(dir, { pid: 1, now: () => Date.now() + REPLACE_LOCK_STALE_MS + 1_000 })).not.toBeNull()
   })
 })

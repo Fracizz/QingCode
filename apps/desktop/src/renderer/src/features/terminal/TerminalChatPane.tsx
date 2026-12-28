@@ -1,3 +1,4 @@
+import { searchAddress } from '@qn/codex-client'
 import { TerminalCommandPanel } from './TerminalCommandPanel'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from './TerminalQueue'
 import { TerminalQueueImages } from './TerminalQueueImages'
@@ -7,7 +8,7 @@ import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  addDraftQuote, basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSendWaitMessage, terminalSubmittingId, terminalThreadStatus, translateMessage,
@@ -19,16 +20,18 @@ import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { AnnotationBar } from '../../components/AnnotationBar'
 import { SideQuotes } from '../../components/SideQuotes'
+import { useReply } from '../../components/ReplyDraft'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
 import { Composer } from '../../components/Composer'
 import { ChatTranscript } from '../../components/ChatTranscript'
 import { ChatFindButton } from '../../components/ChatFindButton'
+import { RewindDialog } from '../../components/RewindDialog'
+import { useFileCheckpoints } from '../../components/useFileCheckpoints'
 import { MessageItem, ReplyMarkdown, TurnProgress } from '../../components/MessageItem'
 import { showsRunningCommand } from '../../lib/turnGroups'
-import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
-import { SubagentLauncher } from '../../components/SubagentDetails'
+import { SubagentAvatarsProvider, SubagentLauncher } from '../../components/SubagentDetails'
 import { useChatHistory } from '../../components/useChatHistory'
 import { ModelPickerPopover, ModelSettings } from '../../components/ModelPicker'
 import { MenuItem, menuItemClass } from '../../components/primitives'
@@ -170,6 +173,10 @@ export function TerminalChatPane({
     else if (next !== previous) replaceTerminalDraft(unmountedKey.current, previous, next)
   }
   const { text: draftText, attachments, annotations = [] } = draft
+  const addAnnotation = (quote: string, comment: string) => {
+    const item = { id: String(nextId.current++), quote, comment }
+    setDraft((current) => ({ ...current, annotations: addDraftQuote(current.annotations ?? [], item) }))
+  }
   const removeAnnotation = (id: string) => setDraft((current) => ({
     ...current, annotations: current.annotations?.filter((item) => item.id !== id),
   }))
@@ -361,6 +368,7 @@ export function TerminalChatPane({
   const connected = visible && ready && ptyWritable
   const queueEdit = useTerminalQueueEdit(state, controller, !connected)
   const editing = queueEdit.edit
+  const reply = useReply(addAnnotation, textarea, ready && !editing)
   const editingIndex = editing?.index
   useLayoutEffect(() => {
     if (editingIndex !== undefined && focused && visible) textarea.current?.focus()
@@ -377,9 +385,13 @@ export function TerminalChatPane({
     uploadImages: async (files) => (await prepareTerminalAttachments(targetId, info, files.map((file) => ({ kind: 'file', file })))).paths,
     onSent: scrollToBottom, onTerminal: handleHere, onError: setActionError,
   })
+  const checkpointIds = useFileCheckpoints(targetId, agent, sessionId, cwd,
+    visible && ready && connected && !state?.working && !state?.blocked && !state?.sending, state?.items.length ?? 0)
+  const [rewinding, setRewinding] = useState<{ sessionId: string; id: string }>()
   const messageOptions = useMemo(() => (item: ItemView) => ({
     ...history.message(item), onOpenRewindMenu: history.rewind,
-  }), [history])
+    onRewind: item.kind === 'user' && checkpointIds.has(item.id) ? () => setRewinding({ sessionId, id: item.id }) : undefined,
+  }), [history, checkpointIds, sessionId])
   // 用户在 QingCode 选了不信任的项目，不在聊天里提供 Claude 的信任选项。
   const untrusted = useCwdUntrusted(targetId, projectCwd || cwd)
   const decision = visible && ready && (ptyWritable || attaching) && !(untrusted && state?.decision?.trust) ? state?.decision : undefined
@@ -749,7 +761,7 @@ export function TerminalChatPane({
   })
   const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
     inDeliveryCard={showDeliveryCard} Markdown={ReplyMarkdown}
-    renderItem={(item, dots) => <MessageItem key={item.id} item={item} showStreamingDots={dots} />} /></MessageFileContext.Provider>
+    renderItem={(item) => <MessageItem key={item.id} item={item} />} /></MessageFileContext.Provider>
   const pendingCard = decision && { key: terminalDecisionId(decision), label: isTerminalQuestion(decision) ? t('待回答') : t('待审批') }
   const respond = (value: string) => {
     if (decision && ptyWritable) void controller.current?.respond?.(decision, value)
@@ -792,7 +804,7 @@ export function TerminalChatPane({
       else handleHere()
     }}
     partial={state.hasEarlier} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
-    backgroundTasks={backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} inDeliveryCard />} />
+    backgroundTasks={backgroundTasks} />
   const conversationHeader = header && (
     <ChatMainHeaderFrame terminal project={header.project}>
       {header.onLocate ? <button type="button" onClick={header.onLocate}
@@ -814,17 +826,21 @@ export function TerminalChatPane({
 
   return (
     <div inert={!visible} className={cn('absolute inset-0 flex min-h-0 min-w-0', !visible && 'invisible pointer-events-none')}>
+    {rewinding && rewinding.sessionId === sessionId && (
+      <RewindDialog chat={{ targetId, agent, threadId: sessionId }} turnId={rewinding.id}
+        checkpoint={{ id: rewinding.id, cwd }} native={false} onClose={() => setRewinding(undefined)} />
+    )}
     <div ref={pane} data-chat-find-scope="" className={CHAT_SURFACE_CLASS}>
-      <ChatFind chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
+      <ChatFind searchKey={searchAddress(null, targetId, agent, sessionId)} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
-        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
+        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} floatingTasks={showDeliveryCard ? null : backgroundTasks}
+          turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
             { ...sideRequest(undefined, terminalForkPointAt(state, itemId)), quote }) : undefined}
           onAdd={(quote, comment) => {
-            const item = { id: String(nextId.current++), quote, comment }
-            setDraft((current) => ({ ...current, annotations: [...(current.annotations ?? []), item] }))
+            addAnnotation(quote, comment)
             textarea.current?.focus()
           }}>
           {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
@@ -834,8 +850,10 @@ export function TerminalChatPane({
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
             </>}>
               <MessageFileContext.Provider value={context}>
-                {state && <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
-                  streamingId={state.liveReply && items.at(-1)?.id} anchoredUsers onFork={forkFromMessage} messageOptions={messageOptions} />}
+                {state && <SubagentAvatarsProvider entries={subagents}>
+                  <ChatTranscript entries={reading.visibleFlow} messageKeyPrefix={sessionId}
+                    anchoredUsers onReply={reply} onFork={forkFromMessage} messageOptions={messageOptions} />
+                </SubagentAvatarsProvider>}
               </MessageFileContext.Provider>
             </ChatHistoryWindow>
           )}
@@ -932,7 +950,6 @@ export function TerminalChatPane({
           </>}
           footer={footer}
         />}>
-        {!showDeliveryCard && backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} compact={compact} contentWidthClassName={width} />}
         <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}>
           <div className={cn('mx-auto space-y-1', width)}>
             {state?.error && <ErrorNote message={state.error} actions={ready && ptyWritable && !state.writable && !waitingForUser && !showUnsupported && (

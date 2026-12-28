@@ -1,5 +1,6 @@
 /* 底色接近相邻表面时，用短投影分开卡片和内容块。 */
-:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-usage-card, .qn-code, .qn-terminal-surface) {
+:is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-attention, .qn-usage-host, .qn-code, .qn-terminal-surface),
+.qn-usage-card > .qn-usage-section {
   box-shadow: 0 2px 8px color-mix(in srgb, var(--qn-composer-shadow) 65%, transparent);
 }
 
@@ -81,6 +82,300 @@
   min-width: 44px;
   min-height: 44px;
   margin-inline-end: 4px;
+}
+
+/* 账户机器：每台设备一张卡片，只显示名称、状态和线路。 */
+.qn-machines-group { margin-bottom: 12px; }
+.qn-machines-group:has(> .qn-machines-panel) {
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+.qn-machines-panel {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--qn-motion-medium) var(--qn-ease-out), opacity var(--qn-motion-medium) var(--qn-ease-out);
+}
+.qn-machines-panel[inert] { grid-template-rows: 0fr; opacity: 0; }
+.qn-machines-root {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-qn-text);
+}
+.qn-machines-root:enabled {
+  min-height: 48px;
+  padding-inline: 14px 10px;
+}
+.qn-machines-root::after { border-radius: var(--qn-card-radius); }
+.qn-machines-root span { font-size: 13px; color: var(--color-qn-muted); }
+.qn-machines-root > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-out); }
+.qn-machines-root[aria-expanded="true"] > svg { transform: rotate(180deg); }
+
+.qn-machines {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  /* 只有一台设备时，仍给本机图标下方的文字留出位置。 */
+  align-content: center;
+  min-height: 104px;
+  gap: 8px;
+  /* 连线从列表左缘量起，左侧留白只移动本机图标。 */
+  padding: 2px 10px 2px 0;
+  margin-bottom: 8px;
+  --qn-device-radius: var(--radius-xl);
+}
+.qn-machines > * {
+  --qn-map-bg: var(--color-qn-card);
+  --qn-map-card: var(--color-qn-raised);
+}
+.qn-machines-phone {
+  position: absolute;
+  z-index: 2;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 16px;
+  background: var(--qn-map-card);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 6%);
+  color: var(--color-qn-text);
+  pointer-events: none;
+}
+.qn-machines-phone small { position: absolute; top: calc(100% + 5px); white-space: nowrap; font-size: 11px; color: var(--color-qn-muted); }
+.qn-machine {
+  display: grid;
+  grid-template-columns: clamp(100px, 30%, 152px) minmax(0, 1fr);
+  transition: opacity var(--qn-motion-short);
+}
+.qn-machine[data-dim] { opacity: 0.38; }
+.qn-machine .qn-device-card { display: flex; align-items: center; }
+.qn-machine .qn-row-trigger { align-self: stretch; align-items: center; gap: 10px; min-height: 64px; padding: 9px 4px 9px 12px; border-radius: inherit; }
+.qn-machine .qn-row-trigger::after { border-radius: inherit; }
+.qn-machine .qn-device-icon .qn-dot { position: absolute; bottom: -2px; right: -2px; width: 8px; height: 8px; box-shadow: 0 0 0 2px var(--qn-device-face); }
+.qn-machine .qn-device-icon .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+.qn-machine .qn-connection-details { gap: 2px; }
+.qn-machine .qn-list-primary { font-size: 14px; overflow-wrap: anywhere; }
+/* 每项自带前置圆点，行首的那个落在裁切区外，折行后不会留下孤立的圆点。 */
+.qn-machine .qn-connection-status { gap: 0; margin-left: -11px; clip-path: inset(0 0 0 11px); font-size: 12px; line-height: 18px; }
+.qn-machine .qn-connection-status > span { position: relative; padding: 0 0 0 11px; border: 0; font-size: inherit; line-height: inherit; }
+.qn-machine .qn-connection-status > span::before { content: '·'; position: absolute; left: 0; width: 11px; text-align: center; color: var(--color-qn-muted); }
+.qn-machine .qn-connection-menu { min-width: 40px; min-height: 44px; }
+.qn-wire { position: relative; z-index: 1; }
+/* 各条线从本机同一点散开，收发中的压在最上面。 */
+.qn-wire:has([data-flow]) { z-index: 2; }
+.qn-wire svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  --qn-link: var(--color-qn-dim);
+}
+.qn-wire [data-state="connecting"] { --qn-link: var(--color-qn-warn); }
+@media (max-width: 380px) {
+  .qn-machine .qn-row-trigger { gap: 8px; padding-left: 9px; }
+  .qn-machine { --qn-device-icon-size: 30px; }
+}
+
+/* 机器切换栏：所有设备在同一条轨道里。它只是辅助信息，轨道和当前项都用半透明底，不抢下方列表的注意力。整条高 44px，与触控高度一致。 */
+.qn-machine-switcher {
+  display: flex;
+  max-width: 560px;
+  height: 44px;
+  margin-bottom: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-qn-segment-track) 45%, transparent);
+}
+
+.qn-machine-tabs {
+  --qn-fade-before: 0px;
+  --qn-fade-after: 0px;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  /* 还能继续滑动的一侧渐隐。 */
+  mask-image: linear-gradient(90deg, transparent, #000 var(--qn-fade-before), #000 calc(100% - var(--qn-fade-after)), transparent);
+}
+
+.qn-machine-tabs[data-more-before] { --qn-fade-before: 28px; }
+.qn-machine-tabs[data-more-after] { --qn-fade-after: 28px; }
+
+.qn-machine-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-qn-text);
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  transition: background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
+}
+
+/* 触控区补足轨道上下的内圈。 */
+.qn-machine-tab::before {
+  position: absolute;
+  inset: -4px 0;
+  content: "";
+}
+
+.qn-machine-tab[data-tone="muted"] { color: var(--color-qn-muted); }
+
+.qn-machine-tab[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-qn-segment-thumb) 55%, transparent);
+  color: var(--color-qn-segment-text);
+  font-weight: 500;
+}
+
+.qn-machine-tab:not([aria-pressed="true"]):active,
+.qn-machine-all:is(:active, [aria-expanded="true"]) { background: var(--qn-press); }
+
+.qn-machine-tab:focus-visible,
+.qn-machine-all:focus-visible {
+  outline-color: var(--color-qn-muted);
+  outline-offset: -2px;
+}
+
+.qn-machine-tab-name {
+  max-width: min(42vw, 200px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.qn-machine-tab small {
+  color: var(--color-qn-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.qn-machine-tab[data-tone="danger"] small { color: var(--color-qn-danger); }
+.qn-machine-tab .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+
+.qn-machine-all {
+  display: grid;
+  width: 44px;
+  flex: none;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-qn-muted);
+}
+
+.qn-machine-notice {
+  margin: 0 0 8px;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+}
+
+.qn-machines-title {
+  margin: 4px 2px 0;
+  color: var(--color-qn-muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.qn-machines-title + .qn-connection-list { margin-top: 8px; }
+
+/* 加入申请的核对数字：要隔着一段距离和电脑屏幕对照，字号放大。 */
+.qn-join-code {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  padding: 12px 16px;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-join-code strong {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+/* Hub 设备：每台一行，所有设备合成一张卡片。 */
+.qn-hub-list {
+  overflow: hidden;
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+  padding-block: 4px;
+}
+
+.qn-hub-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 56px;
+  padding: 6px 4px 6px 12px;
+}
+
+.qn-hub-row .qn-connection-status { margin-top: 2px; }
+
+/* 列表和卡片里每行都有的小操作：可见部分收成小胶囊，触控高度仍为 44px。 */
+.qn-pill-action {
+  position: relative;
+  flex-shrink: 0;
+  min-height: 32px;
+  min-width: 52px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.qn-pill-action::before {
+  position: absolute;
+  inset: -6px 0;
+  content: "";
+}
+
+.qn-hub-revoke {
+  padding-inline: 8px;
+  color: var(--color-qn-muted);
+}
+
+.qn-hub-revoke[aria-expanded="true"] { color: var(--color-qn-danger); }
+
+/* 每行都有的操作用浅青底，不与页面唯一的主按钮抢眼。 */
+.qn-pill-action[data-accent] {
+  background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-card));
+  color: var(--color-qn-accent);
+  font-weight: 600;
+}
+
+.qn-hub-icon {
+  flex-shrink: 0;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.qn-hub-logout {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding-inline: 8px;
+  color: var(--color-qn-muted);
 }
 
 /* Hub 和添加连接合成一组，紧接在电脑卡片下面。 */

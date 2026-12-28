@@ -170,7 +170,8 @@ it('运行中的终端聊天沿用普通聊天的状态条和阶段文案，预�
   expect(progress()?.textContent).toBe('Claude 正在思考…')
   await act(() => publish({ ...busy, items: [user], preview: '预览内容' }))
   expect(progress()).toBeNull()
-  expect(host.querySelector('.qn-markdown.qn-streaming p')?.textContent).toBe('预览内容')
+  expect(host.querySelector('.qn-streaming')).toBeNull()
+  expect(host.querySelector('section[aria-label="回复预览"].qn-markdown p')?.textContent).toBe('预览内容')
   expect(host.textContent).not.toContain('回复预览')
   await act(() => publish({ ...busy, items: [user], blocked: true, panel: { kind: 'permission', text: '需要确认' } }))
   expect(progress()).toBeNull()
@@ -287,8 +288,9 @@ it('终端聊天从空环更新用量，查看分项时保留草稿且不提交�
         last: { totalTokens: 8000, inputTokens: 7000, outputTokens: 1000, cachedInputTokens: 400, cacheWriteInputTokens: 100 } } }))
     await act(() => button('查看上下文，上下文已用 4%').click())
     const text = host.querySelector('[aria-label="对话用量"]')?.textContent
+    expect(host.querySelector('.qn-ctx .qn-ctx-head')?.textContent).toContain('— tok/s')
     expect(text).toContain('其中缓存命中')
-    expect(text).toContain('最近一轮工具调用')
+    expect(text).toContain('工具调用')
     expect(text).toContain('估算')
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="对话用量"] [aria-label="关闭"]')!.click())
     expect(send).not.toHaveBeenCalled()
@@ -1147,6 +1149,31 @@ it.each([
   }
 })
 
+it.each([true, false])('新聊天首条消息送达后先在对话列表占位（新聊天 %s）', async (newChat) => {
+  const rememberSentThread = vi.fn()
+  const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true)
+  const previousRemember = useApp.getState().rememberSentThread
+  const previous = request.getMockImplementation()!
+  request.mockImplementation(async (...args) => args[1] === 'mobile.term.list'
+    ? { terminals: [{ ...terminal, agent: { ...terminal.agent!, ...(newChat ? { newChat: true } : {}) } }] } : previous(...args))
+  createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
+  useApp.setState({ rememberSentThread })
+  try {
+    await mount('chat')
+    flushXterm()
+    await act(() => editMessage('看看日志'))
+    await act(() => button('发送').click())
+    // 未确认送达时不占位，避免列表里出现不存在的对话。
+    expect(rememberSentThread).not.toHaveBeenCalled()
+    await act(() => button('发送').click())
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(rememberSentThread.mock.calls).toEqual(newChat
+      ? [[{ desktopId: 'desktop', targetId: project.targetId, agent: 'claude', threadId: 'session-a' }, project.path, '看看日志']] : [])
+  } finally {
+    useApp.setState({ rememberSentThread: previousRemember })
+  }
+})
+
 it('手机聊天复用项目文件搜索，触摸与键盘选中后按 CLI 规则引用，不直接提交', async () => {
   const send = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({ start: () => push(state), send, dispose() {} }))
@@ -1252,21 +1279,19 @@ it('引用斜杠命令时使用聊天引文格式，不调用终端命令', asyn
     await mount('chat')
     flushXterm()
     await act(() => button('消息操作').click())
-    await act(() => button('引用到对话').click())
-    expect(host.querySelector('.qn-quote-draft-text')?.textContent).toBe('/permissions')
+    await act(() => button('回复').click())
+    expect(button('取消回复').parentElement?.textContent).toBe('回复/permissions')
+    expect(document.activeElement).toBe(chatInput())
     expect(chatInput().value).toBe('')
-    await act(() => button('引用').click())
-    expect(button('1 条引用')).toBeDefined()
     expect(send).not.toHaveBeenCalled()
     await act(() => button('发送').click())
-    expect(send).toHaveBeenCalledWith('> /permissions', undefined, expect.any(Function))
+    expect(send).toHaveBeenCalledWith('> 回复你之前的这条消息：\n> /permissions', undefined, expect.any(Function))
     // 技能带引用时 /技能名 仍在开头，引用接在参数后面。
     await act(() => button('消息操作').click())
-    await act(() => button('引用到对话').click())
-    await act(() => button('引用').click())
+    await act(() => button('回复').click())
     await act(() => editMessage('/sshctl 检查'))
     await act(() => button('发送').click())
-    expect(send).toHaveBeenLastCalledWith('/sshctl 检查\n\n> /permissions', undefined, expect.any(Function))
+    expect(send).toHaveBeenLastCalledWith('/sshctl 检查\n\n> 回复你之前的这条消息：\n> /permissions', undefined, expect.any(Function))
     expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   } finally {
     for (const method of methods) Reflect.deleteProperty(dialog, method)
@@ -1331,8 +1356,9 @@ it('从终端操作触屏查找正文，切回终端只提供输出搜索，草�
   }
 })
 
-it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿', async () => {
+it('手机终端历史消息可以继续和回退重发，保留原草稿', async () => {
   const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(false)
   const methods = ['showModal', 'close'] as const
   for (const name of methods) Object.defineProperty(HTMLDialogElement.prototype, name, {
     configurable: true, value(this: HTMLDialogElement) { this.open = name === 'showModal' },
@@ -1340,9 +1366,9 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
   try {
     createChat.mockImplementation((_rpc, _screen, push) => ({
       start: () => push({
-        ...state, items: [{ kind: 'user', id: 'u', text: '原始问题' }], rewindPicker: true,
+        ...state, canRewindTo: true, items: [{ kind: 'user', id: 'u', text: '原始问题' }], rewindPicker: true,
         history: { hasUser: true, editable: new Set(['u']), interruptedUserId: 'u' },
-      }), send, dispose() {},
+      }), send, resend, dispose() {},
     }))
     await mount('chat')
     flushXterm()
@@ -1362,11 +1388,11 @@ it('手机终端历史消息可以继续和编辑成新一轮，保留原草稿'
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, '新一轮问题')
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
-    send.mockResolvedValueOnce(false)
     await act(() => button('重新发送').click())
-    expect(send).toHaveBeenLastCalledWith('新一轮问题', undefined, expect.any(Function))
+    expect(resend).toHaveBeenCalledExactlyOnceWith('u', '新一轮问题', undefined, expect.any(Function), undefined)
+    expect(send).toHaveBeenCalledOnce()
     expect(field.value).toBe('新一轮问题')
-    await act(() => send.mock.calls.at(-1)![2]())
+    await act(() => resend.mock.calls.at(-1)![3]())
     expect(host.querySelector('.qn-revision-editor')).toBeNull()
     expect(chatInput().value).toBe('未发送的草稿')
   } finally {
@@ -1378,11 +1404,11 @@ it('编辑带图的已发消息时显示缩略图和图片标签，移除后只�
   const long = '12345678901234567890abcdefg.png'
   const urls = ['YQ==', 'Yg==', 'Yw=='].map((data) => `data:image/png;base64,${data}`)
   const note = (names: string[]) => '\n\n附图编号（按本条消息中图片的先后顺序）：\n' + names.map((name, index) => `${index + 1}. [${name}]`).join('\n')
-  const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) },
+    start: () => push({ ...state, canRewindTo: true, history: { hasUser: true, editable: new Set(['u']) },
       items: [{ kind: 'user', id: 'u', text: `看 [a.png] [${long}] [c.png]${note(['a.png', long, 'c.png'])}`, images: urls }] }),
-    send, dispose() {},
+    resend, dispose() {},
   }))
   await mount('chat')
   flushXterm()
@@ -1404,18 +1430,18 @@ it('编辑带图的已发消息时显示缩略图和图片标签，移除后只�
   })
   expect(dialog.querySelectorAll('.qn-composer-image')).toHaveLength(1)
   await act(() => button('重新发送').click())
-  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-  expect(send).toHaveBeenCalledWith(`只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
+  await vi.waitFor(() => expect(resend).toHaveBeenCalledOnce())
+  expect(resend).toHaveBeenCalledWith('u', `只看 [${long}]`, [`/work/pasted files/${long}`], expect.any(Function), [urls[1]])
 })
 
 it('编辑已发消息时粘贴的图片显示缩略图和标签，与正文一起上传重发，也可移除', async () => {
-  const send = vi.fn().mockResolvedValue(true)
+  const resend = vi.fn().mockResolvedValue(true)
   const urls = ['data:image/png;base64,YQ==', 'data:image/png;base64,Yg==']
   const prepare = vi.spyOn(browserImages, 'prepareBrowserImages').mockResolvedValue({ skipped: 1, heifUnsupported: 0, overLimit: 0,
     images: [{ name: 'a.png', mime: 'image/png', dataUrl: urls[0]! }, { name: 'b.png', mime: 'image/png', dataUrl: urls[1]! }] })
   createChat.mockImplementation((_rpc, _screen, push) => ({
-    start: () => push({ ...state, history: { hasUser: true, editable: new Set(['u']) }, items: [{ kind: 'user', id: 'u', text: 'fix' }] }),
-    send, dispose() {},
+    start: () => push({ ...state, canRewindTo: true, history: { hasUser: true, editable: new Set(['u']) }, items: [{ kind: 'user', id: 'u', text: 'fix' }] }),
+    resend, dispose() {},
   }))
   await mount('chat')
   flushXterm()
@@ -1434,8 +1460,8 @@ it('编辑已发消息时粘贴的图片显示缩略图和标签，与正文一�
     await act(() => dialog.querySelector<HTMLButtonElement>('[aria-label="移除图片 a.png"]')!.click())
     expect(field.value).not.toContain('a.png')
     await act(() => button('重新发送').click())
-    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce())
-    expect(send).toHaveBeenCalledWith(expect.stringMatching(/fix.*\[b\.png\]|\[b\.png\].*fix/), ['/work/pasted files/b.png'], expect.any(Function), [urls[1]])
+    await vi.waitFor(() => expect(resend).toHaveBeenCalledOnce())
+    expect(resend).toHaveBeenCalledWith('u', expect.stringMatching(/fix.*\[b\.png\]|\[b\.png\].*fix/), ['/work/pasted files/b.png'], expect.any(Function), [urls[1]])
   } finally {
     prepare.mockRestore()
   }
@@ -2054,7 +2080,7 @@ it.each(['permission', 'question'] as const)('用户主动在聊天内处理 %s�
   expect(raw.hasAttribute('inert')).toBe(true)
 })
 
-it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜单时临时显示原终端', async () => {
+it('历史编辑区禁止追加发送，仅支持且确认打开菜单时临时显示原终端', async () => {
   const send = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   const resend = vi.fn().mockResolvedValue(true)
   const methods = ['showModal', 'close'] as const
@@ -2075,7 +2101,11 @@ it('历史编辑区区分新一轮与原生回退，仅支持且确认打开菜�
     flushXterm()
     await act(() => editMessage('原聊天草稿'))
     await act(() => button('编辑消息').click())
-    expect(host.textContent).toContain('修改后的消息将在当前对话开启新一轮。')
+    expect(host.textContent).toContain('当前终端无法自动回退')
+    expect(button('重新发送').disabled).toBe(true)
+    await act(() => button('重新发送').click())
+    expect(send).not.toHaveBeenCalled()
+    expect(resend).not.toHaveBeenCalled()
     expect(button('打开回退菜单')).toBeUndefined()
     await act(() => publish({ ...loaded, rewindPicker: true }))
     expect(host.textContent).toContain('恢复代码会修改工作目录中的文件。')
@@ -2391,6 +2421,9 @@ it('移到新对话的排队消息在就绪前改动过时不自动发送', asyn
 it('终端聊天列出后台任务，空闲时确认后停止，不可停止时转到终端', async () => {
   let finish!: (stopped: boolean) => void
   const stopTask = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
+  const withTasks = { ...terminal, status: { state: 'done', backgroundTasks: 1 } }
+  request.mockImplementation(async (_project, method) => method === 'mobile.term.list' ? { terminals: [withTasks] }
+    : method === 'mobile.term.attach' ? { ...withTasks, mode: 'replay', chunks: [{ seq: 1, data: btoa('abc') }] } : {})
   const task = { id: 'dev', type: 'local_bash', description: '启动开发服务', startedAt: 2 }
   const view: TerminalChatState = { ...state, canStopTask: true, backgroundTasks: [task, { ...task, id: 'stale', description: '上个进程的任务', startedAt: 0 }] }
   let publish!: (next: TerminalChatState) => void
@@ -2400,7 +2433,11 @@ it('终端聊天列出后台任务，空闲时确认后停止，不可停止时�
   })
   await mount('chat')
   const find = (text: string) => [...document.querySelectorAll('button')].find((item) => item.textContent === text)
-  await act(() => find('后台任务（1）')!.click())
+  const dock = () => host.querySelector<HTMLButtonElement>('.qn-status-dock[data-state="open"] [aria-label="后台任务（1）"]')
+  expect(host.querySelector('.qn-run-strip')).toBeNull()
+  expect(host.querySelector('.qn-chat-header')?.textContent).toContain('运行中')
+  expect(host.textContent).not.toContain('后台任务仍在运行')
+  await act(() => dock()!.click())
   expect(document.body.textContent).not.toContain('上个进程的任务')
   await act(() => document.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
   await act(() => find('停止任务')!.click())
@@ -2415,6 +2452,6 @@ it('终端聊天列出后台任务，空闲时确认后停止，不可停止时�
   expect(find('停止任务')).toBeUndefined()
   expect(find('前往终端')).toBeDefined()
   await act(() => publish({ ...view, backgroundTasks: undefined }))
-  expect(find('后台任务（1）')).toBeUndefined()
+  expect(dock()).toBeNull()
   expect(find('停止任务')).toBeUndefined()
 })

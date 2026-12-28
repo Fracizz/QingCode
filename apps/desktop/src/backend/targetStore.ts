@@ -58,6 +58,17 @@ function parseSshTarget(x: unknown): SshTarget | null {
 }
 
 const FINGERPRINT = /^[0-9a-f]{64}$/
+const MEMBER_ID = /^[0-9a-f]{32}$/
+const LAN_ADDRESS = /^(?:\d{1,3}\.){3}\d{1,3}:\d{1,5}$/
+
+function parseTargetNode(x: unknown): DirectTarget['node'] {
+  if (!isRecord(x) || typeof x.memberId !== 'string' || !MEMBER_ID.test(x.memberId)) return
+  const lan = Array.isArray(x.lan)
+    ? x.lan.filter((item): item is string => typeof item === 'string' && LAN_ADDRESS.test(item)).slice(0, 8)
+    : []
+  const name = typeof x.name === 'string' && x.name ? { name: x.name.slice(0, 128) } : {}
+  return { memberId: x.memberId, ...name, ...(lan.length ? { lan } : {}) }
+}
 
 function parseSshDirect(x: unknown): SshDirect | null {
   if (!isRecord(x)) return null
@@ -79,7 +90,7 @@ export function setSshDirect(
   const { direct: _old, ...rest } = current
   const next: SshTarget = direct ? { ...rest, direct } : rest
   const list = targets.map((t) => (t.id === id ? next : t))
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 function parseDirectTarget(x: unknown): DirectTarget | null {
@@ -89,11 +100,13 @@ function parseDirectTarget(x: unknown): DirectTarget | null {
   if (typeof x.port !== 'number' || !Number.isInteger(x.port)) return null
   if (typeof x.fingerprint !== 'string' || !FINGERPRINT.test(x.fingerprint)) return null
   const note = isTargetNote(x.note) ? x.note.trim() : ''
+  const node = parseTargetNode(x.node)
   // token 只在 secrets 里，白名单重建避免写回磁盘。
   return {
     id: x.id, kind: 'direct', name: x.name, host: x.host, port: x.port, fingerprint: x.fingerprint,
     ...(note ? { note } : {}),
     ...(typeof x.enabled === 'boolean' ? { enabled: x.enabled } : {}),
+    ...(node ? { node } : {}),
   }
 }
 
@@ -104,7 +117,9 @@ function parseRemoteTarget(x: unknown): SshTarget | DirectTarget | null {
 // 本机目标永远存在且排在首位；无效或损坏的条目直接忽略。
 export function normalizeTargets(raw: unknown): Target[] {
   const items = Array.isArray(raw) ? raw : []
-  const result: Target[] = [LOCAL_TARGET]
+  // 本机的身份固定，磁盘只可覆盖启用状态。
+  const disabled = items.some((item) => isRecord(item) && item.id === LOCAL_TARGET.id && item.kind === 'local' && item.enabled === false)
+  const result: Target[] = [disabled ? { ...LOCAL_TARGET, enabled: false } : LOCAL_TARGET]
   const seen = new Set<string>([LOCAL_TARGET.id])
   for (const item of items) {
     const target = parseRemoteTarget(item)
@@ -116,11 +131,8 @@ export function normalizeTargets(raw: unknown): Target[] {
 }
 
 export function serializeTargets(targets: readonly Target[]): string {
-  // 经 parseSshTarget 白名单重建，避免把上游附带的密码等字段写回磁盘。
-  const stored = targets
-    .filter((t) => t.kind !== 'local')
-    .map((t) => parseRemoteTarget(t))
-    .filter((t): t is SshTarget | DirectTarget => t !== null)
+  // 白名单重建，默认启用的本机沿用旧格式，不占用条目。
+  const stored = normalizeTargets(targets).filter((target) => target.kind !== 'local' || target.enabled === false)
   return JSON.stringify(stored, null, 2) + '\n'
 }
 
@@ -153,7 +165,7 @@ export function upsertTarget(
   const existing = list.findIndex((t) => t.id === id)
   if (existing >= 0) list[existing] = next
   else list.push(next)
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 export function upsertDirectTarget(
@@ -163,7 +175,7 @@ export function upsertDirectTarget(
 ): { targets: Target[]; target: DirectTarget } {
   const id = input.id && input.id !== 'local' ? input.id : newId
   const previous = targets.find((t) => t.id === id)
-  const { enabled, note: previousNote } = previous?.kind === 'direct' ? previous : {}
+  const { enabled, note: previousNote, node } = previous?.kind === 'direct' ? previous : {}
   const note = input.note ?? previousNote
   const next: DirectTarget = {
     id,
@@ -174,16 +186,18 @@ export function upsertDirectTarget(
     port: input.port,
     fingerprint: input.fingerprint,
     ...(enabled !== undefined ? { enabled } : {}),
+    // 编辑名称、备注不应让账户节点失去身份；指纹换了就是另一台机器。
+    ...(node && previous?.kind === 'direct' && previous.fingerprint === input.fingerprint ? { node } : {}),
   }
   const list = [...targets]
   const existing = list.findIndex((t) => t.id === id)
   if (existing >= 0) list[existing] = next
   else list.push(next)
-  return { targets: normalizeTargets(list.filter((t) => t.kind !== 'local')), target: next }
+  return { targets: normalizeTargets(list), target: next }
 }
 
 export function removeTarget(targets: readonly Target[], id: string): Target[] {
-  return normalizeTargets(targets.filter((t) => t.kind !== 'local' && t.id !== id))
+  return normalizeTargets(targets.filter((t) => t.kind === 'local' || t.id !== id))
 }
 
 export function createTargetId(): string {
@@ -212,9 +226,15 @@ export async function readSavedTargetIds(userData: string): Promise<Set<string> 
   return ids
 }
 
+const nameListeners = new Set<(userData: string) => void>()
+
+export function onSshNameChanged(listener: (userData: string) => void): () => void {
+  nameListeners.add(listener)
+  return () => { nameListeners.delete(listener) }
+}
+
 export function writeTargets(userData: string, targets: readonly Target[]): Promise<void> {
-  const file = join(userData, TARGETS_FILE)
-  return withFileMutation(file, () => writeFileAtomically(file, serializeTargets(targets)))
+  return withTargetMutation(userData, (_current, write) => write(targets))
 }
 
 export function withTargetMutation<T>(
@@ -222,6 +242,14 @@ export function withTargetMutation<T>(
   mutate: (current: readonly Target[], write: (next: readonly Target[]) => Promise<void>) => Promise<T>,
 ): Promise<T> {
   const file = join(userData, TARGETS_FILE)
-  return withFileMutation(file, async () =>
-    mutate(await readTargets(userData), (next) => writeFileAtomically(file, serializeTargets(next))))
+  return withFileMutation(file, async () => {
+    const current = await readTargets(userData)
+    return mutate(current, async (next) => {
+      await writeFileAtomically(file, serializeTargets(next))
+      const names = new Map(current.filter((target) => target.kind === 'ssh').map((target) => [target.id, target.name]))
+      if (next.some((target) => target.kind === 'ssh' && names.has(target.id) && names.get(target.id) !== target.name)) {
+        for (const listener of nameListeners) listener(userData)
+      }
+    })
+  })
 }

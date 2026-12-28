@@ -59,8 +59,11 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   private WebView webView;
   private NativeBridge bridge;
+  private LaunchGuard launchGuard;
+  private ShareInbox shareInbox;
+  private boolean webStarted;
   private volatile boolean destroyed;
-  private boolean resumed;
+  private volatile boolean resumed;
   private long pausedAt = -1L;
   private boolean desktopConnectionActive;
   private boolean connectionServiceStarted;
@@ -72,12 +75,16 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private long networkRevision;
   /** 状态栏高度（CSS px）：页面画到状态栏下面，由前端自己留出这段空白。 */
   private float safeTopCss;
+  private float safeLeftCss;
+  private float safeRightCss;
   /** 输入框避开底部圆角还需抬高的距离（CSS px）；读不到圆角时为负，页面用默认间距。 */
   private float cornerGapCss = -1;
   private final AtomicReference<String> pendingPairing = new AtomicReference<>();
 
   @Override protected void onCreate(Bundle saved) {
     super.onCreate(saved);
+    launchGuard = new LaunchGuard(this);
+    shareInbox = new ShareInbox(this);
     configureWindow();
     applyKeepScreenOn();
 
@@ -90,16 +97,16 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     root.addView(webView, new FrameLayout.LayoutParams(
       FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
     configureWebView(webView);
-    bridge = new NativeBridge(this, this);
+    bridge = new NativeBridge(this, this, shareInbox);
     webView.addJavascriptInterface(bridge, "QnNative");
     setContentView(root);
     root.requestApplyInsets();
     capturePairingIntent(getIntent());
+    if (saved == null) captureShareIntent(getIntent());
     if (Build.VERSION.SDK_INT >= 33) {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::onBackPressed);
     }
     watchDefaultNetwork();
-    webView.loadUrl(START_URL);
   }
 
   private void watchDefaultNetwork() {
@@ -132,6 +139,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private synchronized long observeNetwork(Network network) {
     if (Objects.equals(defaultNetwork, network)) return -1;
     defaultNetwork = network;
+    PinnedHttps.forgetConnections();
     return ++networkRevision;
   }
 
@@ -149,9 +157,10 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override protected void onResume() {
     super.onResume();
     resumed = true;
-    DesktopConnectionService.setBackground(false);
+    beginWebLaunch();
+    BackgroundDownloads.get(this).resumeIfNeeded();
+    stopConnectionService();
     if (bridge != null) bridge.setEventsEnabled(true);
-    updateConnectionService();
     if (webView != null) {
       long awayMs = pausedAt < 0 ? 0 : SystemClock.elapsedRealtime() - pausedAt;
       pausedAt = -1L;
@@ -163,7 +172,17 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override protected void onPause() {
     resumed = false;
-    DesktopConnectionService.setBackground(connectionServiceStarted);
+    launchGuard.background(isFinishing());
+    // 趁窗口仍可见时交给前台服务。日常使用应用时由页面自己维持连接。
+    if (!isFinishing() && desktopConnectionActive && backgroundConnectionEnabled()) {
+      try {
+        startForegroundService(new Intent(this, DesktopConnectionService.class));
+        connectionServiceStarted = true;
+        DesktopConnectionService.setBackground(true);
+      } catch (IllegalStateException | SecurityException ignored) {
+        // 系统限制启动时按未开启后台连接处理，回前台再接回事件流。
+      }
+    }
     pausedAt = SystemClock.elapsedRealtime();
     // 后台连接开启时 WebView 不暂停，页面可能仍是 visible；显式通知页面把排队消息交给电脑代发。
     if (webView != null) webView.evaluateJavascript("if (typeof window.__qnPause === 'function') window.__qnPause()", null);
@@ -185,8 +204,41 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     webView.evaluateJavascript("if (typeof window.__qnSystemTheme === 'function') window.__qnSystemTheme(" + light + ")", null);
   }
 
+  @Override public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    // 锁屏上点按后，onResume 可能早于系统解锁。获得焦点时再尝试领取去向。
+    if (hasFocus && resumed && webView != null && !destroyed) {
+      beginWebLaunch();
+      webView.evaluateJavascript("window.dispatchEvent(new Event('qn-notification-focus'))", null);
+      notifyShares();
+    }
+  }
+
+  private void beginWebLaunch() {
+    android.app.KeyguardManager keyguard = getSystemService(android.app.KeyguardManager.class);
+    if (keyguard != null && keyguard.isDeviceLocked()) return;
+    launchGuard.foreground();
+    if (!webStarted && webView != null) {
+      webStarted = true;
+      webView.loadUrl(START_URL);
+    }
+  }
+
+  @Override public boolean launchSafeMode() { return launchGuard.safeMode(); }
+
+  @Override public void openNormalLaunch() {
+    runOnUiThread(() -> {
+      if (!resumed || destroyed || webView == null || !launchGuard.safeMode()) return;
+      var keyguard = getSystemService(android.app.KeyguardManager.class);
+      if (keyguard != null && keyguard.isDeviceLocked()) return;
+      launchGuard.openNormally();
+      webView.reload();
+    });
+  }
+
   @Override protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
+    if (captureShareIntent(intent)) return;
     if (!capturePairingIntent(intent) || webView == null) return;
     String link = pendingPairing.get();
     if (link == null) return;
@@ -194,6 +246,28 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       + Json.quote(link) + ") === true", value -> {
         if ("true".equals(value)) pendingPairing.compareAndSet(link, null);
       });
+  }
+
+  private boolean captureShareIntent(Intent intent) {
+    if (!ShareInbox.accepts(intent)) return false;
+    // 不把分享内容留在 Activity 的启动 Intent 里，重建时由待处理队列恢复。
+    setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
+    shareInbox.capture(intent, this::notifyShares, () -> {
+      if (canReadShares()) android.widget.Toast.makeText(this, R.string.share_inbox_unavailable, android.widget.Toast.LENGTH_LONG).show();
+    });
+    return true;
+  }
+
+  private void notifyShares() {
+    if (canReadShares() && webView != null) {
+      webView.evaluateJavascript("window.dispatchEvent(new Event('qn-share-changed'))", null);
+    }
+  }
+
+  @Override public boolean canReadShares() {
+    if (!resumed || destroyed) return false;
+    var keyguard = getSystemService(android.app.KeyguardManager.class);
+    return keyguard == null || !keyguard.isDeviceLocked();
   }
 
   @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -211,7 +285,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     String link = NativeFileRules.pairingLink(intent.getDataString());
     if (link == null) return false;
     pendingPairing.set(link);
-    // 创建 Activity 时去掉链接中的配对密码，避免系统重建时重复导入。
+    // 创建 Activity 时去掉链接中的配对密码或加入码，避免系统重建时重复导入。
     setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
     return true;
   }
@@ -230,7 +304,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
   @Override public void setBackgroundConnectionEnabled(boolean enabled) {
     getSharedPreferences("app_preferences", MODE_PRIVATE).edit().putBoolean("background_connection", enabled).apply();
-    runOnUiThread(this::updateConnectionService);
+    if (!enabled) runOnUiThread(this::stopConnectionService);
   }
 
   @Override public boolean keepScreenOn() {
@@ -259,7 +333,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
         if (controller == null) return;
         int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         controller.setSystemBarsAppearance(light ? mask : 0, mask);
-        // 沉浸式窗口由 WebView 绘制顶部，侧边和底部的原生留白与页面同色。
+        // 沉浸式窗口由 WebView 绘制顶部和两侧，底部的原生留白与页面同色。
         if (webView != null && webView.getParent() instanceof View) {
           ((View) webView.getParent()).setBackgroundColor(color);
         }
@@ -275,7 +349,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   @Override public void setDesktopConnectionActive(boolean active) {
     runOnUiThread(() -> {
       desktopConnectionActive = active;
-      updateConnectionService();
+      if (!active) stopConnectionService();
     });
   }
 
@@ -284,42 +358,23 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       if (destroyed) return;
       DesktopConnectionService.renameChannel(this);
       ProjectDownloadService.renameChannel(this);
-      if (!connectionServiceStarted) return;
-      try {
-        startForegroundService(new Intent(this, DesktopConnectionService.class));
-      } catch (IllegalStateException | SecurityException ignored) {
-        // 系统限制启动时保留旧文字，下次启动服务时更新。
-      }
     });
   }
 
-  private void updateConnectionService() {
-    if (destroyed) return;
-    Intent intent = new Intent(this, DesktopConnectionService.class);
-    if (!desktopConnectionActive || !backgroundConnectionEnabled()) {
-      if (connectionServiceStarted) {
-        stopService(intent);
-        connectionServiceStarted = false;
-        DesktopConnectionService.setBackground(false);
-        if (!resumed) {
-          if (bridge != null) bridge.setEventsEnabled(false);
-          if (webView != null) webView.onPause();
-        }
-      }
-    } else if (resumed && !connectionServiceStarted) {
-      try {
-        startForegroundService(intent);
-        connectionServiceStarted = true;
-      } catch (IllegalStateException | SecurityException ignored) {
-        // 后台启动受系统限制，回到前台后再尝试。
-      }
+  private void stopConnectionService() {
+    if (!connectionServiceStarted) return;
+    connectionServiceStarted = false;
+    DesktopConnectionService.setBackground(false);
+    if (!resumed && !destroyed) {
+      if (bridge != null) bridge.setEventsEnabled(false);
+      if (webView != null) webView.onPause();
     }
   }
 
   @Override protected void onDestroy() {
     destroyed = true;
     if (networkCallback != null) connectivity.unregisterNetworkCallback(networkCallback);
-    if (connectionServiceStarted) stopService(new Intent(this, DesktopConnectionService.class));
+    stopConnectionService();
     if (bridge != null) bridge.close();
     if (webView != null) {
       webView.removeJavascriptInterface("QnNative");
@@ -433,11 +488,13 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       // 键盘、刘海和系统栏由原生层合并，WebView 只计算实际可用大小。
       Insets safe = windowInsets.getInsets(WindowInsets.Type.systemBars()
         | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-      // 顶部不由原生让位：WebView 延伸到状态栏下方（沉浸式），高度交给页面的 --qn-safe-top。
-      view.setPadding(safe.left, 0, safe.right, safe.bottom);
+      // 顶部和左右不由原生让位：WebView 铺到状态栏、刘海和侧边导航栏下方，距离交给页面的 --qn-safe-*。
+      view.setPadding(0, 0, 0, safe.bottom);
       Insets top = windowInsets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
       float density = getResources().getDisplayMetrics().density;
       safeTopCss = top.top / density;
+      safeLeftCss = safe.left / density;
+      safeRightCss = safe.right / density;
       cornerGapCss = cornerGap(windowInsets, safe, density);
       pushSafeArea();
       return WindowInsets.CONSUMED;
@@ -457,9 +514,13 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private void pushSafeArea() {
     if (destroyed || webView == null) return;
     String top = String.format(Locale.ROOT, "%.2fpx", safeTopCss);
+    String left = String.format(Locale.ROOT, "%.2fpx", safeLeftCss);
+    String right = String.format(Locale.ROOT, "%.2fpx", safeRightCss);
     String corner = cornerGapCss < 0 ? "" : String.format(Locale.ROOT, "%.2fpx", cornerGapCss);
     // 空字符串会移除变量，样式回落到默认间距。
     webView.evaluateJavascript("document.documentElement.style.setProperty('--qn-safe-top'," + Json.quote(top) + ");"
+      + "document.documentElement.style.setProperty('--qn-safe-left'," + Json.quote(left) + ");"
+      + "document.documentElement.style.setProperty('--qn-safe-right'," + Json.quote(right) + ");"
       + "document.documentElement.style.setProperty('--qn-corner-gap'," + Json.quote(corner) + ")", null);
   }
 
@@ -499,12 +560,22 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     view.setWebViewClient(new WebViewClient() {
       @Override public boolean onRenderProcessGone(WebView current, RenderProcessGoneDetail detail) {
         if (current != webView) return true;
+        launchGuard.rendererGone();
         if (current.getParent() instanceof ViewGroup) ((ViewGroup) current.getParent()).removeView(current);
         current.destroy();
         webView = null;
         if (bridge != null) bridge.close();
         bridge = null;
-        if (!destroyed && !isFinishing()) recreate();
+        if (!destroyed && !isFinishing()) {
+          if (launchGuard.safeMode()) {
+            new android.app.AlertDialog.Builder(MainActivity.this)
+              .setMessage(R.string.launch_safe_renderer_gone)
+              .setPositiveButton(R.string.launch_safe_retry, (dialog, action) -> recreate())
+              .setNegativeButton(android.R.string.cancel, (dialog, action) -> finish())
+              .setOnCancelListener(dialog -> finish())
+              .show();
+          } else recreate();
+        }
         return true;
       }
 
@@ -524,6 +595,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
 
       // 每次页面加载后重新下发安全区尺寸，原生侧的 insets 回调可能早于页面就绪。
       @Override public void onPageCommitVisible(WebView current, String url) {
+        if (current == webView) launchGuard.visible();
         pushSafeArea();
       }
 

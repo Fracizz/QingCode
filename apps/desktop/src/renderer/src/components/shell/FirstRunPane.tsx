@@ -48,7 +48,7 @@ export function FirstRunPane({ onLocal, onRemote, onImport, onDismiss }: {
   return (
     <div className="flex flex-1 flex-col items-center justify-center px-2 pb-6 pt-5 text-center">
       <FirstRunSteps current={1} />
-      <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('欢迎使用 QingCode Next')}</h1>
+      <h1 className="mt-5 text-3xl font-semibold tracking-tight text-qn-text">{t('欢迎使用 QingCode')}</h1>
       <p className="mt-2 max-w-lg text-balance text-ui-lg text-qn-muted">{t('用平常说话的方式告诉 AI 想做什么，它会帮你看代码、改文件、运行命令。')}</p>
       <h2 className="mt-6 text-ui-lg font-medium text-qn-text">{t('先选一个项目文件夹，它在哪里？')}</h2>
       <div className="mt-3 grid w-full max-w-lg gap-2 text-left">

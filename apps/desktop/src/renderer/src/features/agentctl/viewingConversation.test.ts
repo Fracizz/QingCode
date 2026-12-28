@@ -131,7 +131,7 @@ it('正看着时不提醒完成，出错和审批照常提醒，切走后恢复�
   turn('5', 'completed', 'other')
   resultRows = ['local/codex:other']
   turn('6', 'failed', 'other')
-  expect(showChatNotification.mock.calls.map(([body]) => body)).toEqual(['Codex 已完成本轮任务', 'Codex 运行出错，本轮已停止'])
+  expect(showChatNotification.mock.calls.map(([body]) => body)).toEqual(['Codex 对话已完成', 'Codex 对话出错了'])
   showChatNotification.mockClear()
   turn('2', 'failed')
   terminal({ state: 'blocked', kind: 'permission' })
@@ -140,6 +140,6 @@ it('正看着时不提醒完成，出错和审批照常提醒，切走后恢复�
   terminal({ state: 'working' })
   terminal({ state: 'done' })
   expect(showChatNotification.mock.calls.map(([body]) => body)).toEqual([
-    'Codex 运行出错，本轮已停止', 'Claude 等待你审批', 'Codex 已完成本轮任务', 'Claude 已完成本轮任务',
+    'Codex 对话出错了', 'Claude 等你审批', 'Codex 对话已完成', 'Claude 对话已完成',
   ])
 })

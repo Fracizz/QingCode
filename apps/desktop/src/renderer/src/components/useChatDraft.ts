@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
+import { addDraftQuote, mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
 import {
@@ -10,6 +10,7 @@ import { readImage, uploadToTarget } from '../lib/attachmentIo'
 import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
 import { startConversation } from '../features/terminal/agentConversation'
+import { takeHandoffDraft, useHandoff } from '../features/handoff/handoffStore'
 import { screenFiles, useImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
@@ -103,7 +104,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const addAnnotation = (quote: string, comment: string, screenshotId?: string) => {
     annotationCounter.current += 1
     const id = `annotation-${annotationCounter.current}`
-    setAnnotations((prev) => [...prev, { id, quote, comment, screenshotId }])
+    setAnnotations((prev) => addDraftQuote(prev, { id, quote, comment, screenshotId }))
   }
 
   const removeAnnotation = (id: string) => {
@@ -132,6 +133,15 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
         [currentAgent]: [...new Set([...(earlier.skills[currentAgent] ?? []), ...(later.skills[currentAgent] ?? [])])] },
     })
     let createdKey: string | null = null
+    // React 可能延后执行草稿更新。以本次独有的对象标记恢复的原稿，后续编辑或合并过的草稿绝不清除。
+    const restored = { ...sent }
+    const onLateDelivery = () => setDrafts(previous => {
+      const key = createdKey ?? draftKey
+      if (previous[key] !== restored) return previous
+      const next = { ...previous }
+      delete next[key]
+      return next
+    })
     let accepted = false
     sendingDraftKeys.current.add(draftKey)
     updateDraft((current) => ({
@@ -141,7 +151,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       skills: { ...current.skills, [currentAgent]: current.skills[currentAgent]?.filter((item) => !skills.includes(item)) },
     }))
     try {
-      accepted = await sendAndFollow(message, { input, mode, onThreadCreated: (threadId) => {
+      accepted = await sendAndFollow(message, { input, mode, onLateDelivery, onThreadCreated: (threadId) => {
         createdKey = JSON.stringify([currentTargetId, currentCwd, currentAgent, threadId])
       } })
     } catch (error) {
@@ -163,7 +173,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       if (hasDraft(remaining)) {
         const key = createdKey ?? draftKey
         const dest = next[key]
-        next[key] = dest ? merge(remaining, dest) : remaining
+        next[key] = dest ? merge(remaining, dest) : !accepted && !hasDraft(source) ? restored : remaining
       }
       return next
     })
@@ -352,6 +362,19 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       } : item
     })
   }
+
+  // 迁移来的对话预填说明和记录附件，已有草稿保留在后面。
+  const handoffPending = useHandoff((state) => !sideDraft && draftKey in state.drafts)
+  useLayoutEffect(() => {
+    const incoming = handoffPending ? takeHandoffDraft(draftKey) : undefined
+    if (!incoming) return
+    const { name, path, size } = incoming.file
+    updateDraft((item) => ({
+      ...item,
+      text: incoming.text + item.text,
+      attachments: [{ id: `handoff-${path}`, kind: 'file', name, size, localPath: '', targetPath: path, status: 'ready' }, ...item.attachments],
+    }))
+  }, [handoffPending, draftKey])
 
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {

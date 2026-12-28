@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from 'react'
-import { ArrowUpRight, ChevronRight, CircleAlert, FileDiff, MessageCircleMore, ShieldAlert } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, CircleAlert, FileDiff, Layers, MessageCircleMore, ShieldAlert } from 'lucide-react'
 import { AGENT_CAPABILITIES, basename, changeKindLabel, countDiffLines, t, translateMessage } from '@qn/codex-client'
+import { BackgroundTasksPanel } from '../../components/BackgroundTasksPanel'
+import type { BackgroundTasksState } from '../../components/backgroundTasksState'
 import { Collapse } from '../../components/Collapse'
 import { CommandDetails } from '../../components/MessageToolDetails'
 import { ChangeKindBadge } from '../../components/PatchView'
@@ -45,12 +47,13 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   onAttention: (key: string) => void
   onQuestion: (itemId: string) => void
   subagents?: ReactNode
-  backgroundTasks?: ReactNode
+  backgroundTasks?: BackgroundTasksState | null
   /** 还有更早的消息没加载，文件和验证不完整。 */
   partial?: boolean
 }) {
   const chatWidth = useUi((state) => state.chatWidth)
-  const collapsed = useUi((state) => state.turnDeliveryCollapsed)
+  // 窄窗里已打开的详情随窗口一起切回概览，关闭详情后恢复用户的折叠偏好。
+  const collapsed = useUi((state) => state.turnDeliveryCollapsed) && !backgroundTasks?.selectedTask
   const toggleCollapsed = useUi((state) => state.toggleTurnDelivery)
   const gitKey = repoKey(chat.targetId, cwd)
   const inRepo = useGit((state) => !!state.repos[gitKey]?.branchStatus)
@@ -71,7 +74,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
   if (!hasAttention && files.length === 0 && checks.length === 0 && !subagents && !backgroundTasks) return null
   // 收起后没有名称，用最主要的一项内容说明卡片里有什么。
   const outline = files.length ? t('{count} 个文件改动', { count: files.length }) : checks.length ? t('验证')
-    : subagents ? t('子代理') : backgroundTasks ? t('后台任务') : ''
+    : subagents ? t('子代理') : ''
 
   const review = (path?: string) => openReview({
     targetId: chat.targetId, cwd, chat: reviewChat(chat), path, files: reviewFiles(chat, files),
@@ -105,6 +108,10 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
         aria-label={collapsed ? undefined : t('收起')} data-qn-tip={collapsed ? t('展开') : t('收起')} onClick={toggleCollapsed}>
         {collapsed && outline && <span className="flex-1 truncate">{outline}</span>}
         {/* 收起后仍要看得到需要处理的事项。 */}
+        {collapsed && backgroundTasks && <span role="img" className="flex shrink-0 items-center gap-1 text-qn-accent"
+          aria-label={t('后台任务（{count}）', { count: backgroundTasks.tasks.length })}>
+          <Layers size={14} aria-hidden />{backgroundTasks.tasks.length}
+        </span>}
         {collapsed && hasAttention && <Badge tone="warn">{t('{count} 项待处理', { count: attentionCount })}</Badge>}
         {collapsed && failedChecks > 0 && <Badge tone="danger">{t('{count} 项失败', { count: failedChecks })}</Badge>}
         <ChevronRight size={12} className={cn('shrink-0 text-qn-muted transition-transform', !collapsed && 'rotate-90')} aria-hidden />
@@ -135,7 +142,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
         </button>}
       </DeliverySection>}
       {subagents}
-      {backgroundTasks}
+      {backgroundTasks && <BackgroundTasksPanel state={backgroundTasks} />}
       {files.length > 0 && <DeliverySection label={t('文件改动 · {count}', { count: files.length })} trailing={<>
         {total && <LineStats {...total} />}
         <button type="button" className="ml-auto inline-flex items-center gap-0.5 rounded-md px-1 text-qn-accent hover:bg-qn-hover"

@@ -42,20 +42,26 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
 | 模型速度档位 | ◐ | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID。Claude 仅 SDK 对话提供：`supportsFastMode` 的模型给出 `fast` 档，经用户确认费用后通过 SDK `settings.fastMode` 或 `applyFlagSettings` 生效，默认关闭。SDK 回报未生效时在对话中提示原因 |
+| 离开回顾（`terminalChatRecap`） | ◐ | — | — | 仅 Claude 终端聊天。按位置显示 CLI 写入的 away_summary，不生成或推测内容，SDK 不展示。 |
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode`，或整份目录都缺少此字段（旧缓存、别名表）时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | Claude 仅 SDK 模式支持，终端和终端聊天可归档。pi RPC 文档没有删除命令。 |
-| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
+| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。QingCode 新建的 pi 持久结构化对话在首轮成功后用同一模型额外请求一次简短标题，手动名称优先。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
-| 编辑重发 | ◐ | ✓ | ✓ | Codex 与 pi 支持在原会话重发。有前序边界时，Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。 |
-| 文件 checkpoint 回滚（仅桌面） | ◐ | ✗ | ✗ |  |
+| 编辑重发 | ◐ | ✓ | ✓ | Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。Claude SDK 通过 `resumeSessionAt` 保留到所选轮次之前的消息。刚发出就中断且确认未保存的消息可直接替换。目标声明 `claudeFirstTurnReset` 时，已保存的首轮可以在原 QingCode 对话内换用空白的 Claude 原生会话，旧记录保留在 Claude 存储中。旧目标无法回退时保留编辑稿，不追加消息。 |
+| 文件快照和回滚（仅桌面） | ◐ | ✓ | ✓ | Git 工作区由目标服务独立保存快照。须有明确的轮次映射。Claude SDK 优先使用 rewindFiles，终端聊天仅支持可核对的文本提交。 |
+| 等待唤醒 | ◐ | — | — | Claude SDK 和终端 Hook 识别已成功设置的唤醒，延后空闲回收和自动升级。Codex 的活跃目标单独参与忙闲判断。 |
+| 搜索对话正文 | ✓ | ✓ | ✓ | 新版 daemon 只读扫描已信任项目的会话文件，包含已归档对话。 |
+| 稍后处理、工作区合入状态 | ✓ | ✓ | ✓ | 由目标机声明能力。合入状态只在桌面独立工作区列表按需读取本地 Git 引用。 |
+| 手机提前加载历史 | ◐ | ✓ | ✗ | 仅已连接的结构化对话。pi 读取历史可能启动进程。 |
 | 流式正文、思考 | ◐ | ✓ | ✓ | |
 | 工具卡片 | ◐ | ◐ | ◐ | Claude 终端聊天按会话记录显示命令、文件变更和通用工具卡片。其他 Agent 的命令、改文件、子代理、压缩有专用展示。动态工具及 MCP 调用可展开查看状态和文本结果。pi 的历史保留工具文本，shell 使用原生部分输出和可用的退出码。桌面主聊、侧聊和手机共用工作过程分组 |
 | 文件 diff | ◐ | ✓ | ◐ | pi 优先使用原生补丁，缺少补丁时按参数生成预览。 |
 | 计划 / TODO | ◐ | ✓ | — | Claude 终端使用 CLI，SDK 映射计划工具。 |
 | 中断 | ◐ | ✓ | ✓ | Claude 终端聊天以 Esc 中断，CLI 可能把原提示词放回输入框，pi 先清队列。 |
+| 结构化消息送达确认 | ✓ | ✓ | ✓ | RPC 回包或同一消息 ID 的正式回显可确认。Claude SDK 入队后通知开始，Codex 使用 clientId，pi 开始预览早于原生 prompt 受理，须等回包、正式用户条目或成功结束。原生 prompt 明确拒绝时保留草稿。目标服务对同一会话的 turn/start 按消息 UUID 去重，保留 2 分钟，最多 1024 条。送达只表示已受理。 |
 | 运行中错误与重试提示 | ◐ | ◐ | ✓ | Claude 终端在 CLI 内展示，SDK 对话显示重试、拒答后更换模型和 Hook 提醒。pi 使用原生 `auto_retry_start` / `auto_retry_end`。 |
 | 引导（steer） | ◐ | ✓ | ✓ | pi 的原生 `steer` 接受技能和提示模板。 |
 | 轮次外运行 | ◐ | ✓ | ✓ | Claude SDK 对话在后台任务结束后自行续跑时，显示为独立轮次。pi 扩展触发或队列续跑显示为独立轮次。 |
@@ -88,16 +94,22 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 终端聊天排队（`terminalChatQueue`、`terminalSharedQueue`） | ◐ | — | — | 支持正文、引用和已上传附件。新版目标按终端会话保存队列及主轮标识，电脑和手机按版本领取，主轮正常结束后逐条自动发送，聊天隐藏或退到后台时由仍连着终端的一端代发，`term.activity` 与 `term.list` 的 `chatQueue` 摘要让未打开该聊天的电脑接手。声明 `skillDelivery` 的队列也可保存已发现的技能调用，提交前重新核对。目标在技能写出回车时新建轮次标识，后面的消息在技能结束后继续发送。声明 `compactDelivery` 的队列可保存 `/compact`，压缩期间保留原轮标识，完成后继续发送。恢复会话或中断后直接压缩时没有原轮，目标在写出 `/compact` 时新建标识，压缩期间排队的消息同样在完成后发送。轮次无法核对时，终端就绪后可从队首手动发送。回车未确认或领取超时后须核对内容，删除或修改后方可再发。 |
 | 终端聊天引导与插入（`terminalChatSteer`、`terminalChatInsert`） | ◐ | — | — | 已知 CLI 版本至少 2.1.275，需绑定当前主轮、完整转录游标和空提示符。引导接受纯文本并核对 CLI 入队。目标声明 `steerImages` 时，队列行也可引导带图片的消息：同一发送 ID 先逐张粘贴图片再写正文，按入队正文开头的 `[Image #N]` 占位个数和其后的正文核对。插入等待中断后再发。目标声明 `clearRestoredPrompt` 时，可核对并清除本次中断造成的纯文本回填。队列行可插入带图片的消息。已发现的技能插入时，中断并确认空闲后按技能提交。CLI 运行中只排队以 `/技能名` 开头的输入，所以队列行引导技能时改写成「请使用 /技能名 参数」的普通正文，由 Claude 决定是否调用。目标须在技能条目声明 `modelInvocable: true`，设了 `disable-model-invocation` 的技能和旧服务仍不能引导。新版共享队列支持单条领取，旧共享队列须只有一条消息。引导粘贴后未提交的归属 30 秒后释放，不阻塞停止。 |
 | 终端临时提问（`terminalSideQuestion`） | ◐ | — | — | 本项目对 Claude CLI 2.1.331 及以上、`term.chatRead.sideQuestion` 且主会话 Hook 空闲的目标提供 [`/btw 问题`](https://code.claude.com/docs/en/commands)。仅发起端临时显示本次面板，关闭操作只发 Esc。对话历史不加入该问题，不提供 SDK 多轮侧聊。 |
-| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后重发。目标声明 `rewindTo`（CLI 2.1.348 起）且输入框为空时，先经原生回退菜单把对话恢复到该消息之前，不恢复代码；其他情况在当前对话开启新一轮。出现中断记录后可继续。从最近一轮分支由原生 CLI 续接完整会话，从较早的回复分支见「分支」一行，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
+| 终端聊天历史操作（`terminalRewindPicker`） | ◐ | — | — | 未截断的普通用户文字可编辑后重发。目标声明 `rewindTo`（CLI 2.1.348 起）且输入框为空时，先经原生回退菜单把对话恢复到该消息之前，不恢复代码。CLI 已撤回并退回输入框的原消息可直接替换。无法回退时保留修改，不发送。出现中断记录后可继续。从最近一轮分支由原生 CLI 续接完整会话，从较早的回复分支见「分支」一行，编辑区也可打开原生回退菜单，由用户决定恢复范围。 |
 | 回复模型标记 | ◐ | ◐ | ◐ | 从 Claude CLI 的 assistant 记录、Claude SDK、pi 或结构化消息本身读取。回复操作菜单将可识别的 Claude ID 显示为选择器使用的简称。缺少模型记录时省略。 |
 | 聊天内查找 | ✓ | ✓ | ✓ | 客户端支持查找消息正文和定位引文来源。 |
 | 终端对话模式（`terminalMode`） | ✓ | ✓ | ✓ | 在 daemon 托管的终端里运行用户自己的官方交互式 CLI，按「连接 × Agent」设置默认对话方式。Claude 用 `--session-id` 预设会话 id，分支用 `--resume <id> --fork-session`；Codex 用 `resume`、`fork` 子命令，新建与分支时无法预设 id，终端转对话按目录和启动时间经 `thread/list` 匹配；pi 用 `--session-id`、`--session`、`--fork`，分支后无法预设 id。终端里换会话后的跟随：Claude 经 `SessionStart` Hook、pi 经 `--extension` 加载的上报扩展即时跟随；Codex 无不改配置的 Hook，由电脑按 `thread/list` 的 `cli` 来源推断，同目录多个 Codex 终端时不跟随（[Agent 适配规范 §2.4](agent-adapters.md)）。自动化输入的边界见 [Agent 适配规范 §2.2](agent-adapters.md#22-终端对话模式)。电脑与手机入口见[双端能力对齐](client-capabilities.md)，验收见 [T52](tasks/T52-agent-terminal-mode.md) |
 | 子代理 | ◐ | ✓ | ✗ | Claude 终端聊天在支持 `terminalSubagents` 的目标上按 `subagentCursor` 跟踪当前会话的子任务、活动和结果。后台启动回执只说明已派出。使用 SubagentHandback 的子任务收到同一调用的成功回执后才显示完成及报告。缺少明确关联时保留原工具卡片。 |
 | 后台任务 | ◐ | ◐ | ✗ | Codex 0.172.0 起默认协商实验能力，可列出及停止后台终端，按目标可关闭。Claude SDK 对话可逐项停止。Claude 终端由 `TermAgentStatus.backgroundTasks` 报告本轮结束后仍在运行的任务数（不含 Artifact 更新监听），CLI 2.1.353 起终端聊天空闲时可停止后台命令（`terminalStopTaskSince`），其余情况到终端操作。pi 的官方 RPC 没有后台任务列表与停止接口。 |
 | 手动压缩 | ◐ | ✓ | ✓ | Claude 在终端或 SDK 对话中使用 `/compact`，终端聊天运行中可排队。Claude SDK 对话和 pi 可填写保留重点。SDK 对话不接受 `/clear`、`/reset`，这类命令会更换会话 ID，请新建对话。 |
-| 会话累计用量 | ◐ | ✓ | ✓ | pi 从 `get_session_stats` 展示输入、输出、缓存及估算费用。账户额度另计 |
+| 工具调用次数 | ✓ | ✓ | ✓ | 以已加载的调用条目 ID 去重，按整段对话统计，历史未读完时注明只含已加载部分。命令、修改文件和子代理调用各自单列，其余按条目类型和工具名分组，保留具体工具名。失败和中断取同一调用最后一次上报的状态，计入总次数。Claude 终端聊天缺少本轮提问时只列已加载记录。调用次数不用于推算 Token。 |
+| 上下文占用分类（`contextBreakdown`） | ◐ | — | — | Claude SDK 对话经 `qingcode/contextUsage/read` 调用 SDK 的 `getContextUsage`，固定用 `summary`，不额外请求计数接口，也不为此启动会话。转发分类名称和 token 数，以及 MCP 服务、记忆文件等占用最多的 5 项。SDK 启用自动压缩并明确给出窗口内的阈值时，随同一响应返回可选的 `autoCompactThreshold`。终端聊天、Codex 和 pi 没有对应接口 |
+| Token 速度（`tokenSpeed`） | ◐ | ◐ | ◐ | 仅结构化对话。Codex 优先使用正文 `contentTokenCount`，单段缺失时尝试使用本次调用扣除推理的输出。Claude SDK 按主消息合并用量，包括工具参数。下发思考原文时计入思考，未下发时扣除 `output_tokens_details.thinking_tokens`，缺少该计数的片段舍弃。pi 读取 assistant 消息用量，可能包括思考和工具参数。中间计数只有部分 pi 提供方会给，Codex 和 Claude 通常按已完成片段显示平均值。Claude 终端聊天缺少可靠的流式计时，不显示。 |
+| 会话累计用量 | ◐ | ✓ | ✓ | Codex 使用 `tokenUsage.total`。Claude SDK 按[官方统计口径](https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-costs-in-streaming-input-mode)合并最新 `modelUsage` 的各模型计数，费用取最新 `total_cost_usd`，不跨轮相加。pi 取 `get_session_stats`。费用仅在返回估算值时显示，账号额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
-| 账号额度 | ◐ | ✓ | — | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server，pi 提供会话用量。 |
+| 换号检测与空闲重启 | — | ◐ | — | 桌面本机和 SSH 目标通过 `codex.accountSync` 比较官方账号，用户确认后重启。旧版目标隐藏提示。 |
+| 账号额度 | ◐ | ✓ | ◐ | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server。pi 的 `openCodeGoQuota` 仅支持 OpenCode Go，打开详情、手动刷新或界面可见且目标 Pi 活跃时按设定间隔查询 5 小时、每周、每月窗口，其他提供方保留会话用量。 |
+| 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。Codex 同一配置的耗尽窗口推迟重置后须重新确认。见 [T70](tasks/T70-resume-after-limit.md)。 |
+| 单次定时发送 | ◐ | ◐ | ◐ | 桌面目标声明 `schedule.capabilities.once` 后可在已有持久对话设置，或在提示词任务中选择运行一次。Claude 仅限 SDK，旧任务缺少驱动授权时须重新保存。pi 走官方 RPC。见 [T76](tasks/T76-one-off-schedule.md)。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |
 
 表中结论来自代码与单测，没有逐项实机验证。

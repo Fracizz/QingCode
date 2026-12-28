@@ -286,7 +286,7 @@ final class AppUpdates {
     PackageInfo offered = packages.getPackageArchiveInfo(archive.getPath(), flags);
     if (offered == null) throw new BridgeException("update", "此文件不是可读取的 Android 安装包");
     if (!packageName.equals(offered.packageName)) {
-      throw new BridgeException("update_package", "此安装包不是 QingCode Next");
+      throw new BridgeException("update_package", "此安装包不是 QingCode");
     }
     Set<String> actual = signerDigests(offered);
     Set<String> expected = signerDigests(installed);

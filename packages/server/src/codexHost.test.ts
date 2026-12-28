@@ -3,9 +3,21 @@ import os from 'node:os'
 import path from 'node:path'
 import { encodeFrame, MAX_FRAME_BYTES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexHost, describeCodexExit } from './codexHost'
+import { codexAccountIdentity, CodexHost, describeCodexExit } from './codexHost'
 import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
 import { ProjectExtraDirs } from './projectDirs'
+
+it('账号只比较可辨认的邮箱或认证类型，不因升降套餐和空值误报', () => {
+  const identity = (email: unknown, planType: string) => codexAccountIdentity({ account: { type: 'chatgpt', email, planType } })
+  const initial = identity('a@example.test', 'plus')
+  expect(initial).toBeTruthy()
+  expect(initial).not.toContain('a@example.test')
+  expect(identity(' A@example.test ', 'pro')).toBe(initial)
+  expect(identity('b@example.test', 'pro')).not.toBe(initial)
+  expect(identity(null, 'plus')).toBeUndefined()
+  expect(codexAccountIdentity({ account: null })).toBeUndefined()
+  expect(codexAccountIdentity({ account: { type: 'apiKey' } })).toBe('apiKey')
+})
 
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');
@@ -45,6 +57,10 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       return send({ id, result: {} });
     }
     if (method === 'test/sampleState') return send({ id, result: { samples, cancellations } });
+    if (method === 'test/goal') {
+      send({ method: params.goal ? 'thread/goal/updated' : 'thread/goal/cleared', params });
+      return send({ id, result: {} });
+    }
     if (method === 'test/terminals') {
       terminals = params.terminals;
       return send({ id, result: {} });
@@ -108,6 +124,22 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     send({ id, result: params });
   });
 `])
+
+it('两个轮次之间的 active 目标阻止空闲退出，暂停或清除后释放', async () => {
+  const { host, request } = harness()
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await request('1', 'test/goal', { threadId: 'one', goal: { status: 'active' } })
+    expect(host.hasScheduledWork).toBe(true)
+    await request('2', 'test/goal', { threadId: 'two', goal: { status: 'active' } })
+    await request('3', 'test/goal', { threadId: 'two', goal: { status: 'paused' } })
+    expect(host.hasScheduledWork).toBe(true)
+    await request('4', 'test/goal', { threadId: 'one' })
+    expect(host.hasScheduledWork).toBe(false)
+  } finally {
+    host.shutdown()
+  }
+})
 
 it('按已完成的用户轮次走官方采样，建议可从分页历史恢复，迟到的采样被取消', async () => {
   const { host, request, broadcasts } = harness()
@@ -222,11 +254,32 @@ it.each([undefined, '0.171.0'])('没有启用后台终端或版本 %s 过旧时�
   }
 })
 
-function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void) {
+it('发送前等待 Git 快照，按明确的 turn/start 回执绑定轮次', async () => {
+  const bind = vi.fn(async (_id: string) => {})
+  let accept!: () => void
+  const prepared = new Promise<void>((resolve) => { accept = resolve })
+  const prepare = vi.fn(async () => { await prepared; return { bind } })
+  const { host, request, broadcasts } = harness(undefined, undefined, { prepare })
+  try {
+    await host.open({ codexPath: fakeCodex })
+    await request('1', 'thread/start', { cwd: '/work' })
+    const started = request('2', 'turn/start', { threadId: 'thread', testTurnId: 'first' })
+    expect(prepare).toHaveBeenCalledWith({ agent: 'codex', cwd: '/work', threadId: 'thread' })
+    expect(broadcasts).toHaveLength(0)
+    accept()
+    await started
+    expect(bind).toHaveBeenCalledWith('first')
+  } finally {
+    host.shutdown()
+  }
+})
+
+function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void, checkpoints?: import('./agentHost').AgentHostHub['checkpoints']) {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
   const logs: string[] = []
   const host = new CodexHost({
+    checkpoints,
     send: (_clientId, message) => {
       encodeFrame(message)
       messages.push(message)
@@ -329,7 +382,7 @@ it('握手使用产品名和固定版本，子进程 stderr 只记录固定摘�
   try {
     const opened = await host.open({ codexPath })
     expect(opened.initialize).toMatchObject({
-      clientInfo: { name: 'qingcode-next', title: 'QingCode Next', version: '0.0.0' },
+      clientInfo: { name: 'qingcode-next', title: 'QingCode', version: '0.0.0' },
     })
     await vi.waitFor(() => expect(logs).toContain('codex app-server 有诊断输出'))
     expect(logs.join('\n')).not.toContain('synthetic stderr marker')

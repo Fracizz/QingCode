@@ -1,5 +1,6 @@
+import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
-import { ArrowUp, ChevronRight, Folder, HardDrive } from 'lucide-react'
+import { ArrowUp, ChevronRight, Folder, HardDrive, ShieldQuestionMark, Square, SquareCheck } from 'lucide-react'
 import { useState } from 'react'
 import { joinPath } from '../state'
 import { useApp } from '../store'
@@ -55,13 +56,41 @@ export function CredentialDialog() {
 
 export function DirectoryDialog() {
   const directory = useApp((s) => s.directory)
+  const targetName = useDisplayTargets().find((target) => target.id === directory?.targetId)?.name
   const browse = useApp((s) => s.browseDirectory)
   const close = useApp((s) => s.closeDirectory)
+  const toggle = useApp((s) => s.toggleDirectory)
+  const confirm = useApp((s) => s.confirmDirectory)
   const choose = useApp((s) => s.chooseDirectory)
+  const canTrust = useApp((s) => s.agentSettings?.projectTrustOnAdd === true)
   if (!directory) return null
 
+  if (directory.confirming) {
+    const paths = directory.selected.length ? directory.selected : [directory.path]
+    return (
+      <Dialog key="trust" title={paths.length === 1 ? t('信任此项目？') : t('信任这 {count} 个项目？', { count: paths.length })}
+        subtitle={targetName} onClose={() => confirm(false)} dragHandleOnly>
+        <div className="mb-3 flex items-start gap-2 text-sm text-qn-muted">
+          <ShieldQuestionMark size={18} className="mt-0.5 shrink-0 text-qn-warn" aria-hidden />
+          <p>{t('只信任你了解来源的项目。信任后，可在支持的对话中选择访问模式。已有项目沿用原信任状态。')}</p>
+        </div>
+        <div className="qn-mono qn-scroll qn-surface mb-3 max-h-[35vh] space-y-1 overflow-y-auto overscroll-y-contain break-all p-2 text-xs">
+          {paths.map((path) => <div key={path}>{path}</div>)}
+        </div>
+        {!canTrust && <p className="mb-3 text-sm text-qn-muted">{t('更新所连接的电脑或节点后，即可在手机上信任新项目。')}</p>}
+        {directory.error && <Note message={directory.error} tone="error" />}
+        <div className="flex gap-2">
+          <Button className="flex-1" disabled={directory.saving} onClick={() => confirm(false)}>{t('返回')}</Button>
+          <Button className="flex-1" disabled={directory.saving} onClick={() => void choose(false)}>{t('暂不信任')}</Button>
+          <Button className="flex-1" variant="primary" disabled={!canTrust || directory.saving} onClick={() => void choose(true)}>{t('信任')}</Button>
+        </div>
+        {directory.saving && <p role="status" className="mt-2 text-sm text-qn-muted">{t('保存中…')}</p>}
+      </Dialog>
+    )
+  }
+
   return (
-    <Dialog title={t('添加项目')} onClose={close}>
+    <Dialog key="directory" title={targetName ? t('在 {name} 添加项目', { name: targetName }) : t('添加项目')} onClose={close} dragHandleOnly>
       <div className="qn-mono mb-2 break-all qn-surface p-2 text-[11px]">
         {directory.path || t('（正在读取主目录…）')}
       </div>
@@ -89,7 +118,7 @@ export function DirectoryDialog() {
       {directory.loading ? (
         <Loading text={t('读取目录…')} />
       ) : (
-        <div className="qn-scroll mb-3 max-h-[45vh] overflow-y-auto">
+        <div className="qn-scroll mb-3 max-h-[45vh] overflow-y-auto overscroll-y-contain">
           {directory.parent && (
             <button
               type="button"
@@ -102,18 +131,36 @@ export function DirectoryDialog() {
           {directory.entries.length === 0 && (
             <div className="py-4 text-center text-xs text-qn-muted">{t('此目录下没有子目录')}</div>
           )}
-          {directory.entries.map((entry) => (
-            <button
-              key={entry.name}
-              type="button"
-              className="qn-row border-b border-qn-divider"
-              onClick={() => void browse(joinPath(directory.path, entry.name))}
-            >
-              <Folder size={18} strokeWidth={1.75} className="shrink-0 text-qn-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate">{entry.name}</span>
-              <ChevronRight size={16} className="text-qn-dim" aria-hidden />
-            </button>
-          ))}
+          {directory.entries.map((entry) => {
+            const path = joinPath(directory.path, entry.name)
+            const checked = directory.selected.includes(path)
+            return (
+              <div key={entry.name} className="flex items-stretch border-b border-qn-divider">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={checked}
+                  aria-label={t('勾选 {name}', { name: entry.name })}
+                  disabled={directory.saving}
+                  className="grid min-h-[44px] w-11 shrink-0 place-items-center"
+                  onClick={() => toggle(path)}
+                >
+                  {checked ? <SquareCheck size={18} className="text-qn-accent" aria-hidden />
+                    : <Square size={18} className="text-qn-muted" aria-hidden />}
+                </button>
+                <button
+                  type="button"
+                  disabled={directory.saving}
+                  className="qn-row min-w-0 flex-1"
+                  onClick={() => void browse(path)}
+                >
+                  <Folder size={18} strokeWidth={1.75} className="shrink-0 text-qn-accent" aria-hidden />
+                  <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                  <ChevronRight size={16} className="text-qn-dim" aria-hidden />
+                </button>
+              </div>
+            )
+          })}
         </div>
       )}
       <div className="flex gap-2">
@@ -123,10 +170,10 @@ export function DirectoryDialog() {
         <Button
           className="flex-1"
           variant="primary"
-          disabled={!directory.path || directory.saving}
-          onClick={() => void choose()}
+          disabled={!directory.path || directory.loading}
+          onClick={() => confirm(true)}
         >
-          {directory.saving ? t('保存中…') : t('选择此目录')}
+          {directory.selected.length ? t('添加已选 {count} 项', { count: directory.selected.length }) : t('选择此目录')}
         </Button>
       </div>
     </Dialog>

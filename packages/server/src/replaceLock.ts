@@ -5,8 +5,8 @@ import path from 'node:path'
 // 同一时间只允许一个 ensure 关闭并重启 daemon，其余保持现状、稍后由空闲升级重试。
 
 const LOCK_FILE = 'replace.lock'
-/** 正常替换在数秒内完成；持有者异常退出后，超过该时长的锁视为陈旧。 */
-export const REPLACE_LOCK_STALE_MS = 60_000
+/** 正常替换在数秒内完成，新版无响应再恢复旧版时约需一分钟；持有者异常退出后，超过该时长的锁视为陈旧。 */
+export const REPLACE_LOCK_STALE_MS = 120_000
 
 export interface ReplaceLock {
   release(): void

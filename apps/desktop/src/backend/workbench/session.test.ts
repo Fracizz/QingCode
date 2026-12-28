@@ -41,7 +41,7 @@ describe('工作台会话', () => {
     const { call } = open()
     await expect(call('targets.list')).resolves.toMatchObject({ ok: true, result: [] })
     await expect(call('app.info')).resolves.toMatchObject({ ok: true, result: { version: '1' } })
-    for (const method of ['mobile.getSettings', 'mobile.setDeviceWorkbench', 'config.export', 'legacy.detect', 'plugins.import', 'unknown.method']) {
+    for (const method of ['mobile.getSettings', 'mobile.setDeviceWorkbench', 'config.export', 'target.revealSecret', 'legacy.detect', 'plugins.import', 'unknown.method']) {
       await expect(call(method)).resolves.toMatchObject({ ok: false, error: { code: 'forbidden' } })
     }
   })

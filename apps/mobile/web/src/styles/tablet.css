@@ -1,0 +1,80 @@
+.qn-machines-phone .qn-device-label { display: none; }
+
+/* 只拓宽有多组内容的管理页。按实际可用宽度分列，分屏和安全区占宽时自然退回一列。 */
+@media (min-width: 720px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-body:has(> .qn-connection-list, .qn-project-hosts, > .qn-usage-hosts),
+    .qn-usage-detail {
+      --qn-column: 1000px;
+    }
+
+    /* 保留每台主机内部的纵向排序，避免拖动项目跨列。 */
+    .qn-project-hosts,
+    .qn-usage-hosts,
+    .qn-connection-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 336px), 1fr));
+      column-gap: 16px;
+    }
+
+    .qn-project-hosts { align-items: start; }
+    .qn-project-hosts > .qn-workspace-group,
+    .qn-connection-card,
+    .qn-usage-host {
+      min-width: 0;
+    }
+
+    .qn-usage-host { align-content: start; }
+
+    .qn-machines-phone .qn-phone-label { display: none; }
+    .qn-machines-phone .qn-device-label { display: block; }
+
+    /* 设备图的连线基于同一台手机的坐标计算，整组留在左列。 */
+    .qn-body:has(> .qn-machines-group) {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+      grid-template-rows: auto auto auto 1fr;
+      column-gap: 16px;
+      align-content: start;
+      align-items: start;
+    }
+    .qn-body:has(> .qn-machines-group) > .qn-workspace-title { grid-column: 1 / -1; }
+    .qn-body > .qn-machines-group { grid-row: 2 / span 3; }
+    .qn-machines-group ~ .qn-connection-list { grid-template-columns: minmax(0, 1fr); }
+    .qn-machines-group + .qn-connection-list:empty + .qn-connection-actions { margin-top: 0; }
+
+    /* 按实际可用宽度分列。账号紧跟额度，右侧的长报表单独占两行。 */
+    .qn-usage-detail { container-type: inline-size; }
+    @container (min-width: 688px) {
+      .qn-usage-card:has(> :nth-child(2)) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-rows: auto 1fr;
+        align-items: start;
+        column-gap: 16px;
+      }
+      .qn-usage-card > .qn-usage-section:nth-child(2) { grid-area: 1 / 2 / 3 / 3; }
+    }
+  }
+}
+
+/* 沿用手机的贴底面板和下滑手势。原生 dialog 占满视口，双栏只把内容限制在来源栏内。 */
+@media (min-width: 720px) {
+  :where(:root:not([data-qn-compact-viewport])) {
+    .qn-dialog[data-placement="bottom"]::backdrop { opacity: 0.4; }
+
+    .qn-chat-layout[data-wide="true"] .qn-dialog[data-placement="bottom"] {
+      padding-inline: calc(var(--qn-left) + var(--qn-sheet-start, 0px)) var(--qn-sheet-end, var(--qn-right));
+    }
+
+    .qn-chat-layout[data-wide="true"] .qn-dialog[data-placement="bottom"] > .qn-dialog-panel {
+      max-width: var(--qn-sheet-width, 560px);
+    }
+
+    /* 进入全屏文件、终端等页面后，里面的面板以整个页面为准。 */
+    .qn-dialog[data-placement="full"] {
+      --qn-sheet-start: initial;
+      --qn-sheet-end: initial;
+      --qn-sheet-width: initial;
+    }
+  }
+}

@@ -70,7 +70,7 @@ describe('registerSettingsMethods', () => {
     // 不同主机上的图形会话变量不同，按同一纯函数算出期望值。
     const displayServer = detectDisplayServer(process.platform, process.env)
     expect(await instance.invoke('app.info', undefined)).toEqual({
-      name: 'QingCode Next',
+      name: 'QingCode',
       version: '9.8.7',
       ...(displayServer ? { displayServer } : {}),
     })
@@ -85,20 +85,20 @@ describe('registerSettingsMethods', () => {
       vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
       vi.stubEnv('DISPLAY', ':0')
       expect(await instance.invoke('app.info', undefined)).toEqual({
-        name: 'QingCode Next',
+        name: 'QingCode',
         version: '9.8.7',
         displayServer: 'wayland',
       })
       vi.stubEnv('WAYLAND_DISPLAY', '')
       expect(await instance.invoke('app.info', undefined)).toEqual({
-        name: 'QingCode Next',
+        name: 'QingCode',
         version: '9.8.7',
         displayServer: 'x11',
       })
       Object.defineProperty(process, 'platform', { value: 'win32', configurable: true })
       vi.stubEnv('WAYLAND_DISPLAY', 'wayland-0')
       expect(await instance.invoke('app.info', undefined)).toEqual({
-        name: 'QingCode Next',
+        name: 'QingCode',
         version: '9.8.7',
       })
     } finally {

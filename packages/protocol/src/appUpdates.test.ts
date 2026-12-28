@@ -5,7 +5,7 @@ const repo = 'Fracizz/QingCode'
 const github = `https://api.github.com/repos/${repo}/releases?per_page=100`
 const gitee = 'https://gitee.com/api/v5/repos/qingcode/next/releases'
 const hash = 'ab'.repeat(32)
-const platformAsset = (version: string, platform: 'x64.exe' | 'android.apk') => ({
+const platformAsset = (version: string, platform: 'x64.exe' | 'x64-offline.exe' | 'android.apk') => ({
   name: `QingCode-Next-${version}-${platform}`,
   browser_download_url: `https://github.com/${repo}/releases/download/next-v${version}/QingCode-Next-${version}-${platform}`,
   digest: `sha256:${hash}`,
@@ -35,6 +35,9 @@ it('只提供当前渠道中具有有效平台安装包的 Next 新版本', asyn
     { source: 'GitHub', size: 120, sha256: hash },
   ] })
   expect(await findAppUpdate('0.0.3-beta.9', 'windows', read)).toMatchObject({ version: '0.0.6-beta.10' })
+  expect(await findAppUpdate('0.0.3', 'windows', read, '', true)).toMatchObject({ version: '0.0.6-beta.10' })
+  expect(await findAppUpdate('0.0.3-beta.9', 'windows', read, '', false)).toMatchObject({ version: '0.0.4' })
+  expect(await findAppUpdate('0.0.5-beta.1', 'windows', read, '', false)).toBeNull()
   expect(await findAppUpdate('0.0.3-beta.9', 'android', read)).toMatchObject({ version: '0.0.3' })
   expect(await findAppUpdate('0.0.3', 'android', read)).toBeNull()
   expect(read).toHaveBeenCalledWith(github)
@@ -108,4 +111,25 @@ it('升级说明支持双语标题以及只有一种语言的现有发行版', (
   expect(parseUpdateNotes('## English\r\nChanges\r\n## 简体中文\r\n更新\r\n')).toEqual({ en: 'Changes', zh: '更新' })
   expect(parseUpdateNotes('更新内容')).toEqual({ zh: '更新内容' })
   expect(parseUpdateNotes('Changes')).toEqual({ en: 'Changes' })
+})
+
+it('同版本精确选择 Windows 安装类型，缺少对应安装包时不切换类型', async () => {
+  const version = '0.0.5'
+  const standard = platformAsset(version, 'x64.exe')
+  const offline = platformAsset(version, 'x64-offline.exe')
+  const read = async () => [release(version, offline, standard)]
+  expect((await findAppUpdate('0.0.4', 'windows', read, ''))?.assets[0]?.name).toBe(standard.name)
+  expect((await findAppUpdate('0.0.4', 'windows-offline', read, ''))?.assets[0]?.name).toBe(offline.name)
+  expect(await findAppUpdate('0.0.4', 'windows-offline', async () => [release(version, standard)], '')).toBeNull()
+  expect(await findAppUpdate('0.0.4', 'windows', async () => [release(version, offline)], '')).toBeNull()
+})
+
+it('本地测试用集成版也只查询 GitHub 正式版', async () => {
+  const read = vi.fn(async () => [
+    release('0.0.6-beta.2', platformAsset('0.0.6-beta.2', 'x64-offline.exe')),
+    release('0.0.5', platformAsset('0.0.5', 'x64-offline.exe')),
+  ])
+  const update = await findAppUpdate('0.0.4-beta.1', 'windows-offline', read, 'qingcode/next', true)
+  expect(read).toHaveBeenCalledExactlyOnceWith(github)
+  expect(update).toMatchObject({ version: '0.0.5', assets: [{ source: 'GitHub' }] })
 })

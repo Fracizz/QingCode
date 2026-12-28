@@ -22,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec;
 final class SecureStorage {
   private static final String PREFS_NAME = "qingcode_next_native";
   private static final String VALUE_PREFIX = "enc_";
+  private static final String DOWNLOAD = "native_project_download_v1";
   private static final String HUB_LOGIN = "native_hub_login_v1";
   private static final String KEY_ALIAS = "qingcode_next_storage_key";
   private static final String PROVIDER = "AndroidKeyStore";
@@ -89,6 +90,26 @@ final class SecureStorage {
       editor.putString(VALUE_PREFIX + key, encrypt(value, null));
     }
     if (!editor.commit()) throw new IOException("本地存储写入失败");
+  }
+
+  // 下载恢复信息只供原生服务使用。与 WebView 可读写的 enc_* 键及 Hub 登录相互隔离。
+  static boolean hasDownload(Context context) {
+    return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).contains(DOWNLOAD);
+  }
+
+  String getDownload() throws Exception {
+    String stored = preferences.getString(DOWNLOAD, null);
+    return stored == null ? null : decrypt(stored, DOWNLOAD);
+  }
+
+  void setDownload(String value) throws Exception {
+    if (!preferences.edit().putString(DOWNLOAD, encrypt(value, DOWNLOAD)).commit()) {
+      throw new IOException("无法保存下载进度");
+    }
+  }
+
+  static void clearDownload(Context context) {
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(DOWNLOAD).commit();
   }
 
   String getHubLogin() throws Exception {

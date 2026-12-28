@@ -419,16 +419,20 @@ export function mountTerminalSession(
     })
   }
 
-  const write = (bytes: Uint8Array) => {
-    if (!status.writable || bytes.length === 0) return
+  const write = async (bytes: Uint8Array, shortcut = false): Promise<boolean> => {
+    if (!status.writable || bytes.length === 0) return false
     if (bytes.length > MAX_INPUT_BYTES) {
       update({ error: t('单次终端输入不能超过 1 MiB') })
-      return
+      return false
     }
     const connection = activeConnection
-    void serverCall(targetId, 'term.write', { termId, data: encodeBytes(bytes) }).catch((err: unknown) => {
+    try {
+      const result = await serverCall(targetId, 'term.write', { termId, data: encodeBytes(bytes), shortcut })
+      return connection === activeConnection && result.acceptedBytes === bytes.length
+    } catch (err) {
       if (connection === activeConnection) reportError(err, t('终端输入发送失败'))
-    })
+      return false
+    }
   }
 
   const resize = (cols: number, rows: number) => {
@@ -490,7 +494,7 @@ export function mountTerminalSession(
 
   /** 快捷键栏发送：按键盘输入写入（不走粘贴），回车单独延迟发送并按顺序排队，避免 TUI 把它当作同一次粘贴。 */
   const keySender = createTerminalKeySender({
-    write: (text) => write(encoder.encode(text)),
+    write: (text) => write(encoder.encode(text), true),
     canWrite: () => !disposed && interactive && status.writable,
     enterDelayMs: TERMINAL_KEY_ENTER_DELAY_MS,
   })

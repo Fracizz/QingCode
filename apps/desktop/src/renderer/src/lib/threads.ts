@@ -1,4 +1,4 @@
-import { getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -44,7 +44,7 @@ export function toThreadSummaries(
     const id = text(entry.id)
     if (!id) continue
     // 在截断前移除自动说明，避免截断后无法识别末尾的附件清单。
-    const preview = stripUserAttachmentNotes(text(entry.preview))
+    const preview = withoutLeadingImages(stripUserAttachmentNotes(text(entry.preview)))
     const activity = threadActivityFromStatus(entry.status)
     const forkedFrom = text(entry.forkedFromId)
     const storagePath = agent === 'codex' ? text(entry.path) : ''
@@ -67,7 +67,7 @@ export function toThreadSummaries(
 }
 
 export function threadPreviewText({ title, preview }: Pick<ThreadSummary, 'title' | 'preview'>): string {
-  const excerpt = stripUserAttachmentNotes(preview).trim()
+  const excerpt = withoutLeadingImages(stripUserAttachmentNotes(preview)).trim()
   const [firstLine = '', ...remaining] = excerpt.split('\n')
   const heading = title.trim()
   // 未命名会话用摘要首行作标题，摘要也可能截在首行中间。

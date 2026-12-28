@@ -221,17 +221,18 @@ export function useChatCommands({
     onClose: () => setCommandDialog((current) => current?.key === draftKey && current.id === 'goal' ? null : current),
   } : undefined
   return {
-    activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
+    currentThreadId, activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
     commandReason, localCommands, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads, threadAction,
   }
 }
 
-export function ChatContextUsage({ commands, currentAgent, currentThreadId, compacting, view }: {
+export function ChatContextUsage({ commands, currentAgent, currentThreadId, compacting, view, rpc }: {
   commands: ReturnType<typeof useChatCommands>
   currentAgent: AgentKind
   currentThreadId: string | null
   compacting: boolean
   view?: ThreadView
+  rpc?: CodexRpcLike
 }) {
   const [instructions, setInstructions] = useState('')
   const { activeCommand, showCommand, closeCommand, compactBlocked, compactWillQueue, confirmCommand } = commands
@@ -239,16 +240,15 @@ export function ChatContextUsage({ commands, currentAgent, currentThreadId, comp
   const supportsInstructions = AGENT_CAPABILITIES[currentAgent].compactInstructions && view?.compactInstructions
   useEffect(() => { if (!open) setInstructions('') }, [open, currentThreadId])
   return (
-    <ContextUsagePopover agent={currentAgent} thread={view} interactive={!!currentThreadId}
+    <ContextUsagePopover agent={currentAgent} thread={view} rpc={rpc} interactive={!!currentThreadId}
       open={open} onOpenChange={(value) => value ? showCommand('context') : closeCommand()}>
       {currentThreadId && (
         <ContextCompactAction blocked={compactBlocked} willQueue={compactWillQueue} compacting={compacting}
           onConfirm={() => void confirmCommand('compact', supportsInstructions ? instructions : undefined)}>
-          {supportsInstructions && <label className="mb-2 block text-ui-xs text-qn-muted">
-            {t('压缩时保留的重点（选填）')}
-            <textarea rows={2} className="qn-input mt-1 w-full resize-y" value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
-              disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />
-          </label>}
+          {supportsInstructions && <textarea rows={1} className="qn-input qn-answer-field max-h-24 bg-qn-active min-w-0 flex-1 resize-none [field-sizing:content]"
+            aria-label={t('压缩时保留的重点（选填）')} placeholder={t('保留重点（选填）')}
+            value={instructions} maxLength={COMPACT_INSTRUCTIONS_LIMIT}
+            disabled={!!compactBlocked} onChange={(event) => setInstructions(event.target.value)} />}
         </ContextCompactAction>
       )}
     </ContextUsagePopover>
@@ -272,7 +272,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
         ))}</ul>
       </Modal>}
       {activeCommand === 'status' && currentTargetId && <Modal title={t('用量详情')} onClose={closeCommand} width="max-w-md">
-        <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
+        <RateLimitDetails targetId={currentTargetId} agent={currentAgent} threadId={commands.currentThreadId} />
       </Modal>}
       {activeCommand === 'permissions' && <Modal title={t('对话访问权限')} onClose={closeCommand}>
         <p>{access?.label ?? t('Pi 不经审批直接执行工具')}</p>

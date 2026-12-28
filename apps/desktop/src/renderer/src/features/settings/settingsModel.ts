@@ -313,7 +313,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     loginPrefix: t('在终端运行'),
     loginCommand: 'codex login',
     loginSuffix: t('完成登录。'),
-    notes: [t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。')],
+    notes: [t('认证由用户本人在官方程序里完成，QingCode 不保存任何凭据。')],
   },
   {
     id: 'claude',
@@ -322,7 +322,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     loginPrefix: t('在目标机的终端运行'),
     loginCommand: 'claude',
     loginSuffix: t('，然后在官方程序中运行 /login。'),
-    notes: [t('认证由用户本人在官方程序里完成，QingCode Next 不保存任何凭据。')],
+    notes: [t('认证由用户本人在官方程序里完成，QingCode 不保存任何凭据。')],
   },
   {
     id: 'pi',
@@ -400,16 +400,16 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
 
-// i18n-ignore: 英文分区名沿用 Connections，与侧栏“远程连接”的译文 Remote connections 不同
-export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '远程连接'
+// i18n-ignore: “连接”作动词时译为 Connect，分区名和侧栏入口单独用 Connections
+export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 
 // i18n-ignore: 英文分区名沿用单数 Agent，与资源面板“智能体”的译文 Agents 不同
 const AGENTS_LABEL = getLocale() === 'en' ? 'Agent' : '智能体'
 
 /** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
-const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer'])
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage'])
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
@@ -422,11 +422,12 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
-  { id: 'connections', label: CONNECTIONS_LABEL, description: t('已保存的本机与远程目标，以及启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
-  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
-  { id: 'mobile', label: t('远程访问'), description: t('直连、QingCode Hub 与设备配对'), keywords: ['手机连接', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
+  { id: 'connections', label: CONNECTIONS_LABEL, description: t('从这台电脑连接本机和远程主机，管理启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'mobile', label: t('远程访问'), description: t('让手机和其他设备访问这台电脑：我的设备、QingCode Hub 与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'storage', label: t('存储与清理'), description: t('管理这台电脑上的诊断日志、下载缓存和临时文件'), keywords: ['存储', '清理', 'storage', 'cleanup'] }, // i18n-ignore: 双语搜索
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))
 
@@ -525,8 +526,8 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
-    keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+    description: t('底栏显示目标机的 CPU 和内存占用，磁盘占用超过 95% 时显示警告。点开可查看各磁盘、项目和 Agent 的明细。关闭后停止采样。'),
+    keywords: ['资源', 'CPU', '内存', '磁盘', 'disk', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
     id: 'resourceRefreshSeconds',
@@ -631,7 +632,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'connections',
     section: 'connections',
     title: t('已保存的连接'),
-    keywords: ['连接', '目标', 'ssh', '主机', '新增连接', '添加 SSH 连接', 'add connection', 'add ssh connection', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['连接', '目标', '本机', '禁用', '启用', 'local', 'disable', 'enable', 'ssh', '主机', '新增连接', '添加 SSH 连接', 'add connection', 'add ssh connection', '编辑', '删除', '地址', 'connection', '直连', '已保存的连接', 'saved connections', 'target', 'host', 'edit', 'delete', 'address', 'direct', '强制更新 Server', 'force update server', '启动时自动连接', 'connect on startup'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'agent-plugins',
@@ -654,9 +655,9 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'codexQuotaRefreshMinutes',
     section: 'usage',
-    title: t('Codex 额度自动刷新间隔'),
-    description: t('仅在界面可见且目标活跃时自动查询。'),
-    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+    title: t('Codex 和 Pi 额度自动刷新间隔'),
+    description: t('仅在界面可见且目标活跃时自动刷新。Pi 仅支持 OpenCode Go 额度。'),
+    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex', 'Pi', 'OpenCode Go'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
     id: 'ccusage-reports',
@@ -669,7 +670,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'mobile',
     section: 'mobile',
     title: t('远程访问'),
-    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'hub', '直连', '网页', '远程访问', '移动端访问', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+    keywords: ['手机', '配对', '网关', '证书', '地址', 'frp', '设备', '密码', 'mobile', '手机连接', 'hub', '直连', '网页', '远程访问', '移动端访问', 'pairing', 'gateway', 'certificate', 'address', 'device', 'password', 'phone', '账户', '我的设备', '加入码', '恢复码', '开机自启', 'account', 'my machines', 'recovery code', 'autostart'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'storage',
+    section: 'storage',
+    title: t('存储与清理'),
+    keywords: ['缓存', '日志', '临时文件', '保留天数', '空间', '下载', 'cache', 'logs', 'retention', 'disk'], // i18n-ignore: 双语搜索
   },
   {
     id: 'exportConfig',
@@ -691,6 +698,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('软件更新'),
     description: t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
     keywords: ['检查更新', '手动检查', 'check for updates'], // i18n-ignore: 双语搜索关键词
+  },
+  {
+    id: 'allowBeta',
+    section: 'about',
+    title: t('允许获取 Beta 版'),
+    description: t('开启后，手动和自动检查都会包含 Beta 版。关闭后只检查正式版，不会降级。'),
+    keywords: ['测试版', '预发布', 'beta'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'startup',

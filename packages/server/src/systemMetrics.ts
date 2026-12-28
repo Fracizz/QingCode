@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { cpus, freemem, totalmem } from 'node:os'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ServerResult } from '@qn/protocol'
+import { readDiskUsage } from './diskUsage'
 
 type Metrics = ServerResult<'system.metrics'>
 export type CpuSample = { threads: number; idle: number; busy: number }
@@ -42,6 +43,7 @@ export async function availableMemory(): Promise<number> {
 
 async function sampleMetrics(): Promise<Metrics> {
   const before = sampleCpu()
+  const disks = readDiskUsage().catch(() => undefined)
   // CPU 占用率取两次系统计数的差，首次读取也有一个完整的采样窗口。
   const [available] = await Promise.all([availableMemory(), delay(250)])
   const after = sampleCpu()
@@ -51,6 +53,7 @@ async function sampleMetrics(): Promise<Metrics> {
     cpuUsage: cpuUsage(before, after),
     memoryUsed: Math.max(0, memoryTotal - available),
     memoryTotal,
+    disks: await disks,
   }
 }
 

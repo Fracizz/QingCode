@@ -1,7 +1,8 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride } from '@qn/codex-client'
+import { isPathUntrusted, legacyGlobalAccessMode, projectPathKey, turnAccessOverride, turnReceiptObserver } from '@qn/codex-client'
 import { DEFAULT_AGENT_CONVERSATION_MODES, agentInteractionFields, isAgentKind, isJsonRpcRequest, isJsonRpcResponse, isMobileFileMethod, isMobileTerminalMethod, remoteAgentReply, usesMobileAgentHttpReply, type AgentReplayCursor, type AgentReplayPage, type JsonRpcId, type JsonRpcResponse } from '@qn/protocol'
+import { parseMobileLinkDrop, type MobileLinkDrop } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
@@ -15,12 +16,14 @@ import type { DeviceStore } from './pairing'
 import { mobileProjectFiles, mobileProjectPreview, mobileSandboxImage } from './projectAccess'
 import { MobileQueueRelay, parseRelayPut, type RelayRequest } from './queue'
 import { ReplayBacklog } from './replayBacklog'
+import { MobilePreviews } from './preview'
 import type { MobileTerminals } from './terminals'
 
 export type RouterGateway = {
   invoke(method: string, params: unknown, route?: CodexReplyRoute): Promise<unknown>
   onEmit(listener: (name: string, payload: unknown) => void): () => void
   logMobileRecovery?(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void
+  logMobileLinkDrop?(drop: MobileLinkDrop): void
 }
 
 function operationReply(method: string, value: unknown): JsonRpcResponse {
@@ -44,6 +47,9 @@ function operationReply(method: string, value: unknown): JsonRpcResponse {
   throw new RouterError('protocol', '待发操作响应无效')
 }
 
+/** 已配对手机免扫码加入账户。节点网关不提供。 */
+export type MobileAccountEnroll = (input: { deviceId: string; name: string; publicKey: string; accountId?: string }) => Promise<unknown>
+
 interface MobileRpcOptions {
   router: RouterGateway
   devices: Pick<DeviceStore, 'isPaired'>
@@ -51,9 +57,13 @@ interface MobileRpcOptions {
   terminals: MobileTerminals
   maxBodyBytes: number
   operations?: MobileOperationReceipts
+  accountEnroll?: MobileAccountEnroll
 }
 
 export class MobileRpc {
+  private readonly lastLinkReport = new Map<string, number>()
+  private readonly preloads = new Map<string, { id: string; controller: AbortController }>()
+  private readonly receipts = new Set<(targetId: string, agent: unknown, msg: unknown) => void>()
   private readonly approvals = new Map<string, Map<JsonRpcId, readonly string[]>>()
   private readonly replays = new Map<string, { sinceSeq: number; result: Promise<unknown>; signal: AbortSignal | undefined }>()
   private readonly queue = new MobileQueueRelay({
@@ -61,11 +71,20 @@ export class MobileRpc {
     notify: (deviceId, update) => this.options.events.broadcast({ name: 'mobile.queue', payload: update }, deviceId),
   })
 
-  constructor(private readonly options: MobileRpcOptions) {}
+  readonly previews: MobilePreviews
+
+  constructor(private readonly options: MobileRpcOptions) {
+    this.previews = new MobilePreviews((method, params) => options.router.invoke(method, params),
+      (owner) => options.terminals.terminalEnabled && options.devices.isPaired(owner))
+  }
 
   observeRouterEvent(name: string, payload: unknown): void {
+    if (name === 'browserPreview.closed' && isRecord(payload) && typeof payload.id === 'string') {
+      this.previews.clear(undefined, payload.id)
+    }
     // 代发队列靠轮次事件判断何时续发；点对点回复（seq 为 null）不是轮次通知。
     if (name === 'codex.recv' && isRecord(payload) && typeof payload.seq === 'number' && typeof payload.targetId === 'string') {
+      for (const receive of this.receipts) receive(payload.targetId, payload.agent ?? 'codex', payload.msg)
       this.queue.onNotification(payload.targetId, payload.agent, payload.msg, payload.seq)
       this.observeApproval(payload.targetId, payload.agent, payload.msg)
     }
@@ -189,15 +208,17 @@ export class MobileRpc {
   }
 
   revokeDevice(deviceId: string): void {
+    this.previews.clear(deviceId)
     this.queue.revokeDevice(deviceId)
   }
 
   clear(): void {
+    this.previews.clear()
     this.queue.clear()
     this.approvals.clear()
   }
 
-  async handle(req: IncomingMessage, res: ServerResponse, deviceId: string): Promise<void> {
+  async handle(req: IncomingMessage, res: ServerResponse, deviceId: string, browser = false): Promise<void> {
     const body = await readJsonBody(req, this.options.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', 'RPC 请求格式不正确')
     const allowed = checkRpcWhitelist(body.method, body.params, body.agent)
@@ -217,14 +238,45 @@ export class MobileRpc {
         params = injectAgentPath(params, await this.readSettings())
       }
       const invoke = (name: string, value: unknown) => this.options.router.invoke(name, value)
+      if (method === 'server.req' && isRecord(params) && params.method === 'codex.status' &&
+          isRecord(params.params) && params.params.chatActivity && !this.options.terminals.terminalEnabled) {
+        params = { ...params, params: { ...params.params, chatActivity: 'structured' } }
+      }
+      if (method === 'mobile.preview') {
+        return sendJson(res, 200, await this.previews.run(deviceId, browser, params))
+      }
+      if (method === 'mobile.linkDrop') {
+        const drop = parseMobileLinkDrop(params)
+        if (!drop) throw new RouterError('invalid_params', '连接日志参数无效')
+        const now = Date.now()
+        const last = this.lastLinkReport.get(deviceId)
+        if (last === undefined || now - last >= 5_000) {
+          if (this.lastLinkReport.size >= 512) this.lastLinkReport.clear()
+          this.lastLinkReport.set(deviceId, now)
+          this.options.router.logMobileLinkDrop?.(drop)
+        }
+        return sendJson(res, 200, { ok: true })
+      }
       if (method === 'mobile.agents') {
         const settings = await this.readSettings()
         mobileGlobalAccessModes(settings)
-        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, backgroundQueue: true, queueStatus: true,
+        return sendJson(res, 200, { ...mobileAgentsFromSettings(settings), fastHistoryOpen: true, fastHistoryRead: true, historyPreload: true, backgroundQueue: true, queueStatus: true,
           ...(this.options.operations ? { operationReceipts: true } : {}),
-          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true,
+          queueSession: this.queue.sessionFor(deviceId), agentAuthRuntimeIds: true, projectTrustOnAdd: true, projectTrustOnEdit: true,
           // 网关支持终端对话模式（mobile.term.open 带 agent、接管同项目 Agent 终端、上传）。
-          agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
+          webPreview: true, agentTerminals: true, terminalChatDiscovery: true, terminalForkFromReply: true, conversationDefaults: DEFAULT_AGENT_CONVERSATION_MODES, terminalEnabled: this.options.terminals.terminalEnabled })
+      }
+      if (method === 'mobile.account.enroll') {
+        // 浏览器不能妥善保存账户私钥，只有 App 可以加入。
+        if (!this.options.accountEnroll || browser) throw new RouterError('unknown_method', '电脑不支持从这里加入账户')
+        const input = isRecord(params) ? params : {}
+        const { name, publicKey, accountId } = input
+        if (typeof name !== 'string' || typeof publicKey !== 'string' || publicKey.length > 1024 ||
+            (accountId !== undefined && typeof accountId !== 'string')) throw new RouterError('invalid_params', '参数无效')
+        if (!this.options.devices.isPaired(deviceId)) return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
+        return sendJson(res, 200, await this.options.accountEnroll({
+          deviceId, name, publicKey, ...(accountId === undefined ? {} : { accountId }),
+        }))
       }
       if (method === 'mobile.operation.get') {
         if (!this.options.operations) throw new RouterError('unknown_method', '电脑暂不支持待发操作回执')
@@ -270,6 +322,11 @@ export class MobileRpc {
         this.queue.acknowledge(deviceId, session)
         return sendJson(res, 200, { ok: true })
       }
+      if (method === 'mobile.history.cancel') {
+        const active = this.preloads.get(deviceId)
+        if (active && isRecord(params) && params.preloadId === active.id) active.controller.abort()
+        return sendJson(res, 200, {})
+      }
       if (method === 'mobile.history.open' || method === 'mobile.history.read') {
         if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId ||
             typeof params.threadId !== 'string' || !params.threadId || !isAgentKind(params.agent)) {
@@ -278,6 +335,12 @@ export class MobileRpc {
         const lifetime = new AbortController()
         const close = () => lifetime.abort()
         if (res.destroyed) return
+        if (params.preloadId !== undefined) {
+          if (method !== 'mobile.history.read' || params.agent === 'pi' || typeof params.preloadId !== 'string' ||
+              !/^[\w-]{1,80}$/.test(params.preloadId)) throw new RouterError('invalid_params', 'Invalid preload')
+          this.preloads.get(deviceId)?.controller.abort()
+          this.preloads.set(deviceId, { id: params.preloadId, controller: lifetime })
+        }
         res.once('close', close)
         try {
           const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(25_000)])
@@ -285,6 +348,7 @@ export class MobileRpc {
             (value, route) => this.options.router.invoke('codex.send', value, route), signal, method === 'mobile.history.read' ? 'read' : 'resume')
           return sendJson(res, 200, history)
         } finally {
+          if (this.preloads.get(deviceId)?.controller === lifetime) this.preloads.delete(deviceId)
           res.off('close', close)
         }
       }
@@ -307,10 +371,22 @@ export class MobileRpc {
         const result = await this.invokeCodex(deviceId, params)
         return sendJson(res, 200, result ?? null)
       }
+      if ((method === 'mobile.projects.add' || (method === 'mobile.projects.manage' && isRecord(params) && params.action === 'trust')) &&
+          !this.options.devices.isPaired(deviceId)) throw this.operationRevoked()
       if (method === 'projects.save' && isRecord(params)) {
-        // 手机可以添加或访问项目，信任状态只能通过电脑管理。
+        // 兼容旧客户端和访问记录，信任选择只通过新增项目的专用入口提交。
         const { targetId, path, name } = params
-        params = { targetId, path, name }
+        // 只有明确重新添加目录才恢复显示，打开对话时的访问记录不改变可见性。
+        params = { targetId, path, name, ...(params.hidden === false ? { hidden: false } : {}) }
+      }
+      if (method === 'server.req' && isRecord(params) &&
+        (params.method === 'thread.search' || params.method === 'thread.search.cancel')) {
+        const args = params.params
+        if (!isRecord(args) || typeof args.searchId !== 'string' || !/^[\w-]{1,64}$/.test(args.searchId)) {
+          throw new RouterError('invalid_params', 'Invalid search ID')
+        }
+        const searchId = createHash('sha256').update(JSON.stringify([deviceId, params.targetId, args.searchId])).digest('hex')
+        params = { ...params, params: { ...args, searchId } }
       }
       if (method === 'server.req' && isRecord(params) && params.method === 'fs.read') {
         return sendJson(res, 200, await mobileProjectPreview(invoke, params))
@@ -326,10 +402,23 @@ export class MobileRpc {
             ? await this.attach(deviceId, eventClientId(req), params)
             : await invoke(method satisfies BackendMethod, params)
       if (method === 'targets.list' && Array.isArray(result)) {
+        // 电脑账户已按手动改名、SSH 名、机器名解析。只返回当前目标的名称，账户状态不下发。
+        const names = new Map<string, string>()
+        if (this.options.accountEnroll) {
+          const status = await invoke('account.status', {}).catch(() => null)
+          if (isRecord(status) && Array.isArray(status.machines)) {
+            for (const machine of status.machines) {
+              if (isRecord(machine) && typeof machine.targetId === 'string' && typeof machine.name === 'string' && machine.name.trim()) {
+                names.set(machine.targetId, machine.name.trim())
+              }
+            }
+          }
+        }
         return sendJson(res, 200, result.map((item: unknown) => {
           if (!isRecord(item)) return item
           const { note: _note, ...target } = item
-          return target
+          const name = typeof target.id === 'string' && names.get(target.id)
+          return name ? { ...target, name } : target
         }))
       }
       // 电脑端隐藏的项目手机端同样不显示；按 id 访问文件、终端仍走未过滤的内部列表。
@@ -337,6 +426,9 @@ export class MobileRpc {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))
       }
       if (method === 'server.req' && isRecord(params) && isRecord(result)) {
+        if (params.method === 'codex.status' && isRecord(result.notifications)) {
+          return sendJson(res, 200, { ...result, guardedNotifications: true })
+        }
         const supported = params.method === 'codex.open' && isRecord(result.capabilities)
           ? result.capabilities.accessModes
           : params.method === 'codex.attach' ? result.accessModes : undefined
@@ -516,12 +608,31 @@ export class MobileRpc {
   private awaitAgentReply(params: JsonRecord, signal: AbortSignal, timeoutMessage = '发送结果未确认'): Promise<unknown> {
     return new Promise<unknown>((resolve, reject) => {
       signal.throwIfAborted()
-      const abort = () => reject(new RouterError('timeout', timeoutMessage))
-      signal.addEventListener('abort', abort, { once: true })
-      // 回包跟随原请求，手机更换事件流时仍可确认结果。
+      let settled = false
+      let release: (() => void) | undefined
+      const abort = () => finish(() => reject(new RouterError('timeout', timeoutMessage)))
       const finish = (action: () => void) => {
+        if (settled) return
+        settled = true
         signal.removeEventListener('abort', abort)
+        release?.()
         action()
+      }
+      signal.addEventListener('abort', abort, { once: true })
+      const msg = isRecord(params.msg) ? params.msg : undefined
+      const args = isRecord(msg?.params) ? msg.params : undefined
+      const agent = params.agent ?? 'codex'
+      const steer = msg?.method === 'turn/steer'
+      if (msg && (msg.method === 'turn/start' || steer) && isAgentKind(agent) && typeof args?.clientUserMessageId === 'string' &&
+        typeof args.threadId === 'string') {
+        const observe = turnReceiptObserver({ agent, clientId: args.clientUserMessageId, threadId: args.threadId, steer })
+        const receive = (target: string, source: unknown, event: unknown) => {
+          if (target !== params.targetId || source !== agent) return
+          const turn = observe(event)
+          if (turn) finish(() => resolve({ id: msg.id, result: steer ? { turnId: turn.id } : { turn } }))
+        }
+        this.receipts.add(receive)
+        release = () => this.receipts.delete(receive)
       }
       void this.options.router.invoke('codex.send', params, {
         signal,
@@ -540,14 +651,19 @@ export class MobileRpc {
     })
   }
 
-  private approvalParams(params: JsonRecord, msg: { id: JsonRpcId; result?: unknown }): JsonRecord {
+  private approvalParams(params: JsonRecord, msg: { id: JsonRpcId; result?: unknown; qingcodeNotification?: unknown }): JsonRecord {
     const fields = this.approvals.get(replayStreamKey(params.targetId, params.agent))?.get(msg.id)
     if (!fields) throw new RouterError('forbidden', '该 Agent 请求不允许由手机响应')
     if (!isRecord(msg.result) || !Object.keys(msg.result).length ||
         Object.keys(msg.result).some((key) => !fields.includes(key))) {
       throw new RouterError('invalid_params', 'Agent 审批响应格式无效')
     }
-    return { targetId: params.targetId, agent: params.agent, msg: { id: msg.id, result: msg.result } }
+    const guard = msg.qingcodeNotification
+    if (guard !== undefined && (!isRecord(guard) || typeof guard.instance !== 'string' || !Number.isSafeInteger(guard.seq))) {
+      throw new RouterError('invalid_params', 'Agent 审批响应格式无效')
+    }
+    return { targetId: params.targetId, agent: params.agent, msg: { id: msg.id, result: msg.result,
+      ...(isRecord(guard) ? { qingcodeNotification: { instance: guard.instance, seq: guard.seq } } : {}) } }
   }
 
   /** 设置不可用（旧版本未注册 settings.get 或读取失败）时返回 null，调用方按默认处理。 */

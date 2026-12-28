@@ -1,4 +1,4 @@
-import { t } from '@qn/codex-client'
+import { t, translateMessage } from '@qn/codex-client'
 import { CircleAlert, Download } from 'lucide-react'
 import type { MouseEvent } from 'react'
 import { sshNodeInstallCommand } from '../../../shared/sshNodeInstall'
@@ -15,14 +15,15 @@ export function SshNodeInstallNotice({ message, onInstall, onRetry, className }:
   const { hidden, dismiss } = useNoticeDismissal(message)
   if (hidden || !sshNodeInstallCommand(message)) return null
 
+  const reason = message.split('\n')[0]
   return (
     <div className={cn('flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-qn-warn/10 px-3 py-2.5', className)}>
       <div role="status" className="flex min-w-0 flex-1 basis-48 items-start gap-2">
         <CircleAlert size={16} className="mt-0.5 shrink-0 text-qn-warn" aria-hidden />
         <div className="min-w-0">
           <p className="text-ui font-medium text-qn-text">{t('远端需要 Node.js')}</p>
-          <p className="text-ui-sm leading-5 text-qn-muted">
-            {t('连接需要远端运行 Node.js 18 或更高版本。')}
+          <p className="break-words text-ui-sm leading-5 text-qn-muted">
+            {reason ? translateMessage(reason) : t('连接需要远端运行 Node.js 18 或更高版本。')}
           </p>
         </div>
       </div>

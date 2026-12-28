@@ -30,7 +30,8 @@
 | `model/list` | 优先借用运行中的会话进程调用 `get_available_models` / `get_state` / `get_available_thinking_levels`，结果缓存；首次无缓存时由目标机用离线 RPC 读取 | 预取采用官方 `--no-session --no-tools --no-extensions --offline`，读完即退出，两端共用结果；`turn/start` 的 `model`/`effort` 经 `set_model` / `set_thinking_level` 切换 |
 | `skills/list` | 借用运行中的会话进程 | 官方 RPC `get_commands`，只取 `source: 'skill'`，结果按 cwd 缓存；不为此启动进程，也不扫描资源目录。提示模板与扩展命令仍可直接输入 |
 | `qingcode/commands/list` | 借用该会话运行中的进程 | 官方 RPC `get_commands`（扩展命令、提示模板、技能），返回 `{name, description}`，pi 不提供 `argumentHint`；没有运行中的进程时返回空列表（R9）。内置 TUI 命令不在其中 |
-| `account/read`、`account/rateLimits/read` | **不支持** → `-32601` | pi 没有官方额度接口；`capabilities.rateLimits=false`，前端不显示额度徽标 |
+| `account/read`、`account/rateLimits/read` | **不支持** → `-32601` | pi 没有通用账号额度接口，`capabilities.rateLimits=false` |
+| `qingcode/pi/quota/read` | 仅 OpenCode 提供方 | `openCodeGoQuota`。仅接受提供方 ID。目标机上的 pi 通过系统管道把 API key 直接交给 curl 查询 Go 用量，桥只返回窗口或错误枚举，见 [适配规范 §4](../../../../docs/agent-adapters.md) |
 | `thread/name/set` | 支持 | 官方 RPC `set_session_name`（会启动该会话进程）；列表从会话文件头尾读取最近一次 `session_info`，改名记录落在两块之外时仍显示旧名 |
 | `thread/archive` / `thread/unarchive` | 支持 | daemon 的 `archiveStore` 记录，不改 pi 会话文件 |
 | `thread/revert` | 支持 | 在持久会话进程内加载 QingCode 的扩展，使用官方 `ctx.navigateTree` 导航到所选用户消息之前，再用 `pi.appendEntry` 保存新的会话树位置。无需生成摘要或发送模型请求 |

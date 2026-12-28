@@ -1,5 +1,5 @@
 import { agentChatEnabled } from '@qn/protocol'
-import { AGENT_CAPABILITIES, forkLatestHistory, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
+import { addDraftQuote, AGENT_CAPABILITIES, forkLatestHistory, forkThread, loadRecentThreadHistory, loadThread, mergeDraftInput, openThreadHistory, readLatestEndedTurnId, startThread, t, takeSkillTokens, userItemFromInput } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { inheritBranchAccess, rememberAccessMode } from '../features/access/accessModel'
 import { adaptTurnInput } from '../features/composer/agentInput'
@@ -300,7 +300,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.ending && quote.trim()) {
-        patchSide(currentSideKey(state), { annotations: [...side.annotations, sideAnnotation(quote, comment)] })
+        patchSide(currentSideKey(state), { annotations: addDraftQuote(side.annotations, sideAnnotation(quote, comment)) })
       }
     },
     editSideAnnotation: (id, quote) => {
@@ -342,6 +342,14 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       patchSide(key, { busy: true, error: null, initialSend, draft: '', annotations: [], attachments: [], skills: [] })
       const { targetId, agent } = side
       let sent = false
+      const restoredAnnotations = [...side.annotations]
+      const onLateDelivery = () => {
+        const latest = get().sideChats[key]
+        if (latest?.draftId === side.draftId && latest.draft === text && latest.annotations === restoredAnnotations &&
+          latest.attachments === attachments && latest.skills === side.skills) {
+          patchSide(key, { draft: '', annotations: [], attachments: [], skills: [] })
+        }
+      }
       try {
         let threadId = side.threadId
         if (!threadId) {
@@ -369,7 +377,7 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           patchSide(key, { initialSend: initialSend && { ...initialSend, sendError: 'failed' } })
           return false
         }
-        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input })
+        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input, onLateDelivery })
         patchSide(key, { initialSend: undefined })
         sent = await sending
         const latest = get().sideChats[key]
@@ -388,9 +396,13 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       } finally {
         const latest = get().sideChats[key]
         if (latest?.draftId === side.draftId && !sent) {
-          const restored = mergeDraftInput({ text, attachments }, { text: latest.draft, attachments: latest.attachments ?? [] })
-          patchSide(key, { busy: false, draft: restored.text, attachments: restored.attachments,
-            annotations: [...side.annotations, ...latest.annotations], skills: [...new Set([...(side.skills ?? []), ...(latest.skills ?? [])])] })
+          if (!latest.draft && !latest.attachments?.length && !latest.annotations.length && !latest.skills?.length) {
+            patchSide(key, { busy: false, draft: text, attachments, annotations: restoredAnnotations, skills: side.skills })
+          } else {
+            const restored = mergeDraftInput({ text, attachments }, { text: latest.draft, attachments: latest.attachments ?? [] })
+            patchSide(key, { busy: false, draft: restored.text, attachments: restored.attachments,
+              annotations: [...side.annotations, ...latest.annotations], skills: [...new Set([...(side.skills ?? []), ...(latest.skills ?? [])])] })
+          }
         } else if (latest?.draftId === side.draftId) patchSide(key, { busy: false })
       }
     },

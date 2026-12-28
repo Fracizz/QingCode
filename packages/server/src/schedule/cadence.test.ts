@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextScheduleAt, parseCadence } from './cadence'
+import { nextScheduleAt, onceScheduleAt, parseCadence } from './cadence'
 
 const next = (rule: unknown, after: string) => new Date(nextScheduleAt(parseCadence(rule)!, Date.parse(after))).toISOString()
 
@@ -36,5 +36,14 @@ describe('定时规则', () => {
     for (const patch of [{ time: '24:00' }, { timeZone: 'invalid' }, { weekday: 7 }, { intervalHours: 4 }, { intervalHours: 5.5 }]) {
       expect(parseCadence({ ...rule, ...patch })).toBeNull()
     }
+  })
+
+  it('单次发送按指定时区处理半小时时区、重复时刻和不存在的时间', () => {
+    const rule = { frequency: 'once', date: '2026-11-01', time: '01:30', timeZone: 'America/Los_Angeles' }
+    expect(onceScheduleAt(parseCadence(rule)!)).toBe(Date.parse('2026-11-01T08:30:00Z'))
+    expect(onceScheduleAt(parseCadence({ ...rule, timeZone: 'Asia/Kathmandu' })!)).toBe(Date.parse('2026-10-31T19:45:00Z'))
+    expect(onceScheduleAt(parseCadence({ ...rule, date: '2026-03-08', time: '02:30' })!)).toBeNull()
+    expect(parseCadence({ ...rule, date: '2026-02-29' })).toBeNull()
+    expect(() => nextScheduleAt(parseCadence(rule)!, Date.parse('2026-11-01T08:31:00Z'))).toThrow()
   })
 })

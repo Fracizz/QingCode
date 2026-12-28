@@ -29,6 +29,8 @@ export function terminalTaskTree(tasks: readonly TerminalSubagent[]): TerminalTa
   return roots
 }
 
+const terminalEntryKey = (task: TerminalSubagent) => `terminal:${task.id}`
+
 /** 聊天中的 Agent 卡片仅关联明确且唯一的直属任务，嵌套子任务只在子代理面板中列出。 */
 export function terminalTaskCards(tasks: readonly TerminalSubagent[]): Map<string, Omit<SubagentItemView, 'id'>> {
   const cards = new Map<string, Omit<SubagentItemView, 'id'>>()
@@ -41,7 +43,7 @@ export function terminalTaskCards(tasks: readonly TerminalSubagent[]): Map<strin
     }
     seen.add(task.toolId)
     cards.set(task.toolId, {
-      kind: 'subagent', title: t('委派给子代理'), toolCall: true,
+      kind: 'subagent', entryKey: terminalEntryKey(task), title: t('委派给子代理'), toolCall: true,
       name: task.description, role: task.name, detail: task.description,
       status: terminalTaskStatus(task.status), result: task.result,
       activity: task.activity.map((event) => ({
@@ -61,7 +63,7 @@ export function terminalSubagentEntries(tasks: readonly TerminalSubagent[]): Sub
     for (const { task, children } of nodes) {
       const name = task.description || task.name
       entries.push({
-        key: `terminal:${task.id}`, name, role: task.name !== name ? task.name : '', model: '',
+        key: terminalEntryKey(task), name, role: task.name !== name ? task.name : '', model: '',
         status: terminalTaskStatus(task.status), task: task.description, result: task.result ?? '',
         activity: task.activity.map((event) => ({
           id: event.id, title: event.tool, status: terminalTaskStatus(event.status),

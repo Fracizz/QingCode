@@ -133,7 +133,7 @@ export class BackendCodexTransport implements CodexTransport {
         error: {
           code: jsonRpcErrorCode(err),
           message: friendlyError(err, t('发送 Agent 消息失败')),
-          ...(err instanceof BackendCallError ? { data: { code: err.code } } : {}),
+          ...(err instanceof BackendCallError ? { data: { code: err.code, ...(err.code === 'not_connected' ? { notForwarded: true } : {}) } } : {}),
         },
       },
       null,

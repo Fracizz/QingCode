@@ -1,3 +1,4 @@
+import { PREVIEW_CHUNK_LIMIT, PreviewChunk } from './preview'
 import { MAX_FRAME_BYTES } from './constants'
 import { isNumber, isRecord } from './guards'
 import { BINARY_CHUNK_BYTES, BinaryFileChunk } from './workspace'
@@ -41,7 +42,49 @@ function decodeFileResponse(payload: Uint8Array): unknown {
   return { t: 'res', id: meta.id, ok: true, result: new BinaryFileChunk(content, meta.size, meta.version) }
 }
 
+/** 压缩流的一段。0x01 不可能是 JSON 的首字节；只在握手协商后发送，旧版本不会收到。 */
+export class CompressedChunk {
+  constructor(readonly bytes: Uint8Array) {}
+}
+
+export function encodeCompressedFrame(bytes: Uint8Array): Uint8Array {
+  const frame = new Uint8Array(5 + bytes.byteLength)
+  new DataView(frame.buffer).setUint32(0, bytes.byteLength + 1, false)
+  frame[4] = 1
+  frame.set(bytes, 5)
+  return frame
+}
+
+// preview.check 确认支持后才发 0x02。二进制数据不经过 JSON，也不会混入聊天事件。
+function previewFrame(id: number, chunk: PreviewChunk): Uint8Array {
+  const { channel, bytes } = chunk
+  if (!Number.isSafeInteger(channel) || channel < 0 || channel > 0xffffffff || bytes.length > PREVIEW_CHUNK_LIMIT) {
+    throw new FrameError('oversize', 'invalid preview chunk')
+  }
+  const frame = new Uint8Array(17 + bytes.length)
+  const view = new DataView(frame.buffer)
+  view.setUint32(0, frame.length - 4)
+  frame[4] = 2
+  view.setFloat64(5, id)
+  view.setUint32(13, channel)
+  frame.set(bytes, 17)
+  return frame
+}
+
+function decodePreview(payload: Uint8Array): unknown {
+  if (payload.length < 13 || payload.length > PREVIEW_CHUNK_LIMIT + 13) throw new Error('invalid preview chunk')
+  const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength)
+  const id = view.getFloat64(1)
+  if (!Number.isSafeInteger(id)) throw new Error('invalid preview id')
+  const chunk = new PreviewChunk(payload.subarray(13), view.getUint32(9))
+  return chunk.channel ? { t: 'req', id, method: 'preview.write', params: chunk } : { t: 'res', id, ok: true, result: chunk }
+}
+
 export function encodeFrame(msg: unknown): Uint8Array {
+  if (isRecord(msg) && isNumber(msg.id)) {
+    if (msg.t === 'req' && msg.method === 'preview.write' && msg.params instanceof PreviewChunk && msg.params.channel) return previewFrame(msg.id, msg.params)
+    if (msg.t === 'res' && msg.ok === true && msg.result instanceof PreviewChunk && !msg.result.channel) return previewFrame(msg.id, msg.result)
+  }
   if (isRecord(msg) && msg.t === 'res' && msg.ok === true && isNumber(msg.id) && msg.result instanceof BinaryFileChunk) {
     return encodeFileResponse(msg.id, msg.result)
   }
@@ -93,7 +136,10 @@ export class FrameDecoder {
       let msg: unknown
       try {
         const payload = frame.subarray(4)
-        msg = payload[0] === 0 ? decodeFileResponse(payload) : JSON.parse(utf8Decoder.decode(payload))
+        msg = payload[0] === 0 ? decodeFileResponse(payload)
+          : payload[0] === 1 ? new CompressedChunk(payload.subarray(1))
+            : payload[0] === 2 ? decodePreview(payload)
+              : JSON.parse(utf8Decoder.decode(payload))
       } catch (cause) {
         this.reset()
         throw new FrameError('json', `invalid frame payload: ${describe(cause)}`)
@@ -101,6 +147,11 @@ export class FrameDecoder {
       messages.push(msg)
     }
     return messages
+  }
+
+  /** 正在接收、尚未收齐的帧的总长度；没有时为 0。 */
+  get incomplete(): number {
+    return this.buffered >= 4 ? this.peekLength() : 0
   }
 
   private peekLength(): number {

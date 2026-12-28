@@ -16,19 +16,21 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getPath: mocks.getPath, getVersion: () => '0.0.3', isPackaged: true, quit: mocks.quit },
+  app: { getPath: mocks.getPath, getAppPath: mocks.getPath, getVersion: () => '0.0.3', isPackaged: true, quit: mocks.quit },
   ipcMain: { handle: mocks.handle },
   net: { request: mocks.request },
 }))
 vi.mock('node:child_process', () => ({ spawn: mocks.spawn }))
 
-it('启动检查只读取元数据，验证下载后才允许覆盖安装并重启', async () => {
+it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，验证下载后才允许覆盖安装并重启', async (variant) => {
+  vi.clearAllMocks()
   const directory = await mkdtemp(join(tmpdir(), 'qn-update-test-'))
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: variant }))
   const version = '0.0.4'
-  const name = `QingCode-Next-${version}-x64.exe`
+  const name = `QingCode-Next-${version}-x64${variant === 'offline' ? '-offline' : ''}.exe`
   const payload = Buffer.from('matching installer')
   const digest = createHash('sha256').update(payload).digest('hex')
   let packageBytes = Buffer.from('invalid  installer')
@@ -61,31 +63,52 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
     .find(([name]) => name === method)![1]({ senderFrame: mainFrame }, ...args)
 
   try {
-    registerAppUpdates(() => contents as never, false)
+    const updateInUse = registerAppUpdates(() => contents as never, false)
     expect(mocks.request).not.toHaveBeenCalled()
+    expect(invoke('updates:beta-default')).toBe(variant === 'offline' ? null : false)
     const first = invoke('updates:check')
     const concurrent = invoke('updates:check')
     expect(await first).toMatchObject({ version })
     expect(await concurrent).toMatchObject({ version })
     expect(mocks.request.mock.calls.map(([request]) => request.url)).toEqual([
       'https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100',
-      'https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100',
+      ...(variant === 'offline' ? [] : ['https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100']),
     ])
     expect(await invoke('updates:check')).toMatchObject({ version })
-    expect(mocks.request).toHaveBeenCalledTimes(4)
+    expect(mocks.request).toHaveBeenCalledTimes(variant === 'offline' ? 2 : 4)
+    if (variant === 'standard') {
+      const previous = invoke('updates:check', false)
+      const switched = invoke('updates:check', true)
+      expect(await previous).toBeNull()
+      expect(await switched).toMatchObject({ version })
+    }
     expect(await invoke('updates:install', version)).toBe('unavailable')
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()
 
+    const abort = vi.fn()
+    mocks.request.mockImplementationOnce(() => Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(), abort, end: vi.fn(),
+    }))
+    const pending = invoke('updates:download', version, 'GitHub')
+    await vi.waitFor(() => expect(mocks.request.mock.results.at(-1)?.value.abort).toBe(abort))
+    await invoke('updates:cancel')
+    expect(await pending).toBe('cancelled')
+    expect(abort).toHaveBeenCalled()
+    await expect(readFile(join(directory, 'app-updates', name))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await invoke('updates:install', version)).toBe('unavailable')
+
     packageBytes = payload
     expect(await invoke('updates:download', version, 'GitHub')).toBe(true)
     const file = join(directory, 'app-updates', name)
+    expect(updateInUse(file)).toBe(true)
     expect(await readFile(file)).toEqual(payload)
     expect(contents.send).toHaveBeenCalledWith('updates:progress', { stage: 'downloading', received: payload.length, total: payload.length })
     expect(contents.send).toHaveBeenLastCalledWith('updates:progress', { stage: 'verifying' })
 
     await writeFile(file, 'modified after download')
     expect(await invoke('updates:install', version)).toBe('invalid')
+    expect(updateInUse(file)).toBe(false)
     expect(mocks.spawn).not.toHaveBeenCalled()
     await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
 
@@ -110,7 +133,7 @@ it('启动检查只读取元数据，验证下载后才允许覆盖安装并重�
   }
 })
 
-it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', async () => {
+it('标准版按顺序合并 Gitee 安装包分片，校验不通过时无法安装', async () => {
   vi.resetModules()
   vi.clearAllMocks()
   vi.stubGlobal('__QN_GITEE_RELEASE_REPOSITORY__', 'qingcode/next')
@@ -119,6 +142,7 @@ it('按顺序合并 Gitee 安装包分片，校验不通过时无法安装', asy
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   Object.defineProperty(process, 'platform', { value: 'win32' })
   mocks.getPath.mockReturnValue(directory)
+  await writeFile(join(directory, 'package.json'), JSON.stringify({ qnPackageVariant: 'standard' }))
 
   const version = '0.0.4'
   const name = `QingCode-Next-${version}-x64.exe`

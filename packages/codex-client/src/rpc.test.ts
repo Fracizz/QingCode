@@ -114,4 +114,23 @@ describe('CodexRpc', () => {
       vi.useRealTimers()
     }
   })
+
+  it('目标仍在传输大回包时续时，停滞后才超时', async () => {
+    vi.useFakeTimers()
+    const rpc = new CodexRpc(new FakeTransport(), { timeoutMs: 30_000 })
+    const failed = vi.fn()
+    try {
+      rpc.request('thread/read', { threadId: 'a', includeTurns: false }).catch(failed)
+      for (let i = 0; i < 60; i++) {
+        await vi.advanceTimersByTimeAsync(1000)
+        rpc.extendPending()
+      }
+      expect(failed).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(failed).toHaveBeenCalledOnce()
+    } finally {
+      rpc.dispose()
+      vi.useRealTimers()
+    }
+  })
 })

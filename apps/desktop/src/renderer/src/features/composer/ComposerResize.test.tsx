@@ -39,10 +39,10 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-function Harness({ initial }: { initial: number | null }) {
+function Harness({ initial, grow }: { initial: number | null; grow?: boolean }) {
   const [height, setHeight] = useState(initial)
   saved = height
-  return <div className="card"><ComposerResize height={height} min={56} onChange={setHeight} /><div className="qn-composer-editor" /></div>
+  return <div className="card"><ComposerResize grow={grow} height={height} min={56} onChange={setHeight} /><div className="qn-composer-editor" /></div>
 }
 const card = () => host.querySelector<HTMLElement>('.card')!
 const handle = () => host.querySelector<HTMLElement>('[role="separator"]')!
@@ -93,4 +93,21 @@ it('方向键调整高度，回车恢复', async () => {
   expect(saved).toBe(66)
   await press('Enter')
   expect(saved).toBeNull()
+})
+
+it('手机保留拖动高度作为下限，键盘弹起时按剩余空间收紧增长上限', async () => {
+  await act(() => root.render(<Harness initial={64} grow />))
+  expect(card().hasAttribute('data-composer-grow')).toBe(true)
+  expect(card().style.getPropertyValue('--qn-composer-height')).toBe('64px')
+  expect(card().style.getPropertyValue('--qn-composer-limit')).toBe('352px')
+  available = 400
+  await act(async () => {
+    notify()
+    await new Promise(requestAnimationFrame)
+  })
+  expect(card().style.getPropertyValue('--qn-composer-limit')).toBe('152px')
+  expect(saved).toBe(64)
+  await act(() => { handle().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+  expect(card().style.getPropertyValue('--qn-composer-height')).toBe('')
+  expect(card().style.getPropertyValue('--qn-composer-limit')).toBe('152px')
 })

@@ -71,3 +71,10 @@ it('仅当本轮以 API 错误结束且已停下时报告失败', () => {
   expect(terminalDelivery(state([user('ask'), error, edit('a.ts')])).error).toBeUndefined()
   expect(terminalDelivery(state([error, user('ask')])).error).toBeUndefined()
 })
+
+it('回顾不遮住 API 错误或进入结果摘要', () => {
+  const result = terminalDelivery(state([{ kind: 'notice', id: 'e', text: '失败', tone: 'error' },
+    { kind: 'notice', id: 'r', text: '回顾', recap: true }]))
+  expect(result.error?.id).toBe('e')
+  expect(result.view.items).toHaveLength(1)
+})

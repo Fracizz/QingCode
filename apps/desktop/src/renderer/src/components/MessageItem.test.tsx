@@ -69,6 +69,28 @@ it('已发送的消息区分引用原文、评论和后续正文，只引用时�
   }
 })
 
+it('Hook 提示默认收成一行，展开后显示全文，警告直接显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const text = 'UserPromptSubmit says: 召回记忆\nUserPromptSubmit says: 第二条'
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'hook', tone: 'info', text }} />))
+    const summary = host.querySelector('summary')!
+    expect(summary.textContent).toBe('Hook 提示 · 召回记忆')
+    expect(host.textContent).not.toContain('第二条')
+    await toggle(summary)
+    expect(host.textContent).toContain('召回记忆\n第二条')
+    expect(host.textContent).not.toContain('says:')
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'warn', tone: 'warning', text }} />))
+    expect(host.querySelector('summary')).toBeNull()
+    expect(host.textContent).toContain('第二条')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
 it('后台任务独立显示状态，展开后按 Markdown 显示完整结果', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')
@@ -539,6 +561,48 @@ it('编辑已发送的消息时可粘贴图片，标签插入光标处，读完�
   }
 })
 
+it.each([
+  { name: '不改图片时连同原图重发', edit: undefined, text: '[image.png] 看这里', kept: true },
+  { name: '移除缩略图后不再发送原图', edit: 'chip', text: '看这里', kept: false },
+  { name: '删掉标签后不再发送原图', edit: 'label', text: '看这里', kept: false },
+])('编辑带图消息时在编辑框内显示原图，$name', async ({ edit, text, kept }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [] })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const url = 'data:image/png;base64,cG5n'
+  const image = { type: 'image', url } as const
+  try {
+    await act(() => root.render(<TooltipProvider><MessageItem item={{ kind: 'user', id: 'with-image', text: '[image.png] 看这里',
+      images: [url], inputExtras: [image] }} onEdit={onEdit} /></TooltipProvider>))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="编辑消息"]')!.click())
+    // 缩略图移入编辑框，不在上方重复显示。
+    expect(host.querySelectorAll(`img[src="${url}"]`)).toHaveLength(1)
+    expect(host.querySelector(`form img[src="${url}"]`)).not.toBeNull()
+    expect(host.querySelector('form [data-composer-reference="[image.png]"]')).not.toBeNull()
+    if (edit === 'chip') await act(() => host.querySelector<HTMLButtonElement>('[aria-label="移除 image.png"]')!.click())
+    if (edit === 'label') {
+      const area = host.querySelector('textarea')!
+      await act(() => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text)
+        area.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+    }
+    expect(host.querySelectorAll(`img[src="${url}"]`)).toHaveLength(kept ? 1 : 0)
+    await act(() => host.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
+    const input = { type: 'text', text, text_elements: [] }
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith(...(kept ? [text, [input, image]] : [text, [input], [0]]))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    vi.unstubAllGlobals()
+  }
+})
+
 it('编辑重发在参数原位展示重复技能，删除最后一个标签后移除技能输入', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
@@ -828,7 +892,9 @@ it('回复完成时间交给正文下方的操作条，工作摘要不显示时�
   const reply: ItemView = { kind: 'agent', id: 'reply', text: '已完成', streaming: false, completedAtMs: new Date(2025, 11, 31, 23, 58).getTime() }
   try {
     await act(() => root.render(<>
-      <WorkGroup durationMs={360_000} entries={[]} />
+      <WorkGroup durationMs={360_000} entries={[
+        { kind: 'item', key: 'step', item: { kind: 'agent', id: 'step', text: '处理中', streaming: false } },
+      ]} />
       <MessageItem item={reply} />
     </>))
     expect(host.querySelector('summary')?.textContent).toContain('工作了 6m 0s')
@@ -976,6 +1042,41 @@ it('复制用户消息时补回从正文拆出的技能命令，只有图片的�
   } finally {
     await act(() => root.unmount())
     host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('展开一轮后可打开步骤时间线，按开始时间列出各步并标出失败', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const command = { kind: 'command', id: 'c', command: 'pnpm test', output: '', status: 'completed', exitCode: 1 } as const
+  const read = { kind: 'other', id: 'r', type: 'dynamicToolCall', summary: 'Read', status: 'completed', durationMs: 5000,
+    toolDetails: { name: 'Read', result: '', target: 'src/a.ts' } } as const
+  const timeline = { totalMs: 20_000, steps: [
+    { item: read, kind: 'tool' as const, startMs: 0, endMs: 5000 }, { item: command, kind: 'command' as const, startMs: 10_000, endMs: 20_000 },
+  ] }
+  const time = { thinking: 5000, command: 10_000, tool: 5000, subagent: 0 }
+  const button = () => [...host.querySelectorAll('button')].find((item) => /时间线/.test(item.textContent ?? ''))
+  try {
+    await act(() => root.render(<WorkGroup durationMs={20_000} time={time} timeline={timeline} entries={[]} />))
+    await toggle(host.querySelector('summary')!)
+    expect(button()?.textContent).toBe('步骤时间线')
+    expect(host.querySelector('[data-work-step]')).toBeNull()
+    await act(() => button()!.click())
+    const rows = [...host.querySelectorAll<HTMLElement>('[data-work-step]')]
+    expect(rows.map((row) => row.textContent)).toEqual(['Read src/a.ts5.0s', 'pnpm test10s'])
+    expect(rows[1]!.querySelector('[aria-label="失败"]')).not.toBeNull()
+    const bar = rows[1]!.querySelector<HTMLElement>('[style]')!
+    expect([bar.style.left, bar.style.width]).toEqual(['50%', '50%'])
+    await act(() => button()!.click())
+    expect(host.querySelector('[data-work-step]')).toBeNull()
+
+    // 有步骤缺少开始时间时只显示用时构成。
+    await act(() => root.render(<WorkGroup durationMs={20_000} time={time} entries={[]} />))
+    expect(button()).toBeUndefined()
+  } finally {
+    await act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })

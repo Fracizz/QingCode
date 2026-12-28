@@ -1,9 +1,9 @@
+import { scopedThreadParams } from './threadToolAccess'
 import { readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
-import { decodeDirectCode, isPluginManagementMethod } from '@qn/protocol'
+import { decodeDirectCode, isPluginManagementMethod, previewEndpoint } from '@qn/protocol'
 import {
-  LOCAL_TARGET,
   type SshTarget,
   type BackendEvent,
   type BackendEvents,
@@ -23,7 +23,7 @@ import { loadSecret } from './secretStore'
 import { validateTargetInput } from './targetInput'
 import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
 import { scheduleProjectMutation } from './scheduleProjects'
-import { TargetManager } from './targets'
+import { TargetManager, type TargetManagerOptions } from './targets'
 import type { BackendEmit, RemoteServerCommand, TargetCredentials } from './types'
 
 const isRecord = (x: unknown): x is Record<string, unknown> =>
@@ -61,7 +61,7 @@ function readCredentials(params: Record<string, unknown>): TargetCredentials {
 const DEFAULT_DIRECT_LISTEN = '47390'
 
 function assertTargetEnabled(target: Target | undefined): void {
-  if (target && target.kind !== 'local' && target.enabled === false) {
+  if (target?.enabled === false) {
     throw new RouterError('target_disabled', '目标已禁用，请在电脑的连接设置中启用。')
   }
 }
@@ -80,10 +80,13 @@ function connectFailed(err: unknown): RouterError {
 
 /** 直连授权名用本机名，便于在远端 `direct status` 里辨认和撤销。 */
 function grantName(): string {
-  return `QingCode Next @ ${hostname()}`.slice(0, 80)
+  return `QingCode @ ${hostname()}`.slice(0, 80)
 }
 
-export function registerTargetMethods(router: BackendRouter, diagnostics?: BackendDiagnostics): TargetManager {
+export function registerTargetMethods(
+  router: BackendRouter, diagnostics?: BackendDiagnostics,
+  account: Pick<TargetManagerOptions, 'nodeAuth' | 'onEnrollRequest'> = {},
+): TargetManager {
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
@@ -97,6 +100,7 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     },
     onRetry: (id, attempt, delay, reason) => diagnostics?.retry(id, attempt, delay, reason),
     ...(process.env['QN_AUTO_ACCEPT_HOST_KEY'] === '1' ? { autoAcceptHostKey: true } : {}),
+    ...account,
   })
   router.onPortDetach(() => manager.closeBrowserPreviews())
   const connecting = new Map<string, symbol>()
@@ -141,7 +145,6 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     return withTargetMutation(backendConfig.userData, async (current, write) => {
       const target = current.find((item) => item.id === id)
       if (!target) throw new RouterError('not_found', `目标 ${id} 不存在`)
-      if (target.kind === 'local') throw new RouterError('invalid_params', '只有远程目标支持此设置')
       if ((target.enabled !== false) === enabled) return
       await write(current.map((item) => item.id === id ? { ...target, enabled } : item))
       if (!enabled) {
@@ -176,7 +179,6 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
         })
       })
     }
-    if (id === LOCAL_TARGET.id) return connect(LOCAL_TARGET)
 
     const attempt = Symbol()
     connecting.set(id, attempt)
@@ -204,6 +206,15 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     } catch (err) {
       throw new RouterError('connect_failed', redactToken(err instanceof Error ? err.message : String(err)))
     }
+  })
+
+  router.register('target.revealSecret', async (params) => {
+    const target = await requireSshTarget(requireId(params))
+    const secret = await loadSecret(target.id)
+    // 只回当前认证方式对应的一项，不带出直连令牌。
+    const value = target.auth.kind === 'password' ? secret?.password : target.auth.kind === 'key' ? secret?.passphrase : undefined
+    if (!value) throw new RouterError('not_found', '没有已保存的密码或口令')
+    return value
   })
 
   router.register('ssh.localHosts', () => readLocalSshHosts())
@@ -360,12 +371,9 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
     if (!isRecord(params) || typeof params.targetId !== 'string' || !params.targetId) {
       throw new RouterError('invalid_params', '目标 id 无效')
     }
-    const { targetId, port, host } = params
-    if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65_535 ||
-        (host !== undefined && host !== 'localhost' && host !== '127.0.0.1' && host !== '::1')) {
-      throw new RouterError('invalid_params', '预览转发端口或地址无效')
-    }
-    return manager.forwardBrowserPreview(targetId, { port, host })
+    const endpoint = previewEndpoint(params)
+    if (!endpoint) throw new RouterError('invalid_params', '预览转发端口或地址无效')
+    return manager.forwardBrowserPreview(params.targetId, endpoint)
   })
 
   router.register('browserPreview.release', (params) => {
@@ -394,11 +402,17 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       throw new RouterError('invalid_params', 'server.req 参数无效')
     }
     const { targetId, method, params: args } = params
-    if (method.startsWith('projects.bridge.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
+    if (method.startsWith('projects.bridge.') || method.startsWith('preview.')) throw new RouterError('forbidden', '此接口只供项目工具内部使用。')
     if (isPluginManagementMethod(method)) {
       throw new RouterError('forbidden', '请在插件管理中安装或移除插件')
     }
+    if (method === 'thread.search' || method === 'git.worktree.landed' || method === 'git.pr.status') {
+      const projects = (await readProjects(backendConfig.userData)).filter((item) => item.targetId === targetId)
+      const prefs = method === 'thread.search' ? (await readAppSettings(backendConfig.userData)).agents[targetId] : undefined
+      return manager.request(targetId, method, scopedThreadParams(method, args, projects, prefs))
+    }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
+    if (method === 'codex.accountSync') return manager.syncCodexAccount(targetId, args)
     if (method === 'agent.install') return manager.installAgent(targetId, args)
     if (method === 'agent.update') return manager.updateAgent(targetId, args)
     if (method === 'agent.authStatus') {
@@ -407,11 +421,13 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
       return manager.probeAgentAuth(targetId, args, configured)
     }
     if (method === 'codex.mcpReload') return manager.reloadMcp(targetId, args)
-    if (method.startsWith('git.worktree.')) {
+    // 迁移的分块读写只认数据包标识，涉及仓库的步骤都要核对项目信任。
+    const handoff = method === 'git.handoff.refs' || method === 'git.handoff.export' || method === 'git.handoff.import'
+    if (method.startsWith('git.worktree.') || handoff) {
       const cwd = isRecord(args) && typeof args.cwd === 'string' ? normalizeProjectPath(args.cwd) : ''
       if (!cwd || !(await readProjects(backendConfig.userData)).some((project) =>
         project.targetId === targetId && project.path === cwd && project.trusted)) {
-        throw new RouterError('forbidden', '独立工作区需要已信任的项目')
+        throw new RouterError('forbidden', handoff ? '迁移代码需要两边的项目都已信任' : '独立工作区需要已信任的项目')
       }
     }
     const forward = async (value: unknown) => {
@@ -421,19 +437,21 @@ export function registerTargetMethods(router: BackendRouter, diagnostics?: Backe
         const warmup = value.kind === 'warmup'
         const resetCredit = value.kind === 'resetCredit'
         const interval = warmup && isRecord(value.cadence) && value.cadence.intervalHours !== undefined
-        if (continuing || hasSkills || warmup || resetCredit) {
+        const once = isRecord(value.cadence) && value.cadence.frequency === 'once'
+        if (continuing || hasSkills || warmup || resetCredit || once) {
           // 写入前确认目标理解新增字段，以免任务执行时丢失已选的对话、技能、任务类型或预热间隔。
           const capabilities = await manager.request(targetId, 'schedule.capabilities', {})
           if (!isRecord(capabilities) || (continuing && capabilities.continueThread !== true) ||
             (hasSkills && capabilities.skills !== true) || (warmup && capabilities.warmup !== true) ||
-            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true)) {
+            (interval && capabilities.warmupInterval !== true) || (resetCredit && capabilities.resetCredit !== true) ||
+            (once && capabilities.once !== true)) {
             throw new RouterError('method', '目标服务版本过旧，请升级后使用定时任务。')
           }
         }
       }
       return manager.request(targetId, method, value)
     }
-    if (method === 'schedule.upsert' || method === 'schedule.runNow' ||
+    if (method === 'schedule.upsert' || method === 'schedule.continuation.enable' || method === 'schedule.runNow' ||
       (method === 'schedule.setEnabled' && isRecord(args) && args.enabled === true)) {
       return scheduleProjectMutation(targetId, method, isRecord(args) ? args : {}, forward)
     }

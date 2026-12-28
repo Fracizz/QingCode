@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { asRecord, scalarText, type Json, type SessionMeta } from '../agentV2'
+import { fromWindowsSftpPath } from '../workspace/paths'
 import { piUserText } from './userText'
 
 export interface PiSessionInfo {
@@ -48,12 +49,10 @@ export function sessionRoot(): string {
     : path.join(os.homedir(), '.pi', 'agent', 'sessions')
 }
 
-export function sameCwd(a: string, b: string): boolean {
-  const left = path.resolve(a)
-  const right = path.resolve(b)
-  return process.platform === 'win32'
-    ? left.toLowerCase() === right.toLowerCase()
-    : left === right
+export function sameCwd(a: string, b: string, platform: string = process.platform): boolean {
+  // 仅在 Windows 目标上解开 SFTP 的 /D:/ 前缀，结果仍使用客户端已信任的原始项目路径。
+  if (platform !== 'win32') return path.posix.resolve(a) === path.posix.resolve(b)
+  return path.win32.resolve(fromWindowsSftpPath(a)).toLowerCase() === path.win32.resolve(fromWindowsSftpPath(b)).toLowerCase()
 }
 
 export function parseSessionLines(lines: string[]): ParsedSessionHeader | null {

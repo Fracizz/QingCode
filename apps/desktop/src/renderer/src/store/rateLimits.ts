@@ -8,6 +8,9 @@ import {
   hasQuotaReading,
   needsClaudeQuotaFollowup,
   parseQuotaReadings,
+  openCodeGoProvider,
+  refreshOpenCodeGoQuota,
+  resolveModelSelection,
   pickAccount,
   pickAccountUsage,
   pickClaudeSnapshot,
@@ -33,7 +36,14 @@ import { notificationKind } from '../lib/rateLimitView'
 import { costFromNotification } from '../lib/claudeUsage'
 import type { RateLimitEntry } from '../lib/rateLimitsEntry'
 import { DEFAULT_AGENT, exitedAgentOf, parseSessionKey, sessionKey } from '../lib/agents'
+import { prefsFor, useModels } from './models'
 import { useCodex } from './codex'
+
+export function piQuotaProvider(models: ReturnType<typeof useModels.getState>, targetId: string, threadId: string | null) {
+  const prefs = prefsFor(models, targetId, 'pi', threadId)
+  const options = models.lists[sessionKey(targetId, 'pi')]?.models ?? []
+  return openCodeGoProvider(prefs.model ?? resolveModelSelection(options, prefs).model?.model)
+}
 
 export type TargetRateLimits = RateLimitEntry
 
@@ -136,6 +146,14 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     const key = sessionKey(targetId, agent)
     const session = useCodex.getState().sessions[key]
     if (!session?.opened) return
+    if (agent === 'pi') {
+      if (!refreshPolicy.allows(key, agent, reason, isVisible())) return
+      const state = useCodex.getState()
+      const threadId = state.currentTargetId === targetId && state.currentAgent === agent ? state.currentThreadId : null
+      const provider = piQuotaProvider(useModels.getState(), targetId, threadId)
+      if (provider) await refreshOpenCodeGoQuota(session.rpc, provider, useSettings.getState().settings.general.codexQuotaRefreshMinutes)
+      return
+    }
     const busy = inFlight.get(key)
     if (busy) {
       if (agent !== 'claude' || !needsClaudeQuotaFollowup(reason, busy.reason)) return busy.task
@@ -307,7 +325,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
             const { targetId, agent } = sessionScope(key)
             listeners.get(key)?.off()
             listeners.delete(key)
-            if (agent === 'claude') get().reset(targetId, agent)
+            if (agent !== 'codex') get().reset(targetId, agent)
             if (agent === 'codex') {
               cancelUsageRead(key)
               patch(targetId, agent, { usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined })
@@ -324,7 +342,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         for (const [key, session] of Object.entries(sessionsOf(useCodex.getState()))) {
           if (!session.opened) continue
           const { targetId, agent } = sessionScope(key)
-          if (agent === 'codex') void get().refresh(targetId, agent)
+          if (agent !== 'claude') void get().refresh(targetId, agent)
         }
       }
       // 定时检查与焦点切换共用自动查询间隔，由目标各自的上次读取时间决定是否请求。
@@ -336,7 +354,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
 
       const offTargetState = on('target.state', (payload) => {
         if (payload.state === 'ready' && get().activeTargetId === payload.id) {
-          for (const agent of ['codex', 'claude'] as const) void get().refresh(payload.id, agent)
+          for (const agent of ['codex', 'claude', 'pi'] as const) void get().refresh(payload.id, agent)
         }
       })
       const offServerEvt = on('server.evt', (payload) => {
@@ -344,7 +362,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           const event = readQuotaActivity(payload.payload)
           if (!event) return
           refreshPolicy.observe(sessionKey(payload.targetId, event.agent), event)
-          if (event.agent === 'codex' || event.attached) void refresh(payload.targetId, event.agent)
+          if (event.agent !== 'claude' || event.attached) void refresh(payload.targetId, event.agent)
           return
         }
         if (payload.name === 'server.restarted') {
@@ -352,6 +370,12 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           return
         }
         const agent = exitedAgentOf(payload.name, payload.payload)
+        if (agent === 'codex' && (payload.payload as { accountChanged?: boolean } | null)?.accountChanged) {
+          const quotaReadings = { ...get().quotaReadings }
+          delete quotaReadings[currentQuotaReadingKey(payload.targetId, agent)]
+          set({ quotaReadings })
+          saveQuotaCache(quotaReadings)
+        }
         if (agent) get().reset(payload.targetId, agent)
       })
 
@@ -373,7 +397,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     setActiveTarget: (targetId) => {
       set({ activeTargetId: targetId })
       if (targetId) {
-        for (const agent of ['codex', 'claude'] as const) void get().refresh(targetId, agent)
+        for (const agent of ['codex', 'claude', 'pi'] as const) void get().refresh(targetId, agent)
       }
     },
 
@@ -385,7 +409,10 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     consumeResetCredit,
 
     handleNotification: (targetId, agent, msg) => {
-      if (agent === 'pi') return
+      if (agent === 'pi') {
+        if (refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg)) void refresh(targetId, agent)
+        return
+      }
       const kind = notificationKind(msg)
       if (kind === 'updated') {
         const key = sessionKey(targetId, agent)
@@ -407,7 +434,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         patch(targetId, agent, {
           costByThread: {
             ...costs,
-            [cost.threadId]: (costs[cost.threadId] ?? 0) + cost.usd,
+            [cost.threadId]: cost.usd,
           },
         })
         return
@@ -419,7 +446,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
 
     reset: (targetId, agent) => {
       if (!agent || agent === 'codex') cancelUsageRead(sessionKey(targetId, 'codex'))
-      for (const kind of agent ? [agent] : ['codex', 'claude'] as const) refreshPolicy.reset(sessionKey(targetId, kind))
+      for (const kind of agent ? [agent] : ['codex', 'claude', 'pi'] as const) refreshPolicy.reset(sessionKey(targetId, kind))
       const keys = Object.keys(get().byAgent).filter((key) => {
         const scope = parseSessionKey(key)
         return scope.targetId === targetId && (!agent || scope.agent === agent)

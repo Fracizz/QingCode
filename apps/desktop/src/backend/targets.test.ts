@@ -83,6 +83,34 @@ describe('retryDelay', () => {
 })
 
 describe('TargetManager', () => {
+  it.each(['tls', 'hub'])('%s 连接就绪后自动发送签名清单，不需要 SSH', async (route) => {
+    const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-direct-update-'))
+    const dir = join(resourcesPath, 'server')
+    await mkdir(dir)
+    const info = { version: '1.1.0', runtimeVersion: '1.1.0+abcdef012345', sha256: 'a'.repeat(64) }
+    const manifest = JSON.stringify({ payload: JSON.stringify(info), signature: 'test' })
+    await writeFile(join(dir, 'qn-server.json'), JSON.stringify(info))
+    await writeFile(join(dir, 'qn-server-update.json'), manifest)
+    const direct = Object.assign(new FakeLink(), { viaDirect: true as const, server: { pid: 1, version: '1.0.0' } })
+    const request = vi.spyOn(direct, 'request').mockResolvedValue({ status: 'queued' })
+    const createSsh = vi.fn()
+    const { manager } = harness(undefined, {
+      resourcesPath, createSsh, createDirect: async () => direct, nodeAuth: async () => 'login',
+    })
+    try {
+      await manager.connect({
+        kind: 'direct', id: route, name: route, host: 'localhost', port: 1234, fingerprint: 'a'.repeat(64),
+        ...(route === 'hub' ? { node: { memberId: 'test' } } : {}),
+      }, route === 'tls' ? { token: 'test' } : {})
+      await vi.waitFor(() => expect(request).toHaveBeenCalledWith('server.update', { manifest }, expect.any(Number)))
+      expect(manager.getState(route)).toBe('ready')
+      expect(createSsh).not.toHaveBeenCalled()
+    } finally {
+      manager.shutdown()
+      await rm(resourcesPath, { recursive: true, force: true })
+    }
+  })
+
   it('使用目标的 SSH 连接打开预览，主动关闭与断线都会释放转发', async () => {
     const openBrowserPreview = vi.fn<OpenSshPreview>().mockResolvedValue(12000)
     const { manager, hooks, emitted } = harness(() => Object.assign(new FakeLink(), { openBrowserPreview }))
@@ -267,7 +295,7 @@ describe('TargetManager', () => {
     }
   })
 
-  it.each(['plugins.rgRemove', 'plugins.ccusageInstall', 'agent.restart', 'codex.mcpReload'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
+  it.each(['plugins.rgRemove', 'plugins.ccusageInstall', 'agent.restart', 'codex.mcpReload', 'codex.accountSync'] as const)('SSH 加速目标的 %s 使用临时 SSH 通道，保留现有直连链路', async (method) => {
     const direct = Object.assign(new FakeLink(), { viaDirect: true as const })
     const ssh = new FakeLink()
     const createSsh = vi.fn(async (_context: SshLinkContext) => ssh)
@@ -286,6 +314,7 @@ describe('TargetManager', () => {
         'plugins.rgRemove': () => manager.manageToolPlugin(target.id, 'plugins.rgRemove'),
         'plugins.ccusageInstall': () => manager.manageToolPlugin(target.id, 'plugins.ccusageInstall'),
         'agent.restart': () => manager.restartAgent(target.id, { agent: 'pi' }),
+        'codex.accountSync': () => manager.syncCodexAccount(target.id, {}),
         'codex.mcpReload': () => manager.reloadMcp(target.id, { codexHome: '/target/codex' }),
       }[method]
       const result = action()
@@ -931,6 +960,32 @@ describe('TargetManager 直连加速', () => {
       expect(liveLink.closed).toBe(false)
       expect(manager.getState(target.id)).toBe('ready')
       expect(createSsh).toHaveBeenCalledTimes(2)
+    } finally {
+      manager.shutdown()
+      vi.useRealTimers()
+    }
+  })
+
+  it('SSH 部署只要还有进度就不超时，停滞后才报错', async () => {
+    vi.useFakeTimers()
+    const createSsh = vi.fn((_context: SshLinkContext) => new Promise<TargetLink>(() => {}))
+    const manager = new TargetManager({
+      userData: '', resourcesPath: '', electronPath: '', appVersion: '1', emit: vi.fn(), createSsh,
+      loadSecret: async () => ({ password: 'saved' }),
+    })
+    try {
+      const startup = manager.connect({ ...target, direct: undefined }, {}, false, true)
+      await vi.advanceTimersByTimeAsync(0)
+      const context = createSsh.mock.calls[0]![0]
+      for (let percent = 10; percent <= 90; percent += 10) {
+        context.hooks.onState('deploying', `上传 server（0.8 MB，${percent}%）`)
+        await vi.advanceTimersByTimeAsync(50_000)
+      }
+      expect(manager.getState(target.id)).toBe('deploying')
+      await vi.advanceTimersByTimeAsync(10_000)
+      await startup
+      expect(manager.getState(target.id)).toBe('error')
+      expect(context.signal?.aborted).toBe(true)
     } finally {
       manager.shutdown()
       vi.useRealTimers()

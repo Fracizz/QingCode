@@ -110,7 +110,8 @@
  * 队列与输入框各有自己的边界。短投影避免压住输入框顶部。
  */
 .qn-queue.qn-queue { box-shadow: 0 2px 10px var(--qn-composer-shadow); }
-.qn-queue-details > summary { min-height: 36px; font-size: 12.5px; }
+/* 标题没有行末图标的触控区，补齐右边距，让状态标签和分隔线对齐。 */
+.qn-queue-details > summary { min-height: 36px; padding-right: 8px; font-size: 12.5px; }
 /* 卡片左右内边距不对称（右侧留给图标按钮的触控区），分隔线改由伪元素画，两端都距卡片边 12px。 */
 .qn-queue .qn-queue-item {
   position: relative;

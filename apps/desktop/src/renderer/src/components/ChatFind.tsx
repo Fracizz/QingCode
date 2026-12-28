@@ -1,6 +1,6 @@
-import { findChatMessages, t, type ItemView, type ThreadHistoryCursor } from '@qn/codex-client'
+import { searchJump, type ContentHit, findChatMessages, t, type ItemView, type ThreadHistoryCursor } from '@qn/codex-client'
 import { ArrowDown, ArrowUp, CornerLeftUp, RotateCw, Search, X } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
+import { useSyncExternalStore, createContext, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode, type RefObject } from 'react'
 import './chatFind.css'
 
@@ -50,6 +50,7 @@ type Props = {
   children: ReactNode
   registerBackHandler?: (close: () => void) => () => void
   tools?: ReactNode
+  searchKey?: string
   chatKey: string | null
   visible?: boolean
   items?: readonly ItemView[]
@@ -60,11 +61,11 @@ type Props = {
   onJump: (key: string) => void
 }
 
-type Request = { query: string; before?: string }
+type Request = { query: string; before?: string; hit?: ContentHit }
 const noItems: ItemView[] = []
 
 /** 查找栏放在滚动区外。按消息 ID 定位，虚拟列表先挂载目标所在的窗口。 */
-export function ChatFind({ children, header, openRef, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
+export function ChatFind({ searchKey, children, header, openRef, tools, registerBackHandler, chatKey, visible = true, items = noItems, entries, scrollRef, cursor, loadEarlier, onJump }: Props) {
   const [request, setRequest] = useState<Request | null>(null)
   const [selection, setSelection] = useState<string>()
   const [pause, setPause] = useState<'retry' | 'more'>()
@@ -78,9 +79,17 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
   const page = typeof cursor === 'string' ? cursor : cursor && ('turns' in cursor
     ? cursor.turns : JSON.stringify([cursor.turn.id, cursor.items]))
   const matches = useMemo(() => findChatMessages(items, query, request?.before, entries), [items, entries, query, request?.before])
+  const hit = request?.hit
+  const pending = useSyncExternalStore(searchJump.subscribe, searchJump.get)
+  const located = useMemo(() => {
+    if (!hit || hit.child) return
+    const role = hit.role === 'user' ? 'user' : 'agent'
+    const ids = new Set(items.filter((item) => item.kind === role).map((item) => item.id))
+    return matches.filter((id) => ids.has(id)).at(-1 - hit.occurrence)
+  }, [hit, items, matches])
   const selected = selection ? matches.indexOf(selection) : -1
   // 旧记录只有引用文本。来源未确认或存在多个候选时，不自动选中任意一条。
-  const index = selected >= 0 ? selected : request?.before && (page || matches.length !== 1) ? -1 : matches.length - 1
+  const index = hit ? (located ? matches.indexOf(located) : -1) : selected >= 0 ? selected : request?.before && (page || matches.length !== 1) ? -1 : matches.length - 1
   const id = matches[index]
 
   const open = useCallback((before?: string, text = '') => {
@@ -102,6 +111,14 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
     jump.current = onJump
   })
   useLayoutEffect(() => { setRequest(null) }, [chatKey, visible])
+  useEffect(() => {
+    if (!pending || !visible || !items.length || pending.key !== searchKey || searchJump.get() !== pending) return
+    searchJump.set()
+    scanned.current.clear()
+    setPause(undefined)
+    setSelection(undefined)
+    setRequest({ query: pending.hit.snippet, hit: pending.hit })
+  }, [pending, visible, searchKey, items.length, chatKey])
   useLayoutEffect(() => {
     if (opened) input.current?.focus({ preventScroll: true })
     else if (restoreFocus.current) opener.current?.focus({ preventScroll: true })
@@ -129,7 +146,7 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
 
   // 每次只追读一页，关闭、换会话和改变查询均会取消后续读取。游标无进展时允许手工重试。
   useEffect(() => {
-    if (!visible || !query || !page || pause) return
+    if (!visible || !query || !page || pause || located || hit?.child) return
     if (scanned.current.size >= 20) { setPause('more'); return }
     let cancelled = false
     const timer = setTimeout(async () => {
@@ -147,7 +164,7 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
     }, scanned.current.size ? 50 : 320)
     let retry: ReturnType<typeof setTimeout> | undefined
     return () => { cancelled = true; clearTimeout(timer); clearTimeout(retry) }
-  }, [visible, request, query, page, pause])
+  }, [visible, request, query, page, pause, located, hit])
 
   // 跳转可能先切换历史窗口。绘制前提交新窗口，避免标记匹配项时读到上一页的 DOM。
   useLayoutEffect(() => {
@@ -171,6 +188,7 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
   }, [id, query, visible, scrollRef])
 
   function move(delta: number) {
+    if (hit) setRequest({ query })
     if (matches.length) setSelection(matches[index < 0 ? (delta > 0 ? 0 : matches.length - 1) : (index + delta + matches.length) % matches.length])
   }
   const status = pause === 'retry' ? t('加载历史失败') : pause === 'more' ? t('继续查找历史')
@@ -183,6 +201,9 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
     {header && <ChatFindTrigger.Provider value={canFind ? {
       ref: opener, 'aria-expanded': opened, onClick: () => opened ? close() : open(),
     } : null}>{header}</ChatFindTrigger.Provider>}
+    {hit && !located && (hit.child || !page || pause) && <div role="status" className="px-3 py-1 text-sm text-qn-muted">
+      {hit.child ? t('命中子代理消息，已打开所属主对话') : t('未定位到原消息，已打开对话')}
+    </div>}
     {(opened || tools || (showInlineButton && canFind)) && <div className="qn-chat-find" role="search">
       {request ? <>
         <input ref={input} value={request.query} aria-label={t('查找对话正文')} placeholder={t('查找对话正文')}
@@ -194,7 +215,7 @@ export function ChatFind({ children, header, openRef, tools, registerBackHandler
             event.preventDefault()
             event.stopPropagation()
           }} />
-        <span role="status" data-qn-tip={status} aria-label={status}>{index + 1}/{matches.length}{query && page && !pause && '…'}</span>
+        <span role="status" data-qn-tip={status} aria-label={status}>{index + 1}/{matches.length}{query && page && !pause && !located && !hit?.child && '…'}</span>
         {pause && <button type="button" aria-label={t('继续查找历史')} data-qn-tip={status} onClick={() => {
           scanned.current.clear()
           setPause(undefined)

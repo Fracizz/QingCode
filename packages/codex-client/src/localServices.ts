@@ -1,3 +1,4 @@
+export { previewAddress } from '../../protocol/src/preview'
 // 对话和终端里发现的本机服务地址：识别、合并与排序的纯逻辑，供聊天顶栏和终端标题栏的预览入口共用。
 import type { ItemView } from './conversationState'
 

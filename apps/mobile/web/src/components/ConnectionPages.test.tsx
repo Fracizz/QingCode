@@ -95,7 +95,7 @@ it('扫到其他二维码时提示并继续扫，关闭后释放相机并留在�
   vi.spyOn(client, 'callDevice').mockResolvedValue({ granted: true })
   await act(() => root.render(<ConnectionsPage />))
   await act(() => button('扫码连接')!.click())
-  expect(host.querySelector('dialog')?.textContent).toContain('二维码里没有可用的 QingCode Next 配对链接')
+  expect(host.querySelector('dialog')?.textContent).toContain('二维码里没有可用的 QingCode 配对链接')
   expect(track.stop).not.toHaveBeenCalled()
   await act(() => host.querySelector<HTMLButtonElement>('dialog button[aria-label="关闭"]')!.click())
   expect(track.stop).toHaveBeenCalled()

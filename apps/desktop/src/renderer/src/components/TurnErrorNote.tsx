@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react'
 import { Check, CircleAlert, Copy } from 'lucide-react'
-import { t, turnErrorPreview, turnRetryLabel, type TurnRetry } from '@qn/codex-client'
+import { interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type TurnRetry } from '@qn/codex-client'
 import { FeedbackClose, useNoticeDismissal } from './FeedbackRow'
 import { WebLink } from '../features/files/LinkMenu'
 import { copyText } from '../lib/clipboard'
@@ -26,7 +26,7 @@ function TurnErrorDetails({ error, retrying = false, retry, interrupted, onClose
   const [copied, setCopied] = useState(false)
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
-  const title = retrying ? turnRetryLabel(retry) : interrupted ? t('中断前的错误') : view.title
+  const title = retrying ? turnRetryLabel(retry) : interrupted ? interruptedErrorTitle(error) : view.title
   const preview = turnErrorPreview(view.raw)
   const expanded = expandedError === view.raw
   const collapsed = preview !== undefined && !expanded

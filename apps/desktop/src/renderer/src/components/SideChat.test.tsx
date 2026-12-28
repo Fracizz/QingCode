@@ -42,11 +42,12 @@ it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟�
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     const side = host.querySelector<HTMLElement>('.qn-side-chat')!
     expect(side.querySelector('header h2')?.textContent).toBe('侧边对话')
-    expect(side.style.width).toBe('600px')
+    // 900 px 工作区中，侧聊最多占 516 px，临时隐藏时仍保留该宽度。
+    expect(side.style.width).toBe('516px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(0)
-    expect(side.style.width).toBe('600px')
+    expect(side.style.width).toBe('516px')
     expect(side.classList.contains('relative')).toBe(true)
 
     await resize(510)
@@ -210,6 +211,12 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(host.textContent).not.toContain('继续检查配置')
     await act(() => useCodex.setState({ pendingSends: {} }))
     expect(host.textContent).toContain('继续检查配置')
+    await act(() => host.querySelector<HTMLButtonElement>('aside button[aria-label="回复这条消息"]')!.click())
+    const cancelReply = host.querySelector<HTMLButtonElement>('aside button[aria-label="取消回复"]')!
+    expect(cancelReply.parentElement?.textContent).toBe('回复已检查版本。')
+    await act(() => vi.waitFor(() => expect(document.activeElement?.matches('textarea[aria-label^="和 "]')).toBe(true)))
+    await act(() => cancelReply.click())
+    expect(useCodex.getState().sideChats[sideKey]!.annotations).toEqual([])
     const session = useCodex.getState().sessions[key]!
     const branchView = session.state.threads.branch!
     await act(() => useCodex.setState({ sessions: { [key]: { ...session, state: { threads: { branch: {
@@ -225,7 +232,9 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     expect(resume.disabled).toBe(false)
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => resume.click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { ...chat, sideKey })
+    expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
+      ? ['检查配置', { ...chat, sideKey, input: [{ type: 'text', text: '检查配置', text_elements: [] }] }]
+      : ['继续', { ...chat, sideKey }]))
     const stoppedMessage = resume.closest('[data-chat-item]')!
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     await act(() => edit.click())
@@ -233,7 +242,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith(chat, 'request', [
       { type: 'text', text: '检查配置', text_elements: [] },
-    ], { sideKey, mode: agent === 'claude' ? 'append' : 'revert' })
+    ], { sideKey, mode: agent === 'claude' ? 'replace' : 'revert' })
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
     const dialog = document.querySelector('[role="dialog"]')!

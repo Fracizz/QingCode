@@ -48,6 +48,10 @@ describe('手机终端授权', () => {
       ...request, shell: 'custom', cwd: '/untrusted', env: { A: 'x' }, termId: 'desktop-term',
     }) as { termId: string }
     expect(opened[0]).toEqual({ termId: result.termId, cwd: '/work/demo', cols: undefined, rows: undefined })
+    await mobile.run(invoke, 'a', 'mobile.term.write', { ...request, termId: result.termId, data: 'DQ==', shortcut: true })
+    expect(invoke).toHaveBeenLastCalledWith('server.req', {
+      targetId: 'local', method: 'term.write', params: { termId: result.termId, data: 'DQ==', shortcut: true },
+    })
     expect(await mobile.run(invoke, 'a', 'mobile.term.list', request)).toMatchObject({ terminals: [{ termId: result.termId }] })
     expect(await mobile.run(invoke, 'b', 'mobile.term.list', request)).toEqual({ terminals: [] })
     await expect(mobile.run(invoke, 'b', 'mobile.term.attach', { ...request, termId: result.termId })).rejects.toMatchObject({ code: 'forbidden' })

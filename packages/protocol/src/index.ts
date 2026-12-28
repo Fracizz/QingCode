@@ -13,6 +13,7 @@ export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './
 export { mcpFormFields } from './mcpForm'
 export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
 export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
+export { toolTarget } from './toolTarget'
 export type {
   JsonRpcId,
   JsonRpcRequest,
@@ -22,12 +23,15 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { AGENT_AUTH_STATUS_MAX_AGE_MS, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
+  DiskUsage,
+  NotificationSnapshot,
   AgentAuthStatus,
   BackgroundTask,
   BackgroundTaskSnapshot,
+  WakeupSummary,
   McpControlAction,
   ClientInfo,
   WireError,
@@ -77,12 +81,16 @@ export type { ProcessAgentEntry, ProcessTerminalEntry, ProcessUsage, SystemProce
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 export * from './usageReports'
+export * from './openCodeGo'
 
 export { attachFramedStream } from './node'
+export { createProgressTimeout, type ProgressTimeout } from './progressTimeout'
 export type { FramedStream, FramedHandlers, FramedConnection } from './node'
 
-export { BINARY_CHUNK_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
+export { BINARY_CHUNK_BYTES, HANDOFF_CHUNK_BYTES, HANDOFF_MAX_BYTES, PROJECT_CHUNK_BYTES, BinaryFileChunk, isProjectCredentialFile } from './workspace'
 export type {
+  CheckpointChat,
+  CheckpointResult,
   WorkspaceErrorCode,
   FsKind,
   FsStat,
@@ -103,6 +111,7 @@ export type {
   GitBranchStatus,
   GitStatusResult,
   GitBranch,
+  GitHandoffPackage,
   ManagedGitWorktree,
   GitRemoteAddress,
   GitCommit,
@@ -153,10 +162,11 @@ export type {
   ScheduleAccessMode, ScheduleCadence, ScheduleChangedEvent, ScheduleFrequency, ScheduleInput, ScheduleKind,
   ScheduleMethods, ScheduleQuotaWindow, ScheduleRun, ScheduleRunReason, ScheduleRunStatus, ScheduleRuntime,
   ScheduleSkill, ScheduleSummary, ScheduleWarmupResult,
+  LimitContinuation, LimitContinuationChangedEvent,
 } from './schedule'
 export {
   defaultScheduleAccess, formatScheduleSkillTokens, parseScheduleAccess, parseScheduleKind, parseScheduleModel,
-  SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
+  LIMIT_CONTINUATION_PROMPT, SCHEDULE_INTERVAL_HOURS, scheduleAccessModes, scheduleDayMinutes, scheduleKinds, scheduleSkillsInPrompt,
   SCHEDULE_MODEL_MAX, SCHEDULE_WARMUP_PROMPT,
 } from './schedule'
 
@@ -187,4 +197,9 @@ export {
   CLAUDE_TERMINAL_COMMANDS, isTerminalSideQuestion, isTerminalCompactCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalSkillName, terminalSkillInvocation, canCompleteTerminalSkill, claudeSwitchPrompt, claudeTrustCursor, endsWithClaudeResumeOptions, isTerminalChatCommand, terminalEffortCommandLevel,
   isQueueMessage, isTerminalDirective, isTerminalLiveText, isTerminalModelId, isTerminalModelLabel, isTerminalPanelAction,
 } from './terminalChat'
+export * from './imageTitle'
 export type * from './terminalTranscript'
+export * from './account'
+export { TOKEN_SPEED_METHOD, type TokenSpeed } from './tokenSpeed'
+export type * from './threadTools'
+export * from './preview'

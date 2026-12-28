@@ -1,13 +1,15 @@
 import { useAtomicComposer } from '../features/composer/atomicComposer'
+import { useStopSendGuard } from '../features/composer/useStopSendGuard'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
+import { ArrowUp, CalendarClock, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
 import { imagePlaceholder, type Attachment } from '../lib/attachments'
 import { useSetting } from '../features/settings/settingsStore'
 import { AccessModePicker } from '../features/access/AccessModePicker'
+import { ProjectTrustButton } from '../features/access/ProjectTrustButton'
 import { accessKey, getAccessSelection, planReturnSelection, type AccessAddress } from '../features/access/accessModel'
 import { useCwdUntrusted } from '../store/projectTrust'
 import { MentionMenu } from '../features/composer'
@@ -17,13 +19,14 @@ import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
+import { threadCwd } from '../store/codexState'
 import { useUi } from '../store/ui'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
-import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
@@ -52,6 +55,7 @@ function DesktopComposerResize({ heightKey, onChange }: {
  */
 export function Composer({
   onSend,
+  onScheduleSend,
   onInterrupt,
   continueAction,
   running,
@@ -78,6 +82,7 @@ export function Composer({
   context,
   placeholder,
   autoFocus,
+  inputRef,
   leading,
   model,
   trailing,
@@ -91,6 +96,7 @@ export function Composer({
   queuedEdit,
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
+  onScheduleSend?: () => void
   onInterrupt: () => void | Promise<void>
   /** 上一轮被停止时，输入框为空的发送键改为继续。 */
   continueAction?: ContinueAction
@@ -123,6 +129,7 @@ export function Composer({
   piExtensionUi?: PiExtensionUi
   placeholder?: string
   autoFocus?: boolean
+  inputRef?: RefObject<HTMLTextAreaElement | null>
   leading?: ReactNode
   model?: ReactNode
   trailing?: ReactNode
@@ -172,7 +179,11 @@ export function Composer({
   const planReturn = useCodex((s) => accessMode === 'plan' && accessAddress ? planReturnSelection(s.access, accessAddress) : 'inherit')
   const inheritedMode = resolveAccessMode(agent, useSetting((settings) => settings.general.globalAccessModes))
   const setAccessMode = useCodex((s) => s.setAccessMode)
-  const untrusted = useCwdUntrusted(targetId, root)
+  const conversationCwd = useCodex((s) => targetId && threadId ? threadCwd(s, targetId, agent, threadId) : null)
+  const rootUntrusted = useCwdUntrusted(targetId, root)
+  const conversationUntrusted = useCwdUntrusted(targetId, conversationCwd)
+  const untrustedCwd = rootUntrusted ? root : conversationUntrusted ? conversationCwd : null
+  const accessDisabled = Boolean(disabled || sending || compactionStarting)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
   const footerRef = useRef<HTMLDivElement>(null)
@@ -213,7 +224,7 @@ export function Composer({
     activateShortcut, addFiles, textareaHandlers, submit, queuedSaveAriaKeys,
   } = useComposerEditor({
     value, onChange, onSend, agent, running, sending, compacting, compactionStarting, steerBlocked, disabled, compact,
-    targetId, root, terminalScope, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
+    targetId, root, terminalScope, inputRef, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
@@ -228,7 +239,7 @@ export function Composer({
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
   const showNoApprovals = !terminalScope && noApprovals && (!compact || !!sideScope)
-  const hasSendMenu = running && canSend && !compactionStarting
+  const hasSendMenu = (running || !!onScheduleSend) && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget.getBoundingClientRect()
     // 右键菜单以指针为锚点，偏移到按钮的右上角，避免点击位置改变摆放。
@@ -238,6 +249,7 @@ export function Composer({
   const continuing = !!continueAction && !busy && !canSend && !value.trim() && !hasAttachments &&
     annotationCount === 0 && !slash?.skills.length
   const sendEnabled = continuing ? !continueAction.disabled : canSend
+  const stopGuard = useStopSendGuard(JSON.stringify([targetId, agent, threadId, sideScope?.key]), running, stopInPrimarySlot)
   const sendButton = (
     <button
       type="button"
@@ -249,7 +261,10 @@ export function Composer({
       disabled={!sendEnabled}
       aria-label={busy ? primary.label : continuing ? t('继续') : t('发送')}
       aria-haspopup={hasSendMenu ? 'menu' : undefined}
-      onClick={() => continuing ? continueAction.onClick() : submit()}
+      onPointerDown={stopGuard.pointerDown}
+      onClick={(event) => {
+        if (!stopGuard.ignore(event)) return continuing ? continueAction.onClick() : submit()
+      }}
     >
       {continuing ? <Play size={16} strokeWidth={2.2} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.2} aria-hidden />}
       {busy && <span>{primary.label}</span>}
@@ -454,7 +469,8 @@ export function Composer({
               </IconButton>
             )}
             {suggestedText && (
-              <div className="pointer-events-none absolute inset-x-4 top-3.5 flex">
+              // 右上角有恢复高度按钮时让出位置，与正文的右侧留白一致。
+              <div className={cn('pointer-events-none absolute left-4 top-3.5 flex', resized ? 'right-11' : 'right-4')}>
                 <button type="button" onClick={acceptPromptSuggestion}
                   aria-label={t('填入建议：{text}', { text: suggestedText })}
                   className="pointer-events-auto inline-flex min-w-0 items-center gap-2 rounded-sm text-left font-(family-name:--qn-composer-font-family) text-[length:var(--qn-composer-font-size,15px)] leading-[1.7] text-qn-muted hover:text-qn-text focus-visible:outline focus-visible:outline-qn-outline-hover"
@@ -478,10 +494,10 @@ export function Composer({
               </div>
             </div>
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
-            {/* 首个按钮的浅底或锁定后的 Agent 图标，与占位文字、环境行左对齐。 */}
-            <div className="flex min-w-0 grow basis-48 items-center gap-1.5 empty:hidden">
+            {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
+            <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
-              {inPlanMode && (terminalScope || (accessAddress && !untrusted && !noApprovals)) && (
+              {inPlanMode && (terminalScope || (accessAddress && !untrustedCwd && !noApprovals)) && (
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
                 <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',
                   terminalScope ? 'pr-2.5 @max-[28rem]:sr-only' : 'pr-1')}>
@@ -499,20 +515,22 @@ export function Composer({
                   </button>}
                 </span>
               )}
-              {accessAddress && !noApprovals && (
+              {accessAddress && !noApprovals && (untrustedCwd ? (
+                <ProjectTrustButton key={accessKey(accessAddress)} targetId={accessAddress.targetId}
+                  cwd={untrustedCwd} disabled={accessDisabled} />
+              ) : (
                 <AccessModePicker
                   key={`${accessKey(accessAddress)}:${threadId === null ? draftRevision : ''}`}
                   agent={agent}
                   mode={accessMode}
                   inheritedMode={inheritedMode}
                   supported={accessSupported}
-                  lockedReason={untrusted ? t('项目未信任') : undefined}
                   // 运行中也可修改：访问模式在每轮 turn/start 时读取，当前这一轮不受影响。
-                  disabled={Boolean(disabled || sending || compactionStarting)}
+                  disabled={accessDisabled}
                   deferred={running || sendingPending}
                   onChange={changeAccess}
                 />
-              )}
+              ))}
               {model}
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
@@ -551,7 +569,7 @@ export function Composer({
                   )}
                   aria-busy={interrupting}
                   disabled={interrupting || (terminalScope && !terminalScope.canStop)}
-                  onClick={() => void stopTurn()}
+                  onClick={() => { stopGuard.markStop(); void stopTurn() }}
                 >
                   {interrupting ? <LoadingIcon size={14} className="text-current" /> :
                     <span className="size-[12px] rounded-[2.5px] bg-current" aria-hidden />}
@@ -569,16 +587,24 @@ export function Composer({
                       <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={sendMenuOffset.side}
                         align="end" alignOffset={sendMenuOffset.align} collisionPadding={8}
                         className="qn-chat-float qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto overscroll-contain">
-                        <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
-                          {modeText.queue.label}
-                        </ContextMenuItem>
-                        <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
-                          onSelect={() => submit('steer')}>
-                          {modeText.steer.label}
-                        </ContextMenuItem>
-                        <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
-                          {modeText.immediate.label}
-                        </ContextMenuItem>
+                        {running && <>
+                          <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
+                            {modeText.queue.label}
+                          </ContextMenuItem>
+                          <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
+                            onSelect={() => submit('steer')}>
+                            {modeText.steer.label}
+                          </ContextMenuItem>
+                          <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                            {modeText.immediate.label}
+                          </ContextMenuItem>
+                        </>}
+                        {onScheduleSend && <>
+                          {running && <ContextMenuSeparator />}
+                          <ContextMenuItem icon={<CalendarClock size={14} />} onSelect={onScheduleSend}>
+                            {t('定时发送')}
+                          </ContextMenuItem>
+                        </>}
                       </ContextMenuContent>
                     </ContextMenu.Root>
                   ) : sendButton}

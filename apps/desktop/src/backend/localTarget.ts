@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process'
 import net from 'node:net'
-import { STALE_SERVER_NOTICE, parseEnsureResult, redactToken, type EnsureFlag, type EnsureResult } from './remoteCommands'
+import { staleServerNotice, parseEnsureResult, redactToken, type EnsureFlag, type EnsureResult } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
 import type { LocalLinkContext, TargetLink } from './types'
 
 // 更新后首启要先等旧版 daemon 退出（最多 5s）再拉起新版（最多 25s），加上新安装的
-// 可执行文件首次启动较慢（杀软扫描）。时限过短会误报"启动超时"且首连失败不重试。
-const DEFAULT_ENSURE_TIMEOUT_MS = 45_000
+// 可执行文件首次启动较慢（杀软扫描）。新版起不来时还要再拉起旧版（最多 25s）。
+// 时限过短会误报"启动超时"且首连失败不重试。
+const DEFAULT_ENSURE_TIMEOUT_MS = 90_000
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000
 
 /** ensure 用 Electron 自带 Node 运行，stdout 只含一行 JSON（含 token，绝不写日志）。 */
@@ -119,14 +120,14 @@ export async function connectLocalTarget(context: LocalLinkContext): Promise<Tar
     return {
       server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
       ...(ensure.stale && ensure.version === server.serverVersion ? {
-        notice: STALE_SERVER_NOTICE,
-        retryUpgrade: async (signal: AbortSignal) => {
+        notice: staleServerNotice(ensure),
+        ...(ensure.upgradeFailed ? {} : { retryUpgrade: async (signal: AbortSignal) => {
           signal.throwIfAborted()
           const updated = await runLocalEnsure(context.electronPath, context.serverScript, undefined, {
             signal, flag: '--replace',
           })
           return updated.version !== ensure.version && !updated.stale
-        },
+        } }),
       } : {}),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       codexSend: (msg, agent) => server.codexSend(msg, agent),

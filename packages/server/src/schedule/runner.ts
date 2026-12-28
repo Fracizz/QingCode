@@ -33,11 +33,16 @@ export type ScheduledExecution = {
   prompt: string
   skills?: ScheduleSkill[]
   runtime: ScheduleRuntime
+  /** 已核对驱动的单次发送或限额续发。 */
+  claudeSdk?: true
   /** 本次运行的权限档位；缺省按 Agent 的默认档位。 */
   access?: ScheduleAccessMode
   /** 模型与思考程度；为空时跟随 Agent 自身配置。 */
   model?: string | null
   effort?: string | null
+  sendBlocked?: () => 'threadBusy' | 'missed' | 'cancelled' | undefined
+  accepted?: (turnId: string) => void
+  limited?: (threadId: string, turnId: string, resetsAt: number) => void
   update: (patch: RunUpdate, resetAt?: number | null) => boolean
 }
 
@@ -86,6 +91,10 @@ export function runtimePath(agent: AgentKind, options: ScheduleRuntime): string 
   return (agent === 'codex' ? options.codexPath : agent === 'claude' ? options.claudePath : options.piPath)?.trim() || undefined
 }
 
+export function sameScheduleRuntime(agent: AgentKind, a: ScheduleRuntime, b: ScheduleRuntime): boolean {
+  return runtimeConfig(agent, a) === runtimeConfig(agent, b) && runtimePath(agent, a) === runtimePath(agent, b)
+}
+
 export class ScheduleRunner {
   private active?: Active
   private nextId = 0
@@ -95,6 +104,8 @@ export class ScheduleRunner {
     private readonly claudeWarmup?: ClaudeWarmup) {}
 
   get busy(): boolean { return this.active !== undefined }
+  busyFor(agent: AgentKind): boolean { return this.active?.agent === agent && !this.active.terminal }
+  get preparingTaskId(): string | undefined { return this.active?.sending ? undefined : this.active?.taskId }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
 
   blocksClientRequest(agent: AgentKind, msg: Json): boolean {
@@ -109,8 +120,12 @@ export class ScheduleRunner {
   matchesOpen(agent: AgentKind, options: ScheduleRuntime): boolean {
     const current = this.active
     if (!current || current.agent !== agent || current.terminal) return true
-    return runtimeConfig(agent, current.runtime) === runtimeConfig(agent, options) &&
-      runtimePath(agent, current.runtime) === runtimePath(agent, options)
+    return sameScheduleRuntime(agent, current.runtime, options)
+  }
+
+  runtimeForThread(agent: AgentKind, threadId: string): ScheduleRuntime | undefined {
+    const active = this.active
+    return active?.agent === agent && (active.threadId === threadId || active.continueThreadId === threadId) ? active.runtime : undefined
   }
 
   start(options: ScheduledExecution): void {
@@ -197,7 +212,8 @@ export class ScheduleRunner {
     const host = this.hosts[active.agent]
     active.deadline = setTimeout(() => this.finish(active, 'failed', 'timeout'), START_TIMEOUT).unref()
     try {
-      await host.open({ ...active.runtime, requireSameConfiguration: true })
+      await host.open({ ...active.runtime, requireSameConfiguration: true,
+        ...(active.agent === 'claude' && active.claudeSdk ? { scheduledClaudeSdk: true } : {}) })
     } catch (error) {
       this.finish(active, 'failed', error instanceof AgentHostError && error.code === 'config_dir_busy'
         ? 'profileChanged' : 'agentUnavailable')
@@ -210,6 +226,12 @@ export class ScheduleRunner {
         ? await this.resumeThread(active, active.continueThreadId)
         : await this.createThread(active)
       if (this.active !== active || !threadId) return
+      const blocked = active.sendBlocked?.()
+      if (blocked) {
+        if (blocked === 'threadBusy') this.finish(active, 'skipped', 'threadBusy')
+        else this.finish(active, blocked === 'missed' ? 'missed' : 'interrupted')
+        return
+      }
       if (!active.update({ status: 'running', threadId })) {
         this.finish(active, 'failed', 'startFailed')
         return
@@ -234,6 +256,7 @@ export class ScheduleRunner {
         return
       }
       active.turnId = turn.id
+      active.accepted?.(turn.id)
       for (const msg of active.earlyEvents.splice(0)) this.receive(active.agent, msg)
       if (this.active !== active) return
       if (turn.status !== 'inProgress') {
@@ -246,7 +269,8 @@ export class ScheduleRunner {
     } catch (error) {
       if (this.active !== active) return
       if (error instanceof RequestError && asRecord(error.data).code === SCHEDULE_THREAD_BUSY) {
-        this.finish(active, 'skipped', 'threadBusy')
+        if (active.stop) this.finish(active, active.stop === 'rateLimited' ? 'rateLimited' : 'interrupted')
+        else this.finish(active, 'skipped', 'threadBusy')
       } else if (error instanceof RequestError && active.sending && active.turnId) {
         this.requestStop(active, isRateLimited(error.data) ? 'rateLimited' : 'timeout')
       } else {
@@ -372,6 +396,9 @@ export class ScheduleRunner {
   private completeTurn(active: Active, turn: Json): void {
     if (active.stop === 'rateLimited' || isRateLimited(turn.error)) {
       this.finish(active, 'rateLimited')
+      if (active.threadId && active.turnId && active.resetAt != null) {
+        active.limited?.(active.threadId, active.turnId, active.resetAt)
+      }
     } else if (active.stop) this.finish(active, 'interrupted', active.stop === 'timeout' ? 'timeout' : undefined)
     else if (turn.status === 'completed') {
       if (active.kind === 'warmup') void this.finishWarmup(active)
@@ -433,7 +460,7 @@ function accessOf(active: Pick<ScheduledExecution, 'agent' | 'access'>): Schedul
 
 export function isScheduleClient(clientId: number): boolean { return clientId === CLIENT_ID }
 
-function isRateLimited(value: unknown): boolean {
+export function isRateLimited(value: unknown): boolean {
   const fields = asRecord(value)
   const info = fields.codexErrorInfo ?? asRecord(fields.data).codexErrorInfo
   if (typeof info === 'string' && /^(usageLimitExceeded|rateLimitExceeded|(?:apiKey|project|organization)SpendLimitExceeded)$/i.test(info)) return true
@@ -463,8 +490,7 @@ export function warmupWindows(value: unknown): ScheduleWarmupResult | undefined 
   return primary || secondary ? { primary, secondary } : undefined
 }
 
-export function limitReset(snapshot: Json): number | null {
-  const now = Date.now()
+export function limitReset(snapshot: Json, now = Date.now()): number | null {
   const rejection = typeof snapshot.rejectionResetsAt === 'number' ? snapshot.rejectionResetsAt * 1000 : 0
   if (Number.isFinite(rejection) && rejection > now) return rejection
   const windows = [asRecord(snapshot.primary), asRecord(snapshot.secondary)]

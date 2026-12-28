@@ -17,6 +17,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const sectionsOf = (value: unknown): ConfigSection[] =>
   Array.isArray(value) ? CONFIG_SECTIONS.filter((section) => value.includes(section)) : []
 
+const idsOf = (value: unknown): string[] | undefined =>
+  Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : undefined
+
 function textOf(value: unknown): string {
   if (typeof value !== 'string' || value === '') throw new RouterError('invalid_params', '请选择配置文件')
   if (Buffer.byteLength(value) > MAX_CONFIG_FILE_BYTES) throw new RouterError('invalid_params', '配置文件不能超过 32 MB')
@@ -47,6 +50,8 @@ export function registerConfigTransferMethods(router: BackendRouter, cipher: Sec
 
   router.register('config.export', (params) => exportConfig(deps(), {
     sections: sectionsOf(params?.sections),
+    connectionIds: idsOf(params?.connectionIds),
+    projectIds: idsOf(params?.projectIds),
     preferences: preferencesOf(params?.preferences),
     ...passwordOf(params?.password),
   }))

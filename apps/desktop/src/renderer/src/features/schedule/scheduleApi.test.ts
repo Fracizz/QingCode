@@ -70,3 +70,18 @@ describe('定时任务需处理判定', () => {
     expect(isProjectTask({ cwd: '/srv/app' }, { path: '/srv/app2' })).toBe(false)
   })
 })
+
+it('仅本次计划对应的成功记录归入已完成，重新安排再取消不沿用历史结果', () => {
+  const lastRun = { ...run('succeeded'), scheduledAt: Date.parse('2026-12-25T16:05:00Z') }
+  const once = task({ enabled: false, lastRun,
+    cadence: { frequency: 'once', date: '2026-12-26', time: '00:05', timeZone: 'Asia/Shanghai' } })
+  expect(matchesStatus(once, 'completed')).toBe(true)
+  expect(matchesStatus(once, 'paused')).toBe(false)
+  const cancelled = { ...once, cadence: { ...once.cadence!, time: '00:06' } }
+  expect(matchesStatus(cancelled, 'completed')).toBe(false)
+  expect(matchesStatus(cancelled, 'paused')).toBe(true)
+  expect(matchesStatus({ ...once, enabled: true }, 'completed')).toBe(false)
+  expect(matchesStatus({ ...once, activeRun: run('running') }, 'paused')).toBe(false)
+  expect(matchesStatus({ ...once, lastRun: { ...lastRun, status: 'failed' } }, 'completed')).toBe(false)
+  expect(matchesStatus(task({ enabled: false, lastRun }), 'paused')).toBe(true)
+})

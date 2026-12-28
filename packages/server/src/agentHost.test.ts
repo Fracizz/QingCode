@@ -118,3 +118,81 @@ it('合并后超过帧上限时仅返回元数据，元数据本身超限时保�
   host.receive({ id: host.sent[3]!.id, result: { data: [] } })
   expect(replies[1]).toEqual({ clientId: 2, msg: { id: 7, error: OVERSIZE_RESPONSE } })
 })
+
+it.each(['codex', 'claude', 'pi'])('%s 跨客户端重连挡住同一消息的重复提交，明确拒绝后允许再试', agent => {
+  const { host, replies } = harness(agent)
+  const params = { threadId: 'thread', clientUserMessageId: 'af5db714-8a60-47f7-85c2-705835515bed', input: [] }
+  const send = (id: number, threadId = params.threadId) =>
+    host.handleClientMessage(id, { id, method: 'turn/start', params: { ...params, threadId } })
+  send(1)
+  send(2)
+  expect(host.sent).toHaveLength(1)
+  expect(replies.at(-1)).toMatchObject({ clientId: 2, msg: { id: 2, error: { data: { code: 'delivery_unconfirmed' } } } })
+  host.receive({ id: host.sent[0]!.id, error: { code: -32602, message: 'invalid' } })
+  send(3)
+  expect(host.sent).toHaveLength(2)
+  host.receive({ id: host.sent[1]!.id, result: { turn: { id: 'turn' } } })
+  host.detach(3)
+  send(4)
+  expect(host.sent).toHaveLength(2)
+  send(5, 'other')
+  expect(host.sent).toHaveLength(3)
+})
+
+it.each([
+  { sizes: [100, 100, 700, 100], keep: 2 },
+  { sizes: [2000, 100], keep: 1 },
+])('远程历史页超过字节上限时按能放下的 $keep 轮重读一次，沿用原游标和元数据', ({ sizes, keep }) => {
+  const { host, replies } = harness()
+  const turns = sizes.map((size, i) => ({ id: `t${i}`, text: 'x'.repeat(size) }))
+  host.handleClientMessage(1, resume, false, 8, 800)
+  host.receive({ id: host.sent[0]!.id, result: metadata })
+  host.receive({ id: host.sent[1]!.id, result: { data: turns, nextCursor: null } })
+  expect(replies).toEqual([])
+  expect(host.sent[2]).toEqual({ ...host.sent[1], id: expect.any(String), params: { ...host.sent[1]!.params as object, limit: keep } })
+  // 重读期间内容又变大也不再缩，避免来回请求。
+  const page = { data: turns.slice(0, keep), nextCursor: 'older' }
+  host.receive({ id: host.sent[2]!.id, result: page })
+  expect(host.sent).toHaveLength(3)
+  expect(replies).toEqual([{ clientId: 1, msg: { id: 7, result: { ...metadata, qingcodeHistoryPage: { result: page } } } }])
+})
+
+it('翻页同样受限，单轮超限、非正文分页和本机连接原样返回', () => {
+  const list = { id: 8, method: 'thread/turns/list', params: { threadId: 'a', cursor: 'c', limit: 32, itemsView: 'full' } }
+  const big = { id: 't', text: 'x'.repeat(2000) }
+  const run = (msg: Message, data: unknown[], bytes?: number) => {
+    const { host } = harness()
+    host.handleClientMessage(1, msg, true, undefined, bytes)
+    host.receive({ id: host.sent[0]!.id, result: { data } })
+    return host.sent.map(({ params }) => (params as Message).limit)
+  }
+  expect(run(list, [big, big], 800)).toEqual([32, 1])
+  expect(run(list, [big], 800)).toEqual([32])
+  expect(run({ ...list, params: { ...list.params, itemsView: 'notLoaded' } }, [big, big], 800)).toEqual([32])
+  expect(run(list, [big, big])).toEqual([32])
+})
+
+it.each(['codex', 'claude', 'pi'])('%s 通知核对只返回序号，响应时再次校验进程和请求世代', (agent) => {
+  const { host } = harness(agent)
+  const request = { id: 7, method: 'item/tool/requestUserInput', params: { threadId: 'a', questions: [{ question: 'private' }] } }
+  host.receive({ method: 'turn/started', params: { threadId: 'a', turn: { id: 'turn' } } })
+  host.receive(request)
+  const first = host.notificationSnapshot()
+  expect(first).toMatchObject({ through: 2, running: ['a'], requests: [2], completed: [] })
+  expect(JSON.stringify(first)).not.toContain('private')
+  const reply = { id: 7, result: { answers: {} } }
+  host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: 'other', seq: 2 } })
+  host.receive({ method: 'serverRequest/resolved', params: { requestId: 7 } })
+  host.receive({ ...request, params: { ...request.params, threadId: 'b' } })
+  host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: first.instance, seq: 2 } }, true)
+  expect(host.sent).toEqual([])
+  expect(host.notificationSnapshot().requests).toEqual([4])
+  for (let n = 0; n < 2; n++) host.handleClientMessage(1, { ...reply, qingcodeNotification: { instance: first.instance, seq: 4 } }, true)
+  expect(host.sent).toEqual([reply])
+  host.receive({ method: 'turn/completed', params: { threadId: 'a', turn: { id: 'turn', status: 'completed' } } })
+  expect(host.notificationSnapshot()).toMatchObject({ through: 5, running: [], requests: [], completed: [5] })
+  host.receive({ method: 'turn/started', params: { threadId: 'a', turn: { id: 'again' } } })
+  expect(host.notificationSnapshot().completed).toEqual([])
+  host.exit()
+  expect(host.notificationSnapshot().running).toEqual([])
+})

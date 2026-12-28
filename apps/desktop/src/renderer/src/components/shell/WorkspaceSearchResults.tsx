@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react'
+import { projectPathKey, t, threadTools, toolsKey } from '@qn/codex-client'
+import { call } from '../../lib/backend'
+import { ContentResults } from '../ContentResults'
+import { useSyncExternalStore, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { Folder } from 'lucide-react'
-import { projectPathKey, t } from '@qn/codex-client'
 import { useShallow } from 'zustand/react/shallow'
 import type { Project, Target } from '../../../../shared/backendApi'
 import { applyThreadPrefs } from '../../lib/threadPrefs'
@@ -15,7 +17,7 @@ import { targetDisplayName } from '../targetName'
 import { EmptyState, ErrorNote, Spinner } from '../ui'
 
 type Result = { project: Project; targetName: string; thread?: ThreadSummary }
-export type WorkspaceSearchScope = 'projects' | 'sessions'
+export type WorkspaceSearchScope = 'projects' | 'sessions' | 'content'
 const PAGE_SIZE = 40
 
 export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen, onClose }: {
@@ -27,10 +29,13 @@ export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen,
   onClose: () => void
 }) {
   const projectsByTarget = useProjects((s) => s.byTarget)
+  const tools = useSyncExternalStore(threadTools.subscribe, threadTools.get)
+  const selectedTargetId = useTargets((s) => s.selectedId)
+  const selectedProjectId = useProjects((s) => s.selectedId)
   const searchSessions = scope === 'sessions'
-  const threadLists = useCodex((s) => searchSessions ? s.threadLists : null)
-  const prefs = useThreadPrefs((s) => searchSessions ? s.byTarget : null)
-  const readyIds = useTargets(useShallow((s) => searchSessions
+  const threadLists = useCodex((s) => scope !== 'projects' ? s.threadLists : null)
+  const prefs = useThreadPrefs((s) => scope !== 'projects' ? s.byTarget : null)
+  const readyIds = useTargets(useShallow((s) => scope !== 'projects'
     ? targets.map(({ id }) => id).filter((id) => s.states[id]?.state === 'ready') : []))
   const [page, setPage] = useState({ query, scope, size: PAGE_SIZE })
   const requested = useRef(new Set<string>())
@@ -99,6 +104,28 @@ export function WorkspaceSearchResults({ query, scope, targets, listRef, onOpen,
     return { results, loading, errors }
   }, [projectsByTarget, threadLists, prefs, readyIds, targets, query, searchSessions])
 
+  if (scope === 'content') return <div ref={listRef} role="region" aria-label={t('搜索结果')}
+    className="qn-scroll min-h-0 flex-1 overflow-y-auto" onKeyDown={(event) => { if (event.key === 'Escape') onClose() }}>
+    <ContentResults desktop={null} query={query} selectedTargetId={selectedTargetId} selectedProjectId={selectedProjectId}
+      projects={targets.flatMap(({ id }) => projectsByTarget[id]?.projects ?? [])}
+      targets={targets.map((target) => ({ id: target.id, name: targetDisplayName(target), ready: readyIds.includes(target.id),
+        supported: !!tools[toolsKey(null, target.id)]?.search }))}
+      title={({ targetId, path }, hit) => {
+        const custom = prefs?.[targetId]?.names[threadKey(hit.agent, hit.threadId)]
+        if (custom) return custom
+        for (const cwd of [path, null]) {
+          const row = threadLists?.[threadListKey({ targetId, cwd })]?.threads
+            .find((item) => item.agent === hit.agent && item.id === hit.threadId)
+          if (row) return row.title
+        }
+      }}
+      rpc={(targetId, request) => call('server.req', { targetId, ...request })}
+      open={async (project, hit) => {
+        const thread = { ...hit, id: hit.threadId, preview: hit.snippet }
+        if (hit.archived) await useCodex.getState().restoreThread(project.targetId, thread)
+        onOpen(project, thread)
+      }} />
+  </div>
   return (
     <div ref={listRef} role="region" aria-label={t('搜索结果')} className="qn-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-1"
       onKeyDown={(event) => {

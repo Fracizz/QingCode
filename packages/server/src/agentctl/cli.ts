@@ -137,6 +137,22 @@ function emit(io: QnIo, args: QnArgs, json: unknown, human: string): void {
   io.stdout(args.flags.json ? JSON.stringify(json) : human)
 }
 
+// qn 运行在目标机的终端中，按终端语言提示，未指定时沿用中文。
+function notifyMessage(env: NodeJS.ProcessEnv, delivered: number, forwarded: number): string {
+  const english = /^en(?:[_.-]|$)/i.test(env.LC_ALL || env.LC_MESSAGES || env.LANG || '')
+  const lines: string[] = []
+  // i18n-ignore: qn 终端中英文提示
+  if (delivered > 0) lines.push(english ? 'Sent the notification to QingCode.' : '已提醒用户')
+  if (forwarded > 0) {
+    lines.push(english
+      ? `Forwarded to ${forwarded} node gateway${forwarded === 1 ? '' : 's'}. Delivery to phones cannot be confirmed.`
+      // i18n-ignore: qn 终端中英文提示
+      : `已转发给 ${forwarded} 个节点网关，无法确认手机是否收到提醒。`)
+  }
+  // i18n-ignore: qn 终端中英文提示
+  return lines.join('\n') || (english ? 'No QingCode window is open. Notification not delivered.' : '没有打开的 QingCode 窗口，提醒未送达')
+}
+
 async function dispatch(args: QnArgs, client: IpcClient, io: QnIo): Promise<number> {
   switch (args.command) {
     case 'status': {
@@ -152,8 +168,8 @@ async function dispatch(args: QnArgs, client: IpcClient, io: QnIo): Promise<numb
       const title = typeof args.flags.title === 'string' ? args.flags.title : undefined
       const result = asRecord(await client.request('ui.notify', { body, ...(title ? { title } : {}) }))
       const delivered = Number(result?.delivered ?? 0)
-      // i18n-ignore: qn 命令输出给终端里的 Agent 读取，不随界面语言切换
-      emit(io, args, { delivered }, delivered > 0 ? '已提醒用户' : '没有打开的 QingCode 窗口，提醒未送达')
+      const forwarded = Number(result?.forwarded ?? 0)
+      emit(io, args, forwarded > 0 ? { delivered, forwarded } : { delivered }, notifyMessage(io.env, delivered, forwarded))
       return 0
     }
     case 'open': {

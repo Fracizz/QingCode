@@ -18,7 +18,7 @@ export function giteeReleaseClient(repository, token) {
     })
     if (response.status === 404 && allowMissing) return undefined
     if (!response.ok) throw new Error(`Gitee ${method} ${path} failed (HTTP ${response.status})`)
-    return response.status === 204 ? undefined : response.json()
+    return method === 'DELETE' || response.status === 204 ? undefined : response.json()
   }
 
   async function upload(path, file) {
@@ -54,4 +54,19 @@ export function giteeReleaseClient(repository, token) {
   }
 
   return { request, upload }
+}
+
+export async function listGiteeReleaseItems(request, path) {
+  const items = new Map()
+  for (let page = 1; ; page++) {
+    const batch = await request(`${path}?per_page=100&page=${page}`)
+    if (!Array.isArray(batch)) throw new Error(`Invalid Gitee list at ${path}`)
+    for (const item of batch) {
+      if (!Number.isSafeInteger(item?.id) || item.id <= 0 || items.has(item.id)) {
+        throw new Error(`Invalid or repeated Gitee ID at ${path}`)
+      }
+      items.set(item.id, item)
+    }
+    if (batch.length < 100) return [...items.values()]
+  }
 }

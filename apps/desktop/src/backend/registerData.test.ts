@@ -1,12 +1,13 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { backendConfig } from './config'
 import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
 import { writeProjects } from './projectStore'
-import { scheduleProjectMutation } from './scheduleProjects'
+import { scheduleProjectMutation, setSharedProjectCheck } from './scheduleProjects'
+import { readAppSettings, writeAppSettings } from './settings/settingsStore'
 import { readSecretStore } from './secretStore'
 import { writeTargets } from './targetStore'
 
@@ -94,6 +95,76 @@ describe('registerDataMethods', () => {
       .toMatchObject({ ok: true, result: [] })
   })
 
+  it('手机隐藏保留信任，恢复后移除复用暂停任务逻辑，过期的项目操作不影响新项目', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const path = '/demo'
+    const { id } = await router.invoke('projects.save', { targetId, path, trusted: true }) as { id: string }
+    const events = vi.fn()
+    router.onEmit(events)
+    const pause = vi.fn(async () => ({ paused: 1 }))
+    router.register('server.req', pause)
+    const manage = (action: 'hide' | 'remove', changes = {}) =>
+      router.invoke('mobile.projects.manage', { targetId, id, path, action, ...changes })
+    await expect(manage('remove', { targetId: 'local' })).rejects.toMatchObject({ code: 'not_found' })
+    await expect(manage('hide', { path: '/other' })).rejects.toMatchObject({ code: 'not_found' })
+    await manage('hide', { trusted: false, name: 'renamed' })
+    await expect(manage('remove')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await router.invoke('projects.list', { targetId })).toMatchObject([{ id, hidden: true, trusted: true, name: 'demo' }])
+    expect(pause).not.toHaveBeenCalled()
+    expect(await router.invoke('projects.save', { targetId, path, hidden: false })).toMatchObject({ id, trusted: true })
+    await manage('remove')
+    expect(pause).toHaveBeenCalledWith({ targetId, method: 'schedule.pauseProject', params: { cwd: path } })
+    expect(events.mock.calls).toEqual(Array(3).fill(['projects.changed', { targetId }]))
+    const fresh = await router.invoke('projects.save', { targetId, path })
+    expect(fresh).toMatchObject({ trusted: false })
+    await expect(manage('remove')).rejects.toMatchObject({ code: 'not_found' })
+    expect(await router.invoke('projects.list', { targetId })).toEqual([fresh])
+    await writeProjects(userData, [])
+  })
+
+  it('手机添加项目后通知电脑，重复添加和恢复隐藏项目时沿用保存的信任状态', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const events = vi.fn()
+    router.onEmit(events)
+    const add = (path: string, trusted: boolean) => router.invoke('mobile.projects.add', { targetId, path, trusted })
+    try {
+      const saved = await add('/work/trusted', true) as { id: string }
+      expect(saved).toMatchObject({ trusted: true })
+      await expect(add('/work/trusted/', false)).resolves.toEqual(saved)
+      await router.invoke('mobile.projects.manage', { targetId, id: saved.id, path: '/work/trusted', action: 'hide' })
+      await expect(add('/work/trusted/', false)).resolves.toMatchObject({ id: saved.id, trusted: true })
+      const untrusted = await add('D:\\Work\\Repo', false)
+      await expect(add('d:\\work\\repo\\', true)).resolves.toEqual(untrusted)
+      expect(await router.invoke('projects.list', { targetId })).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: saved.id, trusted: true }), expect.objectContaining({ path: 'D:\\Work\\Repo', trusted: false }),
+      ]))
+      expect(events.mock.calls).toEqual(Array(4).fill(['projects.changed', { targetId }]))
+    } finally {
+      await writeProjects(userData, [])
+    }
+  })
+
+  it('手机可确认信任旧项目，只修改当前路径与 id 对应的可见记录', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const path = '/work/legacy-phone'
+    const project = await router.invoke('projects.save', { targetId, path }) as { id: string; trusted: boolean }
+    const scope = { targetId, path, id: project.id }
+    try {
+      expect(project.trusted).toBe(false)
+      await expect(router.invoke('mobile.projects.manage', { ...scope, id: 'stale', action: 'trust' })).rejects.toMatchObject({ code: 'not_found' })
+      await router.invoke('mobile.projects.manage', { ...scope, action: 'trust', name: '改名', extraDirs: ['/elsewhere'] })
+      expect(await router.invoke('projects.list', { targetId })).toEqual([{ ...project, trusted: true }])
+    } finally {
+      await writeProjects(userData, [])
+    }
+  })
+
   it('导入项目组并可把成员移出项目组', async () => {
     const port = new FakePort()
     const router = new BackendRouter()
@@ -120,6 +191,31 @@ describe('registerDataMethods', () => {
 
     for (const [index, id] of [group.id, ...members.map((member) => member.id)].entries()) {
       expect(await call(port, router, 10 + index, 'projects.remove', { id })).toMatchObject({ ok: true })
+    }
+  })
+
+  it('Claude 单次发送和限额续发只按电脑为目标保存的驱动授权', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const targetId = 'ssh-test'
+    const cwd = '/workspace/sdk'
+    const settings = await readAppSettings(userData)
+    const args = { cwd, agent: 'claude', cadence: { frequency: 'once' } }
+    await router.invoke('projects.save', { targetId, path: cwd, trusted: true })
+    const forward = vi.fn(async (params: unknown) => params)
+    try {
+      await expect(scheduleProjectMutation(targetId, 'schedule.upsert', args, forward)).resolves.toMatchObject({ claudeSdk: true })
+      for (const terminalView of ['chat', 'terminal'] as const) {
+        await writeAppSettings(userData, { ...settings, agents: { [targetId]: { claude: { enabled: true, terminalView } } } })
+        await expect(scheduleProjectMutation(targetId, 'schedule.upsert', { ...args, claudeSdk: true }, forward))
+          .rejects.toMatchObject({ code: 'forbidden' })
+        await expect(scheduleProjectMutation(targetId, 'schedule.continuation.enable', { cwd, agent: 'claude' }, forward))
+          .rejects.toMatchObject({ code: 'forbidden' })
+      }
+      expect(forward).toHaveBeenCalledOnce()
+    } finally {
+      await writeAppSettings(userData, settings)
+      await writeProjects(userData, [])
     }
   })
 
@@ -187,6 +283,23 @@ describe('registerDataMethods', () => {
       await router.invoke('projects.remove', { id: readded.id })
     },
   )
+
+  it('账户里别的电脑也在用时，移除项目不停掉那边的定时任务，离线也能移除', async () => {
+    const router = new BackendRouter()
+    registerDataMethods(router)
+    const request = vi.fn(async () => { throw new RouterError('not_connected', 'Target disconnected') })
+    const { id } = await router.invoke('projects.save', { targetId: 'ssh-remove', path: '/work/shared', trusted: true }) as { id: string }
+    await scheduleProjectMutation('ssh-remove', 'schedule.upsert', { cwd: '/work/shared', agent: 'codex' }, async () => ({}))
+    router.register('server.req', request)
+    setSharedProjectCheck(async (_userData, targetId) => targetId === 'ssh-remove')
+    try {
+      await router.invoke('projects.remove', { id })
+    } finally {
+      setSharedProjectCheck(undefined)
+    }
+    expect(request).not.toHaveBeenCalled()
+    expect(await router.invoke('projects.list', { targetId: 'ssh-remove' })).toEqual([])
+  })
 
   it('参数校验与旧库缺失给出结构化错误', async () => {
     const port = new FakePort()

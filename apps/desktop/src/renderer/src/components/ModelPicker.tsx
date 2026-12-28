@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
-import { claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type HiddenModels } from '@qn/codex-client'
+import { contextPreviewRows, claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, formatContextWindowTokens, modelPickerLabels, modelPickerName, t, toggleHiddenModel, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type contextSpeed, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -117,7 +117,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
   const [confirmFast, setConfirmFast] = useState(false)
   useEffect(() => { setConfirmFast(false) }, [targetId, agent, threadId, selection.model?.model, speeds.length])
-  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort))
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort), agent)
   const empty = models.length === 0 && !list?.loading && !list?.error
   if (!rpc || (!open && empty && agent !== 'pi')) return null
 
@@ -389,7 +389,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
           )}
           {managing && visible.map((model) => {
             const hidden = hiddenList?.includes(model.model) === true
-            const name = translateMessage(model.displayName)
+            const name = modelPickerName(model, agent)
             return (
               <button
                 key={model.id}
@@ -416,7 +416,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
                 onClick={() => pick(model.model)}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ui font-medium text-qn-text">{translateMessage(model.displayName)}</span>
+                  <span className="block truncate text-ui font-medium text-qn-text">{modelPickerName(model, agent)}</span>
                   {model.description && (
                     <span className="mt-0.5 line-clamp-2 block text-ui-sm leading-5 text-qn-muted">
                       {localizeModelDescription(model.description)}
@@ -435,35 +435,36 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
   )
 }
 
-/** 详情卡用一位小数（126.7k），比输入框旁的 127K 更能看出实时变化。 */
-export function formatTokensPrecise(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
-  if (value >= 1000) return `${(value / 1000).toFixed(1).replace(/\.0$/, '')}k`
-  return String(value)
-}
-
 function usageTone(percent: number): string {
   return percent >= 90 ? 'var(--color-qn-danger)' : percent >= 75 ? 'var(--color-qn-warn)' : 'var(--color-qn-muted)'
 }
 
 /** 悬浮详情卡：标题 + 已用/窗口 + 进度条；只有单轮统计时列出 tokens。 */
-function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
+function ContextUsageCard({ tokenUsage, agent }: { tokenUsage: unknown; agent: AgentKind }) {
   const usage = contextUsage(tokenUsage)
   const turn = estimatedTurnUsage(tokenUsage)
   if (usage) {
+    const rows = contextPreviewRows(tokenUsage, agent)
     const fill = usage.percent >= 90 ? 'bg-qn-danger' : usage.percent >= 75 ? 'bg-qn-warn' : 'bg-qn-accent'
     return (
       <div className="space-y-1.5">
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium text-qn-text">{t('上下文')}</span>
           <span className="shrink-0 tabular-nums text-qn-muted">
-            {formatTokensPrecise(usage.used)}/{formatTokensPrecise(usage.window)}
+            {formatContextWindowTokens(usage.used)} / {formatContextWindowTokens(usage.window)}
           </span>
         </div>
         <div className="h-1.5 overflow-hidden rounded-full bg-qn-text/10" role="progressbar"
           aria-label={t('上下文占用')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={usage.percent}>
           <div className={cn('h-full rounded-full transition-[width] duration-(--qn-motion-medium)', fill)} style={{ width: `${usage.percent}%` }} />
         </div>
+        {rows.length > 0 && <>
+          <div className="text-ui-xs text-qn-muted">{agent === 'pi' ? t('最近一轮用量') : t('最近上报明细')}</div>
+          <dl className="space-y-0.5 tabular-nums">{rows.map(({ label, count, included }) => <div key={label} className={cn('flex justify-between gap-2', included && 'ps-2 text-qn-muted')}>
+            <dt>{label}</dt>
+            <dd>{formatContextWindowTokens(count)}</dd>
+          </div>)}</dl>
+        </>}
       </div>
     )
   }
@@ -471,7 +472,7 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
     return (
       <div className="space-y-1">
         <p className="font-medium text-qn-text">{t('最近上报的单轮用量')}</p>
-        <p className="tabular-nums text-qn-muted">{formatTokensPrecise(turn.tokens)} tokens</p>
+        <p className="tabular-nums text-qn-muted">{formatContextWindowTokens(turn.tokens)}</p>
       </div>
     )
   }
@@ -482,7 +483,11 @@ function ContextUsageCard({ tokenUsage }: { tokenUsage: unknown }) {
  * 用量统一显示为圆环，随 tokenUsage 实时更新；悬浮显示详情卡，点击打开会话用量面板。
  * 没有窗口大小（Claude、pi 只有单轮统计）时只画底环。
  */
-export function ContextRing({ tokenUsage, ...buttonProps }: { tokenUsage: unknown } & ComponentPropsWithRef<'button'>) {
+export function ContextRing({ tokenUsage, agent = 'codex', speed, ...buttonProps }: {
+  agent?: AgentKind
+  tokenUsage: unknown
+  speed?: ReturnType<typeof contextSpeed>
+} & ComponentPropsWithRef<'button'>) {
   const usage = contextUsage(tokenUsage)
   const turn = usage ? null : estimatedTurnUsage(tokenUsage)
   // 草稿没有会话也没有用量时不占位置。
@@ -502,7 +507,13 @@ export function ContextRing({ tokenUsage, ...buttonProps }: { tokenUsage: unknow
       )}>{percent}</span>}
     </span>
   )
-  const card = <ContextUsageCard tokenUsage={tokenUsage} />
+  const card = <>
+    {(usage || turn || !speed?.value) && <ContextUsageCard tokenUsage={tokenUsage} agent={agent} />}
+    {speed?.value && <div className="flex items-baseline justify-between gap-2 pt-1.5">
+      <span className="text-qn-muted">{speed.title}</span>
+      <span className="shrink-0 tabular-nums text-qn-text">{speed.value}</span>
+    </div>}
+  </>
   const cardClass = 'w-56 px-3 py-2.5'
   if (buttonProps.onClick) {
     return (

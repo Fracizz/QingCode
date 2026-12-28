@@ -9,7 +9,9 @@
 }
 
 .qn-composer {
-  --qn-input-max-height: min(220px, calc(var(--qn-viewport-height, 100dvh) * 0.35));
+  /* 键盘和附件占用的空间会变化。短草稿保留手动高度，换行后可向上长到卡片上限。 */
+  --qn-input-limit: min(var(--qn-composer-limit, 220px), 220px, calc(var(--qn-viewport-height, 100dvh) * 0.35));
+  --qn-input-max-height: max(var(--qn-composer-height, 42px), var(--qn-input-limit));
   /* 与电脑版共用的编辑层按这些变量排版；textarea 和镜像层取同样的值。 */
   --qn-composer-min-height: 42px;
   --qn-composer-padding-top: 11px;
@@ -24,6 +26,19 @@
   background: var(--color-qn-bg);
   padding-top: 4px;
   padding-bottom: max(18px, var(--qn-corner-clearance));
+}
+
+/* 滚到末行时顶部也尽量留整行，避免在缩略图下露出半截汉字。 */
+@supports (height: round(down, 10px, 1px)) {
+  .qn-composer {
+    --qn-line: calc(var(--chat-font, 16px) * 1.5);
+    --qn-input-max-height: max(var(--qn-composer-height, 42px),
+      min(var(--qn-input-limit), round(down, var(--qn-input-limit) - 4px, var(--qn-line)) + 8px));
+  }
+}
+
+.qn-composer:has(> .qn-composer-images) {
+  --qn-composer-padding-top: 7px;
 }
 
 .qn-composer-images {
@@ -44,8 +59,18 @@
 }
 
 .qn-composer-image .qn-image-thumbnail {
+  position: relative;
   display: block;
   border-radius: var(--qn-radius);
+}
+
+/* 缩略图叠一层浅色，白底或深底截图不会和同色的输入框连成一片。点开的大图保持原色。 */
+.qn-composer-image .qn-image-thumbnail::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--color-qn-text) 8%, transparent);
+  content: "";
 }
 
 .qn-composer-image-img {
@@ -128,7 +153,8 @@
   box-shadow: 0 8px 30px var(--qn-composer-shadow-focus);
 }
 
-.qn-composer .qn-textarea {
+/* 从输入框打开的弹层在 DOM 里也属于输入框，其中的表单字段要排除，否则会丢掉外框和底色。 */
+.qn-composer .qn-textarea:where(:not(.qn-composer .qn-dialog *)) {
   display: block;
   /* 空草稿只占一行，连同工具行约 93px，给消息多留一行；内容多时长高到约 8 行，键盘弹起时不超过可视高度的 35%，再多就内部滚动。 */
   min-height: var(--qn-composer-min-height);
@@ -141,7 +167,7 @@
   font-size: 16px;
 }
 
-.qn-composer .qn-textarea:focus-visible {
+.qn-composer .qn-textarea:focus-visible:where(:not(.qn-composer .qn-dialog *)) {
   outline: none;
 }
 
@@ -408,23 +434,25 @@
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-tools,
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) .qn-composer-actions > :not(.qn-send-button, .qn-stop-button) { display: none; }
 
-/* 上边缘拖拽条：触控区向上伸出卡片，不挡第一行文字；短横线平时隐藏，新对话进入时闪烁两次作提示，拖动或键盘聚焦时显示。 */
+/* 上边缘拖拽条：触控区只占卡片顶部留白；短横线平时隐藏，新对话进入时闪烁两次作提示，拖动或键盘聚焦时显示。 */
 .qn-composer { position: relative; }
 .qn-composer-resizer {
   position: absolute;
   z-index: 1;
-  top: -14px;
+  top: 0;
   left: 50%;
   display: flex;
   width: 96px;
-  height: 24px;
-  align-items: end;
+  height: 11px;
+  align-items: center;
   justify-content: center;
-  padding-bottom: 4px;
   transform: translateX(-50%);
   outline: none;
-  touch-action: none;
-  cursor: ns-resize;
+  cursor: default;
+}
+/* 触摸落在编辑器上，未长按时保留原生滚动和惯性。 */
+@media (any-pointer: coarse) {
+  .qn-composer-resizer { pointer-events: none; }
 }
 .qn-composer-resizer > .qn-resizer-line {
   width: 36px;
@@ -433,9 +461,10 @@
   background: color-mix(in srgb, var(--color-qn-outline) 60%, transparent);
   opacity: 0;
 }
-.qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint 900ms ease-in-out 400ms 2; }
+.qn-composer[data-resize-hint] > * .qn-resizer-line { animation: qn-resize-hint calc(var(--qn-motion-page) * 3) var(--qn-ease-out) 2; animation-delay: 400ms; }
 @keyframes qn-resize-hint { 50% { opacity: 1; } }
 .qn-composer-resizer > .qn-resizer-grip { display: none; }
+.qn-composer-resize[data-holding] .qn-resizer-line,
 .qn-composer-resizer:is([data-active="true"], :focus-visible) > .qn-resizer-line { background: var(--color-qn-accent); opacity: 1; animation: none; }
 .qn-composer[data-compact]:not(:has(.qn-composer-editor:focus-within)) :is(.qn-composer-resizer, .qn-composer-height-reset) { display: none; }
 .qn-composer-height-reset {

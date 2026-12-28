@@ -1,7 +1,22 @@
 import { t } from '@qn/codex-client'
 import type { SettingsSendKey } from '../../../../shared/backendApi'
-import type { BrowserPreviewMarker, BrowserPreviewSelection } from '../../../../shared/browserPreview'
+import { MAX_PREVIEW_PIXELS, type BrowserPreviewMarker, type BrowserPreviewSelection, type BrowserPreviewSize } from '../../../../shared/browserPreview'
 import { SEND_KEY_BINDINGS } from '../settings/settingsModel'
+
+export type PreviewDevice = 'responsive' | 'tablet' | 'phone'
+// 手机比例按长边在前标注，竖屏时用宽度推算高度。
+const PHONE_RATIOS = { '19.5:9': 19.5 / 9, '16:9': 16 / 9 }
+export type PhoneRatio = keyof typeof PHONE_RATIOS | 'custom'
+export type PhoneViewport = BrowserPreviewSize & { ratio: PhoneRatio }
+
+export function maxPhoneWidth(ratio: PhoneRatio): number {
+  return ratio === 'custom' ? MAX_PREVIEW_PIXELS : Math.floor(MAX_PREVIEW_PIXELS / PHONE_RATIOS[ratio])
+}
+
+export function phonePreset(ratio: keyof typeof PHONE_RATIOS, requestedWidth: number): PhoneViewport {
+  const width = Math.min(requestedWidth, maxPhoneWidth(ratio))
+  return { ratio, width, height: Math.round(width * PHONE_RATIOS[ratio]) }
+}
 
 export function parsePreviewAddress(value: string): URL | null {
   const address = value.trim()

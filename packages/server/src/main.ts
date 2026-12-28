@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { PROTOCOL_VERSION } from '@qn/protocol'
 import { QnUsageError, runQn } from './agentctl/cli'
 import { CliError, parseArgs } from './args'
@@ -16,6 +17,7 @@ const USAGE = [
   '用法: qn-server.cjs version',
   '  | ensure [--state-dir D] [--replace | --force-replace]',
   '  | daemon [--state-dir D]',
+  '  | node [--state-dir D]（账户节点网关，由 daemon 拉起）', // i18n-ignore: 命令行用法说明
   '  | connect --stdio [--state-dir D]',
   '  | projects --help',
   // i18n-ignore: 命令行用法说明，只在终端打印
@@ -61,8 +63,18 @@ async function main(): Promise<void> {
       return
     case 'daemon':
       extendDaemonPath()
-      await runDaemon({ stateDir: args.stateDir, version: VERSION, prepareTerminalHost: true, ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}) })
+      await runDaemon({
+        stateDir: args.stateDir, version: VERSION, prepareTerminalHost: true,
+        ...(BUILT_AT !== undefined ? { builtAt: BUILT_AT } : {}),
+        ...(process.argv[1] ? { nodeScript: path.resolve(process.argv[1]) } : {}),
+      })
       return
+    case 'node': {
+      // 按需加载：daemon 主流程不需要网关代码。
+      const { runNodeGateway } = await import('./account/nodeGateway')
+      await runNodeGateway({ stateDir: args.stateDir, version: VERSION })
+      return
+    }
     case 'connect':
       await runConnect({ stateDir: args.stateDir })
       return

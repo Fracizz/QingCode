@@ -1,12 +1,13 @@
 import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
-  readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
+  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  BellOff, BellRing, CircleAlert, CircleCheck, MessageCircleQuestion, Settings, ShieldCheck, SlidersHorizontal,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
 import {
@@ -16,6 +17,8 @@ import {
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
 import { callDevice } from '../client'
+import { copyWithFeedback } from '../clipboard'
+import { clearLinkJournal, linkJournalEntries, subscribeLinkJournal } from '../linkJournal'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
 import type { TerminalGpuAcceleration } from '../terminalGpu'
@@ -23,7 +26,7 @@ import { clearCachedHistory } from '../offlineHistory'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
 import { checkForAppUpdates } from './AppUpdateDialog'
-import { Dialog, Note } from './ui'
+import { Button, Dialog, Note } from './ui'
 import { toast } from '../toast'
 
 // 与电脑版主题一致：深色（默认）、灰色、浅色。
@@ -157,6 +160,133 @@ function SwitchRow({ icon, title, hint, checked, onChange, disabled }: {
   )
 }
 
+/** 主题直接铺开：点一下立即看到效果，不必进弹层。 */
+function ThemeRow({ value, onChange }: { value: MobileTheme; onChange: (value: MobileTheme) => void }) {
+  return (
+    <div className="qn-setting-row qn-theme-row">
+      <RowIcon icon={Palette} />
+      <RowText title={t('主题')} />
+      <div className="qn-theme-options" role="radiogroup" aria-label={t('主题')}>
+        {themes.map((theme) => (
+          <button type="button" role="radio" key={theme.value} aria-checked={theme.value === value}
+            onClick={() => { if (theme.value !== value) onChange(theme.value) }}>
+            <span className="qn-theme-swatch" data-swatch={theme.value} aria-hidden />
+            {theme.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+const notificationOptions: Record<MobileNotificationType, { icon: LucideIcon; title: string }> = {
+  action: { icon: ShieldCheck, title: t('审批、登录及其他待处理事项') },
+  question: { icon: MessageCircleQuestion, title: t('等待回答') },
+  failed: { icon: CircleAlert, title: t('运行失败') },
+  done: { icon: CircleCheck, title: t('任务完成') },
+  reminder: { icon: Bell, title: t('Agent 主动提醒') },
+}
+
+function openNotificationSettings(channel?: 'connection') {
+  void callDevice('notifications.settings', channel ? { channel } : {}).catch(() =>
+    toast(t('请在系统设置中打开 QingCode 的通知设置。'), { tone: 'warn' }))
+}
+
+function NotificationSettings({ background, savingBackground, reportSave }: { background: boolean; savingBackground: boolean; reportSave: (ok: boolean) => void }) {
+  const enabled = useMobilePreferences((state) => state.chatNotifications)
+  const muted = useMobilePreferences((state) => state.mutedNotifications)
+  const update = useMobilePreferences((state) => state.update)
+  const [open, setOpen] = useState(false)
+  const [allowed, setAllowed] = useState<boolean | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [version] = useState(() => getWindowNativePort()?.notificationVersion?.() ?? 0)
+  const title = t('通知类型与测试')
+  const blocked = t('请在系统设置中允许 QingCode 发送对话通知。')
+
+  useEffect(() => {
+    if (!enabled) return
+    let cancelled = false
+    const refresh = () => {
+      void callDevice<boolean>('notifications.allowed').then((result) => {
+        if (!cancelled) setAllowed(result)
+      }).catch(() => {
+        if (!cancelled) setAllowed(null)
+      })
+    }
+    refresh()
+    // 授权弹窗关闭时有些机型只恢复窗口焦点。
+    window.addEventListener('qn-resume', refresh)
+    window.addEventListener('qn-notification-focus', refresh)
+    return () => {
+      cancelled = true
+      window.removeEventListener('qn-resume', refresh)
+      window.removeEventListener('qn-notification-focus', refresh)
+    }
+  }, [enabled])
+
+  async function testNotification() {
+    setTesting(true)
+    try {
+      const body = t('测试成功，你可以收到通知了。')
+      const sent = await callDevice<boolean>('notifications.show', version >= 3 ? { body, category: 'test' } : { body })
+      setAllowed(sent)
+    } catch {
+      toast(t('测试通知发送失败，请重试。'), { tone: 'error', key: 'notification-test' })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <>
+      <SwitchRow icon={Bell} title={t('是否通知消息')} checked={enabled} disabled={savingBackground}
+        hint={enabled && allowed === false ? blocked : background
+          ? t('通知隐藏对话标题和正文。关闭消息通知也会暂停后台连接。')
+          : t('锁屏或切到后台时需开启「后台保持连接」。')}
+        onChange={(value) => {
+          reportSave(update({ chatNotifications: value, backgroundWithoutNotifications: false }))
+          setAllowed(null)
+          if (value) void callDevice('notifications.request').catch(() => setAllowed(false))
+        }} />
+      {enabled && (
+        <button type="button" className="qn-setting-row qn-setting-link" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <RowIcon icon={SlidersHorizontal} />
+          <RowText title={title} />
+          <span className="qn-setting-value">{t('已开启 {count} 项', { count: MOBILE_NOTIFICATION_TYPES.length - muted.length })}</span>
+          <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+        </button>
+      )}
+      {enabled && open && createPortal(
+        <Dialog title={title} onClose={() => setOpen(false)}>
+          <SettingGroup title={t('通知类型')} footnote={t('静音后仍可在应用内查看消息，任务计数不变。')}>
+            {MOBILE_NOTIFICATION_TYPES.map((type) => (
+              <SwitchRow key={type} {...notificationOptions[type]} checked={!muted.includes(type)}
+                onChange={(value) => reportSave(update({
+                  mutedNotifications: value ? muted.filter((item) => item !== type) : [...muted, type],
+                }))} />
+            ))}
+          </SettingGroup>
+          <SettingGroup title={t('系统通知设置')}>
+            {version >= 3 && (
+              <button type="button" className="qn-setting-row qn-setting-link"
+                onClick={() => openNotificationSettings()}>
+                <RowIcon icon={Settings} />
+                <RowText title={t('系统通知设置')} hint={allowed === false ? blocked : t('管理通知权限、声音和振动。')} />
+                <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+              </button>
+            )}
+            <button type="button" className="qn-setting-row qn-setting-link" disabled={testing || allowed === false}
+              onClick={() => void testNotification()}>
+              <RowIcon icon={BellRing} />
+              <RowText title={t('发送测试通知')} hint={version < 3 && allowed === false ? blocked : t('仅测试本机通知，无需连接电脑。')} />
+            </button>
+          </SettingGroup>
+        </Dialog>, document.body,
+      )}
+    </>
+  )
+}
+
 function TelemetrySettings() {
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState(false)
@@ -183,10 +313,9 @@ function TelemetrySettings() {
 }
 
 export function MobileSettings({ onClose }: { onClose: () => void }) {
+  const [viewLinkJournal, setViewLinkJournal] = useState(false)
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
-  const chatNotifications = useMobilePreferences((state) => state.chatNotifications)
-  const [notificationsAllowed, setNotificationsAllowed] = useState<boolean | null>(null)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
   const sessionPreviewCount = useMobilePreferences((state) => state.sessionPreviewCount)
   const codexQuotaRefreshMinutes = useMobilePreferences((state) => state.codexQuotaRefreshMinutes)
@@ -239,24 +368,6 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   }, [native])
 
   useEffect(() => {
-    if (!native || !chatNotifications) return
-    let cancelled = false
-    const refresh = () => {
-      void callDevice<boolean>('notifications.allowed').then((allowed) => {
-        if (!cancelled) setNotificationsAllowed(allowed)
-      }).catch(() => {
-        if (!cancelled) setNotificationsAllowed(false)
-      })
-    }
-    refresh()
-    window.addEventListener('qn-resume', refresh)
-    return () => {
-      cancelled = true
-      window.removeEventListener('qn-resume', refresh)
-    }
-  }, [native, chatNotifications])
-
-  useEffect(() => {
     if (!native || !background) return
     let cancelled = false
     const refresh = () => {
@@ -292,6 +403,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     setSavingBackground(true)
     try {
       await callDevice<boolean>('background.set', { enabled })
+      if (!useMobilePreferences.getState().chatNotifications) {
+        reportLocalSave(update({ backgroundWithoutNotifications: enabled }))
+      }
       useApp.setState({ backgroundConnectionEnabled: enabled })
     } catch (err) {
       setBackgroundError(friendlyError(err, t('无法保存后台连接设置')))
@@ -363,8 +477,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           {/* i18n-ignore: 语言入口固定双语，看不懂当前语言时也能找到 */}
           <ChoiceRow icon={Languages} title="语言 / Language" value={readLocalePreference()} options={languages}
             onChange={changeLanguage} />
-          <ChoiceRow icon={Palette} title={t('主题')} value={theme} options={themes}
-            onChange={(value) => reportLocalSave(update({ theme: value }))} />
+          <ThemeRow value={theme} onChange={(value) => reportLocalSave(update({ theme: value }))} />
           <SwitchRow icon={Moon} title={t('跟随系统深色模式')} checked={followSystemDark}
             hint={t('系统退出深色模式后，恢复上面选的主题。')}
             onChange={(value) => reportLocalSave(update({ followSystemDark: value }))} />
@@ -385,7 +498,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
         <SettingGroup title={t('对话')}>
           <div className="qn-setting-row">
             <RowIcon icon={ALargeSmall} />
-            <RowText title={t('对话字号')} hint={t('同时调整消息与输入框的字号。')} />
+            <RowText title={t('对话字号')} hint={t('消息和输入框一起调整。')} />
             <div className="flex shrink-0 flex-col items-end">
               <div className="qn-stepper">
                 <button type="button" aria-label={t('缩小对话字号')} disabled={chatFont <= MIN_CHAT_FONT}
@@ -412,9 +525,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
             hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')
               : t('发送前压缩图片，HEIF 照片会转成 JPEG。压缩越高体积越小、上传越快；一条消息的图片总大小有上限，图片多时会自动多压一些。')} />
-          <ChoiceRow icon={RotateCw} title={t('Codex 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
+          <ChoiceRow icon={RotateCw} title={t('Codex 和 Pi 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
             options={codexQuotaRefreshOptions} onChange={(value) => reportLocalSave(update({ codexQuotaRefreshMinutes: value }))}
-            hint={t('仅在界面可见且目标活跃时自动查询。')} />
+            hint={t('仅在界面可见且目标活跃时自动刷新。Pi 仅支持 OpenCode Go 额度。')} />
           {hasConnections && (
             <button type="button" className="qn-setting-row qn-setting-link" disabled={clearingHistory}
               onClick={() => void clearHistory()}>
@@ -439,17 +552,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
                 <RowText title={t('屏幕常亮')} hint={t('屏幕常亮需要支持此功能的 HTTPS 浏览器。')} />
               </div>
             )}
-            {native && (
-              <SwitchRow icon={Bell} title={t('是否通知消息')} checked={chatNotifications}
-                hint={chatNotifications && notificationsAllowed === false
-                  ? t('请在系统设置中允许 QingCode 发送对话通知。')
-                  : t('对话完成、失败或需要审批、回答时发送系统通知。锁屏或切到后台时需开启「后台保持连接」。')}
-                onChange={(enabled) => {
-                  reportLocalSave(update({ chatNotifications: enabled }))
-                  setNotificationsAllowed(null)
-                  if (enabled) void callDevice('notifications.request').catch(() => setNotificationsAllowed(false))
-                }} />
-            )}
+            {native && <NotificationSettings background={background} savingBackground={savingBackground} reportSave={reportLocalSave} />}
             {browserBuild && (pushUnavailable ? (
               <div className="qn-setting-row">
                 <RowIcon icon={Bell} />
@@ -463,7 +566,14 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             ))}
             {native && (
               <SwitchRow icon={Wifi} title={t('后台保持连接')} checked={background} disabled={savingBackground}
-                hint={t('切到后台或锁屏后保持电脑连接，继续处理已排队消息。')} onChange={(value) => void changeBackground(value)} />
+                hint={t('锁屏或切到后台后继续处理排队消息，通知栏会显示连接状态。')} onChange={(value) => void changeBackground(value)} />
+            )}
+            {background && (getWindowNativePort()?.notificationVersion?.() ?? 0) >= 4 && (
+              <button type="button" className="qn-setting-row qn-setting-link" onClick={() => openNotificationSettings('connection')}>
+                <RowIcon icon={BellOff} />
+                <RowText title={t('后台连接通知')} hint={t('可在系统设置中隐藏常驻通知，不影响后台连接和对话提醒。')} />
+                <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+              </button>
             )}
             {native && background && batteryExempt === true && (
               <div className="qn-setting-row">
@@ -485,13 +595,21 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           </SettingGroup>
         )}
 
+        <SettingGroup title={t('连接')}>
+          <button type="button" className="qn-setting-row qn-setting-link" onClick={() => setViewLinkJournal(true)}>
+            <RowIcon icon={List} />
+            <RowText title={t('连接日志')} />
+            <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+          </button>
+        </SettingGroup>
+        {viewLinkJournal && <LinkJournal onClose={() => setViewLinkJournal(false)} />}
         {error && <Note tone="error" message={error} />}
         {native && <TelemetrySettings />}
         <SettingGroup title={t('关于与更新')}
-          footnote={t('QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。')}>
+          footnote={t('QingCode 是第三方客户端，与 OpenAI、Anthropic 无隶属关系。Agent 用量计入你自己的账号。')}>
           <div className="qn-setting-row">
             <RowIcon icon={Info} />
-            <RowText title="QingCode Next" />
+            <RowText title="QingCode" />
             {version && <span className="qn-setting-value">{version}</span>}
           </div>
           {native && (
@@ -515,6 +633,34 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           </a>
         </SettingGroup>
       </div>
+    </Dialog>
+  )
+}
+
+function LinkJournal({ onClose }: { onClose: () => void }) {
+  const entries = useSyncExternalStore(subscribeLinkJournal, linkJournalEntries, linkJournalEntries)
+  const phases = { connecting: t('建立连接'), connected: t('连接成功'), reconnecting: t('尝试重连'),
+    reconnected: t('重连成功'), disconnected: t('连接断开'), failed: t('连接失败') }
+  const reasons = { peer_closed: t('对端关闭'), interrupted: t('连接中断'), network_changed: t('网络变化'),
+    heartbeat_timeout: t('心跳超时'), background: t('后台休眠'), unauthorized: t('授权失效'), switched: t('主动切换') }
+  const routeName = { lan: t('局域网'), hub: 'Hub' }
+  return (
+    <Dialog title={t('连接日志')} placement="full" onClose={onClose}>
+      <div className="flex gap-2 pb-3">
+        <Button disabled={!entries.length} onClick={(event) => void copyWithFeedback(entries.map((entry) =>
+          `${new Date(entry.at).toISOString()} ${entry.route} ${entry.phase} ${entry.elapsedMs}ms ${entry.reason ?? ''}`.trimEnd()
+        ).join('\n'), { from: event.currentTarget })}>{t('复制')}</Button>
+        <Button disabled={!entries.length} onClick={clearLinkJournal}>{t('清空')}</Button>
+      </div>
+      {!entries.length && <Note message={t('暂无连接日志')} />}
+      <ul className="qn-list-group">
+        {[...entries].reverse().map((entry, index) => (
+          <li className="qn-list-row px-3 py-2 text-sm" key={index}>
+            <span className="block">{routeName[entry.route]} · {phases[entry.phase]}{entry.reason && ` · ${reasons[entry.reason]}`}</span>
+            <span className="block text-xs text-qn-muted">{new Date(entry.at).toLocaleString()} · {entry.elapsedMs} ms</span>
+          </li>
+        ))}
+      </ul>
     </Dialog>
   )
 }

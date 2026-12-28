@@ -74,6 +74,7 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
   useEffect(() => {
     const node = scroll.current
     if (!node) return
+    const dialog = node.closest('dialog')
     const atTop = () => node.scrollTop <= 0
     let gesture: { id: number; x: number; y: number; pulling: boolean } | null = null
     let pending = false
@@ -89,8 +90,8 @@ export function usePullToRefresh(scroll: RefObject<HTMLElement | null>, { disabl
       const touch = event.touches[0]
       if (pending || isDisabled() || !atTop() || event.touches.length !== 1 || !touch) return
       const target = event.target
-      if (target instanceof Element
-        && target.closest('dialog, [role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      if (target instanceof Element && (target.closest('dialog') !== dialog
+        || target.closest('[role="menu"], input, textarea, select, [contenteditable]:not([contenteditable="false"])'))) return
       gesture = { id: touch.identifier, x: touch.clientX, y: touch.clientY, pulling: false }
     }
 
@@ -165,8 +166,8 @@ export function PullToRefresh({ label, className, scrollKey, children, ...option
   useLayoutEffect(() => {
     const node = main.current
     if (!node || !scrollKey) return
-    const saved = scrollPositions.get(scrollKey)
-    if (saved) node.scrollTop = saved
+    // 换设备时会复用同一个滚动容器，新设备和停在顶部的设备都应回到零。
+    node.scrollTop = scrollPositions.get(scrollKey) ?? 0
     const save = () => { scrollPositions.set(scrollKey, node.scrollTop) }
     node.addEventListener('scroll', save, { passive: true })
     return () => node.removeEventListener('scroll', save)

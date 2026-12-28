@@ -177,6 +177,17 @@ it('失败回执只能确认已观察的失败，且随后成功的轮次会移�
   expect(service.list()).toEqual([])
 })
 
+it('意外中断沿用失败的已读规则并跨重启保留，之后真正失败时不再算中断', () => {
+  open().interrupted('pi', 't')
+  const service = open()
+  expect(service.list()).toMatchObject([{ failed: true, failedAt: 100, interrupted: true }])
+  service.observe('pi', { method: 'turn/completed', params: { threadId: 't', turn: { id: 'a', status: 'failed' } } })
+  expect(service.list()[0]).not.toHaveProperty('interrupted')
+  service.interrupted('pi', 't')
+  service.clearFailure('pi', 't', service.failureAt('pi', 't')!)
+  expect(service.list()).toEqual([])
+})
+
 it('直连 Codex 允许经校验的目标字段，其他 Agent 和非用户来源拒绝', () => {
   const params = { threadId: 't', sandbox: 'danger-full-access' }
   expect(directAgentRequest('codex', 'thread/goal/get', { params })).toEqual({ params: { threadId: 't' } })
@@ -227,4 +238,15 @@ it('Agent 受理回答后撤下待答标记，被拒绝时保留，本轮结束�
   service.observe('codex', { method: 'turn/completed', params: { threadId: 't', turn: { id: 'next', status: 'completed' } } })
   expect(service.list()).toEqual([])
   expect(open().list()).toEqual([])
+})
+
+it('通知只可回复尚未处理的原始异步问题，其他题仍待答也不复用', () => {
+  const service = open()
+  for (const id of ['first', 'second']) service.observe('codex', liveItem('t', pendingQuestion(id)))
+  expect(service.questionPending('codex', 't', asyncQuestionId('first', 0))).toBe(true)
+  service.observe('codex', liveItem('t', answerEcho('first')))
+  expect(service.questionPending('codex', 't', asyncQuestionId('first', 0))).toBe(false)
+  expect(service.questionPending('codex', 't', asyncQuestionId('second', 0))).toBe(true)
+  service.dismiss('codex', 't', [asyncQuestionId('second', 0)])
+  expect(service.questionPending('codex', 't', asyncQuestionId('second', 0))).toBe(false)
 })

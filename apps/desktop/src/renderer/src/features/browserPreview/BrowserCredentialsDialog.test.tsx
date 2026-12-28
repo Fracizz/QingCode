@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { BrowserCredentialsApi } from '../../../../shared/browserPreview'
 import { TooltipProvider } from '../../components/primitives'
-import { BrowserCredentialsDialog } from './BrowserCredentialsDialog'
+import { BrowserCredentialSuggestions, BrowserCredentialsDialog } from './BrowserCredentialsDialog'
 
 it('预览 CSV，按筛选结果导入多条账号，再确认批量删除', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -66,6 +66,37 @@ it('预览 CSV，按筛选结果导入多条账号，再确认批量删除', asy
     await act(() => button('确认删除').click())
     expect(api.remove).toHaveBeenCalledWith('ssh-test', ['one', 'two'])
     expect(text()).toContain('已删除 2 个')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('仅提示当前目标和站点的账号，点选后才请求填充', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const origin = 'http://localhost:7883'
+  const api = {
+    list: vi.fn().mockResolvedValue([
+      { id: 'one', origin, username: 'alice' },
+      { id: 'other', origin: 'http://localhost:7884', username: 'bob' },
+    ]),
+    fill: vi.fn().mockResolvedValue(true),
+  }
+  const close = vi.fn()
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <BrowserCredentialSuggestions api={api} target="ssh-test" origin={origin} owner="current" onClose={close} onError={vi.fn()} />
+    </TooltipProvider>))
+    expect(api.list).toHaveBeenCalledWith('ssh-test')
+    expect(host.textContent).toContain('填充账号 alice')
+    expect(host.textContent).not.toContain('bob')
+    expect(api.fill).not.toHaveBeenCalled()
+    await act(() => host.querySelector('button')!.click())
+    expect(api.fill).toHaveBeenCalledExactlyOnceWith('current', 'one')
+    expect(close).toHaveBeenCalledOnce()
   } finally {
     await act(() => root.unmount())
     host.remove()

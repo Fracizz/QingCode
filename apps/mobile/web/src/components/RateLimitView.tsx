@@ -1,4 +1,9 @@
+import { useMobilePreferences } from '../mobilePreferences'
 import {
+  AGENT_CAPABILITIES,
+  openCodeGoView,
+  watchOpenCodeGoQuota,
+  type OpenCodeGoQuota,
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
   accountUsageChart,
@@ -39,11 +44,11 @@ import {
   t,
 } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
-import { useEffect, useId, useState, type CSSProperties } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
 import { useApp } from '../store'
-import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
+import { piQuotaProvider, cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
 import type { AgentKind } from '../types'
 import { useCcusageInstallHint } from './ccusageInstall'
@@ -72,14 +77,37 @@ function useUsageReport(targetId: string, agent: AgentKind, available: boolean, 
       const reports = parseUsageReports(value)
       setReading({ desktopId: connection.id, targetId, agent, report: reports[agent], ccusageMissing: reports.ccusageMissing })
       setLoading(false)
-    }, () => { if (active) setLoading(false) })
+    }, () => {
+      if (!active) return
+      // 首次读取失败也要结束等待，已有的同一目标报表仍可保留。
+      setReading((previous) => previous?.desktopId === connection.id && previous.targetId === targetId && previous.agent === agent
+        ? previous : { desktopId: connection.id, targetId, agent })
+      setLoading(false)
+    })
     return () => { active = false }
   }, [connection, targetId, agent, available, enabled, revision])
 
-  const refresh = () => setRevision((value) => value + 1)
+  const refresh = () => {
+    if (connection) setLoading(true)
+    setRevision((value) => value + 1)
+  }
   const hintFor = useCcusageInstallHint(connection, targetId, direct, refresh)
   const installHint: UsageInstallHint | undefined = report || !available ? undefined : hintFor(agent, current?.ccusageMissing)
-  return { report, loading: loading && enabled, refresh, installHint }
+  const pending = enabled && !!connection && !current
+  return { report, revision, loading: pending || (loading && enabled && !!connection), refresh, installHint }
+}
+
+/** 主机页和对话弹窗共用同一条规则。空报表也属于 ccusage，不能用账号数字补齐。 */
+export function useAccountUsageFallback(targetId: string, ready: boolean, report: UsageReport | undefined, loading: boolean, revision: number) {
+  const refreshUsage = useApp((s) => s.refreshAccountUsage)
+  const lastRevision = useRef(revision)
+  useEffect(() => {
+    if (loading || (!report && !ready)) return
+    const manual = revision !== lastRevision.current
+    lastRevision.current = revision
+    if (!report) void refreshUsage(targetId, manual ? 'manual' : 'automatic')
+  }, [loading, ready, report, revision, refreshUsage, targetId])
+  return !loading && !report
 }
 
 function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, showUsage, label }: {
@@ -203,7 +231,7 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   if (!showCodex && !showClaude && !showPi) return null
 
   return (
-    <div className="flex w-full flex-wrap gap-2 pl-4" role="group" aria-label={t('{name} 的 Agent 用量', { name: targetName })}>
+    <div className="flex w-full flex-wrap gap-2 pb-1" role="group" aria-label={t('{name} 的 Agent 用量', { name: targetName })}>
       {showCodex && <QuotaButton agent="codex" summary={codexSummary} level={severity(codex)} onClick={() => setOpen('codex')} />}
       {showClaude && <QuotaButton agent="claude" summary={claudeSummary} level={severity(claude)} onClick={() => setOpen('claude')} />}
       {showPi && <QuotaButton agent="pi" summary={null} level="ok" onClick={() => setOpen('pi')} />}
@@ -219,14 +247,50 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   )
 }
 
+export function usePiQuota(targetId: string, available: boolean, revision: number) {
+  const key = sessionKey(targetId, 'pi')
+  const rpc = useApp((s) => available && AGENT_CAPABILITIES.pi.openCodeGoQuota && s.sessions[key]?.opened
+    ? s.sessions[key].rpc : undefined)
+  const missingModels = useApp((s) => !!rpc && !s.models[key])
+  useEffect(() => {
+    if (missingModels) void useApp.getState().loadModels(targetId, 'pi')
+  }, [missingModels, targetId])
+  const provider = useApp((s) => rpc ? piQuotaProvider(s, targetId) : undefined)
+  const [reading, setReading] = useState<{ rpc: typeof rpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
+  useEffect(() => {
+    setReading(undefined)
+    if (!rpc || !provider) return
+    return watchOpenCodeGoQuota(rpc, provider,
+      revision > 0 ? 0 : useMobilePreferences.getState().codexQuotaRefreshMinutes,
+      (quota) => setReading({ rpc, provider, quota }))
+  }, [rpc, provider, revision])
+  if (!rpc || !provider) return null
+  return openCodeGoView(reading?.rpc === rpc && reading.provider === provider ? reading.quota : undefined)
+}
+
+export function OpenCodeGoDetails({ view }: { view: NonNullable<ReturnType<typeof usePiQuota>> }) {
+  return (
+    <section className="qn-quota-section" aria-label="OpenCode Go">
+      <h3 className="qn-quota-title">OpenCode Go</h3>
+      <div className="qn-surface qn-quota-card">
+        {view.message && <p role="status" className="qn-quota-sub">{view.message}</p>}
+        {view.rows?.map(({ period, label, value }) =>
+          <WindowRow key={period} label={label} window={value} readAt={null} blocked={false} now={Date.now()} />)}
+      </div>
+    </section>
+  )
+}
+
 function PiUsageDetails({ targetId, available }: { targetId: string; available: boolean }) {
   const usage = useUsageReport(targetId, 'pi', available)
+  const go = usePiQuota(targetId, available, usage.revision)
   return (
     <div className="qn-quota">
       <div className="qn-quota-head">
         <Button className="qn-quota-refresh" disabled={!available} onClick={usage.refresh}>{t('刷新')}</Button>
       </div>
-      {usage.report || usage.installHint ? <UsageHistorySection report={usage.report} installHint={usage.installHint} /> : <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
+      {go && <OpenCodeGoDetails view={go} />}
+      {usage.report || usage.installHint ? <UsageHistorySection report={usage.report} installHint={usage.installHint} /> : !go && <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
     </div>
   )
 }
@@ -327,6 +391,8 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
   const session = useApp((s) => s.sessions[sessionKey(targetId, 'codex')])
   const [now, setNow] = useState(() => Date.now())
   const usage = useUsageReport(targetId, 'codex', reportAvailable, showUsage === true)
+  const showAccountUsage = useAccountUsageFallback(targetId, !!showUsage && available && !!session?.opened,
+    usage.report, usage.loading, usage.revision)
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 30_000)
@@ -349,7 +415,6 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
     if (!app.sessions[sessionKey(targetId, 'codex')]?.opened && !await app.ensureOpen(targetId, 'codex')) return
     if (useApp.getState().activeId !== app.activeId) return
     void app.refreshRateLimits(targetId, 'manual')
-    if (showUsage) void app.refreshAccountUsage(targetId, 'manual')
   }
 
   return (
@@ -385,11 +450,9 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
         </div>
       )}
       <ResetCreditsSummary key={targetId} targetId={targetId} available={available} now={now} />
-      {/* 有 ccusage 报表时只展示目标机历史用量，避免与账号总用量重复。 */}
-      {showUsage && !usage.report && (
-        <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} report={usage.report} />
-      )}
-      {showUsage && <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />}
+      {showUsage && (showAccountUsage
+        ? <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} />
+        : <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />)}
       <div className="qn-quota-foot">
         {account ? (
           <>
@@ -510,30 +573,25 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
 const USAGE_DAYS = 7
 
 /** Codex 账号级总用量（官方 account/usage/read）。打开详情时读一次，之后跟随上方刷新按钮。 */
-function AccountUsageSummary({ targetId, available, now, report }: {
-  targetId: string; available: boolean; now: number; report?: UsageReport
+function AccountUsageSummary({ targetId, available, now }: {
+  targetId: string; available: boolean; now: number
 }) {
   const usage = useApp((s) => s.rateLimits[targetId]?.usage)
   const loading = useApp((s) => s.rateLimits[targetId]?.usageLoading === true)
   const error = useApp((s) => s.rateLimits[targetId]?.usageError ?? null)
-  const refreshUsage = useApp((s) => s.refreshAccountUsage)
+  const updatedAt = useApp((s) => s.rateLimits[targetId]?.usageUpdatedAt)
   const opened = useApp((s) => s.sessions[sessionKey(targetId, 'codex')]?.opened === true)
-  const today = todayAccountUsageMetric(usage, report, new Date(now))
-  const loaded = usage !== undefined
+  const today = todayAccountUsageMetric(usage, undefined, new Date(now))
   const ready = available && opened
-
-  useEffect(() => {
-    // 只在 Codex 会话已打开时读取，不为此启动 Agent；读到结果后不再自动重复请求。
-    if (ready && !loaded) void refreshUsage(targetId)
-  }, [ready, loaded, refreshUsage, targetId])
 
   return (
     <section className="qn-quota-section" aria-label={t('Codex 总用量')}>
       <div className="qn-quota-section-head">
-        <h3 className="qn-quota-title">{t('总用量')}</h3>
+        <h3 className="qn-quota-title">{t('账号总用量')}</h3>
         {loading && <span>{t('刷新中…')}</span>}
       </div>
       {error && <p className="text-xs text-qn-danger">{accountReadErrorText(error)}</p>}
+      {updatedAt != null && <p className="qn-quota-sub px-1">{formatCachedQuotaTime(updatedAt)}</p>}
       {(usage || today.source) && (
         <div className="qn-surface qn-quota-card"><UsageStats usage={usage} today={today} now={now} /></div>
       )}

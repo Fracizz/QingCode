@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import type { Project } from '../../../shared/backendApi'
 import { clampSidebarWidth, parseLayoutPrefs, type ChatWidth, type LayoutPrefs } from '../lib/layout'
 import { transitionLayout } from '../lib/viewTransition'
 
@@ -18,6 +19,8 @@ type UiState = LayoutPrefs & {
   threadListReveal: ThreadListReveal | null
   /** 项目菜单「创建项目组」的一次性请求，由 App 打开创建项目对话框的项目组模式。 */
   projectGroupRequest: { targetId: string; path: string } | null
+  /** 从「我的设备」打开某台设备的一次性请求，由 App 连接并切换过去；addProject 表示接着选择项目目录。 */
+  targetOpenRequest: { targetId: string; addProject: boolean; project?: Project } | null
   /** 侧栏收起再展开时沿用已经应用的最近更新顺序。 */
   recentProjectRecency: ReadonlyMap<string, number> | null
   setSidebarWidth: (width: number) => void
@@ -30,6 +33,8 @@ type UiState = LayoutPrefs & {
   openDirectoryPicker: (targetId?: string) => void
   closeDirectoryPicker: () => void
   requestProjectGroup: (targetId: string, path: string) => void
+  requestTargetOpen: (targetId: string, addProject?: boolean) => void
+  requestProjectOpen: (project: Project) => void
 }
 
 const readLayout = (): LayoutPrefs => {
@@ -56,6 +61,7 @@ export const useUi = create<UiState>((set, get) => ({
   directoryPickerTarget: null,
   threadListReveal: null,
   projectGroupRequest: null,
+  targetOpenRequest: null,
   recentProjectRecency: null,
 
   setSidebarWidth: (width) => {
@@ -103,4 +109,6 @@ export const useUi = create<UiState>((set, get) => ({
   openDirectoryPicker: (targetId) => set({ directoryPickerOpen: true, directoryPickerTarget: targetId ?? null }),
   closeDirectoryPicker: () => set({ directoryPickerOpen: false, directoryPickerTarget: null }),
   requestProjectGroup: (targetId, path) => set({ projectGroupRequest: { targetId, path } }),
+  requestTargetOpen: (targetId, addProject = false) => set({ targetOpenRequest: { targetId, addProject } }),
+  requestProjectOpen: (project) => set({ targetOpenRequest: { targetId: project.targetId, addProject: false, project } }),
 }))

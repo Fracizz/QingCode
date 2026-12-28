@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
+import type { StorageApi } from '../shared/storage'
 import type { AppUpdatesApi } from '../shared/appUpdates'
 import type { FileDownloadProgress } from '../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../shared/browserPreview'
@@ -91,8 +92,15 @@ contextBridge.exposeInMainWorld('qn', {
     }
   },
   version: (): Promise<string> => ipcRenderer.invoke('app:version'),
+  storage: {
+    inspect: () => ipcRenderer.invoke('storage:inspect'),
+    save: (policy) => ipcRenderer.invoke('storage:save', policy),
+    clean: () => ipcRenderer.invoke('storage:clean'),
+  } satisfies StorageApi,
   updates: {
-    check: () => ipcRenderer.invoke('updates:check'),
+    cancel: () => ipcRenderer.invoke('updates:cancel'),
+    betaDefault: () => ipcRenderer.invoke('updates:beta-default'),
+    check: (allowBeta) => ipcRenderer.invoke('updates:check', allowBeta),
     download: async (version, source, onProgress) => {
       const report = (_event: IpcRendererEvent, progress: Parameters<typeof onProgress>[0]) => onProgress(progress)
       ipcRenderer.on('updates:progress', report)

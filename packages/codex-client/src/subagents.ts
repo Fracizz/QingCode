@@ -1,7 +1,8 @@
 import { t } from '../../protocol/src/i18n'
 import type { UserInput } from './codex-types'
 import type { ItemView, ThreadView } from './conversation'
-import type { StepTiming } from './stepTiming'
+import { formatTokens } from './contextUsage'
+import { formatStepDuration, type StepTiming } from './stepTiming'
 import { sessionStatus, sessionStatusLabels } from './threadStatus'
 
 // i18n-ignore: 发给模型的委派请求
@@ -23,14 +24,21 @@ export function requestSubagents(input: UserInput[]): UserInput[] {
   return result
 }
 
+/** 子代理一次运行的消耗，由 Agent 报告。 */
+export type SubagentUsage = { tokens?: number; toolCalls?: number; durationMs?: number }
+
 export type SubagentItemView = {
   kind: 'subagent'
+  /** 列表条目的标识，与消息 ID 不同时给出，消息行据此取到同一头像。 */
+  entryKey?: string
   id: string
   title: string
   status: string
   detail: string
   /** 实际的委派或协作调用；子代理状态事件没有此标记。 */
   toolCall?: true
+  /** 用量统计只看调用本身的结果，避免从显示文案或子任务状态反推。 */
+  callOutcome?: 'failed' | 'interrupted'
   name?: string
   role?: string
   model?: string
@@ -38,6 +46,7 @@ export type SubagentItemView = {
   agents?: { threadId: string; label: string; status: string; result: string }[]
   /** Agent 在委派条目里直接给出的内部调用记录（没有独立子会话时，如 Claude）。 */
   activity?: SubagentEntry['activity']
+  usage?: SubagentUsage
   /** 已转入后台。结果只是启动回执，计时不代表子代理的运行时长。 */
   background?: true
 } & StepTiming
@@ -59,11 +68,42 @@ export type SubagentEntry = {
   status: string
   task: string
   result: string
+  usage?: SubagentUsage
   activity: { id: string; title: string; status: string; detail?: string }[]
 }
 
+export function subagentUsageLabel(usage: SubagentUsage | undefined): string {
+  if (!usage) return ''
+  return [
+    usage.toolCalls ? usage.toolCalls === 1 ? t('1 次工具调用') : t('{count} 次工具调用', { count: usage.toolCalls }) : '',
+    usage.tokens ? `${formatTokens(usage.tokens)} tokens` : '',
+    usage.durationMs ? formatStepDuration(usage.durationMs) : '',
+  ].filter(Boolean).join(' · ')
+}
+
+/** Codex 的子代理有独立会话，累计用量和各轮用时取自该会话。 */
+function threadUsage(thread: ThreadView | undefined): SubagentUsage | undefined {
+  const tokens = record(record(thread?.tokenUsage).total).totalTokens
+  const durationMs = thread?.turns?.reduce((sum, turn) => sum + (turn.durationMs ?? 0), 0) ?? 0
+  const usage: SubagentUsage = {
+    ...(typeof tokens === 'number' && Number.isFinite(tokens) && tokens > 0 ? { tokens } : {}),
+    ...(durationMs > 0 ? { durationMs } : {}),
+  }
+  return usage.tokens || usage.durationMs ? usage : undefined
+}
+
+function reportedUsage(value: unknown): SubagentUsage | undefined {
+  const source = record(value)
+  const usage: SubagentUsage = {}
+  for (const key of ['tokens', 'toolCalls', 'durationMs'] as const) {
+    const count = source[key]
+    if (typeof count === 'number' && Number.isFinite(count) && count >= 0) usage[key] = count
+  }
+  return Object.keys(usage).length ? usage : undefined
+}
+
 // 图形数量与主题的配色数量独立，增加形状时沿用现有的颜色。
-export const SUBAGENT_AVATAR_VARIANTS = 16
+export const SUBAGENT_AVATAR_VARIANTS = 12
 const SUBAGENT_AVATAR_COLORS = 8
 
 export type SubagentAvatar = { icon: number; color: number }
@@ -76,21 +116,27 @@ export function subagentAvatar(seed: string): SubagentAvatar {
   return { icon: hash % SUBAGENT_AVATAR_VARIANTS, color: (hash >>> 8) % SUBAGENT_AVATAR_COLORS }
 }
 
-export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
-  const avatars = new Map<string, SubagentAvatar>()
-  const usedIcons = new Set<number>()
-  let previousIcon = -1
-  for (const { key, threadId } of entries) {
-    const { icon: preferred, color } = subagentAvatar(threadId || key)
-    // 每轮用遍所有形状，并避免上一轮末尾和下一轮开头的图标相同。
-    if (usedIcons.size === SUBAGENT_AVATAR_VARIANTS) usedIcons.clear()
-    let icon = preferred
-    while (icon === previousIcon || usedIcons.has(icon)) icon = (icon + 1) % SUBAGENT_AVATAR_VARIANTS
-    usedIcons.add(icon)
-    avatars.set(key, { icon, color })
-    previousIcon = icon
+/** 每轮用遍全部取值再复用，并避免上一轮末尾和下一轮开头相同；首选值被占用时顺延。 */
+function rotation(count: number): (preferred: number) => number {
+  const used = new Set<number>()
+  let previous = -1
+  return (preferred) => {
+    if (used.size === count) used.clear()
+    let value = preferred
+    while (value === previous || used.has(value)) value = (value + 1) % count
+    used.add(value)
+    previous = value
+    return value
   }
-  return avatars
+}
+
+export function subagentAvatars(entries: readonly Pick<SubagentEntry, 'key' | 'threadId'>[]): ReadonlyMap<string, SubagentAvatar> {
+  const nextIcon = rotation(SUBAGENT_AVATAR_VARIANTS)
+  const nextColor = rotation(SUBAGENT_AVATAR_COLORS)
+  return new Map(entries.map(({ key, threadId }) => {
+    const { icon, color } = subagentAvatar(threadId || key)
+    return [key, { icon: nextIcon(icon), color: nextColor(color) }]
+  }))
 }
 
 export function subagentStatusTone(status: string): 'active' | 'ok' | 'warn' | 'danger' | 'muted' {
@@ -167,13 +213,14 @@ export function collectSubagents(
       updateAgentStatus(entry, item.status)
       entry.activity.push(event)
     } else if (item.role || item.result || item.title === t('委派给子代理') || item.title === toolLabels.spawnAgent || item.title === t('子代理')) {
-      const entry = getEntry(`item:${item.id}`)
+      const entry = getEntry(item.entryKey ?? `item:${item.id}`)
       entry.name = item.name || ''
       entry.role = item.role || ''
       entry.model = item.model || ''
       entry.task = item.detail
       entry.status = item.status
       entry.result = item.result || ''
+      if (item.usage) entry.usage = item.usage
       entry.activity.push(event, ...(item.activity ?? []))
     }
   }
@@ -188,8 +235,10 @@ export function collectSubagents(
     const live = entry.threadId ? findThread(entry.threadId) : undefined
     const identity = live?.subagent
     const status = sessionStatus(live)
+    const usage = entry.usage ?? threadUsage(live)
     return {
       ...entry,
+      ...(usage ? { usage } : {}),
       name: identity?.name || entry.name || identity?.role || entry.role || t('子代理 {index}', { index: index + 1 }),
       role: identity?.role || entry.role,
       model: identity?.model || entry.model,
@@ -258,6 +307,7 @@ export function describeSubagentItem(
   item: Record<string, unknown>,
   id: string,
 ): SubagentItemView | undefined {
+  const callOutcome = item.status === 'failed' || item.status === 'interrupted' ? item.status : undefined
   if (item.type === 'collabAgentToolCall') {
     const states = record(item.agentsStates)
     const receivers = Array.isArray(item.receiverThreadIds) ? item.receiverThreadIds.map(string).filter(Boolean) : []
@@ -268,7 +318,7 @@ export function describeSubagentItem(
         return { threadId, label: '', status: label(agentStatuses, state.status), result: string(state.message) }
       })
     return {
-      kind: 'subagent', id, toolCall: true, title: label(toolLabels, item.tool) || t('子代理协作'),
+      kind: 'subagent', id, toolCall: true, ...(callOutcome && { callOutcome }), title: label(toolLabels, item.tool) || t('子代理协作'),
       status: label(callStatuses, item.status), detail: string(item.prompt),
       ...(string(item.model) ? { model: string(item.model) } : {}),
       ...(agents.length ? { agents } : {}),
@@ -300,8 +350,10 @@ export function describeSubagentItem(
         status: label(callStatuses, call.status), ...(summary ? { detail: summary } : {}),
       }
     })
+    const usage = reportedUsage(item.agentUsage)
     return {
-      kind: 'subagent', id, toolCall: true, title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      kind: 'subagent', id, toolCall: true, ...(callOutcome && { callOutcome }), title: t('委派给子代理'), status: label(callStatuses, item.status), detail,
+      ...(usage ? { usage } : {}),
       ...(item.background === true ? { background: true } : {}),
       ...(string(args.description) ? { name: string(args.description) } : {}),
       ...(string(args.subagent_type) ? { role: string(args.subagent_type) } : {}),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  claudeHistoryPreview,
   msToSeconds,
   sessionInfoToMeta,
   sessionMessagesToThread,
@@ -54,6 +55,12 @@ describe('SDKSessionInfo → Thread 元数据', () => {
     expect(sessionInfoToMeta({ sessionId: 'a', summary: '/model sonnet', firstPrompt: '拖动排序' }, '/p').preview).toBe('拖动排序')
     // 自定义命令与技能是真实输入
     expect(sessionInfoToMeta({ sessionId: 'a', summary: '/review PR 12' }, '/p').preview).toBe('/review PR 12')
+  })
+
+  it('历史摘要读取新版 CLI 标为 human 的提问，不取注入的消息', () => {
+    const row = (kind: string) => [{ ...sessionMessage('user', '拖动排序'), origin: { kind } }]
+    expect(claudeHistoryPreview(row('human'))).toBe('拖动排序')
+    expect(claudeHistoryPreview(row('task-notification'))).toBe('')
   })
 
   it('thread/list 响应按 lastModified 降序，且不含无 id 的条目', () => {

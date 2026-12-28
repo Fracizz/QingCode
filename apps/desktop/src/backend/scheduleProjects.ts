@@ -1,5 +1,5 @@
 import { win32, posix } from 'node:path'
-import { isAgentKind } from '@qn/protocol'
+import { agentSdkSelected, isAgentKind } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
 import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
@@ -14,6 +14,17 @@ export function withProjectMutation<T>(mutation: () => Promise<T>): Promise<T> {
   const next = tail.then(mutation)
   tail = next.catch(() => undefined)
   return next
+}
+
+let sharedCheck: ((userData: string, targetId: string) => Promise<boolean>) | undefined
+
+/** 账户里还有别的电脑在用这台机器时，从本机移除项目不能停掉那边的定时任务，也不能清掉附加目录。 */
+export function setSharedProjectCheck(check: typeof sharedCheck): void {
+  sharedCheck = check
+}
+
+export async function isSharedProjectTarget(targetId: string): Promise<boolean> {
+  return await sharedCheck?.(backendConfig.userData, targetId).catch(() => false) ?? false
 }
 
 function projectPathKey(value: string): string {
@@ -50,17 +61,23 @@ export async function scheduleProjectMutation(
     const projects = await readProjects(backendConfig.userData)
     const project = projects.find((item) => item.targetId === targetId && projectPathKey(item.path) === projectPathKey(cwd))
     if (!project?.trusted) throw new RouterError('forbidden', '仅受信任的项目可以保存或运行定时任务')
-    if (method !== 'schedule.upsert') return forward(params)
+    if (method !== 'schedule.upsert' && method !== 'schedule.continuation.enable') return forward(params)
     if (!isAgentKind(params.agent)) throw new RouterError('invalid_params', '请选择定时任务的 Agent')
     const settings = await readAppSettings(backendConfig.userData)
     const prefs = settings.agents[targetId]?.[params.agent]
     if (prefs?.enabled === false) throw new RouterError('forbidden', '目标中的 Agent 已停用')
+    const once = typeof params.cadence === 'object' && params.cadence !== null &&
+      'frequency' in params.cadence && params.cadence.frequency === 'once'
+    const claudeSdk = params.agent === 'claude' && (once || method === 'schedule.continuation.enable')
+    if (claudeSdk && !agentSdkSelected('claude', prefs)) {
+      throw new RouterError('forbidden', '请在目标设置中选择 Claude SDK 对话后再安排发送')
+    }
     const runtime = agentRuntime(params.agent, prefs?.path, prefs?.configDir)
     // 先记录项目可能有定时任务。即使连接在写入远端后断开，离线时也不会误报已停用。
     if (!project.hasSchedules) {
       await writeProjects(backendConfig.userData, projects.map((item) =>
         item.id === project.id ? { ...item, hasSchedules: true } : item))
     }
-    return forward({ ...params, runtime })
+    return forward({ ...params, runtime, ...(claudeSdk && once ? { claudeSdk: true } : {}) })
   })
 }

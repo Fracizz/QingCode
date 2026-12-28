@@ -4,6 +4,8 @@ import { join } from 'node:path'
 import { encodeDirectCode, PROJECT_BRIDGE } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import type { SavedSecret, SshTarget } from '../shared/backendApi'
+import { accountTargetAccess } from './account/targetAccess'
+import { connectLocalTarget } from './localTarget'
 import { backendConfig } from './config'
 import { connectDirectTarget } from './directTarget'
 import { registerDataMethods } from './registerData'
@@ -15,6 +17,7 @@ import { readTargets, writeTargets } from './targetStore'
 import type { LinkHooks } from './types'
 
 vi.mock('./sshTarget', () => ({ connectSshTarget: vi.fn(), runRemoteServerCommands: vi.fn(), testSshTarget: vi.fn() }))
+vi.mock('./localTarget', () => ({ connectLocalTarget: vi.fn() }))
 vi.mock('./directTarget', () => ({ connectDirectTarget: vi.fn() }))
 vi.mock('./secretStore', async (importOriginal) => ({
   ...await importOriginal<typeof import('./secretStore')>(), loadSecret: vi.fn(), updateSecret: vi.fn(),
@@ -36,6 +39,79 @@ async function call(router: BackendRouter, port: FakePort, method: string, param
 }
 
 describe('registerTargetMethods', () => {
+  it('迁移代码涉及仓库的步骤只接受已信任的项目', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-handoff-trust-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    registerDataMethods(router)
+    const request = (method: string, cwd: string) => router.invoke('server.req', { targetId: 'local', method, params: { cwd } })
+    try {
+      await router.invoke('projects.save', { targetId: 'local', path: '/repo/trusted', trusted: true })
+      await router.invoke('projects.save', { targetId: 'local', path: '/repo/untrusted', trusted: false })
+      for (const method of ['git.handoff.refs', 'git.handoff.export', 'git.handoff.import']) {
+        await expect(request(method, '/repo/untrusted')).rejects.toMatchObject({ code: 'forbidden' })
+        await expect(request(method, '/repo/unknown')).rejects.toMatchObject({ code: 'forbidden' })
+        // 通过信任校验后才会因目标未连接而失败。
+        await expect(request(method, '/repo/trusted')).rejects.toMatchObject({ code: 'not_connected' })
+      }
+    } finally {
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
+  it('禁用本机只断开工作区，账户 IPC 不会使工作区恢复就绪或影响 SSH', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-local-disabled-'))
+    const previous = backendConfig.userData
+    backendConfig.userData = userData
+    const router = new BackendRouter()
+    const workspace = registerTargetMethods(router)
+    const events = vi.fn()
+    const account = accountTargetAccess(workspace, events, vi.fn())
+    const local = vi.mocked(connectLocalTarget)
+    const ssh = vi.mocked(connectSshTarget)
+    const close = vi.fn()
+    const remoteClose = vi.fn()
+    local.mockImplementation(async () => ({ request: vi.fn(), codexSend: vi.fn(), close }))
+    ssh.mockResolvedValue({ request: vi.fn(), codexSend: vi.fn(), close: remoteClose })
+    const id = 'local'
+    try {
+      await writeTargets(userData, [{ id: 'remote', name: '远程', kind: 'ssh', host: 'host', port: 22,
+        username: 'user', auth: { kind: 'agent' } }])
+      await router.invoke('target.connect', { id: 'remote' })
+      await router.invoke('target.connect', { id })
+      const disabling = router.invoke('target.setEnabled', { id, enabled: false })
+      await expect(router.invoke('target.connect', { id, startup: true })).rejects.toMatchObject({ code: 'target_disabled' })
+      await disabling
+      expect(close).toHaveBeenCalledOnce()
+      expect(local).toHaveBeenCalledOnce()
+      await account.connectLocal()
+      expect(events).toHaveBeenCalledWith('target.state', expect.objectContaining({ id, state: 'ready' }))
+      expect(account.connectionOrigin(id)).toBe('ipc')
+      expect(workspace.connectionOrigin(id)).toBeNull()
+      expect(await router.invoke('targets.list', undefined)).toContainEqual({
+        id, kind: 'local', name: '本机', enabled: false, connectionState: 'idle',
+      })
+      await expect(router.invoke('target.connect', { id })).rejects.toMatchObject({ code: 'target_disabled' })
+      expect(workspace.getState('remote')).toBe('ready')
+      expect(remoteClose).not.toHaveBeenCalled()
+      await router.invoke('target.setEnabled', { id, enabled: true })
+      account.closeInternal()
+      await router.invoke('target.connect', { id })
+      expect(workspace.getState(id)).toBe('ready')
+      expect(account.connectionOrigin(id)).toBe('ipc')
+    } finally {
+      account.closeInternal()
+      workspace.shutdown()
+      local.mockReset()
+      ssh.mockReset()
+      backendConfig.userData = previous
+      await rm(userData, { recursive: true, force: true })
+    }
+  })
+
   it('禁用切断当前连接，取消已排队的重连并拒绝新的连接，启用后可手动连接', async () => {
     const userData = await mkdtemp(join(tmpdir(), 'qn-disabled-target-'))
     const originalUserData = backendConfig.userData
@@ -231,6 +307,35 @@ describe('registerTargetMethods', () => {
     expect(await call(router, port, 'target.forceUpdate', { id: 'local' })).toMatchObject({
       ok: false, error: { code: 'not_connected' },
     })
+  })
+
+  it('查看已保存凭据时只返回当前认证方式对应的一项', async () => {
+    const userData = await mkdtemp(join(tmpdir(), 'qn-reveal-secret-'))
+    const originalUserData = backendConfig.userData
+    backendConfig.userData = userData
+    const base = { name: '远程', kind: 'ssh', host: 'host', port: 22, username: 'user' } as const
+    const router = new BackendRouter()
+    registerTargetMethods(router)
+    const reveal = (id: string) => router.invoke('target.revealSecret', { id })
+    try {
+      await writeTargets(userData, [
+        { ...base, id: 'password', auth: { kind: 'password' } },
+        { ...base, id: 'key', auth: { kind: 'key', keyPath: '/key' } },
+        { ...base, id: 'agent', auth: { kind: 'agent' } },
+        { ...base, id: 'disabled', auth: { kind: 'password' }, enabled: false },
+      ])
+      vi.mocked(loadSecret).mockResolvedValue({ password: 'pw', passphrase: 'phrase', directToken: 'token' })
+      expect(await reveal('password')).toBe('pw')
+      expect(await reveal('key')).toBe('phrase')
+      await expect(reveal('agent')).rejects.toMatchObject({ code: 'not_found' })
+      await expect(reveal('disabled')).rejects.toMatchObject({ code: 'target_disabled' })
+      vi.mocked(loadSecret).mockResolvedValue({ directToken: 'token' })
+      await expect(reveal('password')).rejects.toMatchObject({ code: 'not_found' })
+    } finally {
+      vi.mocked(loadSecret).mockReset()
+      backendConfig.userData = originalUserData
+      await rm(userData, { recursive: true, force: true })
+    }
   })
 
   it('预览转发仅接受单个合法回环端口', async () => {

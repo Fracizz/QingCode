@@ -7,6 +7,7 @@ import type { BackgroundTaskView } from './agentControls'
 import { finalizeItems } from './conversationItems'
 import { errorText, positive, type JsonRecord } from './conversationPayload'
 import type { PlanView } from './plan'
+import { parseTokenSpeed, type TokenSpeed } from './tokenSpeed'
 import type { StepTiming } from './stepTiming'
 import type { SubagentItemView, SubagentThreadMetadata } from './subagents'
 import type { UserInputQuestion } from './userInput'
@@ -29,6 +30,8 @@ export type ThreadView = {
   tokenUsage?: unknown
   sessionUsage?: unknown
   compactInstructions?: true
+  /** 目标支持在同一对话中更换 Claude 原生会话。 */
+  claudeFirstTurnReset?: true
   subagent?: SubagentThreadMetadata
   historyCursor?: ThreadHistoryCursor | null
   /** 每轮的结果、计时与所含条目，用于显示工作过程和停止提示。 */
@@ -50,6 +53,7 @@ export type ThreadView = {
 }
 
 export type TurnMeta = {
+  tokenSpeed?: TokenSpeed
   id: string
   /** 时序通知沿用实时轮次 ID，即使历史已将该轮换成另一个 ID。 */
   promptSuggestionTurnId?: string
@@ -108,6 +112,8 @@ export type ItemView =
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
     background?: true
+    /** Agent 判定命令只在读文件、列目录或搜索时给出，仅 Codex 提供。 */
+    explore?: { reads: string[]; searches: number }
     /** 命令执行期间改动的文件，仅 Claude 终端记录提供。 */
     fileChanges?: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[] } & StepTiming
   | { kind: 'fileChange'; id: string; changes: { path: string; kind: string; diff?: string; authoritativeDiff?: true }[]; status: string }
@@ -115,9 +121,10 @@ export type ItemView =
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
-    toolDetails?: { name: string; result: string } } & StepTiming
+    /** target 是操作的对象，例如读取的文件或搜索的内容。 */
+    toolDetails?: { name: string; result: string; target?: string } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
-  | { kind: 'notice'; id: string; text: string; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
+  | { kind: 'notice'; id: string; text: string; recap?: true; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 
 export function backgroundTaskLabel(status: Extract<ItemView, { kind: 'backgroundTask' }>['status']): string {
   if (status === 'failed') return t('后台任务失败')
@@ -272,7 +279,7 @@ export function acceptOptimisticUser(s: ConversationState, threadId: string, ite
   const item = thread?.items[index]
   if (!thread || item?.kind !== 'user') return s
   const items = thread.items.slice()
-  items[index] = { ...item, accepted: true }
+  items[index] = { ...item, accepted: true, sendError: undefined }
   return withThread(s, threadId, (view) => ({ ...view, items }))
 }
 
@@ -408,6 +415,7 @@ export function turnMeta(
   const record = patch.record ?? null
   const promptSuggestionTurnId = typeof record?.promptSuggestionTurnId === 'string'
     ? record.promptSuggestionTurnId : existing?.promptSuggestionTurnId
+  const tokenSpeed = parseTokenSpeed(record?.tokenSpeed) ?? existing?.tokenSpeed
   const outcome = isThreadOutcome(record?.status) ? record.status : existing?.outcome
   const error = outcome === 'completed' ? undefined : patch.error ?? errorText(record?.error) ?? existing?.error
   const observedStartAtMs = outcome ? undefined
@@ -432,6 +440,7 @@ export function turnMeta(
   for (const id of patch.itemIds ?? []) if (id) itemIds.add(id)
   if (
     existing &&
+    existing.tokenSpeed === tokenSpeed &&
     existing.promptSuggestionTurnId === promptSuggestionTurnId &&
     existing.outcome === outcome &&
     existing.error === error &&
@@ -443,7 +452,7 @@ export function turnMeta(
   ) {
     return existing
   }
-  return { id: turnId, ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
+  return { id: turnId, ...(tokenSpeed && { tokenSpeed }), ...(promptSuggestionTurnId ? { promptSuggestionTurnId } : {}),
     ...(error ? { error } : {}), ...(observedStartAtMs !== undefined ? { observedStartAtMs } : {}),
     ...(startObserved ? { startObserved } : {}),
     ...(outcome ? { outcome } : {}), startedAtMs, durationMs, itemIds: [...itemIds] }

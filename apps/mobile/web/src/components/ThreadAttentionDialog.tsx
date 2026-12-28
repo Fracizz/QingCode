@@ -1,3 +1,4 @@
+import { useDisplayTargets } from '../devices'
 import { t } from '@qn/codex-client'
 import { ChevronRight, CircleAlert, MessageCircleQuestion, ShieldAlert } from 'lucide-react'
 import { useState } from 'react'
@@ -11,7 +12,7 @@ import { Badge, Dialog, Empty, Note } from './ui'
 /** 当前电脑上待处理的对话，新的在前。 */
 function useAttentionRows() {
   const desktopId = useApp((state) => state.activeId)
-  const targets = useApp((state) => state.targets)
+  const targets = useDisplayTargets()
   const threads = useWorkspace((state) => desktopId ? state.threads[desktopId] : undefined)
   const projects = useWorkspace((state) => desktopId ? state.projects[desktopId]?.items : undefined)
   const attention = useAttention((state) => state)
@@ -51,8 +52,8 @@ export function AttentionCard() {
   if (!row) return null
   const { entry, project, target } = row
   const waiting = Boolean(entry.approvals || entry.questions)
-  const status = entry.questions ? t('待回答') : entry.approvals ? t('待审批') : t('失败')
-  const Icon = entry.questions ? MessageCircleQuestion : entry.approvals ? ShieldAlert : CircleAlert
+  const status = entry.approvals ? t('待审批') : entry.questions ? t('待回答') : entry.interrupted ? t('已中断') : t('失败')
+  const Icon = entry.approvals ? ShieldAlert : entry.questions ? MessageCircleQuestion : CircleAlert
   const open = async () => {
     setOpening(true)
     const error = await openAttention(row)
@@ -89,7 +90,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
       {rows.length === 0 ? <Empty>{t('没有待处理的对话')}</Empty> : (
         <ul className="space-y-1.5">
           {rows.map((row) => {
-            const { target, entry: { agent, threadId, questions, approvals, failed } } = row
+            const { target, entry: { agent, threadId, questions, approvals, failed, interrupted } } = row
             const open = async () => {
               setOpening(true)
               setError(null)
@@ -107,7 +108,7 @@ export function ThreadAttentionDialog({ onClose }: { onClose: () => void }) {
                   </span>
                   {!!questions && <Badge tone="warn">{t('待回答')}</Badge>}
                   {!!approvals && <Badge tone="warn">{t('待审批')}</Badge>}
-                  {failed && <Badge tone="danger">{t('失败')}</Badge>}
+                  {failed && <Badge tone="danger">{interrupted ? t('已中断') : t('失败')}</Badge>}
                 </button>
               </li>
             )

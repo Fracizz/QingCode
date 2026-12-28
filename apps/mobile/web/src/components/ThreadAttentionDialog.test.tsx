@@ -14,6 +14,8 @@ vi.mock('../threadAttention', () => ({
   useAttention: (select: Parameters<typeof import('../threadAttention').useAttention>[0]) => select({
     '["phone-pair","remote"]': [{ agent: 'codex', threadId: 'cold', at: 1, approvals: 0, questions: 1, failed: false }],
     '["other-desktop","remote"]': [{ agent: 'claude', threadId: 'outside', at: 2, approvals: 0, questions: 1, failed: false }],
+    '["stopped","remote"]': [{ agent: 'codex', threadId: 'stopped', at: 3, approvals: 0, questions: 0, failed: true, interrupted: true }],
+    '["both","remote"]': [{ agent: 'pi', threadId: 'mixed', at: 4, approvals: 1, questions: 1, failed: false }],
     '["busy","remote"]': [
       { agent: 'codex', threadId: 'failed', at: 9, approvals: 0, questions: 0, failed: true },
       { agent: 'codex', threadId: 'approve', at: 3, approvals: 1, questions: 0, failed: false },
@@ -43,6 +45,11 @@ it('待处理卡片只显示当前电脑的对话，收起列表后仍可打开�
     expect(main().textContent).toContain('待回答')
     expect(card()!.querySelector('.qn-attention-more')).toBeNull()
     expect(host.textContent).not.toContain('outside')
+    await act(() => useApp.setState({ activeId: 'stopped' }))
+    expect(main().textContent).toContain('已中断')
+    await act(() => useApp.setState({ activeId: 'both' }))
+    expect(main().textContent).toContain('待审批')
+    await act(() => useApp.setState({ activeId: 'phone-pair' }))
     await act(() => host.querySelector<HTMLButtonElement>('.qn-thread-list-toggle')!.click())
     expect(host.querySelector('input[type="search"]')).toBeNull()
     await act(async () => main().click())

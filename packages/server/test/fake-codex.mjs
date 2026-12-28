@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 
 const logPath = process.argv[2] ?? ''
+const email = logPath && fs.existsSync(logPath + '.email') ? fs.readFileSync(logPath + '.email', 'utf8') : 'first@example.test'
 const scheduleCwd = process.argv[2] === '--schedule-cwd' ? process.argv[3] : undefined
 const write = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`)
 const log = (text) => {
@@ -28,6 +29,10 @@ function handle(msg) {
     return
   }
   if (msg.method === 'initialized') return
+  if (msg.method === 'account/read' && msg.params?.refreshToken === false) {
+    write({ id: msg.id, result: { account: { type: 'chatgpt', email } } })
+    return
+  }
   if (msg.method === 'plugin/installed') {
     write({ id: msg.id, result: {
       marketplaces: [{
@@ -114,6 +119,18 @@ function handle(msg) {
       threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'completed' },
     } })
     return
+  }
+  if (msg.params?.threadId === 'crash-thread') {
+    if (msg.method === 'turn/start') {
+      const turn = { id: 'crash-turn', status: 'inProgress', items: [] }
+      write({ id: msg.id, result: { turn } })
+      write({ method: 'turn/started', params: { threadId: 'crash-thread', turn } })
+      return
+    }
+    if (msg.method === 'thread/turns/list') {
+      write({ id: msg.id, result: { data: [{ id: 'crash-turn', status: 'interrupted', error: null, items: [] }], nextCursor: null } })
+      return
+    }
   }
   if (msg.method === 'thread/start') {
     write({ id: msg.id, result: { thread: { id: 'thread-1' } } })

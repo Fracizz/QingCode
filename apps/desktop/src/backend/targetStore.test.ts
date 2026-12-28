@@ -12,6 +12,7 @@ import {
   removeTarget,
   serializeTargets,
   setSshDirect,
+  upsertDirectTarget,
   upsertTarget,
   writeTargets,
 } from './targetStore'
@@ -63,6 +64,18 @@ describe('normalizeTargets', () => {
 })
 
 describe('serializeTargets', () => {
+  it('本机只保存禁用状态，修改其他连接后仍保留且无法删除', () => {
+    const local = { kind: 'local', id: 'local', name: '本机', enabled: false } as const
+    const list = normalizeTargets([{ ...local, name: '伪造', password: 'secret' }])
+    const added = upsertTarget(list, ssh('', 'host'), 'remote')
+    const updated = setSshDirect(added.targets, 'remote', undefined)!
+    const direct = upsertDirectTarget(updated.targets, {
+      kind: 'direct', name: '直连', host: 'host', port: 443, fingerprint: 'a'.repeat(64),
+    }, 'direct')
+    const remaining = removeTarget(removeTarget(removeTarget(direct.targets, 'direct'), 'remote'), 'local')
+    expect(JSON.parse(serializeTargets(remaining))).toEqual([local])
+  })
+
   it('只写 SSH 目标，不写本机，也不带密码字段', () => {
     const withPassword = { ...ssh('a', '10.0.0.1'), password: 'never-store' }
     const text = serializeTargets([

@@ -69,13 +69,9 @@ function hasActiveSubagent(threads: SessionThreads | undefined, threadId: string
   return parents.has(threadId)
 }
 
-export function backgroundWorkLabel(threads: SessionThreads | undefined, threadId: string | null): string | undefined {
-  if (!threadId) return undefined
-  const tasks = threads?.[threadId]?.backgroundTasks
-  if (tasks?.some(({ type }) => type === 'local_agent' || type === 'remote_agent') || hasActiveSubagent(threads, threadId)) {
-    return t('子代理仍在处理…')
-  }
-  if (tasks?.length) return t('后台任务仍在运行…')
+/** 后台任务统一在右上角查看，消息区只提示仍在运行的独立子会话。 */
+export function subagentProgressLabel(threads: SessionThreads | undefined, threadId: string | null): string | undefined {
+  if (threadId && hasActiveSubagent(threads, threadId)) return t('子代理仍在处理…')
 }
 
 export function sessionStatus(
@@ -92,12 +88,13 @@ export function sessionStatus(
 
 /** 会话状态包括后台任务，发送和中断仍依据当前轮次。 */
 export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity, unread = false): SessionStatus {
-  // 后台任务可能在读取对话前到达。只有任务的视图仍借用会话列表的轮次状态。
-  const onlyBackground = view?.backgroundTasks && view.activity === undefined && view.status === 'idle' && !view.pendingApprovals.length
-  const status = sessionStatus(onlyBackground ? undefined : view, listed, unread)
+  // 中途接回时可能只收到后台任务或单个条目的完成通知。此时视图的默认 idle 不能覆盖列表里的轮次状态。
+  const latest = view?.turns?.at(-1)
+  const partial = view?.status === 'idle' && view.activity === undefined && !view.pendingApprovals.length &&
+    (view.backgroundTasks || (latest && !latest.outcome))
+  const status = sessionStatus(partial ? undefined : view, listed, unread)
   if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
   if (!unread && view?.acknowledgedTurnId && isThreadOutcome(status)) {
-    const latest = view.turns?.at(-1)
     if (status === latest?.outcome && (view.acknowledgedTurnId === latest.id ||
       view.acknowledgedTurnId === latest.promptSuggestionTurnId)) return 'idle'
   }

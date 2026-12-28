@@ -1,10 +1,12 @@
+import { useDisplayTargets } from '../devices'
 import { agentAuthStatusLabel, newTerminalConversation, piModelProvider, sessionAccessOptions, t, translateMessage, type AgentPreset } from '@qn/codex-client'
 import { ChevronRight, Plus, type LucideIcon } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { mobileChatEnabled, mobileTerminalView, AGENTS, agentLabel, sessionKey } from '../agents'
 import { defaultAgentFor, targetAgents, useApp } from '../store'
 import type { AgentKind, Project } from '../types'
-import { launchTerminal, newConversationRoute } from '../terminalLaunch'
+import { launchTerminal, newConversationRoute, singleConversationAgent } from '../terminalLaunch'
+import { toast } from '../toast'
 import { filterProjects, workspaceProject } from '../workspace'
 import { SearchField } from './SearchField'
 import { Button, Dialog, Loading, Note } from './ui'
@@ -32,7 +34,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
         aria-label={label} title={label} aria-haspopup="dialog" onClick={() => {
           setChosen(projects?.length === 1 ? projects[0] : undefined)
           setOpenFor(activeId)
-          if (connected) void useApp.getState().loadAgentSettings('reuse')
+          if (connected && !project && (projects?.length ?? 0) > 1) void useApp.getState().loadAgentSettings('reuse')
         }}>
         <Icon size={iconOnly ? 19 : 17} strokeWidth={1.75} aria-hidden />{!iconOnly && t('新建对话')}
       </Button>
@@ -50,7 +52,7 @@ export function NewSessionButton({ project, projects, iconOnly, icon: Icon = Plu
 }
 
 function ProjectChoices({ projects, onPick }: { projects: readonly Project[]; onPick: (project: Project) => void }) {
-  const targets = useApp((s) => s.targets)
+  const targets = useDisplayTargets()
   const [query, setQuery] = useState('')
   const shown = filterProjects([...projects], targets, query)
   return (
@@ -83,13 +85,15 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const sessions = useApp((s) => s.sessions)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useApp((s) => s.eventsError)
-  const target = useApp((s) => s.targets.find((item) => item.id === targetId))
+  const target = useDisplayTargets().find((item) => item.id === targetId)
   const targetState = useApp((s) => s.targetStates[targetId]?.state)
   const targetError = useApp((s) => s.targetErrors[targetId])
   const requestConnect = useApp((s) => s.requestConnect)
   const auth = useApp((s) => s.agentAuth[targetId])
   const detectAgentAuth = useApp((s) => s.detectAgentAuth)
   const piProvider = useApp((s) => piModelProvider(s.models[sessionKey(targetId, 'pi')]?.models.find((model) => model.isDefault)?.model))
+  const [choosing, setChoosing] = useState(false)
+  const [showWaiting, setShowWaiting] = useState(false)
   const [creating, setCreating] = useState(false)
   const [pendingPreset, setPendingPreset] = useState<AgentPreset>()
   const [error, setError] = useState<string>()
@@ -107,21 +111,46 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
   const authConfig = JSON.stringify(agents.map(agent => [agent, settings?.agents[targetId]?.[agent]?.runtimeId]))
   const hasAuth = !!auth
   useEffect(() => {
-    if (canReadAuth) void useApp.getState().loadLastAgentAuth(targetId)
-  }, [targetId, canReadAuth, piProvider, authConfig, hasAuth])
+    if (choosing && canReadAuth) void useApp.getState().loadLastAgentAuth(targetId)
+  }, [choosing, targetId, canReadAuth, piProvider, authConfig, hasAuth])
   const presets = settings?.agentPresets?.[targetId] ?? []
   const warning = pendingPreset && sessionAccessOptions(pendingPreset.agent).find((option) => option.mode === pendingPreset.accessMode)?.warning
 
-  // 离线时只能建本机对话草稿；只在终端运行的 Agent（如 Claude）此时不可新建。
-  const route = (agent: AgentKind) => connected ? newConversationRoute(settings, targetId, agent)
-    : mobileChatEnabled(settings, targetId, agent) ? 'chat' as const : 'unavailable' as const
+  const route = (agent: AgentKind) => newConversationRoute(settings, targetId, agent, connected)
+  const locked = (preset: AgentPreset) => preset.accessMode !== 'default' && project.trusted !== true
+
+  // 只在打开入口时判断一次，手选期间设置变动或创建失败都不再自动跳转。
+  useEffect(() => {
+    let cancelled = false
+    const app = useApp.getState()
+    const ready = app.eventsConnected ? app.loadAgentSettings('reuse') : Promise.resolve()
+    void ready.then(() => {
+      const current = useApp.getState()
+      if (cancelled || current.activeId !== app.activeId) return
+      const agent = singleConversationAgent(current, targetId)
+      const settings = current.agentSettings
+      const hasPreset = agent && mobileChatEnabled(settings, targetId, agent) &&
+        settings?.agentPresets?.[targetId]?.some((preset) => preset.agent === agent && !locked(preset))
+      if (agent && !hasPreset) void create(agent)
+      else setChoosing(true)
+    })
+    return () => { cancelled = true }
+  }, [targetId])
+
+  useEffect(() => {
+    if (choosing) return
+    const timer = setTimeout(() => setShowWaiting(true), 250)
+    return () => clearTimeout(timer)
+  }, [choosing])
 
   async function create(agent: AgentKind, preset?: AgentPreset) {
     const app = useApp.getState()
     if (creation.current || !app.activeId) return
-    // 电脑把该目标该 Agent 设为终端时改在项目终端里启动官方 CLI；预设只作用于对话。
-    if (!preset && !mobileChatEnabled(settings, targetId, agent) && route(agent) !== 'terminal') return
-    if (!preset && connected && newConversationRoute(settings, targetId, agent) === 'terminal') {
+    // 设置可能刚刚返回，按同一份最新配置决定入口和终端视图。
+    const settings = app.agentSettings
+    const entry = newConversationRoute(settings, targetId, agent, app.eventsConnected)
+    if (!preset && entry === 'unavailable') return
+    if (!preset && entry === 'terminal') {
       launchTerminal(app.activeId, project, newTerminalConversation(agent, mobileTerminalView(settings, targetId, agent)))
       onCreated()
       return
@@ -134,13 +163,24 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
       const workspace = workspaceProject(project, app.activeId)
       const created = await app.openLocalDraft(agent, workspace, preset, controller.signal)
       if (controller.signal.aborted) return
-      if (created) onCreated()
-      else setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
+      if (created) {
+        if (!choosing && entry === 'fallback') toast(t('电脑未开启手机终端，将以对话打开'), { tone: 'warn' })
+        onCreated()
+      } else {
+        setError(useApp.getState().error ?? t('无法新建对话，请重试。'))
+        setChoosing(true)
+      }
     } finally {
       creation.current = null
       if (!controller.signal.aborted) setCreating(false)
     }
   }
+
+  if (!choosing) return showWaiting ? (
+    <Dialog title={t('新建对话')} onClose={onClose}>
+      <Loading text={t('正在新建对话…')} />
+    </Dialog>
+  ) : null
 
   if (pendingPreset && warning) return (
     <Dialog title={t('应用预设 {name}？', { name: pendingPreset.name })} onClose={() => setPendingPreset(undefined)}>
@@ -214,16 +254,16 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
         <h3 className="mb-1 text-sm text-qn-muted">{t('对话预设')}</h3>
         <div className="qn-list-group">
           {presets.map((preset) => {
-            const locked = preset.accessMode !== 'default' && project.trusted !== true
+            const isLocked = locked(preset)
             const unavailable = !agents.includes(preset.agent) || !mobileChatEnabled(settings, targetId, preset.agent)
             return <button key={preset.id} type="button" className="qn-row qn-list-row w-full text-left"
-              disabled={locked || unavailable || creating} onClick={() => {
+              disabled={isLocked || unavailable || creating} onClick={() => {
                 if (sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.warning) setPendingPreset(preset)
                 else void create(preset.agent, preset)
               }}>
               <span className="qn-row-copy">
                 <span className="qn-list-primary">{preset.name}</span>
-                <span className="qn-subtitle block">{locked ? t('请先信任项目再应用此预设') : [agentLabel(preset.agent), preset.model, preset.effort,
+                <span className="qn-subtitle block">{isLocked ? t('请先信任项目再应用此预设') : [agentLabel(preset.agent), preset.model, preset.effort,
                   sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.label].filter(Boolean).join(' · ')}</span>
               </span>
               <ChevronRight size={16} className="shrink-0 text-qn-dim" aria-hidden />

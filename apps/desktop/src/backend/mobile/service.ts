@@ -36,6 +36,7 @@ export type MobileServiceOptions = {
   bindHost?: string
   webRoot?: string
   workbench?: MobileGatewayOptions['workbench']
+  accountEnroll?: MobileGatewayOptions['accountEnroll']
 }
 
 function describeError(err: unknown): string {
@@ -67,7 +68,7 @@ export class MobileService {
   constructor(private readonly options: MobileServiceOptions) {
     this.userData = options.userData
     this.ready = options.userData.trim() !== ''
-    this.desktopName = options.desktopName?.trim() || hostname().trim() || 'QingCode Next'
+    this.desktopName = options.desktopName?.trim() || hostname().trim() || 'QingCode'
     const cipher = options.cipher ?? defaultSecretCipher()
     this.settings = new MobileSettingsStore(options.userData, cipher)
     this.deviceStore = new DeviceStore(deviceFilePath(this.settings.directory), options.now)
@@ -86,6 +87,7 @@ export class MobileService {
       ...(options.bindHost ? { bindHost: options.bindHost } : {}),
       ...(options.webRoot ? { webRoot: options.webRoot } : {}),
       ...(options.workbench ? { workbench: options.workbench } : {}),
+      ...(options.accountEnroll ? { accountEnroll: options.accountEnroll } : {}),
     })
     this.hub = new HubService(this.ready ? this.settings.directory : '', cipher, this.desktopName, this.gateway)
   }

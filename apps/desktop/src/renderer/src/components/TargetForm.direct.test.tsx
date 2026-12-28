@@ -199,6 +199,37 @@ describe('SSH 直连加速选择', () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it('点击眼睛显示已保存的密码，未修改时不作为新密码提交，隐藏后清除', async () => {
+    vi.mocked(call).mockImplementation(async (method) => (method === 'target.revealSecret' ? 'saved-password' : { hosts: [] }) as never)
+    await render({ ...ssh, hasSavedSecret: true })
+    const input = () => host.querySelector<HTMLInputElement>('[placeholder*="已保存"]')!
+    const toggle = (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
+    expect(call).not.toHaveBeenCalledWith('target.revealSecret', expect.anything())
+    await toggle('显示密码')
+    expect(call).toHaveBeenCalledWith('target.revealSecret', { id: ssh.id })
+    expect([input().type, input().value]).toEqual(['text', 'saved-password'])
+    await click('测试连接')
+    expect(test).toHaveBeenLastCalledWith(expect.anything(), { remember: true })
+    await toggle('隐藏密码')
+    expect([input().type, input().value]).toEqual(['password', ''])
+
+    await toggle('显示密码')
+    await fill('[placeholder*="已保存"]', 'saved-password2')
+    await click('测试连接')
+    expect(test).toHaveBeenLastCalledWith(expect.anything(), { password: 'saved-password2', remember: true })
+  })
+
+  it('读取已保存的密码失败时提示原因并保持隐藏', async () => {
+    vi.mocked(call).mockImplementation(async (method) => {
+      if (method === 'target.revealSecret') throw new Error('凭据服务响应超时')
+      return { hosts: [] } as never
+    })
+    await render({ ...ssh, hasSavedSecret: true })
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="显示密码"]')!.click())
+    expect(host.textContent).toContain('凭据服务响应超时')
+    expect(host.querySelector<HTMLInputElement>('[placeholder*="已保存"]')?.type).toBe('password')
+  })
+
   it('编辑已有连接时可确认手动开启，并直接显示开启状态', async () => {
     await render(ssh)
     await click('开启直连加速')

@@ -290,6 +290,10 @@ describe('PiRpcProcess', () => {
         .toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
       expect(child.written).toHaveLength(1)
 
+      // 回复已完整写出，即使有意外退出记录也不改成中断。
+      expect(await readPiThread('thread/read', params, threadId, meta, session, { ...context, lost: () => true }))
+        .toMatchObject({ thread: { turns: [{ status: 'completed' }] } })
+
       writeFileSync(sessionFile, '{"a":1}\n{"b":2}\n')
       const changed = readPiThread('thread/read', params, threadId, meta, session, context)
       await reply(1)

@@ -122,7 +122,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
     expect(open).toHaveBeenCalledOnce()
     const handle = host.querySelector('[role="separator"][aria-label="调整浏览器宽度"]')!
     const preview = handle.parentElement!
-    pagePane = preview.querySelector('section[aria-label="浏览器"] > div[aria-busy]')!
+    pagePane = preview.querySelector('section[aria-label="浏览器"] div[aria-busy]')!
     vi.spyOn(pagePane, 'getBoundingClientRect').mockImplementation(() => {
       const width = parseFloat(preview.style.width)
       return new DOMRect(window.innerWidth - width, 90, width, 400)
@@ -533,10 +533,12 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     })
 
     expect(detail()).toBeNull()
-    // 消息末尾的后台任务提示可直接打开详情，交付卡片收起时先展开。
+    expect(host.textContent).not.toContain('后台任务仍在运行')
+    expect(host.textContent).not.toContain('查看任务')
     await act(() => useUi.setState({ turnDeliveryCollapsed: true }))
-    await act(() => [...host.querySelectorAll('button')].find((button) => button.textContent === '查看任务')!.click())
-    expect(useUi.getState().turnDeliveryCollapsed).toBe(false)
+    expect(card()?.querySelector('[aria-label="后台任务（1）"]')).toBeTruthy()
+    await act(() => card()!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
     expect(detail()?.textContent).toContain('正在检查')
     expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
     await act(() => detailButton('停止任务').click())
@@ -549,12 +551,14 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     await resize(1200)
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
+    expect(tasks()[0]?.parentElement).toBe(area)
     expect(detailButton('正在停止…').disabled).toBe(true)
     await resize(1600)
     expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => setEnabled(false))
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
+    expect(tasks()[0]?.parentElement).toBe(area)
     await act(() => finishStop(true))
     expect(detailButton('停止任务').disabled).toBe(false)
     expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
@@ -621,7 +625,7 @@ it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时
     expect(panel()?.id).toBe(ring.getAttribute('aria-controls'))
     expect(panel()?.getAttribute('data-side')).toBe('top')
     expect(panel()?.getAttribute('data-align')).toBe('end')
-    expect(panel()?.textContent).toContain(agent === 'pi' ? '对话累计用量' : '最近上报明细')
+    expect(panel()?.textContent).toContain('对话累计用量')
     await act(() => panel()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
     expect(panel()).toBeNull()
 
@@ -654,6 +658,64 @@ it.each(['codex', 'pi'] as const)('%s 从输入框打开对话用量，压缩时
     transport.dispose()
     host.remove()
     useCodex.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('%s 桌面主聊和侧聊在长对话里发送长文，不等开轮回执就能看到气泡', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const key = sessionKey(targetId, agent)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const thread = (id: string): ThreadView => ({ id, status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: Array.from({ length: 240 }, (_, i) => ({ kind: 'user', id: id + i, text: '之前的消息' })) })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: 'main', currentCwd: null,
+      sessions: { [key]: { key, targetId, agent, rpc, transport, threadsAwaitingResume: new Set(),
+        state: { threads: { main: thread('main'), side: thread('side') } },
+        opened: true, openedConfig: { directory: undefined, claudeSdk: agent === 'claude' ? true : undefined, accessModes: true },
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null } },
+    })
+    const owner = currentChatKey(useCodex.getState())
+    useCodex.setState({ sideChats: { [owner]: { targetId, agent, cwd: null, parentThreadId: 'main', threadId: 'side',
+      open: true, busy: false, expired: false, draft: '', draftId: Symbol(), firstMessage: '', annotations: [], error: null } } })
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} /><SideChat /></TooltipProvider>))
+    for (const threadId of ['main', 'side']) {
+      const text = threadId + '这是新发出的长消息。'.repeat(2000)
+      let finish!: () => void
+      const gate = new Promise<void>(resolve => { finish = resolve })
+      const request = vi.spyOn(rpc, 'request').mockImplementation(async () => {
+        await gate
+        return { turn: { id: threadId, status: 'inProgress', items: [] } } as Awaited<ReturnType<typeof rpc.request>>
+      })
+      let sending!: Promise<boolean>
+      await act(() => {
+        sending = useCodex.getState().send(text, { targetId, agent, threadId, sideKey: threadId === 'side' ? owner : undefined })
+      })
+      try {
+        expect(request.mock.calls.some(([method]) => method === 'turn/start')).toBe(true)
+        const item = useCodex.getState().sessions[key]!.state.threads[threadId]!.items.at(-1)!
+        expect(host.querySelector('[data-turn-anchor="' + item.id + '"]')?.textContent).toContain(text.slice(0, 20))
+      } finally {
+        await act(async () => { finish(); await sending })
+        request.mockRestore()
+      }
+      expect(await sending).toBe(true)
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
     vi.unstubAllGlobals()
   }
 })
@@ -1148,7 +1210,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     await act(() => edit.click())
     const editor = stoppedMessage.querySelector<HTMLTextAreaElement>('textarea')!
     expect(editor.value).toBe('第二轮')
-    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? '修改后的消息将在当前对话开启新一轮。' : '这条消息及之后的旧对话将被替换。')
+    expect(stoppedMessage.textContent).toContain(agent === 'claude' ? '仅当 Claude 未保存原消息时才能替换。无法替换时会保留修改，不会发送。' : '这条消息及之后的旧对话将被替换。')
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, '修订第二轮')
       editor.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1162,10 +1224,28 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(sendRevision).not.toHaveBeenCalled()
     stoppedMessage = host.querySelector('[data-chat-item="second"]')!
     input = host.querySelector<HTMLTextAreaElement>('.qn-vt-composer textarea')!
+    if (agent === 'claude') {
+      await act(() => setView({ ...view,
+        items: [...view.items, { kind: 'agent', id: 'reply', text: '已执行命令', streaming: false }],
+        turns: [{ id: 'latest', ...stopped, itemIds: ['second', 'reply'] }],
+      }))
+      expect(stoppedMessage.textContent).toContain('当前目标的 Claude SDK 无法回退')
+      expect(stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
+      await act(() => revisionEditor()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+      expect(sendRevision).not.toHaveBeenCalled()
+      expect(revisionEditor()?.value).toBe('修订第二轮')
+      await act(() => setView({ ...view, claudeFirstTurnReset: true,
+        items: [...view.items, { kind: 'agent', id: 'reply', text: '已执行命令', streaming: false }],
+        turns: [{ id: 'latest', ...stopped, itemIds: ['second', 'reply'] }],
+      }))
+      expect(stoppedMessage.textContent).toContain('将在当前对话中从头开始')
+      expect(stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(false)
+      await act(() => setView(view))
+    }
     await act(() => stoppedMessage.querySelector<HTMLButtonElement>('button[type="submit"]')!.click())
     expect(sendRevision).toHaveBeenCalledExactlyOnceWith({ targetId, agent, threadId: view.id }, 'second', [
       { type: 'text', text: '修订第二轮', text_elements: [] }, attachment,
-    ], { mode: agent === 'claude' ? 'append' : 'revert' })
+    ], { mode: agent === 'claude' ? 'replace' : 'revert' })
     expect(input.value).toBe('未发送的草稿')
     await act(() => useTargets.setState({ states: {} }))
     expect(continueButtons()[0]?.disabled).toBe(true)
@@ -1173,7 +1253,10 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(send).not.toHaveBeenCalled()
     await act(() => useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } }))
     await act(() => continueButtons()[0]?.click())
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', { targetId, agent, threadId: view.id })
+    // Claude 没有输出就中断时，原消息可能没有保存，继续会连同附件重发。
+    expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
+      ? ['第二轮', { targetId, agent, threadId: view.id, input: [{ type: 'text', text: '第二轮', text_elements: [] }, attachment] }]
+      : ['继续', { targetId, agent, threadId: view.id }]))
     expect(input.value).toBe('未发送的草稿')
     await act(() => setView({ ...view,
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }],
@@ -1492,6 +1575,61 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
   }
 })
 
+it.each([false, true])('主聊停止等待后迟到确认只清原稿（继续编辑 %s）', async edit => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const targets = useTargets.getState()
+  const chat = { targetId: 'local', agent: 'codex' as const, threadId: 'slow' }
+  const key = sessionKey(chat.targetId, chat.agent)
+  const transport = new BackendCodexTransport(chat.targetId, chat.agent)
+  const rpc = new CodexRpc(transport)
+  const view: ThreadView = { id: chat.threadId, status: 'idle', activeTurnId: null, pendingApprovals: [], items: [] }
+  let late!: () => void
+  useCodex.setState({
+    currentTargetId: chat.targetId, currentAgent: chat.agent, currentCwd: '/work', currentThreadId: chat.threadId,
+    send: (_, options) => new Promise(resolve => {
+      late = options!.onLateDelivery!
+      useCodex.setState({ slowSends: { [pendingSendKey(chat)]: () => {
+        useCodex.setState({ slowSends: {} })
+        resolve(false)
+      } } })
+    }),
+    sessions: { [key]: {
+      key, targetId: chat.targetId, agent: chat.agent, rpc, transport, state: { threads: { [view.id]: view } },
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const type = (text: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, text)
+      area.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    })
+    await type('发给目标机')
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送"]')!.click())
+    expect(area.value).toBe('')
+    await act(() => [...host.querySelectorAll('button')].find(button => button.textContent === '停止等待')!.click())
+    expect(area.value).toBe('发给目标机')
+    if (edit) await type('新的内容')
+    await act(() => late())
+    expect(area.value).toBe(edit ? '新的内容' : '')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(targets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['draft', 'running', 'disconnected'] as const)('从主对话快捷标签提交普通文字（%s）', async (initialMode) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -1601,6 +1739,17 @@ it.each(['codex', 'claude', 'pi'] as const)('从 %s 的已结束回复创建新�
     expect(action()).toBeDefined()
     await act(() => action()!.click())
     expect(forkThread).toHaveBeenCalledExactlyOnceWith('source', agent, 'past')
+    // 再回复另一条时替换，输入框获得焦点，可取消。
+    const replies = host.querySelectorAll<HTMLButtonElement>('button[aria-label="回复这条消息"]')
+    expect(replies).toHaveLength(2)
+    const drafts = () => [...host.querySelectorAll('button[aria-label="取消回复"]')].map((button) => button.parentElement!.textContent)
+    await act(() => replies[0]!.click())
+    expect(drafts()).toEqual(['回复past reply'])
+    await act(() => replies[1]!.click())
+    expect(drafts()).toEqual(['回复active reply'])
+    await act(() => vi.waitFor(() => expect(document.activeElement?.matches('textarea[aria-label^="和 "]')).toBe(true)))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="取消回复"]')!.click())
+    expect(drafts()).toEqual([])
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1791,6 +1940,29 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     await update((threadId) => ({ method: 'thread/closed', params: { threadId: `${threadId}-child` } }))
     expectProgress()
     expect(host.querySelector('main')?.textContent).toContain('本轮已中断')
+
+    await act(() => useCodex.setState(({ sessions }) => {
+      const session = sessions[key]!
+      const threads = Object.fromEntries(['front', 'side'].map((id) => [id, {
+        ...session.state.threads[id]!, backgroundTasks: [
+          { id: 'build', type: 'local_bash', description: id + '-build' },
+          { id: 'check', type: 'local_bash', description: id + '-check' },
+        ],
+      }]))
+      return { refreshBackgroundTasks: vi.fn(), sessions: { [key]: { ...session, state: { threads },
+        openedConfig: { directory: undefined, accessModes: true, backgroundTasks: true } } } }
+    }))
+    expectProgress()
+    for (const [selector, id] of [['main', 'front'], ['aside[aria-label="侧边对话"]', 'side']] as const) {
+      const panel = host.querySelector(selector)!
+      const tasks = panel.querySelector('section[aria-label="后台任务"]')!
+      expect(tasks.textContent).toBe('后台任务（2）')
+      await act(() => tasks.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
+      expect(tasks.querySelectorAll('li')).toHaveLength(2)
+      expect(tasks.textContent).toContain(id + '-build')
+      expect(tasks.textContent).toContain(id + '-check')
+      expect(panel.textContent).not.toContain('后台任务仍在运行')
+    }
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1862,6 +2034,7 @@ it('后台会话和隐藏的主聊、侧聊收到增量时不重绘，恢复显�
 
     await append('side', '侧边对话增量')
     expect(host.querySelector('aside[aria-label="侧边对话"]')?.textContent).toContain('输出侧边对话增量')
+    expect(host.querySelector('.qn-streaming')).toBeNull()
     expect(mainRender).not.toHaveBeenCalled()
 
     await render(false)

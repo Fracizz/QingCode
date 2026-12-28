@@ -1,5 +1,6 @@
 import { t, threadDisplayStatus, type ThreadView } from '@qn/codex-client'
 import { archivedThreadKey } from './agents'
+import type { LocalConversationDraft } from './offlineDrafts'
 import { byUpdatedAt, type ThreadSummary } from './state'
 
 /** 项目分组首次出现的位置沿用会话创建时间，不随会话更新时间变化，手动排序与「最近更新」保持区别。 */
@@ -38,6 +39,12 @@ export type WorkspacePreferences = {
   groupOrder?: string[]
   /** 长按拖动后的会话顺序：项目键 → 会话偏好键（threadPreferenceKey）；旧数据没有此字段。 */
   threadOrders?: Record<string, string[]>
+}
+
+/** 本机草稿在列表中的行。发送后输入框会清空，待发正文靠这一行找回。 */
+export function localDraftThread({ id, agent, project, pending }: LocalConversationDraft): WorkspaceThread {
+  return { id: `draft:${id}`, localDraftId: id, agent, targetId: project.targetId, projectId: project.id,
+    title: pending?.error ?? (pending ? t('待发送') : t('草稿')), preview: pending?.text ?? '', cwd: project.path, updatedAt: pending?.sentAt ?? 0 }
 }
 
 export const threadPreferenceKey = (targetId: string, agent: AgentKind, threadId: string) => JSON.stringify([targetId, agent, threadId])

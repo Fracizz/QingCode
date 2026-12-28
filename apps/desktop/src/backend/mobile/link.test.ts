@@ -54,10 +54,10 @@ describe('连接地址与配对链接', () => {
   it('生成符合 §9.3 的复制文本，并从任意文字中还原字段', () => {
     const info = buildConnectionInfo(sample)
     expect(info.text.split('\n')).toEqual([
-      'QingCode Next 手机连接',
+      'QingCode 手机连接',
       '电脑：验收电脑',
       '地址：frp.example.com:7001',
-      '在 QingCode Next 手机版「添加连接」中粘贴即可导入：',
+      '在 QingCode 手机版「添加连接」中粘贴即可导入：',
       info.link,
     ])
     expect(info.link.startsWith('qingcode-next://pair?v=1&')).toBe(true)

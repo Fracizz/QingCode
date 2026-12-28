@@ -41,8 +41,8 @@ function receive(agent: AgentKind, msg: unknown) {
   for (const listener of backend.listeners) listener({ agent, targetId, seq: null, msg })
 }
 
-function notifyTurn(method: 'turn/started' | 'turn/completed', id: string, status: string) {
-  receive('codex', { method, params: { threadId, turn: { id, status, items: [] } } })
+function notifyTurn(method: 'turn/started' | 'turn/completed', id: string, status: string, agent: AgentKind = 'codex') {
+  receive(agent, { method, params: { threadId, turn: { id, status, items: [] } } })
 }
 
 describe('排队消息操作', () => {
@@ -78,12 +78,17 @@ describe('排队消息操作', () => {
     expect(pending().map((item) => item.text)).toEqual(['第一条'])
   })
 
-  it('排序后按新顺序发送，暂停的队列换了队首仍保持暂停', async () => {
+  it.each(['codex', 'claude', 'pi'] as const)('排序后按新顺序发送，暂停的队列换了队首仍保持暂停（%s）', async (agent) => {
+    const chat = { targetId, threadId, agent }
+    const pending = () => useCodex.getState().pendingSends[pendingSendKey(chat)] ?? []
+    await useCodex.getState().ensureOpen(targetId, agent)
+    notifyTurn('turn/started', 'active', 'inProgress', agent)
+    backend.send.mockClear()
     const { send, movePendingSend, retryPendingSend } = useCodex.getState()
     for (const text of ['第一条', '第二条', '第三条']) await send(text, chat)
     movePendingSend(chat, pending()[2]!.id, pending()[0]!.id, 'before')
     expect(pending().map((item) => item.text)).toEqual(['第三条', '第一条', '第二条'])
-    notifyTurn('turn/completed', 'active', 'interrupted')
+    notifyTurn('turn/completed', 'active', 'interrupted', agent)
     const reason = pending()[0]!.error
     expect(reason).toBeTruthy()
     movePendingSend(chat, pending()[0]!.id, pending()[1]!.id, 'after')
@@ -237,8 +242,10 @@ describe('排队消息操作', () => {
 
     notifyTurn('turn/completed', 'active', 'completed')
     await vi.waitFor(() => expect(methods()).toEqual(['turn/start']))
-    notifyTurn('turn/started', 'second', 'inProgress')
-    notifyTurn('turn/completed', 'second', 'completed')
+    // 假 backend 用请求 ID 作轮次 ID。事件可以先于 Promise 结算，必须与回包指向同一轮。
+    const second = calls()[0]!.id
+    notifyTurn('turn/started', second, 'inProgress')
+    notifyTurn('turn/completed', second, 'completed')
     await vi.waitFor(() => expect(methods()).toEqual(['turn/start', 'thread/compact/start']))
     // 回执到了但压缩轮次还没开始：不抢发下一条。
     expect(pending().map((item) => item.text)).toEqual(['/compact', '后发的'])

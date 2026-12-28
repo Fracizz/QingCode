@@ -1,5 +1,6 @@
 // 文件、Git、终端与运行配置的 server 协议契约。
 // server 实现与渲染进程调用都以此为准；改字段需同时改两侧。
+import type { AgentKind } from './messages'
 import type { TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 
 /** 文件/Git 方法统一错误码；server 以 res.error.code 返回。 */
@@ -36,6 +37,10 @@ export type FsReadParams = {
   length?: number
   /** 'base64' 强制按二进制读（图片预览）；缺省自动判断 */
   encoding?: 'utf8' | 'base64'
+  /** 仅手机网关使用：文件不存在时到同一仓库的其他工作区查找，结果的 path 为实际路径 */
+  searchWorktrees?: boolean
+  /** 仅手机网关使用：读取临时样式表时一并校验所属的 HTML 文件 */
+  htmlPath?: string
 }
 
 export type FsReadResult = {
@@ -193,6 +198,34 @@ export type GitDiffStat = { path: string; added: number | null; removed: number 
 
 export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
 
+/** 迁移数据包的分块与总量上限，两端一致。 */
+export const HANDOFF_CHUNK_BYTES = 512 * 1024
+export const HANDOFF_MAX_BYTES = 200 * 1024 * 1024
+
+/** 源目标打包的代码：head 是当前提交，snapshot 是以它为父、包含未提交改动的临时提交。 */
+export type GitHandoffPackage = {
+  size: number
+  sha256: string
+  head: string
+  snapshot: string
+  /** 分离 HEAD 时为 null */
+  branch: string | null
+  dirty: boolean
+  /** 没有带走的文件：Agent 凭据与未登记的嵌套仓库 */
+  skipped: string[]
+}
+
+export type CheckpointChat = { cwd: string; agent: AgentKind; threadId: string }
+export type CheckpointResult = {
+  canRewind: boolean
+  filesChanged: string[]
+  insertions: number
+  deletions: number
+  confirmation?: string
+  undoId?: string
+  shared: boolean
+}
+
 export interface WorkspaceMethods {
   'fs.stat': { params: { path: string }; result: FsStat }
   'fs.read': { params: FsReadParams; result: FsReadResult }
@@ -209,6 +242,8 @@ export interface WorkspaceMethods {
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string; binary?: boolean }; result: ProjectFileChunk | BinaryFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
+  'fs.temp.htmlPreview': { params: Pick<FsReadParams, 'path' | 'offset' | 'length'>; result: FsReadResult }
+  'fs.temp.stylePreview': { params: { path: string; htmlPath: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }
   /** 扫描父目录下的 Git 仓库，供添加项目组时选择；不跟随符号链接，进入仓库后不再向下 */
@@ -216,9 +251,28 @@ export interface WorkspaceMethods {
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
+  'git.pr.status': { params: { cwd: string; id?: string; failureFor?: string }; result: { failureLog?: string; status: import('./threadTools').BranchPullStatus | null } }
+  'git.worktree.landed': { params: { cwd: string; id: string; targetRef?: string }; result: { status: import('./threadTools').LandedStatus | null } }
+  'git.checkpoint.list': { params: CheckpointChat; result: { turnIds: string[] } }
+  'git.checkpoint.rewind': {
+    params: CheckpointChat & { turnId: string; confirmation?: string; undoId?: string }
+    result: CheckpointResult
+  }
   'git.worktree.list': { params: { cwd: string }; result: { worktrees: ManagedGitWorktree[] } }
+  /** 文件不在当前工作区时，到同一仓库的其他工作区找相对路径相同的文件；找不到时 path 为 null */
+  'git.worktree.locate': { params: { path: string }; result: { path: string; root: string } | { path: null } }
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
   'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
+  /** 跨目标迁移代码：目标上报已有提交，源据此生成增量包，客户端分块中转后在目标的新工作区还原 */
+  'git.handoff.refs': { params: { cwd: string }; result: { commits: string[] } }
+  'git.handoff.export': { params: { cwd: string; id: string; have: string[] }; result: GitHandoffPackage }
+  'git.handoff.read': { params: { id: string; offset: number }; result: { content: string; length: number } }
+  'git.handoff.write': { params: { id: string; offset: number; content: string }; result: Record<string, never> }
+  'git.handoff.import': {
+    params: { cwd: string; id: string; sha256: string; head: string; snapshot: string }
+    result: ManagedGitWorktree
+  }
+  'git.handoff.drop': { params: { id: string }; result: Record<string, never> }
   'git.diff': {
     params: { cwd: string; path?: string; staged?: boolean; fromHead?: boolean; contextLines?: number; commit?: string }
     result: { diff: string; truncated: boolean }
@@ -333,8 +387,8 @@ export type TermExitInfo = {
   reason?: 'hibernated'
 }
 
-/** Agent 终端空闲自动休眠的默认时长：30 分钟。 */
-export const TERM_HIBERNATE_DEFAULT_MS = 30 * 60 * 1000
+/** Agent 终端空闲自动休眠的默认时长：0，即不休眠。 */
+export const TERM_HIBERNATE_DEFAULT_MS = 0
 /** term.hibernate 允许的非零最小值与最大值，0 表示关闭。 */
 export const TERM_HIBERNATE_MIN_MS = 60 * 1000
 export const TERM_HIBERNATE_MAX_MS = 7 * 24 * 60 * 60 * 1000
@@ -482,7 +536,8 @@ export interface WorkspaceMethods {
   'term.chatInput': { params: import('./terminalChat').TerminalChatInputParams; result: import('./terminalChat').TerminalChatInputResult }
   /** 仅由用户在会话内确认「完全访问」触发；终端 id 与输出序号保持连续 */
   'term.chatRestart': { params: import('./terminalChat').TerminalChatRestartParams; result: Record<string, never> }
-  'term.write': { params: { termId: string; data: string }; result: { acceptedBytes: number } }
+  /** 自定义快捷键的正文和延迟回车都标记为 true，普通终端输入为 false。旧客户端缺省，无法区分菜单编号和快捷键。 */
+  'term.write': { params: { termId: string; data: string; shortcut?: boolean }; result: { acceptedBytes: number } }
   /** applied:false 表示后端不支持运行时改尺寸（script 兜底），尺寸保持不变 */
   'term.resize': {
     params: { termId: string; cols: number; rows: number }

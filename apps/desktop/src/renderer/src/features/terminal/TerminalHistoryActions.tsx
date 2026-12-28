@@ -23,6 +23,10 @@ type UserItem = Extract<ItemView, { kind: 'user' }>
 // 终端发送的是文件路径，能否看图由 CLI 判断。
 const IMAGE_SUPPORT: ImageSupport = { allowed: true, reason: null }
 
+function canReplace(state: TerminalChatState | null, id: string) {
+  return state?.canRewindTo || state?.returnedPromptId === id
+}
+
 /** 转录只保存图片内容，原文件可能已被清理，重发前还原成文件。扩展名以实际格式为准。 */
 export function historyImageFiles(item: UserItem): File[] | null {
   const images = item.images ?? []
@@ -48,7 +52,7 @@ export function useTerminalHistory(options: HistoryOptions) {
   const history = state?.history
   const idle = enabled && !!state && !state.working && !state.sending && !state.blocked && !state.queueBusy
   const writable = idle && !!state.writable
-  // 刚发出就停止时，CLI 会把原文退回自己的输入框，此时不可直接写入。重发与输入框发送一样，先由 CLI 暂存这份草稿。
+  // 终端里有草稿时仍可打开编辑器，待输入框可回退后再提交。
   const canEdit = writable || (idle && !!state.canStashPrompt)
   const canUpload = !!options.uploadImages
   const latest = useRef(options)
@@ -62,6 +66,7 @@ export function useTerminalHistory(options: HistoryOptions) {
       let previews = images.length ? images : undefined
       const current = controller.current
       if (!(action === 'edit' ? canEdit : writable) || !current || pending.current || document.hidden) return false
+      if (action === 'edit' && (!item || !canReplace(latest.current.state, item.id) || !current.resend)) return false
       // 与输入框同一套准入：普通正文，或当前 PTY 已发现的技能加参数。其余命令仍只能从输入框发起。
       if (action === 'edit' && !isTerminalLiveText(text, latest.current.state?.pathMessages) &&
         (previews || !isTerminalChatSkill(text, latest.current.state?.skills))) {
@@ -99,11 +104,14 @@ export function useTerminalHistory(options: HistoryOptions) {
             return false
           }
         }
-        // 与主聊一致：先退回到这条消息之前再发送，旧的一轮不留在对话里。目标不支持时仍开启新一轮。
-        const sent = action === 'edit' && item && latest.current.state?.canRewindTo && current.resend
-          ? await current.resend(item.id, text, paths, onLate, paths && previews)
-          : paths ? await current.send(text, paths, onLate, previews)
-          : onLate ? await current.send(text, undefined, onLate) : await current.send(text)
+        // 上传期间可能失去回退能力。编辑只走回退接口，普通发送仅用于继续或手动打开菜单。
+        let sent
+        if (action === 'edit') {
+          if (!item || !canReplace(latest.current.state, item.id) || !current.resend) return false
+          sent = await current.resend(item.id, text, paths, onLate, paths && previews)
+        } else {
+          sent = await current.send(text)
+        }
         if (sent && controller.current === current && latest.current.enabled) {
           if (action === 'rewind') latest.current.onTerminal()
           else latest.current.onSent()
@@ -146,7 +154,9 @@ export function useTerminalHistory(options: HistoryOptions) {
           ? (text: string, input: UserInput[], removed?: readonly number[], added?: readonly AddedImage[]) =>
             submit(input.find((entry) => entry.type === 'text')?.text ?? text, 'edit', item, removed, added) : undefined,
         imageSupport: canUpload ? IMAGE_SUPPORT : undefined,
-        editNote: state.canRewindTo ? t('这条消息及之后的对话将被替换，已改动的文件保持不变。') : t('修改后的消息将在当前对话开启新一轮。'),
+        editNote: canReplace(state, item.id)
+          ? { text: t('这条消息及之后的对话将被替换，已改动的文件保持不变。') }
+          : { blocked: true, text: t('当前终端无法自动回退。请检查终端输入框是否为空，以及 Claude Code 是否支持回退。') },
         continueAction: item.id === history.interruptedUserId ? continueAction : undefined,
       }
     }
@@ -155,5 +165,5 @@ export function useTerminalHistory(options: HistoryOptions) {
       continueAction,
       rewind: writable && state?.rewindPicker ? () => { void submit('/rewind', 'rewind') } : undefined,
     }
-  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.canRewindTo, state?.submission, state?.canRetry, state?.sending, state?.skills])
+  }, [history, scope, writable, canEdit, canUpload, enabled, state?.working, state?.rewindPicker, state?.canRewindTo, state?.returnedPromptId, state?.submission, state?.canRetry, state?.sending, state?.skills])
 }

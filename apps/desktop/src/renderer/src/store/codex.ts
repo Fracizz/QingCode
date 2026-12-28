@@ -17,11 +17,13 @@ import { releaseThreadTerminals } from '../features/terminal/dockState'
 import { useSettings } from '../features/settings/settingsStore'
 import { useDock } from './dock'
 import { useModels } from './models'
+import { isCwdUntrusted } from './projectTrust'
 import { useThreadPrefs } from './threadPrefs'
+import { readingThread } from '../features/agentctl/viewingConversation'
 import { markThreadUnread } from './unreadSync'
 import {
   currentChatKey, currentSideChat, currentSideKey, currentThreads, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
-  parentAddress, pendingSendKey, threadListFor, viewingThread, type ChatAddress, type CodexState,
+  parentAddress, pendingSendKey, threadCwd, threadListFor, type ChatAddress, type CodexState,
   type TargetSession, type ThreadRemovalFailure, type ThreadRemovalOptions,
 } from './codexState'
 import { createCodexSessions } from './codexSessions'
@@ -89,7 +91,7 @@ export const useCodex = create<CodexState>((set, get) => {
       const chat = { targetId, agent, threadId: notification.params.threadId }
       const state = get()
       if (state.sessions[key]?.state.threads[chat.threadId]?.status !== 'running') {
-        if (!viewingThread(state, chat)) {
+        if (!readingThread(state, chat)) {
           // 新版 daemon 会自行标记并广播；这里仅本地补记，兼容旧版 daemon。
           useThreadPrefs.getState().setUnread(targetId, threadKey(agent, chat.threadId), true)
         } else {
@@ -372,9 +374,14 @@ export const useCodex = create<CodexState>((set, get) => {
         const side = sideKey === currentSideKey(state) ? state.sideChats[sideKey] : undefined
         const activeSide = side?.open && !side.expired && !side.busy && side.targetId === targetId &&
           side.agent === agent && side.threadId === threadId
+        // 重连时保留已打开对话的本地选择。发送前仍由 ensureOpen 和 startTurn 复核配置与能力。
+        const reconnecting = threadId !== null && session?.state.threads[threadId] && session.openedConfig &&
+          session.openedConfig.directory === configDirFor(targetId, agent)
         if (
           (sideKey ? !activeSide : state.currentTargetId !== targetId || state.currentAgent !== agent || state.currentThreadId !== threadId) ||
-          !session?.opened || (mode !== 'default' && mode !== 'inherit' && session.openedConfig?.accessModes !== true) ||
+          (!session?.opened && !reconnecting) || (mode !== 'default' && mode !== 'inherit' && session?.openedConfig?.accessModes !== true) ||
+          isCwdUntrusted(targetId, side ? side.cwd : state.currentCwd) ||
+          (threadId && isCwdUntrusted(targetId, threadCwd(state, targetId, agent, threadId))) ||
           // 运行中允许修改，新档位从下一轮 turn/start 开始生效。
           state.sending || (threadId === null && state.access.draftRevision !== draftRevision)
         ) return state

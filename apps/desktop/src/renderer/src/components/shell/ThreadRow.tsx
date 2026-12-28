@@ -1,12 +1,16 @@
-import { AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { LaterPicker } from '../LaterPicker'
+import { call as threadRequest } from '../../lib/backend'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
   Archive,
+  ArrowRightLeft,
   ChevronRight,
   CircleAlert,
   CircleCheck,
   CirclePause,
+  Clock,
   Copy,
   Eye,
   EyeOff,
@@ -41,6 +45,9 @@ import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink,
 import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
+import { requestHandoff } from '../../features/handoff/handoffStore'
+import { useProjects } from '../../store/projects'
+import { PullBadge } from '../../features/workspace/PullBadge'
 import { AgentIcon } from '../AgentIcon'
 import { LoadingIcon } from '../LoadingIcon'
 import { useThreadChangeLabel } from './useThreadChangeLabel'
@@ -82,6 +89,10 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle';
 const ROW_AGENT_CLASS = 'saturate-50 group-hover/thread-row:saturate-100 group-has-[>button[aria-current]]/thread-row:saturate-100'
 // 行内操作（悬停、键盘聚焦、菜单打开）出现时让位的行尾元素。
 const HIDE_ON_ROW_ACTIONS = 'group-hover/thread-row:hidden group-has-focus-visible/thread-row:hidden group-has-[>button[data-state$=-open]]/thread-row:hidden'
+
+// 时间前有标记时按「59 分钟」/「59m」留最小宽度，标记在各行间对齐；没有标记的行不占这份空间。
+const rowTimeClass = (marked: boolean) => cn('shrink-0 text-right text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums',
+  marked && (getLocale() === 'en' ? 'min-w-[2.2em]' : 'min-w-[3.4em]'), HIDE_ON_ROW_ACTIONS)
 
 // 所有会话行共用一个每分钟触发的时钟，避免每行各开一个定时器。
 let minuteNow = Date.now()
@@ -290,7 +301,7 @@ export function TerminalPendingThreadRow({ entry, title, suffix, targetId, proje
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
-      <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+      <span className={cn(rowTimeClass(true), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
         <RelativeTime at={entry.startedAt} />
       </span>
       {showAgent && <AgentIcon agent={entry.kind} size={12} className={ROW_AGENT_CLASS} />}
@@ -330,6 +341,7 @@ export const ThreadRow = memo(function ThreadRow({
   sortProps,
   showAgent = true,
   projectCwd,
+  showPull,
   suffix,
 }: {
   thread: ThreadSummary
@@ -337,12 +349,17 @@ export const ThreadRow = memo(function ThreadRow({
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
+  showPull?: boolean
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
   /** 项目内混用多种 Agent 时才逐行标出，单一 Agent 时图标只是重复信息。 */
   showAgent?: boolean
 }) {
+  const [pickingLater, setPickingLater] = useState(false)
+  const scope = toolsKey(null, targetId)
+  const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
+  const at = laterAt(tools, thread)
   const changeLabel = useThreadChangeLabel(targetId, thread)
   const openThread = useCodex((s) => s.openThread)
   const openingChat = useCodex(({ openingThread }) => openingThread?.targetId === targetId
@@ -468,6 +485,17 @@ export const ThreadRow = memo(function ThreadRow({
     // 浏览器面板占着右侧时先关掉，侧聊才会露出。
     if (useBrowserPreview.getState().request) closeBrowserPreview()
     if (!side.open) state.selectSideChat(sideKey)
+  }
+
+  const migrate = (): void => {
+    const cwd = projectCwd ?? thread.cwd
+    const project = useProjects.getState().byTarget[targetId]?.projects.find((item) => item.path === cwd)
+    if (!project) {
+      useTargets.setState({ notice: t('没有找到对话所在的项目') })
+      return
+    }
+    requestHandoff({ project, agent: thread.agent, threadId: thread.id, title: thread.title,
+      ...(terminalLink ? { termId: terminalLink.termId } : {}) })
   }
 
   const beginRename = (): void => {
@@ -616,6 +644,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
+            {showPull && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
             {sideRunning && (
               <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
                 <IconButton
@@ -651,28 +680,29 @@ export const ThreadRow = memo(function ThreadRow({
                 <GitBranch size={12} aria-hidden />
               </span>
             )}
-            {/* 时间之后只放固定宽度的终端位和 Agent 图标，各行右对齐成列；分支标记排在时间之前。 */}
+            {(terminalLink || ranInTerminal) && (
+              <span className={cn('flex shrink-0', HIDE_ON_ROW_ACTIONS)}>
+                {terminalLink ? (
+                  // CLI 仍在运行：用状态绿标明存活，点击转到终端。
+                  <span role="img" className="flex text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
+                    <SquareTerminal size={12} aria-hidden />
+                  </span>
+                ) : (
+                  // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
+                  <span role="img" className="flex text-qn-muted"
+                    aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
+                    data-qn-tip={!chatEnabled ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
+                    <SquareTerminal size={12} aria-hidden />
+                  </span>
+                )}
+              </span>
+            )}
+            {/* 终端、分支标记只在有时出现，排在时间之前；时间紧挨 Agent 图标，各行右对齐成列。 */}
             {thread.updatedAt > 0 && (
-              <span className={cn('shrink-0 text-[length:calc(var(--qn-session-font-size)_-_1px)] tabular-nums', current ? 'text-qn-muted' : 'text-qn-dim', HIDE_ON_ROW_ACTIONS)} aria-hidden="true">
+              <span className={cn(rowTimeClass(Boolean(forked || terminalLink || ranInTerminal)), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
                 <RelativeTime at={thread.updatedAt} />
               </span>
             )}
-            {/* 没有终端的行也保留空位；负边距让终端与 Agent 图标靠成一组。 */}
-            <span className={cn('flex w-3 shrink-0', showAgent && '-mr-0.5', HIDE_ON_ROW_ACTIONS)}>
-              {terminalLink ? (
-                // CLI 仍在运行：用状态绿标明存活，点击转到终端。
-                <span role="img" className="flex text-qn-ok" aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
-                  <SquareTerminal size={12} aria-hidden />
-                </span>
-              ) : ranInTerminal && (
-                // CLI 已退出（含空闲休眠）：灰色图标表示会话来自终端，点击只在对话中阅读记录。
-                <span role="img" className="flex text-qn-muted"
-                  aria-label={terminalHibernated ? t('已休眠') : t('终端对话，CLI 已退出')}
-                  data-qn-tip={!chatEnabled ? t('CLI 已退出，点击在终端中续接') : terminalHibernated ? t('终端已休眠，点击查看') : t('CLI 已退出，点击只读查看记录')}>
-                  <SquareTerminal size={12} aria-hidden />
-                </span>
-              )}
-            </span>
             {showAgent && <AgentIcon agent={thread.agent} size={12} className={ROW_AGENT_CLASS} />}
           </div>
         </ContextMenu.Trigger>
@@ -695,6 +725,8 @@ export const ThreadRow = memo(function ThreadRow({
           >
             {unread ? t('标记为已读') : t('标记为未读')}
           </ShortcutItem>
+          {tools && <ContextMenuItem icon={<Clock size={14} />} disabled={!at && (awaitingResponse || status === 'failed')}
+            onSelect={() => setPickingLater(true)}>{t('稍后处理')}{at ? ' · ' + new Date(at).toLocaleString() : ''}</ContextMenuItem>}
           <ContextMenuSeparator />
           <ShortcutItem
             icon={<GitBranch size={14} />}
@@ -724,6 +756,10 @@ export const ThreadRow = memo(function ThreadRow({
               {t('仅关闭终端')}
             </ShortcutItem>
           )}
+          {/* 迁移要读到完整的一轮，运行中或等待回应时先停用。 */}
+          <ShortcutItem icon={<ArrowRightLeft size={14} />} disabled={running || opening} onSelect={migrate}>
+            {t('迁移到其他主机…')}
+          </ShortcutItem>
           <ContextMenu.Sub>
             <ContextMenu.SubTrigger className={cn(menuItemClass, 'text-qn-text')}>
               <MenuItemContent icon={<Copy size={14} />}>{t('复制')}</MenuItemContent>
@@ -769,6 +805,14 @@ export const ThreadRow = memo(function ThreadRow({
         </ContextMenuContent>
       </ContextMenu.Root>
 
+      {pickingLater && <Modal title={t('稍后处理')} width="max-w-sm" onClose={() => setPickingLater(false)}>
+        <LaterPicker at={at} onSave={async (time) => {
+          const value = await threadRequest('server.req', { targetId, method: 'thread.later.set',
+            params: { agent: thread.agent, threadId: thread.id, at: time } })
+          threadTools.update(scope, value)
+          setPickingLater(false)
+        }} />
+      </Modal>}
       {confirmArchive && (
         <Modal title={t('归档对话')} onClose={() => setConfirmArchive(false)} width="max-w-md"
           footer={(

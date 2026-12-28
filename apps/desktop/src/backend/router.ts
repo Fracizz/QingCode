@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isJsonRpcRequest, isJsonRpcResponse, type JsonRpcResponse } from '@qn/protocol'
+import { isJsonRpcRequest, isJsonRpcResponse, type JsonRpcResponse, type MobileLinkDrop } from '@qn/protocol'
 import type {
   BackendEvent,
   BackendEvents,
@@ -76,6 +76,10 @@ export class BackendRouter {
 
   logMobileRecovery(phase: MobileRecoveryPhase, elapsedMs: number, errorCode?: string): void {
     this.diagnostics?.mobileRecovery(phase, elapsedMs, errorCode)
+  }
+
+  logMobileLinkDrop(drop: MobileLinkDrop): void {
+    this.diagnostics?.mobileLinkDrop(drop)
   }
 
   register<M extends BackendMethod>(method: M, handler: MethodHandler<M>): void {

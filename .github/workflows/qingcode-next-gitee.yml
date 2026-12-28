@@ -4,7 +4,7 @@ on:
   push:
     tags: ['next-v*']
     branches: [test]
-    paths: ['.github/workflows/qingcode-next-gitee.yml', 'scripts/publish-gitee-release.mjs', 'scripts/gitee-release-client.mjs']
+    paths: ['.github/workflows/qingcode-next-gitee.yml', 'scripts/publish-gitee-release.mjs', 'scripts/gitee-release-*.mjs']
   workflow_dispatch:
     inputs:
       tag:
@@ -16,8 +16,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: qingcode-next-gitee-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  group: qingcode-next-gitee
+  queue: max
 
 jobs:
   mirror:
@@ -33,6 +33,8 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
+      - name: Verify attachment quota rules
+        run: node --test scripts/gitee-release-quota.test.mjs
       - name: Download the public GitHub release
         id: release
         shell: bash
@@ -71,6 +73,7 @@ jobs:
         shell: bash
         env:
           GITEE_ACCESS_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           QN_TAG: ${{ steps.release.outputs.tag }}
         run: |
           ref="refs/tags/$QN_TAG"

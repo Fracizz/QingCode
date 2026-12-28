@@ -1,6 +1,7 @@
 import type { ServerNotification } from './codex-types'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
+import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
 import { resolveServerRequest } from './conversationApprovals'
 import {
@@ -177,6 +178,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
           activity,
           activeTurnId: status === 'idle' ? null : current.activeTurnId,
         }
+        if (thread?.claudeFirstTurnReset === true) next.claudeFirstTurnReset = true
         const subagent = thread && subagentThreadMetadata(thread)
         if (subagent) next.subagent = subagent
         if (status !== 'error' && (status !== 'running' || current.status !== 'running')) next = clearError(next)
@@ -200,7 +202,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
     case 'qingcode/backgroundTasks/updated': {
       const id = threadIdFrom(params)
       if (!id || !Array.isArray(params.tasks)) return s
-      const tasks = parseBackgroundTasks(params.tasks)
+      const tasks = parseBackgroundTasks(params.tasks, params.wakeup)
       // 没打开过的会话收到空列表时不必为它建视图。
       if (!tasks.length && !ownThread(s, id)) return s
       return withThread(s, id, (thread) => ({ ...thread, backgroundTasks: tasks }))
@@ -211,7 +213,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       for (const raw of params.threads) {
         const entry = asRecord(raw)
         const id = idValue(entry?.threadId)
-        const tasks = parseBackgroundTasks(entry?.tasks)
+        const tasks = parseBackgroundTasks(entry?.tasks, entry?.wakeup)
         if (id && tasks.length) tasksByThread.set(id, tasks)
       }
       return applyBackgroundTaskSnapshot(s, tasksByThread)
@@ -248,6 +250,12 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const threadId = threadIdFrom(params)
       const beforeTurnId = idValue(params.beforeTurnId)
       return beforeTurnId ? truncateThreadHistory(s, threadId, beforeTurnId, idValue(params.beforeItemId)) : s
+    }
+    case TOKEN_SPEED_METHOD: {
+      const id = threadIdFrom(params)
+      const turnId = turnIdFrom(params)
+      if (!id || !turnId || ownThread(s, id)?.activeTurnId !== turnId) return s
+      return withThread(s, id, (thread) => upsertTurnMeta(thread, turnId, { record: { tokenSpeed: params.tokenSpeed } }))
     }
     case 'turn/started': {
       const id = threadIdFrom(params)

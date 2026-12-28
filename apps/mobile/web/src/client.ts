@@ -1,5 +1,5 @@
 // 手机网关调用适配：把 §9.2 的 /rpc、/pair、/probe、/events 映射到 T12 原生桥方法。
-import { t, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
+import { noteDeviceSend, t, type MobileLinkRoute, type MobileRpcMethod, type MobileServerRequest } from '@qn/codex-client'
 import { normalizeFingerprint, parseLanEndpoint } from './link'
 import {
   getWindowNativePort,
@@ -84,12 +84,18 @@ export interface Gateway {
     signOut(connection: Connection): Promise<void>
     downloadTicket(connection: Connection, file: { projectId: string; targetId: string; path: string }): Promise<unknown>
   }
-  probe(host: string, port: number, fingerprint?: string): Promise<ProbeResult>
+  /** measure 额外测一次已建连接上的往返，结果在 rttMs。 */
+  probe(host: string, port: number, fingerprint?: string, timeoutMs?: number, measure?: boolean): Promise<ProbeResult>
   probeConnection?(conn: Connection): Promise<ProbeResult>
   pair(draft: ConnectionDraft, deviceName: string): Promise<PairResult>
   rpc<T>(conn: Connection, method: MobileRpcMethod, params?: unknown, agent?: AgentKind, timeoutMs?: number): Promise<T>
   openEvents(conn: Connection, signal?: AbortSignal): Promise<string>
+  eventStreamRoute?(conn: Connection, stream: string): MobileLinkRoute | undefined
   closeEvents(stream: string): Promise<void>
+  /** 重新使用一条仍开着的事件流。可同时保持多条流的网关才提供。 */
+  resumeEvents?(stream: string): Promise<void>
+  /** 当前事件流是否走局域网直连 */
+  viaLan?(conn: Connection): boolean
   readClipboard(): Promise<string>
   storageGet(key: string): Promise<string | null>
   storageSet(key: string, value: string | null): Promise<void>
@@ -107,6 +113,25 @@ type NativeCaller = {
 
 type GatewayEndpoint = Pick<Connection, 'host' | 'port'>
 
+/** 账户节点的令牌由账户登录取得。stale 为刚被拒绝的令牌，此时重新登录。 */
+export type AccountAuth = { token(conn: Connection, stale?: string): Promise<string> }
+let accountAuth: AccountAuth | undefined
+export function setAccountAuth(auth: AccountAuth | undefined): void {
+  accountAuth = auth
+}
+
+/** 令牌被拒时请求尚未执行，重新登录后可以安全地重发一次。 */
+async function withToken<T>(conn: Connection, run: (conn: Connection) => Promise<T>): Promise<T> {
+  if (!conn.accountNode || !accountAuth) return run(conn)
+  const token = await accountAuth.token(conn)
+  try {
+    return await run({ ...conn, token })
+  } catch (err) {
+    if (errorCode(err) !== 'unauthorized') throw err
+    return run({ ...conn, token: await accountAuth.token(conn, token) })
+  }
+}
+
 function connectionParams(conn: Connection, endpoint: GatewayEndpoint = conn): JsonRecord {
   return { host: endpoint.host, port: endpoint.port, fp: conn.fp, token: conn.token }
 }
@@ -120,14 +145,22 @@ const endpointKey = (host: string, port: number, fingerprint: string) => JSON.st
 const SUPPORTED_GATEWAY_PROTOCOL = 1
 const GATEWAY_PREFLIGHT_TIMEOUT_MS = 5_000
 const LAN_PROBE_TIMEOUT_MS = 800
+/** 局域网通常在此之前应答，不必再连主地址。 */
+const LAN_HEAD_START_MS = 100
+/** 主地址先就绪时再等局域网片刻，避免在家时因一次丢包改走 Hub。 */
+const LAN_GRACE_MS = 200
+
+const sleep = (ms: number) => new Promise<void>((resolve) => { setTimeout(resolve, ms) })
 
 export class GatewayClient implements Gateway {
   private androidVersion: Promise<string | null> | undefined
-  private readonly protocolChecks = new WeakMap<Connection, Promise<void>>()
+  private readonly protocolChecks = new WeakMap<Connection, Promise<boolean>>()
   private readonly checkedProtocols = new WeakSet<Connection>()
   private readonly protocolErrors = new Map<string, Promise<NativeRequestError>>()
   private routeDial: { conn: Connection; opened: Promise<string> } | undefined
-  private lanRoute: { conn: Connection; endpoint: GatewayEndpoint; stream: string } | undefined
+  /** 走局域网的事件流，键为连接 id。切换设备后原设备的流会保留片刻，因此可能有多条。 */
+  private readonly lanRoutes = new Map<string, { conn: Connection; endpoint: GatewayEndpoint; stream: string }>()
+  private readonly eventRoutes = new Map<string, MobileLinkRoute>()
 
   constructor(private readonly native: NativeCaller, private readonly checkGatewayProtocol = false) {}
 
@@ -135,9 +168,12 @@ export class GatewayClient implements Gateway {
     return this.native.call<T>(method, params, timeoutMs)
   }
 
-  async probe(host: string, port: number, fingerprint?: string, timeoutMs?: number): Promise<ProbeResult> {
-    const result = await this.native.call<ProbeResult>('probe', { host, port }, timeoutMs)
-    // /probe 先采集证书，再按配对指纹确认版本信息来自选中的电脑。
+  async probe(host: string, port: number, fingerprint?: string, timeoutMs?: number, measure = false): Promise<ProbeResult> {
+    // 带上指纹时原生层固定证书并保留连接，随后的事件流和 RPC 不必重新握手。
+    const result = await this.native.call<ProbeResult>('probe', {
+      host, port, ...(fingerprint ? { fp: fingerprint } : {}), ...(measure ? { measure } : {}),
+    }, timeoutMs)
+    // 证书不符时返回实际指纹，按配对指纹确认版本信息来自选中的电脑。
     if (this.checkGatewayProtocol && fingerprint && normalizeFingerprint(result.fingerprint) === fingerprint) {
       await this.requireSupportedProtocol(result, endpointKey(host, port, fingerprint))
     }
@@ -146,15 +182,27 @@ export class GatewayClient implements Gateway {
 
   async probeConnection(conn: Connection): Promise<ProbeResult> {
     const { host, port } = await this.routedEndpoint(conn).catch(() => conn)
-    return this.probe(host, port, conn.fp)
+    return this.probe(host, port, conn.fp, undefined, true)
   }
 
   async routedEndpoint(conn: Connection): Promise<GatewayEndpoint> {
     const dial = this.routeDial
     // 等事件流选好地址，RPC 回放与实时事件始终使用同一条流。
     if (dial && sameConnection(dial.conn, conn)) await dial.opened
-    const route = this.lanRoute
-    return route && sameConnection(route.conn, conn) ? route.endpoint : conn
+    return this.lanRouteOf(conn)?.endpoint ?? conn
+  }
+
+  viaLan(conn: Connection): boolean {
+    return this.lanRouteOf(conn) !== undefined
+  }
+
+  private lanRouteOf(conn: Connection) {
+    const route = this.lanRoutes.get(conn.id)
+    return route && sameConnection(route.conn, conn) ? route : undefined
+  }
+
+  private forgetLanRoute(stream: string): void {
+    for (const [id, route] of this.lanRoutes) if (route.stream === stream) this.lanRoutes.delete(id)
   }
 
   private readAndroidVersion(): Promise<string | null> {
@@ -184,7 +232,8 @@ export class GatewayClient implements Gateway {
     throw await error
   }
 
-  private async verifyEndpoint({ host, port, fp }: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<void> {
+  /** 返回地址是否应答。 */
+  private async verifyEndpoint({ host, port, fp }: Pick<Connection, 'host' | 'port' | 'fp'>): Promise<boolean> {
     const probe = await this.probe(host, port, fp, GATEWAY_PREFLIGHT_TIMEOUT_MS).catch(async (err: unknown) => {
       if (err instanceof NativeRequestError && err.code === 'incompatible_protocol') throw err
       // 探测超时无法证明电脑已经更新，沿用上次确认的不兼容结果。
@@ -195,19 +244,21 @@ export class GatewayClient implements Gateway {
     if (probe && normalizeFingerprint(probe.fingerprint) !== fp) {
       throw new NativeRequestError(t('地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息'), 'fingerprint')
     }
+    return probe !== undefined
   }
 
-  private async verifyConnection(conn: Connection, refresh = false): Promise<void> {
+  private async verifyConnection(conn: Connection, refresh = false): Promise<boolean> {
     const pending = this.protocolChecks.get(conn)
     if (pending) return pending
     // 事件流重连会重新探测。每个原生请求仍校验证书指纹，在线 RPC 无须定期等待额外探测。
     if (!refresh) {
       const error = this.protocolErrors.get(endpointKey(conn.host, conn.port, conn.fp))
       if (error) throw await error
-      if (this.checkedProtocols.has(conn)) return
+      if (this.checkedProtocols.has(conn)) return true
     }
-    const check = this.verifyEndpoint(conn).then(() => {
+    const check = this.verifyEndpoint(conn).then((answered) => {
       this.checkedProtocols.add(conn)
+      return answered
     }).finally(() => { this.protocolChecks.delete(conn) })
     this.protocolChecks.set(conn, check)
     return check
@@ -233,18 +284,21 @@ export class GatewayClient implements Gateway {
   ): Promise<T> {
     const endpoint = conn.lan ? await this.routedEndpoint(conn) : conn
     if (this.checkGatewayProtocol && endpoint === conn) await this.verifyConnection(conn)
-    const request: JsonRecord = { ...connectionParams(conn, endpoint), method, params }
-    if (agent) request.agent = agent
-    const result =
-      timeoutMs === undefined
-        ? await this.native.call<unknown>('rpc', request)
-        : await this.native.call<unknown>('rpc', request, timeoutMs)
-    return unwrapRpcResult(result) as T
+    return withToken(conn, async (authed) => {
+      const request: JsonRecord = { ...connectionParams(authed, endpoint), method, params }
+      if (agent) request.agent = agent
+      noteDeviceSend(method, params, conn.id)
+      const result =
+        timeoutMs === undefined
+          ? await this.native.call<unknown>('rpc', request)
+          : await this.native.call<unknown>('rpc', request, timeoutMs)
+      return unwrapRpcResult(result) as T
+    })
   }
 
   async openEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
-    const lan = this.checkGatewayProtocol && conn.token ? parseLanEndpoint(conn.lan) : null
+    const lan = this.checkGatewayProtocol && (conn.token || conn.accountNode) ? parseLanEndpoint(conn.lan) : null
     if (!lan || (lan.host === conn.host && lan.port === conn.port)) return this.openPrimaryEvents(conn, signal)
     const attempt = { conn, opened: this.openRoutedEvents(conn, lan, signal) }
     this.routeDial = attempt
@@ -257,14 +311,25 @@ export class GatewayClient implements Gateway {
 
   private async openRoutedEvents(conn: Connection, lan: GatewayEndpoint, signal?: AbortSignal): Promise<string> {
     // 旧局域网地址可能已分配给其他设备。探测不带凭据，原生拨号再次固定同一指纹。
-    const probe = await this.native.call<ProbeResult>('probe', lan, LAN_PROBE_TIMEOUT_MS).catch(() => null)
+    const lanProbe = this.native.call<ProbeResult>('probe', { ...lan, fp: conn.fp }, LAN_PROBE_TIMEOUT_MS)
+      .then((result) => normalizeFingerprint(result.fingerprint) === conn.fp ? result : null, () => null)
+    let probe = await Promise.race([lanProbe, sleep(LAN_HEAD_START_MS)])
     signal?.throwIfAborted()
-    if (probe && normalizeFingerprint(probe.fingerprint) === conn.fp) {
+    let primary: Promise<boolean> | undefined
+    if (probe === undefined) {
+      // 不在同一局域网时地址常常没有任何回应，同时准备主地址，不等探测超时。
+      primary = this.preparePrimary(conn)
+      // 主地址不通时仍等局域网的结果。
+      const fallback = primary.then((answered) => answered ? null : lanProbe, () => lanProbe)
+      probe = await Promise.race([lanProbe, Promise.all([fallback, sleep(LAN_GRACE_MS)]).then(([result]) => result)])
+      signal?.throwIfAborted()
+    }
+    if (probe) {
       await this.requireSupportedProtocol(probe, endpointKey(lan.host, lan.port, conn.fp))
       signal?.throwIfAborted()
       try {
         const stream = await this.openEventEndpoint(conn, lan, signal)
-        if (!signal?.aborted) this.lanRoute = { conn, endpoint: lan, stream }
+        if (!signal?.aborted) this.lanRoutes.set(conn.id, { conn, endpoint: lan, stream })
         return stream
       } catch (err) {
         signal?.throwIfAborted()
@@ -272,16 +337,23 @@ export class GatewayClient implements Gateway {
         if (!['network', 'timeout', 'fingerprint'].includes(errorCode(err))) throw err
       }
     }
-    return this.openPrimaryEvents(conn, signal)
+    return this.openPrimaryEvents(conn, signal, primary)
   }
 
-  private async openPrimaryEvents(conn: Connection, signal?: AbortSignal): Promise<string> {
+  /** 核对主地址，同时多握手一条连接：事件流会占用核对用的那条，紧接着的 RPC 用另一条。 */
+  private preparePrimary(conn: Connection): Promise<boolean> {
+    const verified = this.verifyConnection(conn, true)
+    void this.native.call('probe', { host: conn.host, port: conn.port, fp: conn.fp }, GATEWAY_PREFLIGHT_TIMEOUT_MS).catch(() => undefined)
+    return verified
+  }
+
+  private async openPrimaryEvents(conn: Connection, signal?: AbortSignal, prepared?: Promise<boolean>): Promise<string> {
     if (this.checkGatewayProtocol) {
-      await this.verifyConnection(conn, true)
+      await (prepared ?? this.preparePrimary(conn))
       signal?.throwIfAborted()
     }
     const stream = await this.openEventEndpoint(conn, conn, signal)
-    if (!signal?.aborted) this.lanRoute = undefined
+    if (!signal?.aborted) this.lanRoutes.delete(conn.id)
     return stream
   }
 
@@ -290,9 +362,17 @@ export class GatewayClient implements Gateway {
     const cancel = () => { void this.native.call('events.cancelOpen', { attempt }).catch(() => undefined) }
     signal?.addEventListener('abort', cancel, { once: true })
     try {
-      const result = await this.native.call<unknown>('events.open', {
-        ...connectionParams(conn, endpoint), ...(attempt ? { attempt } : {}),
+      const result = await withToken(conn, (authed) => {
+        signal?.throwIfAborted()
+        return this.native.call<unknown>('events.open', {
+          ...connectionParams(authed, endpoint), ...(attempt ? { attempt } : {}), linkRoute: true,
+        })
       })
+      if (isRecord(result) && typeof result.stream === 'string' && result.stream &&
+          (result.route === 'lan' || result.route === 'hub')) {
+        this.eventRoutes.set(result.stream, result.route)
+        return result.stream
+      }
       if (typeof result !== 'string' || result === '') {
         throw new NativeRequestError(t('事件流建立失败'), 'events')
       }
@@ -303,8 +383,17 @@ export class GatewayClient implements Gateway {
   }
 
   async closeEvents(stream: string): Promise<void> {
-    if (this.lanRoute?.stream === stream) this.lanRoute = undefined
+    this.forgetLanRoute(stream)
+    this.eventRoutes.delete(stream)
     await this.native.call('events.close', { stream })
+  }
+
+  eventStreamRoute(conn: Connection, stream: string): MobileLinkRoute | undefined {
+    return this.eventRoutes.get(stream) ?? (this.lanRoutes.get(conn.id)?.stream === stream ? 'lan' : undefined)
+  }
+
+  async resumeEvents(stream: string): Promise<void> {
+    await this.native.call('events.resume', { stream })
   }
 
   readClipboard(): Promise<string> {
@@ -322,7 +411,10 @@ export class GatewayClient implements Gateway {
 
   onStream(cb: StreamMessageHandler): () => void {
     return this.native.onStream((msg) => {
-      if ('closed' in msg && this.lanRoute?.stream === msg.stream) this.lanRoute = undefined
+      if ('closed' in msg) {
+        this.forgetLanRoute(msg.stream)
+        this.eventRoutes.delete(msg.stream)
+      }
       cb(msg)
     })
   }
@@ -340,7 +432,7 @@ export function createGateway(createMock?: (hub: NativeCallbacks) => NativePort)
   let mock: Promise<NativePort> | undefined
   const port = real ?? createMock?.(hub) ?? {
     request(json: string) {
-      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub))
+      mock ??= import('./mock').then(({ createMockPort }) => createMockPort(hub, devicePreviewMode()))
       void mock.then((mockPort) => mockPort.request(json)).catch(() => {
         mock = undefined
         const { id } = JSON.parse(json) as { id: number }
@@ -367,7 +459,7 @@ export function callDevice<T>(method: string, params?: unknown, timeoutMs?: numb
 
 export async function deviceConnectionParams(conn: Connection): Promise<JsonRecord> {
   const endpoint = singleton instanceof GatewayClient && conn.lan ? await singleton.routedEndpoint(conn) : conn
-  return connectionParams(conn, endpoint)
+  return withToken(conn, async (authed) => connectionParams(authed, endpoint))
 }
 
 /** 仅供单测注入假网关。 */
@@ -377,4 +469,11 @@ export function setGateway(gateway: Gateway | null): void {
 
 export function isMockGateway(): boolean {
   return usingMock
+}
+
+/** 仅开发服务器的模拟网关接受预览参数。 */
+export function devicePreviewMode(): 'devices' | 'idle' | undefined {
+  if (!import.meta.env.DEV || !usingMock || typeof window === 'undefined') return
+  const mode = new URLSearchParams(window.location?.search).get('mock')
+  return mode === 'devices' || mode === 'idle' ? mode : undefined
 }

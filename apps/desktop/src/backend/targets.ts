@@ -1,18 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isAgentAuthStatus, type AgentAuthReadings } from '@qn/codex-client'
 import { agentRuntime, configuredAgentRuntime } from '../shared/agentOpenConfig'
-import { AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
-import type { AgentKind, AppSettings, BackendMethods, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
+import { createProgressTimeout, type ProgressTimeout, AGENT_CAPABILITIES, AGENT_INSTALL_TIMEOUT_MS, AGENT_UPDATE_TIMEOUT_MS, PROJECT_BRIDGE, type PluginManagementMethod } from '@qn/protocol'
+import type { AccountLinkVia, AgentKind, AppSettings, BackendMethods, DirectTarget, SshNodeInstallPhase, SshTarget, Target, TargetProbe, TargetState, TargetStateEvent } from '../shared/backendApi'
 import { loadTargetSecret, updateTargetSecret } from './credentials'
 import { HostKeyGate, type HostKeyDecider } from './hostKeyGate'
+import { openDirectPreview } from './directPreview'
 import { connectDirectTarget } from './directTarget'
 import { connectLocalTarget } from './localTarget'
 import { redactToken } from './remoteCommands'
 import { RouterError } from './router'
 import { ServerClientError } from './serverClient'
-import { upgradeWhenIdle } from './serverUpgrade'
+import { offerServerUpdate, upgradeWhenIdle } from './serverUpgrade'
 import { readServerManifest } from './sshDeployment'
 import { serverNeedsReplace, type BuildInfo } from '../../../../packages/server/src/versionOrder'
 import { connectSshWithFallback } from './sshFallback'
@@ -52,6 +54,10 @@ export interface TargetManagerOptions {
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
   beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
+  /** 账户节点登录：返回新的直连令牌，调用方负责落盘。 */
+  nodeAuth?: (target: DirectTarget, signal: AbortSignal) => Promise<string>
+  /** 本机节点网关转交的账户加入请求。内容含加入码，只交给账户服务。 */
+  onEnrollRequest?: (payload: unknown) => void
   loadSecret?: (id: string, userData?: string) => Promise<TargetCredentials | null>
   saveSecret?: (id: string, credentials: TargetCredentials, userData?: string) => Promise<void>
   createSsh?: LinkFactory<SshLinkContext>
@@ -148,7 +154,7 @@ function describe(err: unknown): string {
 
 const DISCONNECTED = '连接已断开'
 const RESUME_DISCONNECTED = '系统唤醒后连接已失效'
-const RESUME_PING_TIMEOUT_MS = 5_000
+const RESUME_PING_TIMEOUT_MS = 15_000
 
 /** 诊断日志只记失败类别，不记原文：原文可能带地址等目标信息。 */
 function failureCode(err: unknown): string {
@@ -176,10 +182,12 @@ export class TargetManager {
   private readonly openSshPreview: typeof connectSshPreview
   private readonly loadSecret: (id: string, userData?: string) => Promise<TargetCredentials | null>
   private readonly updateSecret: typeof updateTargetSecret
+  private readonly signedServer: boolean
   private readonly bundledServerVersion?: string
   private readonly bundledServerBuild?: BuildInfo
 
   constructor(private readonly options: TargetManagerOptions) {
+    this.signedServer = existsSync(join(options.resourcesPath, 'server', 'qn-server-update.json'))
     try {
       const manifest = readServerManifest(options.resourcesPath)
       this.bundledServerVersion = manifest.runtimeVersion
@@ -219,6 +227,30 @@ export class TargetManager {
     if (!server || !this.bundledServerBuild) return false
     const running: BuildInfo = server.builtAt === undefined ? { version: server.version } : { version: server.version, builtAt: server.builtAt }
     return serverNeedsReplace(running, this.bundledServerBuild)
+  }
+
+  /**
+   * 已就绪连接在 daemon 侧的来源：ipc 可做管理写入；accelerated 是走直连加速的 SSH 目标，
+   * 管理写入要另开 SSH 通道；direct 只有直连权限。
+   */
+  connectionOrigin(id: string): 'ipc' | 'accelerated' | 'direct' | null {
+    const session = this.sessions.get(id)
+    if (session?.state !== 'ready' || !session.link) return null
+    if (session.target.kind === 'direct') return 'direct'
+    return session.link.viaDirect ? 'accelerated' : 'ipc'
+  }
+
+  /** 当前连接走的线路，供账户关系图显示。直连加速和手动直连都算直连。 */
+  connectionRoute(id: string): AccountLinkVia | null {
+    const session = this.sessions.get(id)
+    if (session?.state !== 'ready' || !session.link) return null
+    if (session.target.kind === 'local') return 'local'
+    return session.link.route ?? (session.link.viaDirect ? 'lan' : 'ssh')
+  }
+
+  /** 只允许主 token 的方法（账户节点管理）经本机或 SSH 通道发送。 */
+  requestAdmin(id: string, method: string, params?: unknown): Promise<unknown> {
+    return this.requestManagement(id, method, params, '请通过本机或 SSH 连接管理账户节点')
   }
 
   getStateSnapshot(id: string): TargetStateEvent {
@@ -308,7 +340,8 @@ export class TargetManager {
     let stop!: () => void
     const stopped = new Promise<void>((resolve) => { stop = resolve })
     signal.addEventListener('abort', stop, { once: true })
-    const timer = setTimeout(() => {
+    // 每进入新阶段、每次上传进度都重新计时，停滞才算超时。
+    const timer = createProgressTimeout(startup ? STARTUP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS, () => {
       if (generation !== session.generation || signal.aborted) return
       controller.abort()
       const link = session.link
@@ -316,16 +349,16 @@ export class TargetManager {
       link?.close()
       const detail = startup ? '启动时连接或更新远端 Server 超时，请手动重试' : '目标连接或 Server 更新超时，请重试'
       this.handleFailure(session, detail, !startup && !forceReplace)
-    }, startup ? STARTUP_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS)
+    }, Infinity)
     const open = async () => {
       if (prepare) await prepare(signal)
       if (signal.aborted) return
-      await this.open(session, generation, options, signal, () => clearTimeout(timer))
+      await this.open(session, generation, options, signal, timer)
     }
     try {
       await Promise.race([open(), stopped])
     } finally {
-      clearTimeout(timer)
+      timer.clear()
       signal.removeEventListener('abort', stop)
       if (session.connectController === controller) session.connectController = null
     }
@@ -407,6 +440,7 @@ export class TargetManager {
   ): Promise<Array<Record<string, unknown>>> {
     const saved = await this.readSecret(target.id, this.options.userData)
     return this.runRemote({
+      userData: this.options.userData,
       target,
       credentials: { ...(saved ?? {}), ...credentials },
       gate: this.gate,
@@ -442,11 +476,12 @@ export class TargetManager {
     const session = this.sessions.get(targetId)
     const link = session?.link
     if (!session || session.state !== 'ready' || !link) throw new RouterError('not_connected', '请先连接目标')
-    if (session.target.kind !== 'ssh') throw new RouterError('invalid_params', '预览转发仅支持 SSH 目标')
+    if (session.target.kind === 'local') throw new RouterError('invalid_params', '本机无需预览转发')
 
     // 本机端口是网页存储来源的一部分。关闭转发后重开时，优先复用同一端口。
-    const { host, port: sshPort, username } = session.target
-    const hash = createHash('sha256').update(JSON.stringify([targetId, host, sshPort, username, endpoint.host ?? 'localhost', endpoint.port])).digest()
+    const { host, port: targetPort } = session.target
+    const identity = session.target.kind === 'ssh' ? session.target.username : session.target.fingerprint
+    const hash = createHash('sha256').update(JSON.stringify([targetId, host, targetPort, identity, endpoint.host ?? 'localhost', endpoint.port])).digest()
     const route = { ...endpoint, localPort: 20_000 + hash.readUInt16BE() % 10_000 }
     const id = randomUUID()
     const controller = new AbortController()
@@ -454,7 +489,9 @@ export class TargetManager {
     const onDisconnect = () => this.closeBrowserPreview(id, true)
     try {
       let port: number
-      if (link.openBrowserPreview) {
+      if (session.target.kind === 'direct') {
+        port = await openDirectPreview(link, route, controller.signal, onDisconnect)
+      } else if (link.openBrowserPreview) {
         port = await link.openBrowserPreview(route, controller.signal, onDisconnect)
       } else if (link.viaDirect) {
         port = await this.openSshPreview({
@@ -544,6 +581,10 @@ export class TargetManager {
 
   restartAgent(id: string, params: unknown): Promise<unknown> {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
+  }
+
+  syncCodexAccount(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'codex.accountSync', params, '请通过本机或 SSH 连接重启 Agent', 45_000)
   }
 
   async probeAgentAuth(id: string, params: unknown, configured: boolean): Promise<unknown> {
@@ -716,7 +757,7 @@ export class TargetManager {
 
   private async open(
     session: Session, generation: number, { forceReplace, autoRetry, startup }: ConnectionOptions,
-    signal: AbortSignal, onReady: () => void,
+    signal: AbortSignal, timer: ProgressTimeout,
   ): Promise<void> {
     const retryOnFailure = !startup && !forceReplace
     const isCurrent = () => generation === session.generation && session.desired && !signal.aborted
@@ -725,6 +766,7 @@ export class TargetManager {
     let connectedLink: TargetLink | undefined
     const hooks: LinkHooks = {
       onState: (state, detail) => {
+        if (isCurrent()) timer.extend()
         // 自动重连期间保留当前提示，避免探测环境和部署的进度反复盖掉连接失败。
         if (isCurrent() && !autoRetry) this.setState(session, state, detail)
       },
@@ -737,6 +779,11 @@ export class TargetManager {
           }
           return
         }
+        if (name === 'node.enroll.request') {
+          // 不经 server.evt 广播给界面和已配对的手机。
+          if (connectedTarget.kind === 'local' && isCurrent()) this.options.onEnrollRequest?.(payload)
+          return
+        }
         if (isCurrent()) {
           this.options.emit('server.evt', { targetId: session.id, name, payload })
         }
@@ -745,6 +792,9 @@ export class TargetManager {
         if (!isCurrent()) return
         if (typeof seq === 'number' && seq > session.lastSeq[agent]) session.lastSeq[agent] = seq
         this.options.emit('codex.recv', { targetId: session.id, agent, seq, msg, ...(replay ? { replay: true } : {}) })
+      },
+      onReceiving: () => {
+        if (isCurrent()) this.options.emit('target.receiving', { targetId: session.id })
       },
       onClose: (err) => {
         if (!isCurrent() || !opened) return
@@ -766,13 +816,7 @@ export class TargetManager {
     session.linkClosed = hooks.onClose
     try {
       const link = session.target.kind === 'direct'
-        ? await this.createDirect({
-            target: session.target,
-            token: requireToken(session.credentials.token),
-            hooks,
-            appVersion: this.options.appVersion,
-            signal,
-          })
+        ? await this.openDirect(session, session.target, hooks, signal)
         : session.target.kind === 'local'
         ? await this.createLocal({
             hooks,
@@ -839,15 +883,15 @@ export class TargetManager {
         link.close()
         return
       }
-      onReady()
+      timer.clear()
       session.everReady = true
       session.readyAt = Date.now()
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
-      if (!forceReplace && session.target.kind === 'ssh' && link.viaDirect &&
-          runningVersion && this.serverNeedsReplace(link.server)) {
-        void this.upgradeRestoredSsh(session, session.target, link)
+      if (!forceReplace && link.viaDirect && runningVersion && this.serverNeedsReplace(link.server)) {
+        if (this.signedServer) void this.upgradeDirect(session, link)
+        else if (session.target.kind === 'ssh') void this.upgradeRestoredSsh(session, session.target, link)
       }
       const remember = session.remember
       if (remember) {
@@ -865,6 +909,65 @@ export class TargetManager {
     }
   }
 
+  /** 账户节点的令牌由登录取得；被拒绝时重新登录一次。 */
+  private async openDirect(session: Session, target: DirectTarget, hooks: LinkHooks, signal: AbortSignal): Promise<TargetLink> {
+    const create = (token: string) => this.createDirect({ target, token, hooks, appVersion: this.options.appVersion, signal })
+    const nodeAuth = this.options.nodeAuth
+    if (!target.node || !nodeAuth) return create(requireToken(session.credentials.token))
+    const login = async () => {
+      const token = await nodeAuth(target, signal)
+      signal.throwIfAborted()
+      session.credentials = { ...session.credentials, token }
+      return token
+    }
+    const saved = session.credentials.token
+    if (!saved) return create(await login())
+    try {
+      return await create(saved)
+    } catch (error) {
+      if (!(error instanceof ServerClientError) || error.code !== 'auth' || signal.aborted) throw error
+      return create(await login())
+    }
+  }
+
+  private async upgradeDirect(session: Session, link: TargetLink): Promise<void> {
+    const connected = () => session.link === link && session.desired && session.state === 'ready'
+    const expected = this.bundledServerVersion
+    if (!expected || !connected()) return
+    const offer = () => offerServerUpdate(link, this.options.resourcesPath, expected, connected, this.options.userData)
+    let status: Awaited<ReturnType<typeof offer>>
+    try {
+      status = await offer()
+    } catch (err) {
+      if (!connected()) return
+      if (err instanceof ServerClientError && err.code === 'invalid_update') {
+        this.setState(session, 'ready', 'Server 更新包校验或暂存失败')
+        return
+      }
+      if (err instanceof ServerClientError && err.code === 'method') status = 'unavailable'
+      else {
+        this.setState(session, 'ready', '远端 Server 更新未完成，稍后重试')
+        this.queueIdleUpgrade(session, link, async () => {
+          const result = await offer()
+          if (connected()) this.setState(session, 'ready', result === 'queued' ? 'Server 已准备更新，等待空闲切换' : undefined)
+          return true
+        })
+        return
+      }
+    }
+    if (!connected() || status === 'current') return
+    if (status === 'queued') {
+      this.setState(session, 'ready', 'Server 已准备更新，等待空闲切换')
+    } else if (status === 'cooldown') {
+      this.setState(session, 'ready', '新版 Server 启动失败，已恢复旧版')
+    } else if (status === 'unavailable' && session.target.kind === 'ssh') {
+      // 旧版没有验签接口，直连加速的 SSH 目标仍能通过原通道引导一次。
+      await this.upgradeRestoredSsh(session, session.target, link)
+    } else {
+      this.setState(session, 'ready', '该版本无法自动更新 Server，请通过本机或 SSH 更新一次')
+    }
+  }
+
   private async upgradeRestoredSsh(session: Session, target: SshTarget, restored: TargetLink): Promise<void> {
     const controller = new AbortController()
     this.startupUpgrades.set(session.id, controller)
@@ -873,17 +976,25 @@ export class TargetManager {
         this.setState(session, 'ready', detail)
       }
     }
-    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => this.createSsh({
-      target,
-      credentials: session.credentials,
-      resourcesPath: this.options.resourcesPath,
-      userData: this.options.userData,
-      appVersion: this.options.appVersion,
-      gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
-      hooks: { onState() {}, onEvent() {}, onCodexRecv() {}, onClose() {} },
-      signal: AbortSignal.any([signal, AbortSignal.timeout(STARTUP_CONNECT_TIMEOUT_MS)]),
-      replaceWhenIdle,
-    })
+    const deploy = (signal: AbortSignal, replaceWhenIdle = false) => {
+      const stalled = new AbortController()
+      // 替换期间不能中途断开，否则新版起不来时没有机会恢复旧版。
+      const timer = createProgressTimeout(replaceWhenIdle ? CONNECT_TIMEOUT_MS : STARTUP_CONNECT_TIMEOUT_MS,
+        () => stalled.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')), Infinity)
+      const task = this.createSsh({
+        target,
+        credentials: session.credentials,
+        resourcesPath: this.options.resourcesPath,
+        userData: this.options.userData,
+        appVersion: this.options.appVersion,
+        gate: { verify: (host, port, fingerprint) => this.gate.verify(host, port, fingerprint, false) },
+        hooks: { onState: () => timer.extend(), onEvent() {}, onCodexRecv() {}, onClose() {} },
+        signal: AbortSignal.any([signal, stalled.signal]),
+        replaceWhenIdle,
+      })
+      void task.then(timer.clear, timer.clear)
+      return task
+    }
     let pending = false
     try {
       // SSH 先准备新版，当前直连继续可用；替换后走既有重连逻辑。

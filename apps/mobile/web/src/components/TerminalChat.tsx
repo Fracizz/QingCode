@@ -1,3 +1,4 @@
+import { searchAddress } from '@qn/codex-client'
 import { TerminalHistoryLoading, TerminalLive, useBriefly, useTerminalQuestion } from '../../../../desktop/src/renderer/src/features/terminal/TerminalLive'
 import { subscribeTerminalEvents } from '../terminalEvents'
 import { TerminalQueue, useTerminalQueueEdit, type TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
@@ -11,12 +12,13 @@ import { Composer } from './Composer'
 import {
   backgroundTaskKey, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, agentLabel, agentPlaceholder, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat,
   composeAttachmentText, inlineAttachmentPaths, orderReferencedImages, inputHistory, removePlaceholder, retainDraftAttachments, splitDraftQuotes, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText,
-  isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
+  addDraftQuote, isQueueMessage, joinDraftQuotes, t, terminalChatItems, terminalChatTimeline, terminalCompactAction, terminalStatusLabel,
   takeTerminalDraft, terminalForkPoints, terminalPermissionLabel, terminalSkillMessage, terminalSendWaitMessage, terminalSubmittingId,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalPermissionMode,
 } from '@qn/codex-client'
 import type { TermInfo } from '@qn/protocol'
 import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import { isAgentKind } from '../agents'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
 import { serverRpc } from '../client'
@@ -36,9 +38,11 @@ import { TerminalLaunchSending } from '../terminalLaunch'
 import { useRememberTerminalModel } from '../terminalModelPrefs'
 import { toast } from '../toast'
 import type { Project } from '../types'
+import { hasWorkspaceTitle } from '../workspace'
 import { TranscriptRows } from './ChatTranscript'
 import { canPreviewMessageImage } from './MessageMarkdown'
-import { BackgroundTasksSheet, BackgroundTasksStrip } from './BackgroundTasks'
+import { BackgroundTasksSheet } from './BackgroundTasks'
+import { TerminalTasksDock } from './StatusDock'
 import { ApprovalDock } from './PendingApprovals'
 import { RunStrip } from './RunStrip'
 import { TurnSummary } from './TurnSummary'
@@ -114,6 +118,11 @@ export function TerminalChat({
   const [rejectedCommand, setRejectedCommand] = useState<string>()
   const [skillRetry, setSkillRetry] = useState<TerminalChatDraft>()
   const [quoteDraft, quote] = useState<string | null>(null)
+  const addAnnotation = (text: string, comment: string) => setDraft((current) => {
+    const annotations = current.annotations ?? []
+    const id = String(Number(annotations.at(-1)?.id ?? -1) + 1)
+    return { ...current, annotations: addDraftQuote(annotations, { id, quote: text, comment }) }
+  })
   const [composing, setComposing] = useState(false)
   const controller = useRef<TerminalChatController | null>(null)
   const actionPending = useRef(false)
@@ -360,7 +369,14 @@ export function TerminalChat({
     let sent = false
     try {
       const text = shortcut ?? message
+      // CLI 要过一会儿才写出会话记录，先用首条消息占位，返回列表就能看到。
+      const listFirstMessage = () => {
+        const kind = info.agent?.kind
+        if (!info.agent?.newChat || shortcut || (command && !skill) || !isAgentKind(kind) || hasWorkspaceTitle(desktopId, project, kind, sessionId)) return
+        useApp.getState().rememberSentThread({ desktopId, targetId, agent: kind, threadId: sessionId }, project.path, message)
+      }
       const onLateConfirmation = () => {
+        listFirstMessage()
         // 延迟回执只清本次发送的草稿，期间即使改回相同文字也保留用户的新输入。
         // 草稿由终端面板保存，切到其他终端后收到的回执同样要清除放回的原稿。
         recordInput()
@@ -378,6 +394,7 @@ export function TerminalChat({
           setDraft((latest) => latest === draft ? emptyDraft : latest)
           if (controller.current === current) jumpToLatest()
         } else {
+          listFirstMessage()
           pendingDraft?.confirm()
           recordInput()
         }
@@ -481,19 +498,23 @@ export function TerminalChat({
     !state.notice && !state.picker && !state.panel
   return (
     <ChatSurface surfaceRef={view} className="qn-terminal-chat" font={chatFont} inert={!visible} covered={!visible && !inline}
-      reading={<ChatReadingArea openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
+      reading={<ChatReadingArea searchKey={searchAddress(desktopId, targetId, info.agent?.kind, sessionId)} openRef={openFind} chatKey={sessionId} visible={visible} items={items} entries={timeline} scroll={scroll}
         cursor={state?.historyBefore} hasEarlier={hasEarlier && !filling} offline={!ready} loadEarlier={async () => { await controller.current?.earlier() }}
         label={t('终端聊天')} onQuote={quote}
-        empty={empty}>
+        empty={empty && !background}
+        status={<TerminalTasksDock key={`dock:${sessionId}`} scrollRef={scrollRef} count={background?.tasks.length ?? 0}
+          open={tasksOpen} onOpen={() => setTasksOpen(true)} />}>
         <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
-          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} messageOptions={(item) => {
+          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
+            addAnnotation(text, '')
+            input.current?.focus()
+          }} messageOptions={(item) => {
             const actions = history.message(item)
             return {
               onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,
               onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
               submission: item.id === submittingId ? {} : undefined,
               onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,
-              showStreamingDots: item.kind === 'agent' && item.streaming,
             }
           }}>
           {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
@@ -508,7 +529,6 @@ export function TerminalChat({
       </ChatReadingArea>}
       status={<>
         {progress && <RunStrip text={progress} />}
-        {background && !blocked && <BackgroundTasksStrip count={background.tasks.length} onOpen={() => setTasksOpen(true)} />}
         {visible && tasksOpen && <BackgroundTasksSheet onClose={() => setTasksOpen(false)} state={{
           tasks: background?.tasks ?? [], items, agent: 'claude', ready,
           stopping: new Set(background?.tasks.filter((task) => background.stopping(task)).map(backgroundTaskKey)),
@@ -545,11 +565,7 @@ export function TerminalChat({
           }))}
           annotations={draft.annotations ?? []} quoteDraft={quoteDraft} onCancelQuote={() => quote(null)}
           onConfirmQuote={(text, comment) => {
-            setDraft((current) => {
-              const annotations = current.annotations ?? []
-              const id = String(Number(annotations.at(-1)?.id ?? -1) + 1)
-              return { ...current, annotations: [...annotations, { id, quote: text, comment }] }
-            })
+            addAnnotation(text, comment)
             quote(null)
           }}
           onUpdateAnnotation={(id, comment) => setDraft((current) => ({

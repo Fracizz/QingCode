@@ -20,7 +20,7 @@ export function startSplash(root: HTMLElement): void {
   document.documentElement.toggleAttribute('data-reduce-motion', reduceMotion)
   const reduced = reduceMotion || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
   const status = splash.querySelector('.qn-splash-status')
-  splash.setAttribute('aria-label', t('QingCode Next 正在启动'))
+  splash.setAttribute('aria-label', t('QingCode 正在启动'))
   if (status) status.textContent = t('正在启动')
   const finish = (ready: boolean) => {
     unsubscribe()

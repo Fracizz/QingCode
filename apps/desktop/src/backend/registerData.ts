@@ -1,4 +1,5 @@
 import { isAbsolute } from 'node:path'
+import { parseMobileProjectAdd } from '@qn/protocol'
 import { LOCAL_TARGET, type Project } from '../shared/backendApi'
 import { backendConfig } from './config'
 import { detectLegacy, importLegacyData } from './legacy/importLegacy'
@@ -16,7 +17,7 @@ import {
 import { defaultProjectSourcePaths, isDirectory, scanProjectSources } from './projectSources'
 import { extraDirsEntries, syncProjectExtraDirs } from './projectExtraDirs'
 import { RouterError, type BackendRouter } from './router'
-import { pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
+import { isSharedProjectTarget, pauseProjectSchedules, withProjectMutation } from './scheduleProjects'
 import { removeSecret } from './secretStore'
 import { readAppSettings } from './settings/settingsStore'
 import { readSavedTargetIds, readTargets } from './targetStore'
@@ -45,19 +46,20 @@ export async function syncTargetExtraDirs(router: BackendRouter, targetId: strin
   ).catch(() => undefined)
 }
 
-export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>) {
+export function removeRegisteredProject(router: BackendRouter, id: string, targetId?: string, authorized?: () => Promise<unknown>, visiblePath?: string) {
   return withProjectMutation(async () => {
     await authorized?.()
     const current = await readProjects(backendConfig.userData)
     const project = current.find((item) => item.id === id && (targetId === undefined || item.targetId === targetId))
-    if (!project) return false
-    if (project.trusted || project.hasSchedules) await pauseProjectSchedules(router, project)
+    if (!project || (visiblePath !== undefined && (project.hidden || project.path !== visiblePath))) return false
+    const shared = await isSharedProjectTarget(project.targetId)
+    if (!shared && (project.trusted || project.hasSchedules)) await pauseProjectSchedules(router, project)
     await authorized?.()
     // 旧数据可能有重复 id，代理移除只影响发起连接里的记录。
     await writeProjects(backendConfig.userData, targetId === undefined
       ? removeProject(current, id)
       : current.filter((item) => item !== project))
-    if (project.extraDirs) {
+    if (project.extraDirs && !shared) {
       void syncTargetExtraDirs(router, project.targetId, [{ ...project, extraDirs: [] }])
     }
     return true
@@ -115,6 +117,8 @@ export function registerDataMethods(router: BackendRouter): void {
       (previous?.trusted ?? false) !== project.trusted) {
       if (project.extraDirs || previous?.extraDirs) void syncTargetExtraDirs(router, targetId, [project])
     }
+    if (previous ? previous.hidden !== project.hidden || previous.trusted !== project.trusted || previous.name !== project.name
+      : hidden === false) router.emit('projects.changed', { targetId })
     return project
   }))
 
@@ -184,6 +188,44 @@ export function registerDataMethods(router: BackendRouter): void {
     await writeProjects(backendConfig.userData, projects)
     return result
   }))
+
+  router.register('mobile.projects.add', (params) => withProjectMutation(async () => {
+    const input = parseMobileProjectAdd(params)
+    if (!input) throw new RouterError('invalid_params', '项目路径或信任选择无效')
+    const { targetId, path, trusted } = input
+    const { userData } = backendConfig
+    if (!(await readTargets(userData)).some((target) => target.id === targetId)) throw new RouterError('not_found', '目标不存在')
+    const current = await readProjects(userData)
+    const existing = current.find((item) => item.targetId === targetId && comparablePath(item.path) === comparablePath(path))
+    if (existing && !existing.hidden) return existing
+    const { projects, project } = upsertProject(current, {
+      targetId, path: existing?.path ?? path, hidden: false, trusted: existing?.trusted ?? trusted,
+    }, createProjectId())
+    await writeProjects(userData, projects)
+    router.emit('projects.changed', { targetId })
+    return project
+  }))
+
+  router.register('mobile.projects.manage', async ({ id, targetId, path, action }) => {
+    if (!id || !targetId || !path || (action !== 'hide' && action !== 'remove' && action !== 'trust')) {
+      throw new RouterError('invalid_params', '项目操作无效')
+    }
+    // 在写锁内核对用户看到的项目，避免旧列表操作到同名目录下重新添加的项目。
+    const changed = action === 'remove'
+      ? await removeRegisteredProject(router, id, targetId, undefined, path)
+      : await withProjectMutation(async () => {
+          const projects = await readProjects(backendConfig.userData)
+          const project = projects.find((item) => item.id === id && item.targetId === targetId && item.path === path && !item.hidden)
+          if (!project) return false
+          if (action === 'trust' && project.trusted) return true
+          const updated = action === 'trust' ? { ...project, trusted: true } : { ...project, hidden: true as const }
+          await writeProjects(backendConfig.userData, projects.map((item) => item === project ? updated : item))
+          if (action === 'trust' && updated.extraDirs) void syncTargetExtraDirs(router, targetId, [updated])
+          return true
+        })
+    if (!changed) throw new RouterError('not_found', '电脑上找不到该项目，请刷新项目列表')
+    router.emit('projects.changed', { targetId })
+  })
 
   router.register('projects.remove', async (params) => {
     await removeRegisteredProject(router, requireId(params))

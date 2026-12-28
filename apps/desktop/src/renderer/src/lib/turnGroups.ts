@@ -1,4 +1,4 @@
-import { getLocale, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
+import { countToolSteps, getLocale, t, toolStepLabels, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 
 export { formatDuration, groupFlow, groupTurns, isEmptyReasoning, streamingReplyId, turnTimeline, type FlowEntry, type TurnEntry } from '@qn/codex-client'
 
@@ -47,32 +47,17 @@ export function showsRunningCommand(entries: readonly TurnEntry[]): boolean {
 }
 
 export function summarizeTools(items: ItemView[]): string {
-  let commands = 0
-  let failed = 0
-  let files = 0
-  let thoughts = 0
-  let others = 0
-  for (const item of items) {
-    if (item.kind === 'command') {
-      commands++
-      const exit = item.exitCode
-      if ((exit !== null && exit !== undefined && exit !== 0) || /fail|error|denied|declined/i.test(item.status)) failed++
-    } else if (item.kind === 'fileChange') {
-      files += Math.max(1, item.changes.length)
-    } else if (item.kind === 'reasoning') {
-      thoughts++
-    } else {
-      others++
-      if (item.kind === 'other' && item.status && /fail|error|denied|declined/i.test(item.status)) failed++
-    }
-  }
+  const counts = countToolSteps(items)
+  const { command: commands, edit: files, reasoning: thoughts } = counts
+  const failed = items.filter((item) => item.kind === 'command' && !!item.exitCode ||
+    (item.kind === 'command' || item.kind === 'other') && /fail|error|denied|declined/i.test(item.status ?? '')).length
   const parts: string[] = []
   // 单数单独成词条，英文才能用正确的单复数。
   if (commands) parts.push(commands === 1 ? t('已运行 1 条命令') : t('已运行 {count} 条命令', { count: commands }))
   if (failed) parts.push(t('{count} 个失败', { count: failed }))
   if (files) parts.push(files === 1 ? t('编辑了 1 个文件') : t('编辑了 {count} 个文件', { count: files }))
   if (thoughts && parts.length === 0) parts.push(thoughts === 1 ? t('思考了 1 次') : t('思考了 {count} 次', { count: thoughts }))
-  if (others) parts.push(others === 1 ? t('1 个其他步骤') : t('{count} 个其他步骤', { count: others }))
+  parts.push(...toolStepLabels(counts))
   if (parts.length) return parts.join(' · ')
   return items.length === 1 ? t('1 个步骤') : t('{count} 个步骤', { count: items.length })
 }

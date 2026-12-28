@@ -12,7 +12,10 @@ import { serverCall } from '../../features/workspace/serverCall'
 import { AgentIcon } from '../AgentIcon'
 import { Collapse } from '../Collapse'
 import { IconButton } from '../ui'
+import { diskCapacity, type DiskReading } from './diskModel'
 import { buildResourceView, formatCpu, formatFrequency, formatMemory, type ResourceGroup, type ResourceRow } from './resourceModel'
+import type { UsageSample } from './usageHistory'
+import { UsageTrendLine } from './UsageTrendLine'
 
 type Snapshot = { processes: SystemProcessesResult; app: AppMetrics | null; terminals: TermInfo[] }
 
@@ -97,11 +100,36 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
   )
 }
 
+function DiskSection({ disks }: { disks: readonly DiskReading[] }) {
+  if (!disks.length) return null
+  return (
+    <section aria-label={t('磁盘')} className="space-y-1.5 border-b border-qn-card-divider px-4 py-2 tabular-nums">
+      <div className="flex items-baseline justify-between">
+        <span className="font-medium text-qn-text">{t('磁盘')}</span>
+        <span className="text-ui-xs text-qn-muted">{t('已用 / 总量')}</span>
+      </div>
+      {disks.map((disk) => (
+        <div key={disk.path} className="flex items-center gap-2">
+          <span className="min-w-10 flex-1 truncate" data-qn-tip={disk.path}>{disk.path}</span>
+          <div className="h-1.5 w-16 overflow-hidden rounded-full bg-qn-fg/[0.08]" aria-hidden>
+            <div className={`h-full rounded-full ${disk.warning ? 'bg-qn-warn' : 'bg-qn-accent'}`} style={{ width: `${disk.percent}%` }} />
+          </div>
+          <span className={`w-14 shrink-0 text-right ${disk.warning ? 'text-qn-warn' : 'text-qn-text'}`}>{disk.label}</span>
+          <span className="w-40 shrink-0 text-right text-qn-muted">{diskCapacity(disk)}</span>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 /**
  * 底栏资源胶囊展开的面板：目标机上 QingCode、Agent 与终端各占多少 CPU 和内存，可结束终端。
  * 本机目标另含桌面应用自身的进程。只在面板打开且窗口可见时按设置的间隔采样，标题栏显示下次刷新的倒计时。
  */
-export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAULT_RESOURCE_REFRESH_SECONDS, fallbackCpuUsage = null }: {
+export function ResourcePanel({
+  targetId, local, titleId, refreshSeconds = DEFAULT_RESOURCE_REFRESH_SECONDS,
+  fallbackCpuUsage = null, history = [], disks = [], onRefreshMetrics,
+}: {
   targetId: string
   local: boolean
   titleId: string
@@ -109,6 +137,11 @@ export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAU
   refreshSeconds?: number
   /** 底栏最近一次整机 CPU 占用率；面板首次采样没有基线时先用它，不另发请求。 */
   fallbackCpuUsage?: number | null
+  /** 底栏累计的整机占用采样，用来画走势。 */
+  history?: readonly UsageSample[]
+  /** 磁盘与底栏共用采样，手动刷新时一并更新。 */
+  disks?: readonly DiskReading[]
+  onRefreshMetrics?: () => void
 }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -220,66 +253,80 @@ export function ResourcePanel({ targetId, local, titleId, refreshSeconds = DEFAU
         {countdown !== null && !outdated && (
           <span className="text-ui-xs tabular-nums text-qn-muted" aria-live="off">{t('{count} 秒后刷新', { count: countdown })}</span>
         )}
-        <IconButton size="sm" label={t('刷新')} disabled={loading || outdated} onClick={() => setRevision((value) => value + 1)}>
+        <IconButton size="sm" label={t('刷新')} disabled={loading || outdated} onClick={() => {
+          onRefreshMetrics?.()
+          setRevision((value) => value + 1)
+        }}>
           <RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden />
         </IconButton>
       </div>
-      {outdated ? (
-        <p className="px-4 pb-4 text-qn-muted">{t('目标服务版本较旧，升级后可查看进程明细。')}</p>
-      ) : !view || !processes ? (
-        <p className="px-4 pb-4 text-qn-muted">{error ?? t('正在读取…')}</p>
-      ) : (
-        <>
-          <section aria-label="CPU" className="flex shrink-0 items-baseline justify-between px-4 pb-2 tabular-nums">
-            <span className="font-medium text-qn-text">CPU</span>
-            <span className="text-qn-muted">
-              <span className="text-qn-text">{formatCpu(processes.cpuUsage ?? fallbackCpuUsage)}</span>
-              {processes.cpuThreads > 0 && <> · <span data-qn-tip={t('{count} 个逻辑核心', { count: processes.cpuThreads })}>{t('{count} 核', { count: processes.cpuThreads })}</span></>}
-              {/* 旧目标服务或读不到频率的平台只显示占用率和核心数。 */}
-              {processes.cpuFrequencyMhz ? <> · <span data-qn-tip={t('各核心当前频率的平均值')}>{formatFrequency(processes.cpuFrequencyMhz)}</span></> : null}
-            </span>
-          </section>
-          <section aria-label={t('内存')} className="shrink-0 space-y-2 border-b border-qn-card-divider px-4 pb-3 tabular-nums">
-            <div className="flex items-baseline justify-between">
-              <span className="font-medium text-qn-text">{t('内存')}</span>
-              <span className="text-qn-muted">
-                <span className="text-qn-text">{formatMemory(processes.memoryUsed)}</span> / {formatMemory(processes.memoryTotal)}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-2">
-              {SEGMENTS.map((segment) => (
-                <div key={segment.key} className={segment.align}>
-                  <div className={`flex items-center gap-1.5 text-qn-muted ${segment.align}`}>
-                    <span className={`size-2 rounded-full ${segment.dot}`} aria-hidden />
-                    {segment.label()}
+      <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain">
+        {view && processes && !outdated && (
+          <>
+            <section aria-label="CPU" className="shrink-0 space-y-1.5 px-4 pb-2 tabular-nums">
+              <div className="flex items-baseline justify-between">
+                <span className="font-medium text-qn-text">CPU</span>
+                <span className="text-qn-muted">
+                  <span className="text-qn-text">{formatCpu(processes.cpuUsage ?? fallbackCpuUsage)}</span>
+                  {processes.cpuThreads > 0 && <> · <span data-qn-tip={t('{count} 个逻辑核心', { count: processes.cpuThreads })}>{t('{count} 核', { count: processes.cpuThreads })}</span></>}
+                  {/* 旧目标服务或读不到频率的平台只显示占用率和核心数。 */}
+                  {processes.cpuFrequencyMhz ? <> · <span data-qn-tip={t('各核心当前频率的平均值')}>{formatFrequency(processes.cpuFrequencyMhz)}</span></> : null}
+                </span>
+              </div>
+              <UsageTrendLine samples={history} metric="cpu" label="CPU" />
+            </section>
+            <section aria-label={t('内存')} className="shrink-0 space-y-2 border-b border-qn-card-divider px-4 pb-3 tabular-nums">
+              <div className="flex items-baseline justify-between">
+                <span className="font-medium text-qn-text">{t('内存')}</span>
+                <span className="text-qn-muted">
+                  <span className="text-qn-text">{formatMemory(processes.memoryUsed)}</span> / {formatMemory(processes.memoryTotal)}
+                </span>
+              </div>
+              <UsageTrendLine samples={history} metric="memory" label={t('内存')} />
+              <div className="grid grid-cols-3 gap-2">
+                {SEGMENTS.map((segment) => (
+                  <div key={segment.key} className={segment.align}>
+                    <div className={`flex items-center gap-1.5 text-qn-muted ${segment.align}`}>
+                      <span className={`size-2 rounded-full ${segment.dot}`} aria-hidden />
+                      {segment.label()}
+                    </div>
+                    <div className="text-qn-text">{formatMemory(summary![segment.key])}</div>
                   </div>
-                  <div className="text-qn-text">{formatMemory(summary![segment.key])}</div>
-                </div>
-              ))}
+                ))}
+              </div>
+              <div className="flex h-1.5 overflow-hidden rounded-full bg-qn-fg/[0.08]" aria-hidden>
+                {total > 0 && SEGMENTS.map((segment) => (
+                  <span key={segment.key} className={segment.dot} style={{ width: `${100 * summary![segment.key] / total}%` }} />
+                ))}
+              </div>
+            </section>
+          </>
+        )}
+        <DiskSection disks={disks} />
+        {outdated ? (
+          <p className="px-4 pb-4 pt-2 text-qn-muted">{t('目标服务版本较旧，升级后可查看进程明细。')}</p>
+        ) : !view || !processes ? (
+          <p className="px-4 pb-4 pt-2 text-qn-muted">{error ?? t('正在读取…')}</p>
+        ) : (
+          <>
+            <div className="sticky top-0 z-10 flex items-center gap-2 bg-qn-float px-4 py-1.5 text-ui-xs text-qn-muted">
+              <span className="flex-1">{t('名称')}</span>
+              <span className="w-14 text-right">CPU</span>
+              {/* 列宽只容得下「内存」，统计口径（工作集/常驻）放进提示，避免表头折行。 */}
+              <span className="w-20 whitespace-nowrap text-right" data-qn-tip={memoryLabel}>{t('内存')}</span>
+              <span className="w-6" aria-hidden />
             </div>
-            <div className="flex h-1.5 overflow-hidden rounded-full bg-qn-fg/[0.08]" aria-hidden>
-              {total > 0 && SEGMENTS.map((segment) => (
-                <span key={segment.key} className={segment.dot} style={{ width: `${100 * summary![segment.key] / total}%` }} />
+            {error && <p role="alert" className="px-4 pb-1 text-qn-danger">{error}</p>}
+            <ul className="px-3 pb-3 tabular-nums">
+              {view.groups.map((group) => (
+                <Group key={group.key} group={group} expanded={!collapsed[group.key]} endingId={endingId}
+                  onToggle={() => setCollapsed((value) => ({ ...value, [group.key]: !value[group.key] }))}
+                  onEnd={endTerminal} />
               ))}
-            </div>
-          </section>
-          <div className="flex shrink-0 items-center gap-2 px-4 py-1.5 text-ui-xs text-qn-muted">
-            <span className="flex-1">{t('名称')}</span>
-            <span className="w-14 text-right">CPU</span>
-            {/* 列宽只容得下「内存」，统计口径（工作集/常驻）放进提示，避免表头折行。 */}
-            <span className="w-20 whitespace-nowrap text-right" data-qn-tip={memoryLabel}>{t('内存')}</span>
-            <span className="w-6" aria-hidden />
-          </div>
-          {error && <p role="alert" className="px-4 pb-1 text-qn-danger">{error}</p>}
-          <ul className="qn-scroll min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 tabular-nums">
-            {view.groups.map((group) => (
-              <Group key={group.key} group={group} expanded={!collapsed[group.key]} endingId={endingId}
-                onToggle={() => setCollapsed((value) => ({ ...value, [group.key]: !value[group.key] }))}
-                onEnd={endTerminal} />
-            ))}
-          </ul>
-        </>
-      )}
+            </ul>
+          </>
+        )}
+      </div>
     </div>
   )
 }

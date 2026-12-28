@@ -422,4 +422,16 @@ describe('chat_unavailable', () => {
     expect(describeThreadError('chat_unavailable')).toContain('终端')
     expect(describeThreadError('Claude 只能在终端中使用。')).toContain('请在终端中新建或续接对话')
   })
+
+  it.each([
+    ['codex', 'Codex', 'no rollout found for thread id abc'],
+    ['claude', 'Claude', '未找到 Claude 对话'],
+    ['pi', 'Pi', '未找到 pi 对话'],
+  ] as const)('%s 找不到历史时提示检查对应的配置目录', async (agent, label, message) => {
+    const { describeMissingThread, describeThreadError, isThreadHistoryMissing } = await import('./api')
+    expect(isThreadHistoryMissing(new CodexRpcError(message, -32602))).toBe(true)
+    expect(describeThreadError(message)).toContain(`${label} 配置目录`)
+    expect(describeMissingThread(agent, '标题')).toContain(`当前 ${label} 找不到「标题」`)
+    expect(isThreadHistoryMissing(`${message} 其他`)).toBe(false)
+  })
 })

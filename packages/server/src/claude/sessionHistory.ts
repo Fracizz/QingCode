@@ -1,17 +1,20 @@
 import type { ThreadStatus } from '../../../../vendor/codex-protocol/ts/v2/ThreadStatus'
+import { isImageOnlyTitle } from '@qn/protocol'
 import { asRecord, buildTurn, scalarText, type Json, type SessionMeta, type V2Item, type V2Notification } from '../agentV2'
 import type { ArchiveStore } from '../archiveStore'
 import { historyReadMode, listHistoryItems, listHistoryTurns, type HistoryPageCache } from '../historyPages'
 import { nativeAgentCwd } from '../workspace/paths'
 import type { ContextWindowStore } from './contextWindows'
-import { claudeHistoryPreview, lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
+import { claudeHistoryPreview, claudeImageTitleText, lastContextUsage, lastReplyModel, sessionInfoToMeta, sessionMessagesToThread, threadListResponse, type ClaudeSteerHistory } from './history'
 import { liveItems, type MapState } from './items'
 import { threadModelConfig, type ClaudeSettings } from './models'
+import type { ClaudeSessionBindings } from './sessionBindings'
 import type { ClaudeSessionReader } from './sessionReader'
 import { withActivity } from './sidechain'
 import { buildClaudeThread } from './thread'
 
 export interface ClaudeHistorySession {
+  nativeId: string
   meta: SessionMeta
   turnId: string | null
   /** 当前轮次写进 SDK 历史的消息 UUID，读历史时据此认出本轮内容。 */
@@ -30,10 +33,13 @@ export interface ClaudeHistorySession {
 }
 
 // 跟随当前配置目录的元数据缓存。只复用文件大小和毫秒修改时间都未变的检查结果。
-type ListedMeta = SessionMeta & { historyCheck?: { size: number; modified: number; preview: string | null } }
+type ListedMeta = SessionMeta & { historyCheck?: { size: number; modified: number; preview: string | null }
+  /** 代替图片空标题的正文。首条正文不会再变，找到后一直沿用。 */
+  imageTitle?: { size: unknown; modified: unknown; text: string }
+}
 
 async function readListPreview(
-  reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, previous?: ListedMeta,
+  reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, nativeId: string, previous?: ListedMeta,
 ): Promise<string | null> {
   const record = asRecord(info)
   const size = record?.fileSize
@@ -44,13 +50,34 @@ async function readListPreview(
     return cached.preview
   }
   try {
-    const preview = claudeHistoryPreview(await reader.getSessionMessages(meta.id, { dir: meta.cwd }))
+    const preview = claudeHistoryPreview(await reader.getSessionMessages(nativeId, { dir: meta.cwd }))
     if (typeof size === 'number' && typeof modified === 'number') meta.historyCheck = { size, modified, preview }
     return preview
   } catch {
     // 读不到时保留入口，下次刷新再核对。
     return ''
   }
+}
+
+/** Claude 给图片消息生成的标题常常只有 `Image`，彼此重名又说明不了内容，改用图片后面的正文。 */
+async function replaceImageTitle(
+  reader: ClaudeSessionReader, info: unknown, meta: ListedMeta, nativeId: string, previous?: ListedMeta,
+): Promise<void> {
+  if (!isImageOnlyTitle(meta.name?.trim() || meta.preview || '')) return
+  const { fileSize: size, lastModified: modified } = asRecord(info) ?? {}
+  const cached = previous?.cwd === meta.cwd ? previous.imageTitle : undefined
+  if (cached && (cached.text || (cached.size === size && cached.modified === modified))) meta.imageTitle = cached
+  else {
+    try {
+      meta.imageTitle = { size, modified, text: claudeImageTitleText(await reader.getSessionMessages(nativeId, { dir: meta.cwd })) }
+    } catch {
+      // 读不到时沿用原标题，下次刷新再试。
+      return
+    }
+  }
+  if (!meta.imageTitle.text) return
+  delete meta.name
+  meta.preview = meta.imageTitle.text
 }
 
 export async function listClaudeThreads(
@@ -60,6 +87,7 @@ export async function listClaudeThreads(
   known: Map<string, ListedMeta>,
   archives: ArchiveStore,
   statusOf: (id: string) => ThreadStatus,
+  bindings: ClaudeSessionBindings,
 ): Promise<Json> {
   const limit = typeof params.limit === 'number' && Number.isSafeInteger(params.limit) && params.limit > 0
     ? params.limit : undefined
@@ -73,6 +101,7 @@ export async function listClaudeThreads(
     const listed: ListedMeta[] = []
     const empty = new Set<string>()
     const seen = new Set<string>()
+    const pending = new Map<string, SessionMeta>()
     let offset = 0
     for (;;) {
       const infos = await reader.listSessions({
@@ -83,23 +112,43 @@ export async function listClaudeThreads(
         const meta: ListedMeta = sessionInfoToMeta(info, dir ?? process.cwd())
         if (!meta.id || seen.has(meta.id)) continue
         seen.add(meta.id)
+        const id = bindings.listedId(meta.id)
+        if (!id) {
+          // SDK 在新提问落盘前尚未列出新会话。保留对话入口，不复用旧正文。
+          const original = bindings.get(meta.id)
+          if (original?.nativeId && !seen.has(original.nativeId) && archives.has(meta.id) === archived) {
+            pending.set(meta.id, { id: meta.id, cwd: original.cwd, name: original.name, createdAt: original.createdAt,
+              updatedAt: meta.updatedAt, preview: '' })
+          }
+          continue
+        }
+        const nativeId = meta.id
+        const binding = bindings.get(id)
+        if (binding) {
+          meta.id = id
+          meta.createdAt = binding.createdAt ?? meta.createdAt
+          meta.name ??= binding.name
+          pending.delete(id)
+        }
         const previous = known.get(meta.id)
         known.set(meta.id, meta)
         if (archives.has(meta.id) !== archived) continue
         if (!archived && !meta.name?.trim() && !meta.preview && statusOf(meta.id).type !== 'active') {
-          const preview = await readListPreview(reader, info, meta, previous)
+          const preview = await readListPreview(reader, info, meta, nativeId, previous)
           if (preview === null && statusOf(meta.id).type !== 'active') {
             empty.add(meta.id)
             continue
           }
           meta.preview = preview ?? ''
         }
+        await replaceImageTitle(reader, info, meta, nativeId, previous)
         listed.push(meta)
       }
       // 工作台只取最近一批，不能让过滤掉的空记录挤走更早的对话。
       if (!limit || archived || listed.length >= limit || infos.length < limit || seen.size === before) break
       offset += infos.length
     }
+    listed.push(...pending.values())
     return { listed, empty }
   }
   // 手机工作台一次查多个项目目录，各目录互不依赖，并行读取。
@@ -139,7 +188,7 @@ export async function readClaudeThread(
     // 进行中的轮次由实时条目提供：历史按另一套 ID 解析同样的内容，混在一起客户端会显示两遍。
     const liveStart = session.turnId
       ? messages.findIndex((message) => session.liveMessageIds.has(scalarText(asRecord(message)?.uuid))) : -1
-    const history = sessionMessagesToThread(session.meta,
+    const history = sessionMessagesToThread({ ...session.meta, nativeId: session.nativeId },
       (liveStart < 0 ? messages : messages.slice(0, liveStart))
         .filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid))),
       {}, session.state.taskNotifications.deliveryIds, session.steerHistory)

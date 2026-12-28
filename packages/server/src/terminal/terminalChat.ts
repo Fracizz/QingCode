@@ -177,6 +177,13 @@ export class ClaudeTerminalChat {
     this.launchModel = launchModel
   }
 
+  /** 只给本次已确认的普通粘贴做快照。 */
+  checkpointDigest(p: TerminalChatInputParams) {
+    if (p.action !== 'submit' || p.revision !== this.revision || this.owner !== p.sendId || this.command || this.steering ||
+        this.last?.request.sendId !== p.sendId || this.last.request.action !== 'paste') return
+    return this.last.result.bodyDigest
+  }
+
   /** 与暂存用同一 CLI 版本门槛：清除后的画面核对方式相同。 */
   get canClearSentPrompt(): boolean {
     return this.stashPrompt && !this.typed

@@ -9,6 +9,8 @@ export const SIDEBAR_MAX_WIDTH = 460
 export const MAIN_MIN_WIDTH = 480
 export const SIDE_CHAT_DEFAULT_WIDTH = 600
 const SIDE_CHAT_MIN_WIDTH = 240
+// 并排时主聊还要容纳两侧边距、模型选择和发送工具栏。
+const MAIN_CHAT_MIN_WIDTH = 384
 const SIDE_CHAT_DOCK_MIN_WIDTH = 640
 
 export function sidePanelMaxWidth(availableWidth: number): number {
@@ -22,7 +24,9 @@ export function panelWidthLayout(preferredWidth: number, minWidth: number, max: 
 
 export function sideChatLayout(preferredWidth: number, availableWidth: number) {
   const docked = availableWidth >= SIDE_CHAT_DOCK_MIN_WIDTH
-  return { docked, ...panelWidthLayout(preferredWidth, SIDE_CHAT_MIN_WIDTH, sidePanelMaxWidth(availableWidth)) }
+  const limit = sidePanelMaxWidth(availableWidth)
+  const max = docked ? Math.min(limit, availableWidth - MAIN_CHAT_MIN_WIDTH) : limit
+  return { docked, ...panelWidthLayout(preferredWidth, SIDE_CHAT_MIN_WIDTH, max) }
 }
 
 export type ChatWidth = 'default' | 'wide'

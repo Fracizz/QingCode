@@ -1,6 +1,7 @@
 import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
 import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
+import { toolTarget } from '../../protocol/src/toolTarget'
 import type { UserInput } from './codex-types'
 import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
@@ -196,6 +197,14 @@ export function fileChanges(value: unknown): FileChange[] {
   })
 }
 
+/** 一条命令里每个动作都是读取、列目录或搜索时才算查阅，夹杂其他操作的仍按命令显示。 */
+function commandExplore(value: unknown): Extract<ItemView, { kind: 'command' }>['explore'] {
+  const actions = arrayOf(value).map(asRecord)
+  if (!actions.length || !actions.every((action) => action?.type === 'read' || action?.type === 'search' || action?.type === 'listFiles')) return undefined
+  const reads = actions.flatMap((action) => action?.type === 'read' ? [scalarText(action.path) || scalarText(action.name)] : [])
+  return { reads, searches: actions.length - reads.length }
+}
+
 function isOutputMarker(change: FileChange): boolean {
   return change.kind === PATCH_OUTPUT_KIND && change.path === PATCH_OUTPUT_PATH
 }
@@ -266,6 +275,8 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       if (cwd) view.cwd = cwd
       if (item.outputSnapshot === true) view.outputSnapshot = true
       if (item.background === true) view.background = true
+      const explore = commandExplore(item.commandActions)
+      if (explore) view.explore = explore
       return view
     }
     case 'fileChange':
@@ -299,10 +310,11 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
         const result = scalarText(asRecord(item.error)?.message) ||
           arrayOf(item.contentItems ?? asRecord(item.result)?.content)
             .map((value) => scalarText(asRecord(value)?.text)).filter(Boolean).join('\n')
+        const target = toolTarget(item.arguments)
         return {
           kind: 'other', id, type, summary: tool, status: item.success === false ? 'failed' : status,
           toolDetails: { name: server && tool ? `${server} · ${tool}` : tool || type, result: result.slice(0, 20_000) +
-            (result.length > 20_000 ? '\n…' : '') },
+            (result.length > 20_000 ? '\n…' : ''), ...(target ? { target } : {}) },
         }
       }
       const summary =
@@ -375,6 +387,8 @@ function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
       status: candidate.status || existing.status,
     }
     if (cwd) merged.cwd = cwd
+    const explore = candidate.explore ?? existing.explore
+    if (explore) merged.explore = explore
     return merged
   }
   if (existing.kind === 'fileChange' && candidate.kind === 'fileChange') {
@@ -396,6 +410,7 @@ function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
   if (existing.kind === 'other' && candidate.kind === 'other') {
     const plan = candidate.plan || existing.plan
     const toolDetails = candidate.toolDetails && {
+      ...existing.toolDetails,
       ...candidate.toolDetails,
       result: candidate.toolDetails.result || existing.toolDetails?.result || '',
     }

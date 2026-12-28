@@ -100,6 +100,8 @@ export type TerminalChatState = {
   rewindPicker?: boolean
   /** 可先把对话退回到被编辑的消息之前再重发，不恢复代码。 */
   canRewindTo?: boolean
+  /** CLI 已撤回且原文仍在输入框中的消息，可直接替换。 */
+  returnedPromptId?: string
   forkFromReply?: boolean
   sideQuestion?: boolean
   history?: TerminalHistory
@@ -381,7 +383,7 @@ export function terminalChatTimeline(items: readonly ItemView[], active: boolean
 
 /** 终端没有轮次 ID，以最近一次提问作为本轮起点。引导和回答不开始新一轮，提问不在已加载记录里时没有开始时间。 */
 export function terminalActiveTurn(items: readonly ItemView[]): { startMs?: number; itemIds: string[] } {
-  const start = items.findLastIndex((item) => item.kind === 'user' && !item.steering && !item.answeredQuestions?.length)
+  const start = items.findLastIndex((item) => startsTurn(item) || (item.kind === 'notice' && item.recap))
   const prompt = items[start]
   return {
     ...(prompt?.kind === 'user' && prompt.sentAt !== undefined ? { startMs: prompt.sentAt } : {}),
@@ -1053,7 +1055,7 @@ export function createTerminalChat(
 
   /** 刚发出就被停止、CLI 已退回输入框的最后一条提问。CLI 不写中断记录，模型上下文里也不再有它。 */
   function returnedPrompt(prompt: string | null | undefined): string | undefined {
-    const last = entries.findLast((entry) => entry.kind !== 'thinking')
+    const last = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')
     return prompt && last?.kind === 'user' && !last.steering && latest?.clearSentPrompt && matchesSentPrompt(prompt, last) ? last.id : undefined
   }
 
@@ -1118,7 +1120,7 @@ export function createTerminalChat(
     if (!latest && state.decision && readFailures < READ_FAILURE_LIMIT) return
     const status = latest?.status
     if (liveCommand && (liveCommand.expires < Date.now() || status?.state === 'blocked')) liveCommand = undefined
-    const last = entries.findLast((entry) => entry.kind !== 'thinking')
+    const last = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')
     if (last?.id !== stoppedAt) stoppedAt = undefined
     const candidate = lines && status?.state === 'working' && status.source === 'hook' && !latest?.unavailable &&
       !stoppedAt && !state.sending ? replyFrame(lines, last) : undefined
@@ -1410,7 +1412,7 @@ export function createTerminalChat(
       if (observed) {
         const { check, confirm } = observed
         check.observe(page, after, entries, earlier, observed.revision)
-        const result = check.result(page.submitted)
+        const result = check.result(page.submitted, !!observed.revision)
         if (result === 'accepted' || result === 'verified' || result === 'queued') {
           if (result === 'queued' && submission && observed === submissionCheck) {
             confirmedSteers = [...confirmedSteers, { check, afterId: state.items.at(-1)?.id,
@@ -1439,7 +1441,7 @@ export function createTerminalChat(
       if (lateChecks.length && !earlier) {
         lateChecks = lateChecks.filter((late) => {
           late.check.observe(page, after, entries, earlier, late.revision)
-          const result = late.check.result(page.submitted)
+          const result = late.check.result(page.submitted, !!late.revision)
           if (result !== 'accepted' && result !== 'verified' && result !== 'queued') return result === 'sending' || result === 'submitted'
           late.confirm?.()
           if (late === submissionCheck && submission?.item.sendError) {
@@ -1650,6 +1652,7 @@ export function createTerminalChat(
         rpc.screenSeq?.() && promptStashed(lines) === false)
       // 退回输入框的已发消息会在下一次操作写入前清除，模型、权限等操作不必等用户到终端处理。
       const canClearPrompt = canStashPrompt && isSentPrompt(prompt)
+      const returnedPromptId = canClearPrompt && idle ? returnedPrompt(prompt) : undefined
       const ready = inputReady && (working || prompt === '' || canClearPrompt)
       if (ready) {
         inputReadyOnce = true
@@ -1660,7 +1663,7 @@ export function createTerminalChat(
       // 快速中断可能只回填原问题，不写中断记录。Hook 和画面到达顺序不定，两端短暂提示，不替用户清空或重发。
       if (!idle) restoredPromptUntil = 0
       else if (state.working) restoredPromptUntil = Date.now() + 6000
-      const last = entries.findLast((entry) => entry.kind !== 'user' || !entry.steering)
+      const last = entries.findLast((entry) => entry.kind !== 'recap' && (entry.kind !== 'user' || !entry.steering))
       const restored = prompt && Date.now() < restoredPromptUntil && last?.kind === 'user' &&
         !state.sending && !actionError && matchesSentPrompt(prompt, last)
       // 未信任的项目先停在信任菜单，会话不会确认。立即结束启动等待并提示到终端选择，不等满启动宽限。
@@ -1683,7 +1686,7 @@ export function createTerminalChat(
       // 终端草稿会由 CLI 自动暂存和恢复，聊天可照常发送，不必提示。
       else if (restored && !canStashPrompt) notice = t('终端输入框里保留了上一条消息，请先在终端处理。')
       // 气泡看起来已正常发出，但 CLI 已把它退回，需要说明为什么没有回复。
-      else if (canClearPrompt && idle && !state.sending && !actionError && returnedPrompt(prompt)) {
+      else if (returnedPromptId && !state.sending && !actionError) {
         notice = t('上一条消息刚发出就已停止，Claude 不会回复。需要时可编辑后重新发送。')
       }
       else if (!prompt && !picker && !readSidePanel(lines, page)) {
@@ -1761,7 +1764,7 @@ export function createTerminalChat(
       const liveReply = pending && pending.id === state.liveReply?.id && pending.text === state.liveReply.text ? state.liveReply : pending
       update({ liveReply, picker: state.sending && picker?.kind === 'effort' ? undefined : picker, commandPicker,
         history: page.unavailable || page.incompleteTail ? undefined : history, rewindPicker: !!page.rewindPicker && idle,
-        canRewindTo: !!page.rewindPicker && !!page.rewindTo && !!rpc.screenSeq && idle && ready && !blocked, forkFromReply: !!page.forkFromReply,
+        returnedPromptId, canRewindTo: !!page.rewindPicker && !!page.rewindTo && !!rpc.screenSeq && idle && ready && !blocked, forkFromReply: !!page.forkFromReply,
         sideQuestion: !!page.sideQuestion && idle, canStopTask: !!page.stopTask && !!rpc.screenSeq && idle && ready && !blocked, pathMessages: !!page.pathMessages,
         effort, canQueue, canAutoQueue, canRetry, resumeText, resumeImages, canStashPrompt, canAttempt, items, submission, confirmedSteers, tokenUsage, subagents, backgroundTasks, model: page.model,
         launchModel: page.launchModel,
@@ -1896,7 +1899,7 @@ export function createTerminalChat(
       const read = refresh()
       await byDeadline(wait ? wait.race(read) : read, deadline)
       // 一次读取失败（如 SSH 抖动）只算一次轮询，不立即判为未确认。
-      const result = latest ? pending.check.result(latest.submitted) : 'sending'
+      const result = latest ? pending.check.result(latest.submitted, !!pending.revision) : 'sending'
       if (result === 'accepted' || result === 'verified' || result === 'queued') return true
       if (result === 'unknown' || result === 'mismatch' || wait?.stopped) return false
       // 按首次收到提交 Hook 后的实际耗时计时。慢 RPC、事件补读和暂时断线都不能重置时限。
@@ -1928,7 +1931,7 @@ export function createTerminalChat(
       if (!page) continue
       pending = pending.filter(({ check, revision, settle }) => {
         check.observe(page, cursor, known, false, revision)
-        const result = check.result(page.submitted)
+        const result = check.result(page.submitted, !!revision)
         if (result === 'accepted' || result === 'verified' || result === 'queued') settle?.()
         return result === 'sending' || result === 'submitted'
       })
@@ -2556,7 +2559,7 @@ export function createTerminalChat(
         return true
       }
       if (stop) {
-        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
+        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')?.id
         await writeKey('stop')
         return true
       }
@@ -2565,7 +2568,7 @@ export function createTerminalChat(
         const frame = await settledScreen(cancelled)
         if (cancelled() || state.blocked || claudePrompt(frame) !== '') throw new Error()
         const beforeInterrupt = rpc.screenSeq?.() ?? 0
-        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking')?.id
+        stoppedAt = entries.findLast((entry) => entry.kind !== 'thinking' && entry.kind !== 'recap')?.id
         await writeInput('insert')
         let interrupted = false
         let lateOriginal = false

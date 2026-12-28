@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
+import { replyQuote } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { expect, it, vi } from 'vitest'
 import { clearToasts, useToasts } from '../toast'
-import { FileActionsContext, isLongUserText, MessageItem, ToolGroup } from './MessageItem'
+import { FileActionsContext, isLongUserText, MessageItem, ToolGroup, WorkGroup } from './MessageItem'
 import { Markdown, SandboxImageLoaderContext } from './MessageMarkdown'
 
 const toggle = (summary: HTMLElement) => act(async () => {
@@ -287,7 +288,12 @@ it('手机对话的沙箱图片文字链接打开看图页，与正文图片按�
     expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(light)
     expect(openFile).not.toHaveBeenCalled()
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="下一张图片"]')!.click())
-    expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(dark)
+    const darkPreview = host.querySelector<HTMLImageElement>('dialog[data-placement="full"] img')!
+    expect(darkPreview.getAttribute('src')).toBe(dark)
+    await act(() => darkPreview.dispatchEvent(new Event('load')))
+    const save = host.querySelector<HTMLAnchorElement>('a[aria-label="下载图片"]')!
+    expect(save.download).toBe('dark.png')
+    expect(save.href).toBe(dark)
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭"]')!.click())
     await act(() => host.querySelector<HTMLElement>('[role="link"]')!.click())
     expect(openFile).toHaveBeenCalledExactlyOnceWith({ path: '/repo/src/a.ts' })
@@ -453,6 +459,7 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     await click('上一张图片')
     expect(current()?.querySelector('img')?.getAttribute('src')).toBe(image)
     const previewImage = current()!.querySelector('img')!
+    Object.defineProperties(previewImage, { naturalWidth: { value: 900 }, naturalHeight: { value: 600 } })
     previewImage.getBoundingClientRect = () => new DOMRect(10, 10, 280, 280)
     await act(() => previewImage.dispatchEvent(new Event('load')))
     const firstFinger = touch(1, 100)
@@ -478,9 +485,17 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
     expect(zoom()).toBe('125%')
     await swipe(-100)
     expect(position()).toBe('1 / 2')
+    await click('顺时针旋转 90°')
+    expect(zoom()).toBe('100%')
+    expect(previewImage.style.transform).toContain('rotate(90deg)')
+    expect(previewImage.parentElement?.style.aspectRatio).toBe('600 / 900')
+    expect(current()?.querySelector('a[download="首图.png"]')?.getAttribute('href')).toBe(image)
+    await click('放大')
     await click('适应窗口')
+    expect(previewImage.style.transform).toContain('rotate(90deg)')
     await swipe(-100)
     expect(position()).toBe('2 / 2')
+    expect(current()?.querySelector('img')?.style.transform).toContain('rotate(0deg)')
     await click('关闭')
 
     await click('查看图片：甲')
@@ -499,6 +514,28 @@ it('图片预览按单条消息分组，并保持 Markdown 链接的点击动作
       if (dialogMethods[method]) Object.defineProperty(dialogPrototype, method, dialogMethods[method])
       else Reflect.deleteProperty(dialogPrototype, method)
     }
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Hook 提示默认收成一行，展开后显示全文，警告直接显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const text = 'UserPromptSubmit says: 召回记忆\nUserPromptSubmit says: 第二条'
+  try {
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'hook', tone: 'info', text }} />))
+    const summary = host.querySelector('summary')!
+    expect(summary.textContent).toBe('Hook 提示 · 召回记忆')
+    expect(host.textContent).not.toContain('第二条')
+    await toggle(summary)
+    expect(host.textContent).toContain('召回记忆\n第二条')
+    expect(host.textContent).not.toContain('says:')
+    await act(() => root.render(<MessageItem item={{ kind: 'notice', id: 'warn', tone: 'warning', text }} />))
+    expect(host.querySelector('summary')).toBeNull()
+    expect(host.textContent).toContain('第二条')
+  } finally {
+    await act(() => root.unmount())
     vi.unstubAllGlobals()
   }
 })
@@ -569,6 +606,29 @@ it('在回复上方显示完成时间，跨午夜后补上本地日期', async (
   }
 })
 
+it('代码块写明语言并可单独复制，语言名和按钮不进入回复的纯文本', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const text = '说明\n\n```ts\nconst a = 1\n  a + 1\n```\n\n```\n无语言\n```\n\n> 引用'
+  try {
+    await act(() => root.render(<Markdown text={text} streaming={false} />))
+    const heads = [...host.querySelectorAll<HTMLElement>('.qn-code-block-head')]
+    expect(heads.map((head) => head.dataset.lang)).toEqual(['ts', '代码'])
+    expect(heads.map((head) => head.textContent)).toEqual(['', ''])
+    await act(async () => heads[0]!.querySelector('button')!.click())
+    expect(writeText).toHaveBeenCalledExactlyOnceWith('const a = 1\n  a + 1')
+    expect(heads[0]!.querySelector('button')?.getAttribute('aria-label')).toBe('已复制')
+    expect(heads[1]!.querySelector('button')?.getAttribute('aria-label')).toBe('复制代码')
+  } finally {
+    await act(() => root.unmount())
+    clearToasts()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己的消息另有编辑入口', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
@@ -587,6 +647,7 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
   const root = createRoot(host)
   const onQuote = vi.fn()
   const text = '**原文**'
+  const onReply = vi.fn()
   const buttons = () => [...host.querySelectorAll('button')]
   const toolbar = () => host.querySelector<HTMLButtonElement>('button[aria-label="消息操作"]')!
   const copyReply = () => host.querySelector<HTMLButtonElement>('button[aria-label="复制 Markdown 源文"]')!
@@ -595,7 +656,7 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     const reply = { kind: 'agent' as const, id: 'reply', text }
     await act(() => root.render(<MessageItem item={{ ...reply, streaming: true }} onQuote={onQuote} />))
     expect(buttons()).toEqual([])
-    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} />))
+    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} onReply={onReply} />))
     expect(buttons()).toEqual([copyReply(), toolbar()])
     await act(async () => copyReply().click())
     expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
@@ -625,8 +686,9 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     expect(useToasts.getState().items).toMatchObject([{ message: '复制失败', tone: 'error' }])
     expect(host.querySelector('dialog[open]')).not.toBeNull()
     expect(host.querySelector('.qn-message-actions [role="status"]')).toBeNull()
-    await act(() => action('引用到对话').click())
-    expect(onQuote).toHaveBeenCalledWith(text)
+    expect(action('引用到对话')).toBeUndefined()
+    await act(() => action('回复').click())
+    expect(onReply).toHaveBeenCalledExactlyOnceWith(replyQuote(text))
     expect(host.querySelector('dialog')).toBeNull()
 
     const fallbackCopy = vi.fn(() => {
@@ -645,9 +707,14 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     const onResend = vi.fn().mockResolvedValue(true)
     const annotated = '> 60 秒节流\n加大一点'
     await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
-      resendNote="这条消息及之后的旧对话将被替换。" />))
+      resendNote={{ text: '这条消息及之后的旧对话将被替换。' }} />))
     expect(host.querySelector('figcaption')?.textContent).toBe('引用原文')
     expect(host.querySelector('blockquote')?.textContent).toBe('60 秒节流')
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'reply-sent', text: '> ' + replyQuote('上一条').replace('\n', '\n> ') + '\n\n继续' }} />))
+    expect(host.querySelector('figcaption')?.textContent).toBe('回复')
+    expect(host.querySelector('blockquote')?.textContent).toBe('上一条')
+    await act(() => root.render(<MessageItem item={{ kind: 'user', id: 'own', text: annotated }} onQuote={onQuote} onResend={onResend}
+      resendNote={{ text: '这条消息及之后的旧对话将被替换。' }} />))
     expect(host.querySelector('.qn-sent-comment .qn-sent-label')?.textContent).toBe('评论')
     expect(host.querySelector('.qn-sent-comment .qn-sent-response')?.textContent).toBe('加大一点')
     // 与电脑版一致：气泡下常驻复制、编辑。
@@ -815,6 +882,35 @@ it('回复里目录清单下的文件和嵌套路径都按该目录打开', asyn
     expect(actions.openFile.mock.calls).toEqual([
       [{ path: '/repo/docs/internal/reports/report.md' }], [{ path: '/repo/docs/internal/reports/assets/cli-flow.svg' }],
     ])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('手机工作摘要保留行内速度，无工作步骤时不提供展开入口', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<WorkGroup onQuote={() => {}} work={{
+      kind: 'work', key: 'speed', durationMs: 5000, entries: [],
+      tokenSpeed: { firstMs: 1000, input: 1200, cached: 1000, output: 240, generationMs: 3000, samples: 1 },
+    }} />))
+    expect(host.textContent).toContain('≈80 tok/s')
+    expect(host.textContent).not.toContain('平均输出')
+    expect(host.querySelector('details')).toBeNull()
+    expect(host.textContent).not.toContain('首请求输入')
+
+    await act(() => root.render(<WorkGroup onQuote={() => {}} work={{
+      kind: 'work', key: 'steps', durationMs: 5000,
+      entries: [{ kind: 'item', key: 'step', item: { kind: 'agent', id: 'step', text: '处理中', streaming: false } }],
+      tokenSpeed: { firstMs: 1000, output: 240, generationMs: 3000 },
+    }} />))
+    await toggle(host.querySelector('summary')!)
+    expect(host.textContent).toContain('处理中')
+    expect(host.textContent).not.toContain('首个 Token 等待')
+    expect(host.textContent).not.toContain('不宜直接比较')
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

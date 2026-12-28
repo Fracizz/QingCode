@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ItemView } from './conversationState'
 import type { StepTiming } from './stepTiming'
-import { workTime } from './workTime'
+import { workTime, workTimeline } from './workTime'
 
 const span = (startedAtMs: number, completedAtMs: number): StepTiming => ({ startedAtMs, completedAtMs })
 const command = (timing: StepTiming, status = 'completed'): ItemView => ({ kind: 'command', id: 'c', command: 'ls', output: '', status, ...timing })
@@ -56,5 +56,27 @@ describe('本轮用时拆分', () => {
   it('任一步骤含审批等待时带上说明', () => {
     expect(workTime([command(span(1, 2)), tool({ ...span(2, 3), includesApproval: true })], 10)).toMatchObject({ includesApproval: true })
     expect(workTime([command(span(1, 2))], 10)).not.toHaveProperty('includesApproval')
+  })
+})
+
+describe('步骤时间线', () => {
+  const turn = { startMs: 1000, endMs: 11_000 }
+
+  it('按开始时间排列，从本轮开始计时，并行的步骤保留重叠', () => {
+    const timeline = workTimeline([command(span(4000, 6000)), agent(span(2000, 9000))], turn)!
+    expect(timeline.totalMs).toBe(10_000)
+    expect(timeline.steps.map(({ kind, startMs, endMs }) => [kind, startMs, endMs])).toEqual([['subagent', 1000, 8000], ['command', 3000, 5000]])
+  })
+
+  it('没有轮次时间时以首尾步骤为范围，只画落在本轮里的部分', () => {
+    expect(workTimeline([command(span(4000, 6000)), tool(span(6000, 9000))])).toMatchObject({ totalMs: 5000, steps: [{ startMs: 0 }, { endMs: 5000 }] })
+    expect(workTimeline([command(span(500, 2000)), agent(span(3000, 60_000)), tool(span(20_000, 30_000))], turn))
+      .toMatchObject({ totalMs: 10_000, steps: [{ startMs: 0, endMs: 1000 }, { startMs: 2000, endMs: 10_000 }] })
+  })
+
+  it('少于两步或不知道何时开始时不返回', () => {
+    expect(workTimeline([command(span(1, 2))], turn)).toBeUndefined()
+    expect(workTimeline([command(span(2000, 3000)), tool({ durationMs: 10 })], turn)).toBeUndefined()
+    expect(workTimeline([command(span(2000, 3000)), tool({})], turn)).toBeUndefined()
   })
 })

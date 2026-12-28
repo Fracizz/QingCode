@@ -104,3 +104,35 @@ describe('手机 Agent 设置下发', () => {
     expect('terminalKeys' in mobileAgentsFromSettings({ agents: {}, terminalShortcuts: { keys: [], hidden: [], collapsed: false } })).toBe(false)
   })
 })
+
+it('手机管理项目要求指定主机、项目和路径', () => {
+  const params = { targetId: 'local', id: 'p', path: '/demo', action: 'hide' }
+  expect(checkRpcWhitelist('mobile.projects.manage', params).ok).toBe(true)
+  expect(checkRpcWhitelist('mobile.projects.manage', { ...params, action: 'remove' }).ok).toBe(true)
+  expect(checkRpcWhitelist('mobile.projects.manage', { ...params, action: 'trust' }).ok).toBe(true)
+  for (const bad of [{ path: '' }, { id: null }, { targetId: ' ' }, { action: 'revoke' }]) {
+    expect(checkRpcWhitelist('mobile.projects.manage', { ...params, ...bad }).ok).toBe(false)
+  }
+  expect(checkRpcWhitelist('projects.remove', params).ok).toBe(false)
+})
+
+it('手机添加项目要求明确的信任选择，且只转发目录、主机和信任选择', () => {
+  const params = { targetId: 'local', path: '/demo', trusted: true }
+  expect(checkRpcWhitelist('mobile.projects.add', params).ok).toBe(true)
+  for (const invalid of [{ trusted: undefined }, { trusted: 'true' }, { path: 'relative' }, { targetId: '' }]) {
+    expect(checkRpcWhitelist('mobile.projects.add', { ...params, ...invalid }).ok).toBe(false)
+  }
+  expect(forwardRpcParams({ params: { ...params, id: 'other', hidden: true, extraDirs: ['/another'] } }, 'mobile.projects.add')).toEqual(params)
+})
+
+it('手机只可让 pi 查询列出的 OpenCode 提供方，不能指定地址或认证参数', () => {
+  const request = (agent: string, params: object) => ({
+    agent, targetId: 'local', msg: { id: 'q', method: 'qingcode/pi/quota/read', params },
+  })
+  const params = { provider: 'opencode-go-zen' }
+  const source = request('pi', { ...params, url: 'https://example.invalid', token: 'ignored', piPath: '/tmp/pi' })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request('pi', params))
+  expect(checkRpcWhitelist('codex.send', request('pi', { provider: 'opencode-other' })).ok).toBe(false)
+  for (const agent of ['codex', 'claude']) expect(checkRpcWhitelist('codex.send', request(agent, params)).ok).toBe(false)
+})
