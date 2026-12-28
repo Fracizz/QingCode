@@ -35,7 +35,8 @@ export function createMarkdownLink(getContext: () => LinkContext | null, { withM
     const anchorClass = cn('text-qn-accent underline-offset-2 hover:underline', className)
     const context = getContext()
     if (href && isWebLink(href)) {
-      return <WebLink {...rest} href={href} className={anchorClass} data-qn-tip={title}
+      const tip = title && title !== href ? `${title}\n${href}` : href
+      return <WebLink {...rest} href={href} className={anchorClass} data-qn-tip={tip}
         onClick={onClick} withMenu={withMenu} previewContext={context}>{children}</WebLink>
     }
     const location = context ? parseFileHref(href ?? '', context.cwd) : null

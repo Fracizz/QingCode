@@ -479,6 +479,7 @@ export function createDesktopConnection({
       const refreshVisibleQuota = () => {
         if (inBackground()) return
         for (const session of Object.values(get().sessions)) {
+          if (session.opened && session.agent === 'pi') void get().refreshPiQuota(session.targetId)
           if (session.opened && session.agent === 'codex') void get().refreshRateLimits(session.targetId)
         }
       }

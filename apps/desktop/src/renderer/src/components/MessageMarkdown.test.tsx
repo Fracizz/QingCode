@@ -10,6 +10,7 @@ import * as imageClipboard from '../features/composer/imageClipboard'
 import * as clipboard from '../lib/clipboard'
 import { browserPreviewScope, closeBrowserPreview, useBrowserPreview } from '../store/browserPreview'
 import { ReplyMarkdown } from './MessageMarkdown'
+import { SharedTooltip } from './SharedTooltip'
 import { useMessageFileContext } from './useMessageFileContext'
 import { TooltipProvider } from './primitives'
 
@@ -79,6 +80,28 @@ it('中长历史先显示原文，后台解析后复用；失败和流式收尾�
   await show('live', stream)
   expect(host.querySelector('strong')?.textContent).toBe('实时'.repeat(1200))
   expect(jobs).toHaveLength(2)
+})
+
+it('悬停回复中的网页链接显示完整地址及可选标题', async () => {
+  const url = 'https://example.com/downloads/setup.exe?q=one%20two#release'
+  vi.useFakeTimers()
+  try {
+    await act(() => root.render(<><SharedTooltip /><ReplyMarkdown streaming={false}
+      text={`[下载安装包](${url}) · [下载详情](${url} "发布说明")`} /></>))
+    const [download, details] = host.querySelectorAll('a')
+    const hover = (link: HTMLAnchorElement) => act(() => {
+      link.dispatchEvent(new MouseEvent('pointerover', { bubbles: true }))
+      vi.advanceTimersByTime(400)
+    })
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+
+    await hover(download!)
+    expect(tooltip()).toBe(url)
+    await hover(details!)
+    expect(tooltip()).toBe(`发布说明\n${url}`)
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('回复链接默认打开内置浏览器，右键可用系统浏览器或复制原地址', async () => {

@@ -785,7 +785,7 @@ export default {
   '搜索设置…': 'Search settings…',
   '设置分类': 'Settings categories',
   '用量': 'Usage',
-  '目标机的 Agent 历史用量与 Codex 额度刷新': 'Agent usage history on each host and Codex quota refresh',
+  '目标机的 Agent 历史用量与额度刷新': 'Agent usage history on each host and quota refresh',
   '目标机': 'Host',
   '没有匹配的设置项，试试别的关键词。': 'No matching settings. Try another keyword.',
   '加载设置失败': 'Failed to load settings',

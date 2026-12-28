@@ -396,6 +396,7 @@ export function createAgentSessions({
             session.loadedThreads.clear()
             void reloadActiveConversation(session)
           }
+          if (agent === 'pi') void get().refreshPiQuota(targetId)
           if (agent === 'codex') void get().refreshRateLimits(targetId)
           else if (agent === 'claude') void readClaudeQuota(session)
           // 仅为工作台列表打开的通道不预取模型。进入对话后 ModelSheet 会加载所选通道。
@@ -642,6 +643,7 @@ export function createAgentSessions({
         }
       }))
       if (queueAddresses.size) await quotaRead
+      if (isCurrent() && session.agent === 'pi') void get().refreshPiQuota(session.targetId)
       if (isCurrent() && session.agent === 'codex') {
         void get().refreshRateLimits(session.targetId)
       }

@@ -1,10 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   AGENT_CAPABILITIES,
-  openCodeGoProvider,
   openCodeGoView,
-  requestOpenCodeGoQuota,
-  resolveModelSelection,
+  watchOpenCodeGoQuota,
   type OpenCodeGoQuota,
   t,
   accountReadErrorText,
@@ -42,8 +40,8 @@ import {
 import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
-import { prefsFor, useModels } from '../store/models'
-import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
+import { useModels } from '../store/models'
+import { piQuotaProvider, quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useTargets } from '../store/targets'
 import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
 import { AgentIcon } from './AgentIcon'
@@ -182,19 +180,16 @@ function Body({
   const currentThread = useCodex((s) => s.currentTargetId === targetId && s.currentAgent === agent ? s.currentThreadId : null)
   const provider = useModels((s) => {
     if (!piRpc) return undefined
-    const prefs = prefsFor(s, targetId, agent, threadId === undefined ? currentThread : threadId)
-    return openCodeGoProvider(resolveModelSelection(s.lists[piKey]?.models ?? [], prefs).model?.model)
+    return piQuotaProvider(s, targetId, threadId === undefined ? currentThread : threadId)
   })
   const [reading, setReading] = useState<{ rpc: typeof piRpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
   const go = piRpc && provider && openCodeGoView(reading?.rpc === piRpc && reading.provider === provider ? reading.quota : undefined)
   useEffect(() => {
     setReading(undefined)
     if (!piRpc || !provider) return
-    let active = true
-    void requestOpenCodeGoQuota(piRpc, provider).then((quota) => {
-      if (active) setReading({ rpc: piRpc, provider, quota })
-    })
-    return () => { active = false }
+    return watchOpenCodeGoQuota(piRpc, provider,
+      reportRevision > 0 ? 0 : useSettings.getState().settings.general.codexQuotaRefreshMinutes,
+      (quota) => setReading({ rpc: piRpc, provider, quota }))
   }, [piRpc, provider, reportRevision])
 
   const manualUsage = useRef(false)

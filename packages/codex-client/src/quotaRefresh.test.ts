@@ -144,3 +144,13 @@ describe('自动读取额度', () => {
     expect(request).toHaveBeenLastCalledWith('account/rateLimits/read', {})
   })
 })
+
+it('Pi 与 Codex 使用相同的前台和空闲判定', () => {
+  const policy = new QuotaRefreshPolicy()
+  for (const agent of ['codex', 'pi'] as const) {
+    policy.observe(agent, { agent, active: false, idleForMs: 0, attached: true }, 0)
+    expect(policy.allows(agent, agent, 'automatic', false, 0)).toBe(false)
+    expect(policy.allows(agent, agent, 'automatic', true, QUOTA_IDLE_MS - 1)).toBe(true)
+    expect(policy.allows(agent, agent, 'automatic', true, QUOTA_IDLE_MS)).toBe(false)
+  }
+})

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { addEnglishMessages, CodexRpc, emptySnapshot, emptyState, pickAccountUsage, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
+import { addEnglishMessages, QUOTA_ACTIVITY_EVENT, CodexRpc, emptySnapshot, emptyState, pickAccountUsage, pickResetCredits, setLocale, t, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -626,7 +626,7 @@ it('经 Hub 直连的主机显示 Hub 和实际地址，不显示内部主机名
   }
 })
 
-it('手机在 pi 主机详情中才查询 OpenCode Go，切换模型后隐藏该读数', async () => {
+it('手机 Pi 活动触发 OpenCode Go 查询，详情复用读数，切换模型后隐藏', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const desktop = {
     id: 'go-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
@@ -656,6 +656,11 @@ it('手机在 pi 主机详情中才查询 OpenCode Go，切换模型后隐藏该
   try {
     await act(() => root.render(<UsageHome />))
     expect(request).not.toHaveBeenCalled()
+    await act(() => useApp.getState().handleGatewayEvent({
+      name: 'server.evt', payload: { targetId: 'local', name: QUOTA_ACTIVITY_EVENT,
+        payload: { agent: 'pi', active: true, idleForMs: null, attached: false } },
+    }))
+    expect(request).toHaveBeenCalledTimes(1)
     await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
     expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/pi/quota/read', { provider: 'opencode-go' })
     expect(host.textContent).toContain('每月 · 已用 34%')

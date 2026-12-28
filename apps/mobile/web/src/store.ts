@@ -1462,6 +1462,7 @@ export const useApp = create<AppState>((set, get, api) => {
       const rawParams: unknown = notification.params
       const params = isRecord(rawParams) ? rawParams : null
       const method = (notification as unknown as JsonRecord).method
+      if (agent === 'pi' && quota.policy.observeLegacyTurn(key, notification)) void get().refreshPiQuota(targetId)
       if (agent === 'codex' && quota.policy.observeLegacyTurn(key, notification)) {
         void get().refreshRateLimits(targetId)
       }
@@ -3629,13 +3630,14 @@ export const useApp = create<AppState>((set, get, api) => {
             const activity = readQuotaActivity(payload.payload)
             if (activity) {
               quota.policy.observe(sessionKey(targetId, activity.agent), activity)
-              if (activity.agent === 'codex') void get().refreshRateLimits(targetId)
+              if (activity.agent === 'pi') void get().refreshPiQuota(targetId)
+              else if (activity.agent === 'codex') void get().refreshRateLimits(targetId)
               else if (activity.agent === 'claude' && activity.attached) void get().refreshClaudeRateLimits(targetId)
             }
             return
           }
           if (payload?.name === 'server.restarted' && targetId) {
-            for (const agent of ['codex', 'claude'] as const) quota.policy.reset(sessionKey(targetId, agent))
+            for (const agent of ['codex', 'claude', 'pi'] as const) quota.policy.reset(sessionKey(targetId, agent))
             quota.clearCodex(targetId)
             quota.clearClaude(targetId)
             for (const session of Object.values(get().sessions)) {
@@ -3648,7 +3650,7 @@ export const useApp = create<AppState>((set, get, api) => {
           if (payload?.name === 'codex.exited' && targetId) {
             const agent = exitedAgent(payload)
             const restarting = isRecord(payload.payload) && payload.payload.restarting === true
-            for (const kind of agent ? [agent] : ['codex', 'claude'] as const) quota.policy.reset(sessionKey(targetId, kind))
+            for (const kind of agent ? [agent] : ['codex', 'claude', 'pi'] as const) quota.policy.reset(sessionKey(targetId, kind))
             const desktopId = get().activeId
             if (desktopId) {
               // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译

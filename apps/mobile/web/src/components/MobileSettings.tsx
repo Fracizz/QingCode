@@ -525,9 +525,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
             hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')
               : t('发送前压缩图片，HEIF 照片会转成 JPEG。压缩越高体积越小、上传越快；一条消息的图片总大小有上限，图片多时会自动多压一些。')} />
-          <ChoiceRow icon={RotateCw} title={t('Codex 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
+          <ChoiceRow icon={RotateCw} title={t('Codex 和 Pi 额度自动刷新间隔')} value={codexQuotaRefreshMinutes}
             options={codexQuotaRefreshOptions} onChange={(value) => reportLocalSave(update({ codexQuotaRefreshMinutes: value }))}
-            hint={t('仅在界面可见且目标活跃时自动查询。')} />
+            hint={t('仅在界面可见且目标活跃时自动刷新。Pi 仅支持 OpenCode Go 额度。')} />
           {hasConnections && (
             <button type="button" className="qn-setting-row qn-setting-link" disabled={clearingHistory}
               onClick={() => void clearHistory()}>

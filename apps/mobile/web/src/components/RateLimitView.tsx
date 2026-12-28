@@ -1,8 +1,8 @@
+import { useMobilePreferences } from '../mobilePreferences'
 import {
   AGENT_CAPABILITIES,
-  openCodeGoProvider,
   openCodeGoView,
-  requestOpenCodeGoQuota,
+  watchOpenCodeGoQuota,
   type OpenCodeGoQuota,
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
@@ -47,9 +47,8 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
-import { prefsFor, resolveSelection } from '../models'
 import { useApp } from '../store'
-import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
+import { piQuotaProvider, cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
 import type { AgentKind } from '../types'
 import { useCcusageInstallHint } from './ccusageInstall'
@@ -256,26 +255,14 @@ export function usePiQuota(targetId: string, available: boolean, revision: numbe
   useEffect(() => {
     if (missingModels) void useApp.getState().loadModels(targetId, 'pi')
   }, [missingModels, targetId])
-  const provider = useApp((s) => {
-    if (!rpc) return undefined
-    const models = s.models[key]?.models ?? []
-    const selected = s.selectedAgent === 'pi' && s.selectedTargetId === targetId
-    const threadId = selected ? s.selectedThreadId : null
-    const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
-    const draft = selected && s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined
-    const prefs = prefsFor(s.modelPrefs, 'pi', key, threadId, models, thread?.lastTurnConfig ?? thread?.savedConfig)
-    const model = draft?.prefs?.model ?? draft?.preset?.model ?? resolveSelection(models, prefs).model?.model
-    return openCodeGoProvider(model)
-  })
+  const provider = useApp((s) => rpc ? piQuotaProvider(s, targetId) : undefined)
   const [reading, setReading] = useState<{ rpc: typeof rpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
   useEffect(() => {
     setReading(undefined)
     if (!rpc || !provider) return
-    let active = true
-    void requestOpenCodeGoQuota(rpc, provider).then((quota) => {
-      if (active) setReading({ rpc, provider, quota })
-    })
-    return () => { active = false }
+    return watchOpenCodeGoQuota(rpc, provider,
+      revision > 0 ? 0 : useMobilePreferences.getState().codexQuotaRefreshMinutes,
+      (quota) => setReading({ rpc, provider, quota }))
   }, [rpc, provider, revision])
   if (!rpc || !provider) return null
   return openCodeGoView(reading?.rpc === rpc && reading.provider === provider ? reading.quota : undefined)

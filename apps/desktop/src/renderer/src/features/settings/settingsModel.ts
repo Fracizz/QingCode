@@ -423,7 +423,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
-  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与 Codex 额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
+  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('从这台电脑连接本机和远程主机，管理启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'mobile', label: t('远程访问'), description: t('让手机和其他设备访问这台电脑：我的设备、QingCode Hub 与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
@@ -655,9 +655,9 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'codexQuotaRefreshMinutes',
     section: 'usage',
-    title: t('Codex 额度自动刷新间隔'),
-    description: t('仅在界面可见且目标活跃时自动查询。'),
-    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+    title: t('Codex 和 Pi 额度自动刷新间隔'),
+    description: t('仅在界面可见且目标活跃时自动刷新。Pi 仅支持 OpenCode Go 额度。'),
+    keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex', 'Pi', 'OpenCode Go'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
     id: 'ccusage-reports',

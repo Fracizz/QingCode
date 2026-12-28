@@ -42,3 +42,52 @@ export function openCodeGoView(quota: OpenCodeGoQuota | null | undefined) {
     value: { usedPercent: limited ? 100 : usedPercent, resetsAt, windowDurationMins: null },
   })) }
 }
+
+type Reading = OpenCodeGoQuota | null
+type Entry = {
+  at: number
+  value?: Reading
+  pending?: Promise<void>
+  listeners: Set<(quota: Reading) => void>
+}
+
+// 同一连接按提供方隔离，自动查询与多个详情复用在途请求，断开后不持久化账号数据。
+const readings = new WeakMap<CodexRpcLike, Map<OpenCodeGoProvider, Entry>>()
+
+function entryFor(rpc: CodexRpcLike, provider: OpenCodeGoProvider): Entry {
+  let entries = readings.get(rpc)
+  if (!entries) {
+    entries = new Map()
+    readings.set(rpc, entries)
+  }
+  let entry = entries.get(provider)
+  if (!entry) {
+    entry = { at: -Infinity, listeners: new Set() }
+    entries.set(provider, entry)
+  }
+  return entry
+}
+
+export async function refreshOpenCodeGoQuota(
+  rpc: CodexRpcLike, provider: OpenCodeGoProvider, minutes: number,
+): Promise<void> {
+  const entry = entryFor(rpc, provider)
+  if (entry.pending) return entry.pending
+  if (Date.now() - entry.at < minutes * 60_000) return
+  entry.at = Date.now()
+  entry.pending = requestOpenCodeGoQuota(rpc, provider).then((quota) => {
+    entry.value = quota
+    for (const listener of entry.listeners) listener(quota)
+  }).finally(() => { entry.pending = undefined })
+  return entry.pending
+}
+
+export function watchOpenCodeGoQuota(
+  rpc: CodexRpcLike, provider: OpenCodeGoProvider, minutes: number, update: (quota: Reading) => void,
+): () => void {
+  const entry = entryFor(rpc, provider)
+  entry.listeners.add(update)
+  if (entry.value !== undefined && Date.now() - entry.at < minutes * 60_000) update(entry.value)
+  void refreshOpenCodeGoQuota(rpc, provider, minutes)
+  return () => { entry.listeners.delete(update) }
+}
