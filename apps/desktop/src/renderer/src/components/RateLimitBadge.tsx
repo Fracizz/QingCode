@@ -42,6 +42,7 @@ import { useTargets } from '../store/targets'
 import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
 import { AgentIcon } from './AgentIcon'
 import { CcusageInstallHint } from './CcusageInstallHint'
+import { CodexAccountChange } from './CodexAccountChange'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -256,6 +257,7 @@ function Body({
           </div>
         ) : agent === 'codex' && (
           <div className="space-y-4">
+            {AGENT_CAPABILITIES[agent].accountSync && <CodexAccountChange targetId={targetId} revision={reportRevision} />}
             <section className="space-y-2" aria-label={t('额度')}>
               <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                 <h3 className="font-semibold">{t('额度')}</h3>

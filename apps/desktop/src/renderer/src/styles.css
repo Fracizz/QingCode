@@ -1088,6 +1088,13 @@ button:disabled {
   display: none;
 }
 
+/* 链接默认会拖走网址，聊天正文中允许从链接文字开始选取。 */
+body:not(.qn-selecting) .qn-chat-selection a[href],
+body.qn-selecting [data-qn-select-scope].qn-chat-selection a[href] {
+  -webkit-user-drag: none;
+  user-select: text;
+}
+
 .qn-chat-selection ::selection,
 .qn-chat-selection ::highlight(qn-chat-annotation) {
   background-color: var(--qn-selection);

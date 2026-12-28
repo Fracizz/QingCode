@@ -129,3 +129,70 @@ it('输入评论时标出原文，引用完成后取消标记和选区', async (
   expect(registry.size).toBe(0)
   expect(document.getSelection()?.isCollapsed).toBe(true)
 })
+
+it('拖选链接文字后不打开链接，普通点击和键盘激活仍有效', async () => {
+  const open = vi.fn()
+  await act(() => root.render(
+    <SelectionLayer onAdd={onAdd}>
+      <a href="#file" onClick={open}>文件路径</a>
+    </SelectionLayer>,
+  ))
+  const link = host.querySelector('a')!
+  const click = (detail: number) => link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail }))
+  document.getSelection()!.selectAllChildren(link)
+  expect(click(1)).toBe(false)
+  expect(open).not.toHaveBeenCalled()
+  click(0)
+  document.getSelection()!.removeAllRanges()
+  click(1)
+  expect(open).toHaveBeenCalledTimes(2)
+})
+
+it('流式追加、收尾重排后保留反向选区和批注，原文改变后不再引用', async () => {
+  const show = (text: string, complete = false) => act(() => root.render(
+    <SelectionLayer onAdd={onAdd}>
+      <div data-chat-item="reply" className="qn-markdown" style={{ overflowX: 'visible', overflowY: 'visible' }}>
+        <p style={{ overflowX: 'visible', overflowY: 'visible' }}>{complete ? <strong>{text}</strong> : text}</p>
+      </div>
+    </SelectionLayer>,
+  ))
+  await show('第一段回复')
+  const selection = document.getSelection()!
+  const node = host.querySelector('p')!.firstChild!
+  selection.setBaseAndExtent(node, 4, node, 1)
+  await show('第一段回复还在继续')
+  expect(selection.toString()).toBe('一段回')
+  expect(selection.anchorOffset).toBe(4)
+  expect(selection.focusOffset).toBe(1)
+  await act(() => host.querySelector('p')!.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+  expect(toolbar()).not.toBeNull()
+  await show('第一段回复还在继续。', true)
+  await nextFrame()
+  expect(selection.toString()).toBe('一段回')
+  expect(toolbar()).not.toBeNull()
+  await act(() => toolbar()!.querySelector('button')!.click())
+  await show('第一段回复还在继续。后文', true)
+  await nextFrame()
+  expect(toolbar()?.querySelector('input')).not.toBeNull()
+  expect(selection.isCollapsed).toBe(true)
+  await show('第二段文字已替换', true)
+  await nextFrame()
+  expect(toolbar()).toBeNull()
+  expect(onAdd).not.toHaveBeenCalled()
+})
+
+it('左键按下后首个移动前恰好完成排版，仍从按下的字开始选择', async () => {
+  const show = (complete: boolean) => act(() => root.render(
+    <SelectionLayer onAdd={onAdd}>
+      <div className="qn-markdown">{complete ? <p>流式正文</p> : <span>流式正文</span>}</div>
+    </SelectionLayer>,
+  ))
+  await show(false)
+  const selection = document.getSelection()!
+  host.firstElementChild!.setAttribute('data-qn-select-scope', '')
+  selection.collapse(host.querySelector('span')!.firstChild, 2)
+  await show(true)
+  expect(selection.anchorNode).toBe(host.querySelector('p')!.firstChild)
+  expect(selection.anchorOffset).toBe(2)
+  expect(selection.isCollapsed).toBe(true)
+})

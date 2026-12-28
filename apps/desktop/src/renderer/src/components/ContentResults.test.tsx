@@ -50,6 +50,24 @@ it('debounces and cancels jobs, lists offline hosts and confirms archive restore
     expect(searchJump.get()?.hit.threadId).toBe('abc')
   } finally { await act(() => root.unmount()) }
 })
+it('高亮多词和特殊字符，缩短命中前的长文本，打开时保留完整定位片段', async () => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const open = vi.fn(async () => {})
+  const snippet = '长消息'.repeat(12) + 'NEM 对应 a.b，另有 axb、nem'
+  try {
+    await act(() => root.render(<ContentResults desktop={null} query="nem a.b" projects={[project]}
+      selectedProjectId="p" selectedTargetId="t" targets={[{ id: 't', name: 'Local', ready: true, supported: true }]}
+      open={open} rpc={async () => ({ hits: [{ ...hit, snippet }], done: true, scanned: 1, total: 1 })} />))
+    await act(() => vi.advanceTimersByTimeAsync(301))
+    const button = host.querySelector<HTMLButtonElement>('[data-search-result]')!
+    expect(Array.from(button.querySelectorAll('mark'), (el) => el.textContent)).toEqual(['NEM', 'a.b', 'nem'])
+    expect(button.textContent).not.toContain(snippet)
+    await act(() => button.click())
+    expect(searchJump.get()?.hit.snippet).toBe(snippet)
+  } finally { await act(() => root.unmount()) }
+})
+
 it('reads earlier pages until the requested role and occurrence are visible', async () => {
   const host = document.createElement('div')
   const root = createRoot(host)

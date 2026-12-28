@@ -233,3 +233,32 @@ it('上滚接近顶部只请求一次，失败后等待用户手动重试', asyn
     await cleanup()
   }
 })
+
+it('拖选和保留选区时暂停自动贴底，清除选区后继续跟随新消息', async () => {
+  const { root, rows, scroller, measure, cleanup } = historyFixture()
+  function Conversation({ flow }: { flow: TurnEntry[] }) {
+    const history = useChatHistory({ flow, chatKey: 'selection', loadEarlierHistory: async () => {} })
+    return <div ref={history.scrollRef}><div ref={history.contentRef}>
+      {history.visibleFlow.map(({ key }) => <div key={key} data-chat-entry={key}>消息正文</div>)}
+    </div></div>
+  }
+  const show = (count: number) => act(() => root.render(<Conversation flow={messages(0, count)} />))
+  const selection = document.getSelection()!
+  try {
+    await show(10)
+    measure()
+    scroller().setAttribute('data-qn-select-scope', '')
+    await show(11)
+    expect(scroller().scrollTop).toBe(0)
+    selection.selectAllChildren(rows()[2]!)
+    scroller().removeAttribute('data-qn-select-scope')
+    await show(12)
+    expect(scroller().scrollTop).toBe(0)
+    selection.removeAllRanges()
+    await show(13)
+    expect(scroller().scrollTop).toBe(60)
+  } finally {
+    selection.removeAllRanges()
+    await cleanup()
+  }
+})

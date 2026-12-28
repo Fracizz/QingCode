@@ -5,7 +5,9 @@ export type AppUpdateInstallStage = 'verifying' | 'starting'
 export type AppUpdateInstallResult = 'started' | 'unavailable' | 'invalid' | 'launch-failed'
 
 export interface AppUpdatesApi {
-  check(): Promise<AppUpdate | null>
+  /** 集成版没有 Beta 包。 */
+  betaDefault(): Promise<boolean | null>
+  check(allowBeta?: boolean): Promise<AppUpdate | null>
   download(version: string, source: UpdateSource, onProgress: (progress: AppUpdateDownloadProgress) => void): Promise<boolean>
   install(version: string, onProgress: (stage: AppUpdateInstallStage) => void): Promise<AppUpdateInstallResult>
 }

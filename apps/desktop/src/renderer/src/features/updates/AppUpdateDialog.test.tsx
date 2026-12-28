@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { saveBetaPreference } from './betaUpdates'
 import { saveUpdateCheck } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -17,6 +18,7 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
   let reportDownload!: Parameters<AppUpdatesApi['download']>[2]
   let reportInstall!: Parameters<AppUpdatesApi['install']>[1]
   const updates = {
+    betaDefault: async () => false,
     check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
       version: '0.1.0',
       notes: { zh: '升级说明' },
@@ -41,7 +43,9 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
   const status = () => document.querySelector('[role="status"]')?.textContent
 
   try {
+    saveBetaPreference(true)
     await act(() => root.render(<AppUpdateDialog ready />))
+    expect(updates.check).toHaveBeenCalledWith(true)
     await click('下载更新')
     await act(() => reportDownload({ stage: 'downloading', received: 512, total: 1024 }))
     expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
@@ -88,8 +92,9 @@ it('关闭两项后启动与定时均不检查，手动检查仍可用', async (
     await act(() => root.render(<AppUpdateDialog ready />))
     await act(() => { vi.advanceTimersByTime(86_400_000) })
     expect(check).not.toHaveBeenCalled()
+    saveBetaPreference(false)
     await act(() => checkForAppUpdates())
-    expect(check).toHaveBeenCalledOnce()
+    expect(check).toHaveBeenCalledExactlyOnceWith(false)
     expect(document.body.textContent).toContain('当前已是最新版本。')
   } finally {
     await act(() => root.unmount())
@@ -106,6 +111,7 @@ it('下载中可改从另一来源下载，旧下载的结果和进度不再覆�
   const root = createRoot(host)
   const runs: Array<{ source: string; report: Parameters<AppUpdatesApi['download']>[2]; finish: (ok: boolean) => void }> = []
   const updates = {
+    betaDefault: async () => false,
     check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
       version: '0.1.0',
       notes: { zh: '升级说明' },

@@ -412,6 +412,7 @@ export function registerTargetMethods(
       return manager.request(targetId, method, scopedThreadParams(method, args, projects, prefs))
     }
     if (method === 'agent.restart') return manager.restartAgent(targetId, args)
+    if (method === 'codex.accountSync') return manager.syncCodexAccount(targetId, args)
     if (method === 'agent.install') return manager.installAgent(targetId, args)
     if (method === 'agent.update') return manager.updateAgent(targetId, args)
     if (method === 'agent.authStatus') {

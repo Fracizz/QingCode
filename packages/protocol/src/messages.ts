@@ -119,6 +119,9 @@ export type WireMessage = ClientMessage | ServerMessage
 
 export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 
+/** 目标机盘符或挂载点。容量按字节计，total 为已用加用户可用空间。 */
+export type DiskUsage = { path: string; used: number; total: number }
+
 export interface ServerMethods extends PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
   ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
   'system.metrics': {
@@ -128,6 +131,8 @@ export interface ServerMethods extends PreviewMethods, WorkspaceMethods, Schedul
       cpuUsage: number | null
       memoryUsed: number
       memoryTotal: number
+      /** 旧服务或不支持采样的平台缺省。 */
+      disks?: DiskUsage[]
     }
   }
   /** 全机进程树的 CPU/内存按终端、对话 Agent、服务自身归集；不含进程名与命令行。 */
@@ -183,6 +188,11 @@ export interface ServerMethods extends PreviewMethods, WorkspaceMethods, Schedul
   'codex.mcpReload': {
     params: { codexHome?: string }
     result: Record<string, never>
+  }
+  /** 仅 IPC。检查时不返回账号，确认时必须携带同一进程、同一账号变化对应的标识。 */
+  'codex.accountSync': {
+    params: { confirm?: string }
+    result: { state: 'unchanged' | 'unknown' | 'restarted' } | { state: 'changed'; confirmation: string }
   }
   'agent.restart': {
     params: ServerMethods['codex.open']['params'] & { agent: AgentKind }

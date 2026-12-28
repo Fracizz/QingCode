@@ -69,7 +69,7 @@ export interface AgentHost {
   /** 只读：进程根，供 system.processes 归集；测试替身可省略。 */
   processRoots?(): { pids: number[]; unattributed: number }
   /** 结束 Agent 并确认进程已退出，返回结束的 Agent 进程 PID；仍有进程存活时抛错，可再次调用重试。 */
-  retire(): Promise<number[]>
+  retire(accountChanged?: boolean): Promise<number[]>
   shutdown(): void
 }
 
@@ -170,6 +170,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   get activeTurns(): number {
     return this.turns
+  }
+
+  protected get hasPendingActivity(): boolean {
+    return this.ids.size > 0 || this.pending.size > 0 || this.runningThreads.size > 0
   }
 
   protected get isClosed(): boolean {
@@ -364,9 +368,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.closeAgent()
   }
 
-  async retire(): Promise<number[]> {
+  async retire(accountChanged = false): Promise<number[]> {
     if (!this.closed) {
-      this.emitExit({ code: null, signal: null }, true)
+      this.emitExit({ code: null, signal: null }, true, accountChanged)
       this.closed = true
       // 客户端保留回放游标，下一实例继续使用同一套递增序号。
       this.clearReplay()
@@ -495,7 +499,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   /** 进程/SDK 退出：未完成请求全部报错，并广播退出事件。 */
-  protected emitExit(info: AgentExitInfo, restarting = false): void {
+  protected emitExit(info: AgentExitInfo, restarting = false, accountChanged = false): void {
     if (this.closed) return
     this.turns = 0
     this.runningThreads.clear()
@@ -519,6 +523,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       code: info.code ?? null,
       signal: info.signal ?? null,
       ...(restarting ? { restarting: true } : {}),
+      ...(accountChanged ? { accountChanged: true } : {}),
       ...(info.message ? { message: redact(info.message) } : {}),
     })
   }

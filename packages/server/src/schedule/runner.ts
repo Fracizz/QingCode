@@ -104,6 +104,7 @@ export class ScheduleRunner {
     private readonly claudeWarmup?: ClaudeWarmup) {}
 
   get busy(): boolean { return this.active !== undefined }
+  busyFor(agent: AgentKind): boolean { return this.active?.agent === agent && !this.active.terminal }
   get preparingTaskId(): string | undefined { return this.active?.sending ? undefined : this.active?.taskId }
   get blocksUpgrade(): boolean { return !!this.active && !this.active.uncertain }
 

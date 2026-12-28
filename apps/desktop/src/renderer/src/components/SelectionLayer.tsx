@@ -18,6 +18,7 @@ import {
   type SelectionSnapshot,
   type ToolbarPosition,
 } from '../lib/selection'
+import { PreserveReplySelection } from './PreserveReplySelection'
 import { IconButton } from './ui'
 
 const annotationHighlightName = 'qn-chat-annotation'
@@ -186,6 +187,16 @@ export function SelectionLayer({
       tabIndex={label ? 0 : undefined}
       className={`qn-chat-selection relative ${className}`}
       onMouseUp={onMouseUp}
+      onClickCapture={(event) => {
+        // Chromium 在链接上拖选后仍会派发 click。保留单击和键盘打开链接的行为。
+        if (!event.detail || !(event.target instanceof Element)) return
+        const link = event.target.closest('a[href]')
+        const selection = link?.ownerDocument.getSelection()
+        if (link && selection?.rangeCount && !selection.isCollapsed && selection.getRangeAt(0).intersectsNode(link)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+      }}
       onContextMenu={(event) => {
         // 触屏长按选字不产生 mouseup，改在长按菜单出现时显示工具条。
         if ((event.nativeEvent as PointerEvent).pointerType === 'touch' && !inToolbar(event.target)) showToolbar()
@@ -259,7 +270,9 @@ export function SelectionLayer({
         </div>
         </div>
       )}
-      {children}
+      <PreserveReplySelection rootRef={rootRef} snapshot={snapshot} commenting={commenting}>
+        {children}
+      </PreserveReplySelection>
     </div>
   )
 }

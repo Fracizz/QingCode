@@ -65,6 +65,7 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
   try {
     const updateInUse = registerAppUpdates(() => contents as never, false)
     expect(mocks.request).not.toHaveBeenCalled()
+    expect(invoke('updates:beta-default')).toBe(variant === 'offline' ? null : false)
     const first = invoke('updates:check')
     const concurrent = invoke('updates:check')
     expect(await first).toMatchObject({ version })
@@ -75,6 +76,12 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
     ])
     expect(await invoke('updates:check')).toMatchObject({ version })
     expect(mocks.request).toHaveBeenCalledTimes(variant === 'offline' ? 2 : 4)
+    if (variant === 'standard') {
+      const previous = invoke('updates:check', false)
+      const switched = invoke('updates:check', true)
+      expect(await previous).toBeNull()
+      expect(await switched).toMatchObject({ version })
+    }
     expect(await invoke('updates:install', version)).toBe('unavailable')
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()

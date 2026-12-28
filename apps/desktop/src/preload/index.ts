@@ -98,7 +98,8 @@ contextBridge.exposeInMainWorld('qn', {
     clean: () => ipcRenderer.invoke('storage:clean'),
   } satisfies StorageApi,
   updates: {
-    check: () => ipcRenderer.invoke('updates:check'),
+    betaDefault: () => ipcRenderer.invoke('updates:beta-default'),
+    check: (allowBeta) => ipcRenderer.invoke('updates:check', allowBeta),
     download: async (version, source, onProgress) => {
       const report = (_event: IpcRendererEvent, progress: Parameters<typeof onProgress>[0]) => onProgress(progress)
       ipcRenderer.on('updates:progress', report)

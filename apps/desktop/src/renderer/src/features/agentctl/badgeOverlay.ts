@@ -12,38 +12,43 @@ const digits = [
   'M.5 8V6.5H1.9Q3.5 6.5 3.5 4.7Q3 5 2 5Q0 5 0 2.5Q0 0 2.5 0T5 2.7V4.7Q5 8 2 8ZM2.5 3.9Q3.6 3.9 3.6 2.5T2.5 1.1T1.4 2.5T2.5 3.9Z',
 ]
 
-// Electron 会把 Windows 任务栏角标缩到 16 × 16。直接按最终尺寸绘制，保留笔画间的空隙。
-export function badgeOverlay(count: number): string | undefined {
+// Windows 的小图标在 96 DPI 下为 16px。按物理像素栅格化，避免把小图放大。
+export function badgeOverlay(count: number, scale = 1): string | undefined {
   if (count <= 0) return
   const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = 16
+  const size = Math.min(80, Math.max(16, Math.round(16 * scale)))
+  canvas.width = canvas.height = size
   const ctx = canvas.getContext('2d')
   if (!ctx) return
+  const px = (value: number) => Math.round(value * size / 16)
   const colors = getComputedStyle(document.documentElement)
   ctx.fillStyle = colors.getPropertyValue('--color-qn-taskbar-badge').trim()
   ctx.beginPath()
-  ctx.arc(8, 8, 8, 0, 2 * Math.PI)
+  ctx.arc(size / 2, size / 2, size / 2, 0, 2 * Math.PI)
   ctx.fill()
   ctx.fillStyle = colors.getPropertyValue('--color-qn-taskbar-badge-text').trim()
 
   const drawDigit = (digit: number, x: number, width: number, height: number) => {
     ctx.save()
-    ctx.translate(x, (16 - height) / 2)
+    ctx.translate(x, (size - height) / 2)
     ctx.scale(width / 5, height / 8)
     ctx.fill(new Path2D(digits[digit]), 'evenodd')
     ctx.restore()
   }
   if (count < 10) {
-    drawDigit(count, 4.5, 7, 10)
+    drawDigit(count, (size - px(7)) / 2, px(7), px(10))
   } else if (count <= 99) {
-    drawDigit(Math.floor(count / 10), 2, 5, 8)
-    drawDigit(count % 10, 9, 5, 8)
+    drawDigit(Math.floor(count / 10), px(2), px(5), px(8))
+    drawDigit(count % 10, size - px(2) - px(5), px(5), px(8))
   } else {
-    // 99+ 的三个字符之间各留一整列底色，加号独立绘制。
-    drawDigit(9, 1, 4, 8)
-    drawDigit(9, 6, 4, 8)
-    ctx.fillRect(11, 7, 4, 1.3)
-    ctx.fillRect(12.75, 5, 1.25, 5)
+    // 两个 9 等宽，加号横竖笔画落在整像素上，避免分数缩放时一边发虚。
+    const width = Math.min(px(4), Math.floor((size - 2 * px(1) - 2) / 3))
+    const stroke = px(1.3)
+    const plus = size - px(1) - width
+    drawDigit(9, px(1), width, px(8))
+    drawDigit(9, Math.round((size - width) / 2), width, px(8))
+    ctx.fillRect(plus, Math.floor((size - stroke) / 2), width, stroke)
+    ctx.fillRect(plus + Math.round((width - stroke) / 2), Math.floor((size - px(5)) / 2), stroke, px(5))
   }
   return canvas.toDataURL()
 }

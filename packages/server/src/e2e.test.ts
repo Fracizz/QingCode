@@ -576,6 +576,43 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     bridge.close()
   }, 60_000)
 
+  it('外部换号只提示，确认后再次检查账号，等待审批时不重启', async () => {
+    const bridge = new Bridge(bundle, stateDir)
+    const fixture = fakeLog + '.email'
+    try {
+      await bridge.hello(token)
+      const opened = await bridge.req('codex.open', { codexPath })
+      await bridge.req('codex.attach', { sinceSeq: opened.lastSeq })
+      const before = await bridge.req('codex.status')
+      const check = (confirm?: unknown) => bridge.req('codex.accountSync', { confirm })
+      expect(await check()).toEqual({ state: 'unchanged' })
+      fs.writeFileSync(fixture, 'second@example.test')
+      const changed = await check()
+      expect(changed).toEqual({ state: 'changed', confirmation: expect.any(String) })
+      expect((await bridge.req('codex.status')).pid).toBe(before.pid)
+      fs.writeFileSync(fixture, 'third@example.test')
+      const current = await check(changed.confirmation)
+      expect(current.state).toBe('changed')
+      expect(current.confirmation).not.toBe(changed.confirmation)
+      bridge.send({ t: 'codex.send', msg: { id: 111, method: 'thread/start' } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).id === 'approval-1')
+      await expect(check(current.confirmation)).rejects.toThrow('任务结束后重试')
+      expect((await bridge.req('codex.status')).pid).toBe(before.pid)
+      bridge.send({ t: 'codex.send', msg: { id: 'approval-1', result: { decision: 'decline' } } })
+      await bridge.take((frame) => frame.t === 'codex.recv' && recvMsg(frame).method === 'turn/completed')
+      expect(await check(current.confirmation)).toEqual({ state: 'restarted' })
+      expect(await bridge.take((frame) => frame.t === 'evt' && frame.name === 'codex.exited')).toMatchObject({
+        payload: { agent: 'codex', restarting: true, accountChanged: true },
+      })
+      expect((await bridge.req('codex.status')).pid).not.toBe(before.pid)
+      expect(await check(current.confirmation)).toEqual({ state: 'unchanged' })
+      expect(JSON.stringify(bridge.all)).not.toContain('@example.test')
+    } finally {
+      fs.rmSync(fixture, { force: true })
+      bridge.close()
+    }
+  }, 30_000)
+
   it('强制重启正在运行的 Codex，取消未决请求并延续回放序号', async () => {
     const bridge = new Bridge(bundle, stateDir)
     const observer = new Bridge(bundle, stateDir)

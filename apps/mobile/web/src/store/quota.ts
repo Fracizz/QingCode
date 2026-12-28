@@ -135,11 +135,13 @@ export function createMobileQuota({
     void queueStorageWrite(key, () => gateway.storageSet(key, null))
   }
 
-  const remember = (targetId: string, agent: 'codex' | 'claude', reading: QuotaReading): void => {
+  const remember = (targetId: string, agent: 'codex' | 'claude', reading: QuotaReading | null): void => {
     const state = get()
     const conn = activeConnection(state)
     if (!conn) return
-    const readings = { ...state.quotaReadings, [sessionKey(targetId, agent)]: reading }
+    const readings = { ...state.quotaReadings }
+    if (reading) readings[sessionKey(targetId, agent)] = reading
+    else delete readings[sessionKey(targetId, agent)]
     // 离线用量页只需要主机的显示信息。
     const targets = (state.targets.length > 0 ? state.targets : state.cachedQuotaTargets)
       .filter(({ id }) => readings[sessionKey(id, 'codex')] || readings[sessionKey(id, 'claude')])
@@ -192,7 +194,8 @@ export function createMobileQuota({
     if (claudeQuotaBlocked(snapshot)) pauseQueues([desktopId, targetId, 'claude'], '当前额度已用完，队列已暂停')
   }
 
-  const clearCodexQuota = (targetId: string): void => {
+  const clearCodexQuota = (targetId: string, accountChanged = false): void => {
+    if (accountChanged) remember(targetId, 'codex', null)
     rateRefresh.delete(targetId)
     usageRefresh.delete(targetId)
     set((state) => {

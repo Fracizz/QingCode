@@ -131,7 +131,7 @@ it('切换角标不会改写手动标记的未读状态', async () => {
   expect(useThreadPrefs.getState().byTarget.local?.unread).toEqual({ 'claude:a': true })
 })
 
-it('Windows 角标直接绘制 16px 图标，超过 99 时保留两个 9，另画加号', () => {
+function mockCanvas() {
   vi.stubGlobal('Path2D', class { constructor(readonly path: string) {} })
   const fill = vi.fn()
   const fillRect = vi.fn()
@@ -140,12 +140,17 @@ it('Windows 角标直接绘制 16px 图标，超过 99 时保留两个 9，另�
   const ctx = { beginPath() {}, arc() {}, save() {}, translate, scale, restore() {}, fill, fillRect }
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
   const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,abc')
-  const render = (count: number) => {
+  return { fill, fillRect, translate, scale, encode }
+}
+
+it('Windows 角标按物理像素绘制，超过 99 时保留两个 9，另画加号', () => {
+  const { fill, fillRect, translate, scale, encode } = mockCanvas()
+  const render = (count: number, dpr = 1) => {
     fill.mockClear()
     fillRect.mockClear()
     translate.mockClear()
     scale.mockClear()
-    badgeOverlay(count)
+    badgeOverlay(count, dpr)
     return fill.mock.calls.filter(([glyph]) => glyph).map(([glyph]) => glyph.path)
   }
   expect(badgeOverlay(0)).toBeUndefined()
@@ -158,11 +163,40 @@ it('Windows 角标直接绘制 16px 图标，超过 99 时保留两个 9，另�
   expect(render(25)).toEqual([...two, ...five])
   expect(render(99)).toEqual([nine, nine])
   expect(fillRect).not.toHaveBeenCalled()
-  expect(render(100)).toEqual([nine, nine])
-  expect(fillRect).toHaveBeenCalledTimes(2)
-  // 5 单位宽的字形缩放后，和下一个字符之间至少保留一整列底色。
-  const [first, second] = translate.mock.calls.map(([x]) => x)
-  const [sx, nextSx] = scale.mock.calls.map(([x]) => x)
-  expect(second - (first + 5 * sx)).toBeGreaterThanOrEqual(1)
-  for (const [x] of fillRect.mock.calls) expect(x - (second + 5 * nextSx)).toBeGreaterThanOrEqual(1)
+  for (const size of [16, 18, 20, 24, 28, 32, 40, 48, 64, 80]) {
+    expect(render(100, size / 16)).toEqual([nine, nine])
+    expect(encode.mock.contexts.at(-1)).toMatchObject({ width: size, height: size })
+    expect(fillRect).toHaveBeenCalledTimes(2)
+    // 5 单位宽的字形缩放后，和下一个字符之间至少保留一整列底色。
+    const [first, second] = translate.mock.calls.map(([x]) => x)
+    const [sx, nextSx] = scale.mock.calls.map(([x]) => x)
+    expect(second - (first + 5 * sx)).toBeGreaterThanOrEqual(1)
+    for (const [x] of fillRect.mock.calls) expect(x - (second + 5 * nextSx)).toBeGreaterThanOrEqual(1)
+  }
+})
+
+it('Windows 跨屏后在未读数不变时重画，关闭后不再生成图标', async () => {
+  const { encode } = mockCanvas()
+  const media = new EventTarget()
+  vi.stubGlobal('matchMedia', () => media)
+  vi.stubGlobal('devicePixelRatio', 1)
+  vi.stubGlobal('qn', { platform: 'win32', setChatBadge: send })
+  useChatBadgePreference.getState().setEnabled(true)
+  useThreadPrefs.getState().setUnread('local', 'pi:a', true)
+  stop = startChatBadge()
+  await Promise.resolve()
+  expect(encode.mock.contexts.at(-1)).toMatchObject({ width: 16, height: 16 })
+  vi.stubGlobal('devicePixelRatio', 1.75)
+  media.dispatchEvent(new Event('change'))
+  await Promise.resolve()
+  expect(encode.mock.contexts.at(-1)).toMatchObject({ width: 28, height: 28 })
+  expect(send).toHaveBeenLastCalledWith(1, 'data:image/png;base64,abc')
+  useChatBadgePreference.getState().setEnabled(false)
+  await Promise.resolve()
+  vi.stubGlobal('devicePixelRatio', 2)
+  media.dispatchEvent(new Event('change'))
+  await Promise.resolve()
+  expect(send.mock.calls).toHaveLength(3)
+  expect(send).toHaveBeenLastCalledWith(0, undefined)
+  expect(encode).toHaveBeenCalledTimes(2)
 })

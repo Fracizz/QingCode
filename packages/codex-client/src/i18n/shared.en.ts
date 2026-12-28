@@ -393,6 +393,8 @@ export default {
   '交互预览不可用，已显示静态页面': 'Interactive preview unavailable. Showing the static page.',
   '仅支持内嵌脚本，外部脚本未加载': 'Only inline scripts are supported. External scripts were not loaded.',
   '发行版下载': 'Release downloads',
+  '允许获取 Beta 版': 'Allow beta updates',
+  '开启后，手动和自动检查都会包含 Beta 版。关闭后只检查正式版，不会降级。': 'Include beta releases in manual and automatic checks. Turning this off checks only for stable releases and never downgrades the app.',
   '启动时检查更新': 'Check for updates at startup',
   '启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。': 'Check when the app starts. Startup and periodic checks together run at most once every 24 hours.',
   '定期检查更新': 'Check for updates periodically',

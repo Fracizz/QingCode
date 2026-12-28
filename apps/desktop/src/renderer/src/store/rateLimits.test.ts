@@ -84,6 +84,10 @@ it('桌面重开时从本地恢复最后一次有效读数，Agent 退出后仍�
       backend.listeners.get('server.evt')?.({ targetId: 'cached-host', name: 'server.restarted' })
       expect(useRateLimits.getState().quotaReadings[cacheKey]).toEqual(reading)
       expect(useRateLimits.getState().byTarget['cached-host']?.snapshot).toBeNull()
+      backend.listeners.get('server.evt')?.({ targetId: 'cached-host', name: 'codex.exited',
+        payload: { agent: 'codex', restarting: true, accountChanged: true } })
+      expect(useRateLimits.getState().quotaReadings[cacheKey]).toBeUndefined()
+      expect(JSON.parse(storage.get('qn-quota-readings')!)[cacheKey]).toBeUndefined()
     } finally {
       dispose()
     }

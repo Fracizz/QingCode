@@ -73,6 +73,29 @@ describe('拖选限定', () => {
     expect(el('doc').hasAttribute('data-qn-select-scope')).toBe(false)
   })
 
+  it('按下后正文被替换仍使用原面板，拖动中面板卸载也不会让后续文字无法选中', () => {
+    const chat = el('chat')
+    fire(el('first'), 'pointerdown')
+    fire(el('first'), 'selectstart')
+    el('first').remove()
+    fire(el('code'), 'pointermove')
+    expect(chat.hasAttribute('data-qn-select-scope')).toBe(true)
+    chat.remove()
+    const selection = document.getSelection()!
+    selection.selectAllChildren(el('doc-text'))
+    fire(el('doc-text'), 'pointerup')
+    expect(selection.toString()).toBe('文档')
+    expect(chat.hasAttribute('data-qn-select-scope')).toBe(false)
+    expect(document.body.classList.contains('qn-selecting')).toBe(false)
+
+    fire(el('doc-text'), 'pointerdown')
+    fire(el('doc-text'), 'selectstart')
+    fire(el('doc-text'), 'pointermove')
+    expect(el('doc').hasAttribute('data-qn-select-scope')).toBe(true)
+    fire(el('doc-text'), 'pointercancel')
+    expect(document.body.classList.contains('qn-selecting')).toBe(false)
+  })
+
   it('输入框内拖选和没有起选文字的拖动不介入', () => {
     fire(el('input'), 'pointerdown')
     fire(el('input'), 'selectstart')

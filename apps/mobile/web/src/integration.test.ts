@@ -189,6 +189,14 @@ describe('模拟网关全链路', () => {
       expect(atTargetRead?.cachedQuotaTargets.map(({ id }) => id)).toEqual(['local'])
       expect(atTargetRead?.rateLimits).toEqual({})
       expect(useApp.getState().quotaReadings['codex:local']?.updatedAt).toBe(updatedAt)
+      before.handleGatewayEvent({ name: 'server.evt', payload: {
+        targetId: 'local', name: 'codex.exited', payload: { agent: 'codex', restarting: true, accountChanged: true },
+      } })
+      expect(useApp.getState().quotaReadings['codex:local']).toBeUndefined()
+      await vi.waitFor(async () => {
+        const saved = await gateway.storageGet(`quotaReadings.${first.id}`)
+        expect(JSON.parse(saved!).readings).toEqual({})
+      })
       await before.activate(second.id)
       expect(useApp.getState().quotaReadings).toEqual({})
       expect(request.mock.calls.map(([, method]) => method)).toEqual(['targets.list', 'mobile.agents', 'targets.list', 'mobile.agents'])

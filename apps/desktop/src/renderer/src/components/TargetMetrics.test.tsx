@@ -76,3 +76,29 @@ it('切换到较旧的目标机后丢弃前一台的响应并停止轮询', asyn
   expect(host.textContent).toBe('')
   expect(host.querySelector('button')).toBeNull()
 })
+
+it('磁盘严格超过 95% 才在底栏警告，列出全部超限盘，恢复后隐藏', async () => {
+  const disk = { path: '/', used: 9500, total: 10000 }
+  request.mockResolvedValue({ ...snapshot, disks: [disk] })
+  await act(() => root.render(metrics('remote')))
+  expect(host.textContent).not.toContain('磁盘')
+
+  request.mockResolvedValue({ ...snapshot, disks: [{ ...disk, used: 9501 }] })
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
+  expect(host.querySelector('.text-qn-warn')?.textContent).toBe('磁盘 >95%')
+
+  request.mockResolvedValue({ ...snapshot, disks: [
+    { path: 'C:\\', used: 96 * GiB, total: 100 * GiB },
+    { path: 'D:\\', used: 32 * GiB, total: 32 * GiB },
+    disk,
+  ] })
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
+  const warning = host.querySelector('.text-qn-warn')
+  expect(warning?.textContent).toBe('磁盘 100%')
+  expect(warning?.getAttribute('data-qn-tip')).toBe('D:\\ · 100% · 32 GiB / 32 GiB\nC:\\ · 96% · 96 GiB / 100 GiB')
+
+  request.mockResolvedValue({ ...snapshot, disks: [disk, { ...disk, total: 0 }, null] })
+  await act(() => vi.advanceTimersByTimeAsync(5_000))
+  expect(host.textContent).not.toContain('磁盘')
+  expect(host.textContent).toContain('CPU 23.4%')
+})

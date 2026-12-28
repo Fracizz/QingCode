@@ -352,6 +352,12 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           return
         }
         const agent = exitedAgentOf(payload.name, payload.payload)
+        if (agent === 'codex' && (payload.payload as { accountChanged?: boolean } | null)?.accountChanged) {
+          const quotaReadings = { ...get().quotaReadings }
+          delete quotaReadings[currentQuotaReadingKey(payload.targetId, agent)]
+          set({ quotaReadings })
+          saveQuotaCache(quotaReadings)
+        }
         if (agent) get().reset(payload.targetId, agent)
       })
 

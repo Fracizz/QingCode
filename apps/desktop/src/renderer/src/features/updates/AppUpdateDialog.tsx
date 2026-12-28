@@ -8,6 +8,7 @@ import { LoadingIcon } from '../../components/LoadingIcon'
 import { Logo } from '../../components/shell/Logo'
 import { ErrorNote, Modal, Spinner } from '../../components/ui'
 import { formatBytes } from '../../lib/attachments'
+import { readBetaPreference } from './betaUpdates'
 import { Segmented } from '../settings/fields'
 
 export { checkForAppUpdates } from '@qn/codex-client'
@@ -56,8 +57,9 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       setUpdate(null)
       setPhase({ kind: 'checking' })
     }
-    void bridge.check().then((latest) => {
-      if (!active) return
+    const preference = readBetaPreference()
+    void bridge.check(preference).then((latest) => {
+      if (!active || (!manual && preference !== readBetaPreference())) return
       if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
       setError(undefined)
       setUpdate(latest)

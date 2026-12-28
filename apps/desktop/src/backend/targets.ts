@@ -583,6 +583,10 @@ export class TargetManager {
     return this.requestManagement(id, 'agent.restart', params, '请通过本机或 SSH 连接重启 Agent')
   }
 
+  syncCodexAccount(id: string, params: unknown): Promise<unknown> {
+    return this.requestManagement(id, 'codex.accountSync', params, '请通过本机或 SSH 连接重启 Agent', 45_000)
+  }
+
   async probeAgentAuth(id: string, params: unknown, configured: boolean): Promise<unknown> {
     const session = this.sessions.get(id)
     const agent = agentOf(params)

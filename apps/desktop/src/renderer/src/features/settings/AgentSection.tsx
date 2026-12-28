@@ -10,6 +10,7 @@ import type {
 } from '../../../../shared/backendApi'
 import { configuredAgentOpen } from '../../../../shared/agentOpenConfig'
 import { AgentIcon } from '../../components/AgentIcon'
+import { CodexAccountChange } from '../../components/CodexAccountChange'
 import { RefreshIcon } from '../../components/LoadingIcon'
 import { Select } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
@@ -111,6 +112,7 @@ function AgentRow({
   const connection = useTargets((state) => state.states[targetId])
   const [auth, setAuth] = useState<{ key: string; connection: typeof connection; status: AgentAuthStatus }>()
   const [checkingAuth, setCheckingAuth] = useState(false)
+  const [accountRevision, setAccountRevision] = useState(0)
   const [confirmRestart, setConfirmRestart] = useState(false)
   const [restart, setRestart] = useState<{ busy?: boolean; done?: string; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
@@ -147,6 +149,7 @@ function AgentRow({
   }
 
   const detectAuth = async () => {
+    if (AGENT_CAPABILITIES[info.id].accountSync) setAccountRevision((value) => value + 1)
     setCheckingAuth(true)
     try {
       const status = await queryAgentAuth(targetId, info.id, { path: pathDraft, configDir: configDraft }, provider, true)
@@ -177,6 +180,7 @@ function AgentRow({
     try {
       const result = await call('server.req', { targetId, method: 'agent.restart', params }) as ServerResult<'agent.restart'>
       setRestart({ done: restartSummary(result) })
+      if (AGENT_CAPABILITIES[info.id].accountSync) setAccountRevision((value) => value + 1)
       setProbe({ busy: false })
       setAuth(undefined)
       setConfirmRestart(false)
@@ -337,6 +341,8 @@ function AgentRow({
             {t('强制重启')}
           </button>
         </div>
+        {open && !expanded && AGENT_CAPABILITIES[info.id].accountSync && connected && restartAllowed &&
+          <CodexAccountChange targetId={targetId} revision={accountRevision} />}
         <div role="status" className="empty:hidden">
           {!probe.busy && probe.result?.found && (
             <span className="flex items-start gap-1.5 break-all text-ui-sm text-qn-muted">
@@ -696,7 +702,7 @@ export function AgentSection({ visible, searching, onCheckAgents }: {
               ))}
             </ul>
             <p className="mt-2">
-              {t('「检测安装」只运行可执行文件的 --version，「检测认证」只运行官方程序的登录状态命令。两者都不会开启对话或消耗额度，QingCode 也不会读取登录凭据。')}
+              {t('「检测安装」只查询版本，「检测认证」通过官方程序查询登录状态。切换 Codex 账号后，可在这里或用量详情中检查并重启空闲的 Codex。检测不会开启对话或读取登录凭据。')}
             </p>
             {onCheckAgents && (
               <button type="button" className="qn-button-subtle qn-button-sm mt-2.5" onClick={onCheckAgents}>

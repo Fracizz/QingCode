@@ -35,6 +35,9 @@ it('只提供当前渠道中具有有效平台安装包的 Next 新版本', asyn
     { source: 'GitHub', size: 120, sha256: hash },
   ] })
   expect(await findAppUpdate('0.0.3-beta.9', 'windows', read)).toMatchObject({ version: '0.0.6-beta.10' })
+  expect(await findAppUpdate('0.0.3', 'windows', read, '', true)).toMatchObject({ version: '0.0.6-beta.10' })
+  expect(await findAppUpdate('0.0.3-beta.9', 'windows', read, '', false)).toMatchObject({ version: '0.0.4' })
+  expect(await findAppUpdate('0.0.5-beta.1', 'windows', read, '', false)).toBeNull()
   expect(await findAppUpdate('0.0.3-beta.9', 'android', read)).toMatchObject({ version: '0.0.3' })
   expect(await findAppUpdate('0.0.3', 'android', read)).toBeNull()
   expect(read).toHaveBeenCalledWith(github)
@@ -126,7 +129,7 @@ it('本地测试用集成版也只查询 GitHub 正式版', async () => {
     release('0.0.6-beta.2', platformAsset('0.0.6-beta.2', 'x64-offline.exe')),
     release('0.0.5', platformAsset('0.0.5', 'x64-offline.exe')),
   ])
-  const update = await findAppUpdate('0.0.4-beta.1', 'windows-offline', read, 'qingcode/next')
+  const update = await findAppUpdate('0.0.4-beta.1', 'windows-offline', read, 'qingcode/next', true)
   expect(read).toHaveBeenCalledExactlyOnceWith(github)
   expect(update).toMatchObject({ version: '0.0.5', assets: [{ source: 'GitHub' }] })
 })

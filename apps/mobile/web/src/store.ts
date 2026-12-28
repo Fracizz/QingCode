@@ -3672,7 +3672,7 @@ export const useApp = create<AppState>((set, get, api) => {
                 ...(restarting ? { openErrorCode: undefined } : {}),
               }))
             }
-            if (agent === null || agent === 'codex') quota.clearCodex(targetId)
+            if (agent === null || agent === 'codex') quota.clearCodex(targetId, isRecord(payload.payload) && payload.payload.accountChanged === true)
             if (agent === null || agent === 'claude') quota.clearClaude(targetId)
           }
           return

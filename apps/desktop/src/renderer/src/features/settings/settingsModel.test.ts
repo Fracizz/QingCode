@@ -231,6 +231,7 @@ describe('filterSettings', () => {
     expect(filterSettings('telemetry 24').itemIds).toEqual(['startup'])
     expect(filterSettings('遥测 每周').itemIds).toEqual(['intervalDays'])
     expect(filterSettings('手动检查').sections).toEqual([{ id: 'about', itemIds: ['softwareUpdate'] }])
+    expect(filterSettings('beta').itemIds).toContain('allowBeta')
     expect(filterSettings('启动时检查更新').itemIds).toEqual(['startup'])
     expect(filterSettings('webgl').itemIds).toEqual(['terminalGpuAcceleration'])
     expect(filterSettings('webgl').sections).toEqual([{ id: 'terminal', itemIds: ['terminalGpuAcceleration'] }])

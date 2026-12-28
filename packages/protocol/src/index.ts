@@ -26,6 +26,7 @@ export type {
 export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
+  DiskUsage,
   NotificationSnapshot,
   AgentAuthStatus,
   BackgroundTask,

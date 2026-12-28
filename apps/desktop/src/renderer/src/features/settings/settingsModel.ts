@@ -533,8 +533,8 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'showResourceMetrics',
     section: 'appearance',
     title: t('底栏资源占用'),
-    description: t('在底栏显示目标机的 CPU 与内存占用，点开可查看各项目与 Agent 的明细。关闭后不再采样。'),
-    keywords: ['资源', 'CPU', '内存', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
+    description: t('底栏显示目标机的 CPU 和内存占用，磁盘占用超过 95% 时显示警告。点开可查看各磁盘、项目和 Agent 的明细。关闭后停止采样。'),
+    keywords: ['资源', 'CPU', '内存', '磁盘', 'disk', '底栏', '状态栏', '占用', 'resource', 'memory', 'status bar', 'usage'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
     id: 'resourceRefreshSeconds',
@@ -705,6 +705,13 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     title: t('软件更新'),
     description: t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
     keywords: ['检查更新', '手动检查', 'check for updates'], // i18n-ignore: 双语搜索关键词
+  },
+  {
+    id: 'allowBeta',
+    section: 'about',
+    title: t('允许获取 Beta 版'),
+    description: t('开启后，手动和自动检查都会包含 Beta 版。关闭后只检查正式版，不会降级。'),
+    keywords: ['测试版', '预发布', 'beta'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'startup',

@@ -58,8 +58,13 @@ function chatAnchorTop(scroll: HTMLElement, anchor: HTMLElement): number {
   return Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
 }
 
-function editingMessage(scroll: HTMLElement): boolean {
-  const editor = scroll.ownerDocument.activeElement?.closest('[data-chat-revision]')
+function pauseAutoScroll(scroll: HTMLElement): boolean {
+  // 拖选、复制和写批注时让正文留在鼠标下方，其他面板的选区不影响本对话。
+  if (scroll.hasAttribute('data-qn-select-scope')) return true
+  const document = scroll.ownerDocument
+  const selection = document.getSelection()
+  if (selection && !selection.isCollapsed && scroll.contains(selection.anchorNode)) return true
+  const editor = document.activeElement?.closest('[data-chat-revision], [data-qn-selection]')
   return !!editor && scroll.contains(editor)
 }
 
@@ -183,7 +188,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (!visible || !scroll || !content || typeof ResizeObserver === 'undefined') return
     // 图片、折叠工具组和输入框都能改变视口，只有正在跟随最新消息时才自动贴底。
     const observer = new ResizeObserver(() => {
-      if (following.current && !editingMessage(scroll)) scroll.scrollTop = bottomOf(scroll)
+      if (following.current && !pauseAutoScroll(scroll)) scroll.scrollTop = bottomOf(scroll)
     })
     observer.observe(scroll)
     observer.observe(content)
@@ -250,7 +255,7 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
           },
         })
       }
-    } else if (following.current && !hasNewer && !editingMessage(scroll)) {
+    } else if (following.current && !hasNewer && !pauseAutoScroll(scroll)) {
       scroll.scrollTop = bottomOf(scroll)
       previousTop.current = scroll.scrollTop
     }

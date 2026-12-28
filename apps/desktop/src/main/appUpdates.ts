@@ -172,27 +172,32 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
   const offline = enabled && JSON.parse(readFileSync(join(app.getAppPath(), 'package.json'), 'utf8')).qnPackageVariant === 'offline'
   const directory = join(app.getPath('userData'), 'app-updates')
   let offer: AppUpdate | null = null
-  let currentCheck: Promise<AppUpdate | null> | undefined
+  let currentCheck: { allowBeta: boolean; result: Promise<AppUpdate | null> } | undefined
   let staged: { version: string; file: string; sha256: string } | undefined
   let busy = false
   let active: { version: string; source: UpdateSource; controller: AbortController; done: Promise<unknown> } | undefined
 
-  const check = () => {
-    if (!enabled) return Promise.resolve(null)
-    if (!currentCheck) {
-      currentCheck = findAppUpdate(app.getVersion(), offline ? 'windows-offline' : 'windows', async (url) =>
-        JSON.parse(await readText(url, 8 * 1024 * 1024)),
-      ).then((latest) => {
-        offer = latest
-        return latest
-      }).finally(() => { currentCheck = undefined })
-    }
-    return currentCheck
-  }
+  const betaDefault = offline ? null : app.getVersion().includes('-beta.')
+  ipcMain.handle('updates:beta-default', (event) =>
+    event.senderFrame === windowContents()?.mainFrame ? betaDefault : null)
 
-  ipcMain.handle('updates:check', (event) => {
-    if (event.senderFrame !== windowContents()?.mainFrame) return null
-    return check()
+  ipcMain.handle('updates:check', (event, preference: unknown) => {
+    if (!enabled || event.senderFrame !== windowContents()?.mainFrame) return null
+    const allowBeta = !offline && (typeof preference === 'boolean' ? preference : betaDefault === true)
+    if (currentCheck?.allowBeta === allowBeta) return currentCheck.result
+
+    // 切换通道后，旧请求不能覆盖新请求的可下载版本。
+    const result = findAppUpdate(app.getVersion(), offline ? 'windows-offline' : 'windows',
+      async (url) => JSON.parse(await readText(url, 8 * 1024 * 1024)), undefined, allowBeta,
+    ).then((latest) => {
+      if (currentCheck?.result !== result) return null
+      offer = latest
+      return latest
+    }).finally(() => {
+      if (currentCheck?.result === result) currentCheck = undefined
+    })
+    currentCheck = { allowBeta, result }
+    return result
   })
 
   ipcMain.handle('updates:download', async (event, version: unknown, source: unknown) => {

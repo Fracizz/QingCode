@@ -32,6 +32,7 @@ import { registerLocalFileOpen } from './localFileOpen'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
 import { dimColor, parseScrim } from './windowChrome'
+import { setTaskbarOverlay } from './taskbarOverlay'
 
 addEnglishMessages(nodeMessages)
 
@@ -323,7 +324,7 @@ function setChatBadge(window: BrowserWindow, count: number, overlay?: string): v
     }
     if (window.isDestroyed()) return
     const icon = count && overlay ? nativeImage.createFromDataURL(overlay) : null
-    window.setOverlayIcon(icon, icon ? t('{count} 个对话未读或待处理', { count }) : '')
+    setTaskbarOverlay(window, icon, icon ? t('{count} 个对话未读或待处理', { count }) : '')
   } catch {
     // 不支持角标的桌面环境仍可独立使用系统通知。
   }

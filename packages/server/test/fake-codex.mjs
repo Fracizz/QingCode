@@ -3,6 +3,7 @@
 import fs from 'node:fs'
 
 const logPath = process.argv[2] ?? ''
+const email = logPath && fs.existsSync(logPath + '.email') ? fs.readFileSync(logPath + '.email', 'utf8') : 'first@example.test'
 const scheduleCwd = process.argv[2] === '--schedule-cwd' ? process.argv[3] : undefined
 const write = (msg) => process.stdout.write(`${JSON.stringify(msg)}\n`)
 const log = (text) => {
@@ -28,6 +29,10 @@ function handle(msg) {
     return
   }
   if (msg.method === 'initialized') return
+  if (msg.method === 'account/read' && msg.params?.refreshToken === false) {
+    write({ id: msg.id, result: { account: { type: 'chatgpt', email } } })
+    return
+  }
   if (msg.method === 'plugin/installed') {
     write({ id: msg.id, result: {
       marketplaces: [{

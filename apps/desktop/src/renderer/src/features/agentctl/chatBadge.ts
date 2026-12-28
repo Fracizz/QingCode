@@ -92,6 +92,8 @@ export function startChatBadge(): (() => void) | undefined {
   if (!send) return
   const count = createBadgeCounter()
   let last = -1
+  let lastScale = 0
+  const windows = window.qn.platform === 'win32'
   let expanded = isTerminalDockExpanded()
   let disposed = false
   let queued = false
@@ -103,15 +105,25 @@ export function startChatBadge(): (() => void) | undefined {
       if (disposed) return
       const total = count()
       const value = useChatBadgePreference.getState().enabled ? total : 0
-      if (last === value) return
+      const scale = windows && value ? window.devicePixelRatio : 0
+      if (last === value && lastScale === scale) return
       last = value
-      send(value, value && window.qn.platform === 'win32' ? badgeOverlay(value) : undefined)
+      lastScale = scale
+      send(value, scale ? badgeOverlay(value, scale) : undefined)
     })
   }
   const reveal = () => {
     readVisibleResults()
     sync()
   }
+  // 窗口移到另一块屏幕时，即使未读数没变也要按新的 DPI 重画。
+  let resolution: MediaQueryList | undefined
+  const watchResolution = () => {
+    resolution = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+    resolution.addEventListener('change', watchResolution, { once: true })
+    sync()
+  }
+  if (windows) watchResolution()
   const off = [
     useChatBadgePreference.subscribe(sync), threadAttention.subscribe(sync), useThreadPrefs.subscribe(sync),
     useTargets.subscribe((s, p) => { if (s.states !== p.states) sync() }),
@@ -142,6 +154,7 @@ export function startChatBadge(): (() => void) | undefined {
   sync()
   return () => {
     disposed = true
+    resolution?.removeEventListener('change', watchResolution)
     for (const stop of off) stop()
     window.removeEventListener('focus', reveal)
     document.removeEventListener('visibilitychange', reveal)

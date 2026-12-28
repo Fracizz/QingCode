@@ -31,6 +31,7 @@ import {
   parseAgentConfigDir,
   type AgentHost,
   type AgentHostHub,
+  type AgentOpenOptions,
 } from './agentHost'
 import { CodexHost, isCodexAvailable } from './codexHost'
 import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
@@ -150,7 +151,7 @@ interface ClientSession {
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
 const ADMIN_METHODS = new Set([
   'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
-  'codex.mcpReload',
+  'codex.mcpReload', 'codex.accountSync',
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
 ])
@@ -522,6 +523,30 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     return session.workspace
   }
 
+  const restartAgent = async (agent: AgentKind, openOptions: AgentOpenOptions, runtime: ScheduleRuntime, accountChanged = false) => {
+    if (restarting.has(agent)) throw new AgentHostError('agent_restarting', 'Agent 正在重启，请稍后重试')
+    schedule.cancelProfile(agent)
+    limitEvents.clear(agent)
+    restarting.add(agent)
+    try {
+      const stoppedPids = await hosts[agent].retire(accountChanged)
+      if (shuttingDown) throw new AgentHostError('server_busy', 'daemon 正在退出')
+      const next = createHost(agent)
+      try {
+        await next.open(openOptions)
+        agentRuntimes[agent] = runtime
+      } finally {
+        if (shuttingDown) next.shutdown()
+        else hosts[agent] = next
+      }
+      const { pid } = next.status()
+      return { stoppedPids, ...(pid === undefined ? {} : { pid }) }
+    } finally {
+      restarting.delete(agent)
+      notifyIdleWaiters()
+    }
+  }
+
   const handleReq = async (session: ClientSession, req: Req): Promise<void> => {
     const { id, method, params } = req
     // 关停期间升级器仍用 ping 等待旧实例退出。
@@ -687,6 +712,20 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           }
           return sendOk(session, id, await agentUpdates.check(params))
         }
+        case 'codex.accountSync': {
+          const host = hosts.codex
+          if (agent !== 'codex' || !(host instanceof CodexHost)) return sendErr(session, id, 'params', 'Invalid agent')
+          const check = await host.checkAccount()
+          if (p?.confirm === undefined || check.state !== 'changed' || p.confirm !== check.confirmation) {
+            return sendOk(session, id, check)
+          }
+          // 复查后再判空闲，到标记重启之间不能让出事件循环。
+          if (shuttingDown || host !== hosts.codex || runner.busyFor(agent) || installing.has(agent) || !host.canRestartForAccount) {
+            return sendErr(session, id, 'agent_busy', 'Codex 正在运行，请在任务结束后重试')
+          }
+          await restartAgent('codex', host.restartOptions, host.currentRuntime, true)
+          return sendOk(session, id, { state: 'restarted' })
+        }
         case 'agent.restart':
         case 'codex.open': {
           const restart = method === 'agent.restart'
@@ -714,28 +753,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const codexHome = parseAgentConfigDir(openOptions.codexHome, 'CODEX_HOME')
           const claudeConfigDir = parseAgentConfigDir(openOptions.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
           const runtime = { codexPath, claudePath, piPath, codexHome, claudeConfigDir }
-          if (restart) {
-            schedule.cancelProfile(agent)
-            limitEvents.clear(agent)
-            restarting.add(agent)
-            try {
-              const stoppedPids = await hosts[agent].retire()
-              if (shuttingDown) return sendErr(session, id, 'server_busy', 'daemon 正在退出')
-              const next = createHost(agent)
-              try {
-                await next.open(openOptions)
-                agentRuntimes[agent] = runtime
-              } finally {
-                if (shuttingDown) next.shutdown()
-                else hosts[agent] = next
-              }
-              const { pid } = next.status()
-              return sendOk(session, id, { stoppedPids, ...(pid === undefined ? {} : { pid }) })
-            } finally {
-              restarting.delete(agent)
-              notifyIdleWaiters()
-            }
-          }
+          if (restart) return sendOk(session, id, await restartAgent(agent, openOptions, runtime))
           if (!runner.matchesOpen(agent, runtime)) {
             return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
           }

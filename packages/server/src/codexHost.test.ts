@@ -3,9 +3,21 @@ import os from 'node:os'
 import path from 'node:path'
 import { encodeFrame, MAX_FRAME_BYTES, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { CodexHost, describeCodexExit } from './codexHost'
+import { codexAccountIdentity, CodexHost, describeCodexExit } from './codexHost'
 import { agentConfigEnv, parseAgentConfigDir } from './agentHost'
 import { ProjectExtraDirs } from './projectDirs'
+
+it('账号只比较可辨认的邮箱或认证类型，不因升降套餐和空值误报', () => {
+  const identity = (email: unknown, planType: string) => codexAccountIdentity({ account: { type: 'chatgpt', email, planType } })
+  const initial = identity('a@example.test', 'plus')
+  expect(initial).toBeTruthy()
+  expect(initial).not.toContain('a@example.test')
+  expect(identity(' A@example.test ', 'pro')).toBe(initial)
+  expect(identity('b@example.test', 'pro')).not.toBe(initial)
+  expect(identity(null, 'plus')).toBeUndefined()
+  expect(codexAccountIdentity({ account: null })).toBeUndefined()
+  expect(codexAccountIdentity({ account: { type: 'apiKey' } })).toBe('apiKey')
+})
 
 const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const readline = require('node:readline');

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -89,8 +90,17 @@ export function quoteCmdToken(value: string): string {
 const INIT_TIMEOUT_MS = 10_000
 const MANAGED_REQUEST_TIMEOUT_MS = 25_000
 const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
+
+// 只保留官方账号展示字段的内存摘要。套餐变化不能说明换号，API key 之间也无法区分。
+export function codexAccountIdentity(response: unknown): string | undefined {
+  const account = asRecord(asRecord(response)?.account)
+  if (account?.type === 'apiKey') return 'apiKey'
+  if (account?.type !== 'chatgpt' || typeof account.email !== 'string' || !account.email.trim()) return
+  return createHash('sha256').update(account.email.trim().toLowerCase()).digest('hex')
+}
+
 /**
- * 一个 daemon 只有一个 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
+ * 一个 daemon 只有一个常驻 codex app-server 子进程；initialize / initialized 由 daemon 自己做，
  * 客户端只见 JSON-RPC 业务消息。
  */
 export class CodexHost extends JsonRpcAgentHost {
@@ -113,6 +123,9 @@ export class CodexHost extends JsonRpcAgentHost {
   private managedRequestId = 0
   private codexHome: string | undefined
   private configuredPath: string | undefined
+  private initialAccount?: Promise<string | undefined>
+  private checkingAccount?: Promise<string | undefined>
+  private accountChange?: { identity: string; confirmation: string }
   private openQueue: Promise<unknown> = Promise.resolve()
   private replacingChild = false
   private shuttingDown = false
@@ -138,6 +151,45 @@ export class CodexHost extends JsonRpcAgentHost {
 
   /** 定时任务也会启动进程，额度推送对应的配置可能与上次客户端连接不同。 */
   get currentRuntime() { return { codexHome: this.codexHome, codexPath: this.configuredPath } }
+
+  get canRestartForAccount(): boolean {
+    return this.initDone && !this.replacingChild && !this.shuttingDown && !this.isClosed &&
+      !this.activeTurns && !this.hasPendingTurns && !this.hasScheduledWork && !this.backgroundTasks &&
+      !this.hasPendingActivity && !this.managedRequests.size
+  }
+
+  get restartOptions() {
+    return { ...this.currentRuntime, codexPromptSuggestions: this.experimentalSuggestions, codexBackgroundTasks: this.experimentalBackgroundTerminals }
+  }
+
+  /** 常驻进程可能仍持有旧登录态。用同一程序和目录短暂握手，不连接客户端或启动会话。 */
+  private async freshAccount(): Promise<string | undefined> {
+    const probe = new CodexHost({ send() {}, broadcastRecv() {}, broadcastEvt() {}, log() {} })
+    try {
+      await probe.open(this.currentRuntime)
+      return await probe.initialAccount
+    } catch {
+      return undefined
+    } finally {
+      probe.shutdown()
+    }
+  }
+
+  async checkAccount() {
+    const child = this.child
+    const initial = await this.initialAccount
+    if (!initial || !child || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
+    const check = this.checkingAccount ??= this.freshAccount()
+    const identity = await check
+    if (this.checkingAccount === check) this.checkingAccount = undefined
+    if (!identity || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
+    if (identity === initial) {
+      this.accountChange = undefined
+      return { state: 'unchanged' } as const
+    }
+    if (this.accountChange?.identity !== identity) this.accountChange = { identity, confirmation: randomUUID() }
+    return { state: 'changed', confirmation: this.accountChange.confirmation } as const
+  }
 
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
     const active = (id: unknown) => matches(typeof id === 'string' ? this.threadCwds.get(id) : undefined)
@@ -513,6 +565,8 @@ export class CodexHost extends JsonRpcAgentHost {
       this.initDone = true
       this.initializeResult = msg.result ?? null
       this.sendToAgent({ method: 'initialized' })
+      this.initialAccount = this.requestManaged('account/read', { refreshToken: false }, 3_000)
+        .then(codexAccountIdentity, () => undefined)
       init.resolve()
       return
     }
@@ -802,6 +856,9 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   private clearRequestState(): void {
+    this.initialAccount = undefined
+    this.checkingAccount = undefined
+    this.accountChange = undefined
     for (const pending of this.managedRequests.values()) {
       clearTimeout(pending.timer)
       pending.reject(new AgentHostError('agent_unavailable', 'Codex 已退出，请重新打开后重试'))
