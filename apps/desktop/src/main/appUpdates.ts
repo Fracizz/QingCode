@@ -200,6 +200,15 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     return result
   })
 
+  // 换源等待旧文件清理时，取消也要阻止排队的新下载。
+  let cancelGeneration = 0
+  ipcMain.handle('updates:cancel', (event) => {
+    const contents = windowContents()
+    if (!contents || event.senderFrame !== contents.mainFrame) return
+    cancelGeneration++
+    active?.controller.abort()
+  })
+
   ipcMain.handle('updates:download', async (event, version: unknown, source: unknown) => {
     const contents = windowContents()
     const update = offer
@@ -209,9 +218,11 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
     if (staged?.version === update.version) return true
     // 下载中改选另一来源：中断当前下载，等它清理完文件后从新来源重下。
     if (busy && active?.version === update.version && active.source !== selected.source) {
+      const generation = cancelGeneration
       const previous = active
       previous.controller.abort()
       await previous.done.catch(() => undefined)
+      if (generation !== cancelGeneration) return 'cancelled'
       if (staged?.version === update.version) return true
     }
     if (busy) return false
@@ -227,7 +238,9 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       const file = join(directory, selected.name)
       await rm(file, { force: true })
       try {
-        staged = { version: update.version, ...(await downloadInstaller(selected, file, report, controller.signal)) }
+        const installer = await downloadInstaller(selected, file, report, controller.signal)
+        controller.signal.throwIfAborted()
+        staged = { version: update.version, ...installer }
       } catch (error) {
         await rm(file, { force: true }).catch(() => undefined)
         throw error
@@ -242,7 +255,7 @@ export function registerAppUpdates(windowContents: () => WebContents | undefined
       await run
       return true
     } catch (error) {
-      if (controller.signal.aborted) return false
+      if (controller.signal.aborted) return 'cancelled'
       throw error
     }
   })

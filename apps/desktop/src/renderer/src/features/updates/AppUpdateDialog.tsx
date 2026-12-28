@@ -26,6 +26,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const [downloaded, setDownloaded] = useState<string>()
   const [phase, setPhase] = useState<Phase>()
   const activeOperation = useRef(false)
+  const [cancelling, setCancelling] = useState(false)
   const downloadRun = useRef(0)
   const [error, setError] = useState<string>()
   const [locale, setLocale] = useState(getLocale)
@@ -95,15 +96,30 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     try {
       const ok = await window.qn?.updates?.download(update.version, source, report)
       if (!current()) return
+      if (ok === 'cancelled') return
       if (!ok) throw new Error()
       setDownloaded(update.version)
     } catch {
       if (current()) setError(t('下载或校验更新失败，请重试。'))
     } finally {
       if (current()) {
+        setCancelling(false)
         activeOperation.current = false
         setPhase(undefined)
       }
+    }
+  }
+
+  const cancelDownload = async () => {
+    const run = downloadRun.current
+    setCancelling(true)
+    try {
+      // 下载请求在主进程清理完成后返回，届时才允许重试。
+      await window.qn!.updates!.cancel()
+    } catch {
+      if (run !== downloadRun.current || !activeOperation.current) return
+      setCancelling(false)
+      setError(t('取消下载失败'))
     }
   }
 
@@ -139,7 +155,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
     : installerReady ? t('安装包已校验，可以安装') : undefined
   const sources = update ? orderUpdateSources(update.assets, getLocale()) : []
   const selected = sources.find((asset) => asset.source === chosenSource) ?? sources[0]
-  const alternatives = progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
+  const alternatives = !cancelling && progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
 
   return (
@@ -184,6 +200,11 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
                 {t('改从 {source} 下载', { source: asset.source })}
               </button>
             ))}
+            {progress && (
+              <button type="button" className="qn-button-subtle" disabled={cancelling} onClick={() => void cancelDownload()}>
+                {cancelling ? t('正在取消下载…') : t('取消下载')}
+              </button>
+            )}
             <button type="button" className="qn-button-subtle" onClick={() => setOpen(false)}>
               {downloading ? t('后台下载') : t('稍后')}
             </button>

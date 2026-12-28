@@ -86,6 +86,18 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
     await expect(invoke('updates:download', version, 'GitHub')).rejects.toThrow('integrity')
     expect(mocks.spawn).not.toHaveBeenCalled()
 
+    const abort = vi.fn()
+    mocks.request.mockImplementationOnce(() => Object.assign(new EventEmitter(), {
+      setHeader: vi.fn(), abort, end: vi.fn(),
+    }))
+    const pending = invoke('updates:download', version, 'GitHub')
+    await vi.waitFor(() => expect(mocks.request.mock.results.at(-1)?.value.abort).toBe(abort))
+    await invoke('updates:cancel')
+    expect(await pending).toBe('cancelled')
+    expect(abort).toHaveBeenCalled()
+    await expect(readFile(join(directory, 'app-updates', name))).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await invoke('updates:install', version)).toBe('unavailable')
+
     packageBytes = payload
     expect(await invoke('updates:download', version, 'GitHub')).toBe(true)
     const file = join(directory, 'app-updates', name)

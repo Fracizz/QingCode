@@ -98,6 +98,7 @@ contextBridge.exposeInMainWorld('qn', {
     clean: () => ipcRenderer.invoke('storage:clean'),
   } satisfies StorageApi,
   updates: {
+    cancel: () => ipcRenderer.invoke('updates:cancel'),
     betaDefault: () => ipcRenderer.invoke('updates:beta-default'),
     check: (allowBeta) => ipcRenderer.invoke('updates:check', allowBeta),
     download: async (version, source, onProgress) => {

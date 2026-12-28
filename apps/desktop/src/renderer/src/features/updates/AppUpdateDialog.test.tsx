@@ -18,6 +18,7 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
   let reportDownload!: Parameters<AppUpdatesApi['download']>[2]
   let reportInstall!: Parameters<AppUpdatesApi['install']>[1]
   const updates = {
+    cancel: vi.fn<AppUpdatesApi['cancel']>(),
     betaDefault: async () => false,
     check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
       version: '0.1.0',
@@ -109,8 +110,9 @@ it('下载中可改从另一来源下载，旧下载的结果和进度不再覆�
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const runs: Array<{ source: string; report: Parameters<AppUpdatesApi['download']>[2]; finish: (ok: boolean) => void }> = []
+  const runs: Array<{ source: string; report: Parameters<AppUpdatesApi['download']>[2]; finish: (ok: boolean | 'cancelled') => void }> = []
   const updates = {
+    cancel: vi.fn<AppUpdatesApi['cancel']>(),
     betaDefault: async () => false,
     check: vi.fn<AppUpdatesApi['check']>().mockResolvedValue({
       version: '0.1.0',
@@ -144,7 +146,14 @@ it('下载中可改从另一来源下载，旧下载的结果和进度不再覆�
     await act(() => runs[0]!.finish(false))
     expect(status()).toBe('正在从 Gitee 下载')
     expect(document.body.textContent).not.toContain('下载或校验更新失败')
-    await act(() => runs[1]!.finish(true))
+    await click('取消下载')
+    expect(updates.cancel).toHaveBeenCalledOnce()
+    expect(document.body.textContent).toContain('正在取消下载…')
+    await act(() => runs[1]!.finish('cancelled'))
+    expect(status()).toBeUndefined()
+    expect(document.body.textContent).not.toContain('下载或校验更新失败')
+    await click('下载更新')
+    await act(() => runs[2]!.finish(true))
     expect(status()).toBe('安装包已校验，可以安装')
   } finally {
     await act(() => root.unmount())
