@@ -58,6 +58,7 @@ import { PiModelCatalog } from './modelCatalog'
 import { listPiSessions, sameCwd, type PiSessionInfo } from './sessions'
 import { piCommands, piSkills } from './skills'
 import { resolvePiPrompt } from './turnInput'
+import { generatePiTitle, titleArgs, titleTopic } from './autoTitle'
 import { userEcho } from './userText'
 import { PI_REVERT_COMMAND, piRevertArgs } from './historyRevert'
 import {
@@ -90,6 +91,7 @@ interface PiSession extends PiHistorySession {
   awaitingPrompt?: { turnId: string; task: Promise<RpcRecord>; interrupted?: true }
   /** pi 会等首条对话消息才创建文件。 */
   unsaved?: true
+  autoTitle?: { turnId?: string; topic?: string; model?: { provider: string; modelId: string } }
   pendingUserItem?: UserMessageIdentity
   pendingSteers: Map<string, { item: V2Item; turnId: string }>
   initialNotices?: Json[]
@@ -390,6 +392,7 @@ export class PiHost extends JsonRpcAgentHost {
     const id = scalarText(data.sessionId)
     const sessionFile =
       typeof data.sessionFile === 'string' && data.sessionFile ? data.sessionFile : undefined
+    if (!ephemeral && !data.sessionName) session.autoTitle = {}
     if (sessionFile && !ephemeral) session.unsaved = true
     if (id !== pendingId) this.sessions.delete(pendingId)
     session.meta = {
@@ -597,6 +600,9 @@ export class PiHost extends JsonRpcAgentHost {
       session.state.order.push(userItemId)
       this.notify({ method: 'turn/started', params: { threadId, turn } })
       const nativeCommand = prompt.message.trimStart().startsWith('/')
+      if (session.autoTitle && !nativeCommand && !session.autoTitle.turnId) {
+        session.autoTitle = { turnId, topic: titleTopic(params.input) }
+      }
       if (nativeCommand) session.refreshModelsAfterRun = true
       const request = rpc.command('prompt', prompt as unknown as RpcRecord)
       pendingPrompt = session.awaitingPrompt = { turnId, task: request }
@@ -630,6 +636,34 @@ export class PiHost extends JsonRpcAgentHost {
     return { turn }
   }
 
+  private async nameFirstTurn(session: PiSession, turnId: string): Promise<void> {
+    const job = session.autoTitle
+    const rpc = session.rpc
+    const pi = this.pi
+    if (!job || job.turnId !== turnId || !rpc || !pi) return
+    const { id, cwd } = session.meta
+    const current = () => session.autoTitle === job && this.opened && session.rpc === rpc &&
+      this.sessions.get(id) === session && !session.meta.name && !this.metas.get(id)?.name
+    try {
+      if (!job.topic || !job.model || !current()) return
+      const options: PiRpcOptions = { command: pi, cwd, extraArgs: titleArgs, log: () => {} }
+      const worker = this.options.createRpc?.(options) ?? new PiRpcProcess(options)
+      this.rpcProcesses.add(worker)
+      worker.onExit(() => this.rpcProcesses.delete(worker))
+      const name = await generatePiTitle(worker, job.topic, job.model)
+      if (!name || !current()) return
+      // 扩展也可能直接给原生会话改名，写入前再核对身份和名称。
+      const state = await rpc.command('get_state')
+      const data = asRecord(state.data)
+      if (state.success !== true || data?.sessionId !== id || data.sessionName || !current()) return
+      await this.saveName(session, rpc, name)
+    } catch {
+      // 标题失败保留首条消息预览，不改变已完成轮次的状态。
+    } finally {
+      if (session.autoTitle === job) delete session.autoTitle
+    }
+  }
+
   private async threadRename(params: Json): Promise<Json> {
     const threadId = scalarText(params.threadId)
     const name = scalarText(params.name).trim()
@@ -637,10 +671,18 @@ export class PiHost extends JsonRpcAgentHost {
     const meta = await this.metaFor(threadId)
     if (meta.ephemeral) throw new AgentRpcError(-32602, '临时对话不能重命名')
     const session = this.sessionFor(threadId, meta)
+    // 手动改名一经发起就取消自动写入，包括等待 RPC 回执的窗口。
+    delete session.autoTitle
     const rpc = await this.ensureRpc(session)
+    return this.saveName(session, rpc, name)
+  }
+
+  private async saveName(session: PiSession, rpc: PiRpcProcess, name: string): Promise<Json> {
+    const threadId = session.meta.id
     const response = await rpc.command('set_session_name', { name })
     if (response.success !== true) throw new AgentRpcError(-32603, 'pi 未能重命名对话')
-    meta.name = name
+    const meta = this.metas.get(threadId)
+    if (meta) meta.name = name
     session.meta.name = name
     this.touch(session)
     this.notify({ method: 'thread/name/updated', params: { threadId, threadName: name } })
@@ -1087,6 +1129,14 @@ export class PiHost extends JsonRpcAgentHost {
     }
     const ctx = { threadId: session.meta.id, turnId: session.turnId, cwd: session.meta.cwd }
     if (event.type === 'message_update' || event.type === 'message_end') this.turnTiming.meter(ctx)?.pi(event, performance.now())
+    if (session.autoTitle?.turnId === ctx.turnId && event.type === 'message_end') {
+      const message = asRecord(event.message)
+      if (message?.role === 'assistant' && message.stopReason === 'stop') {
+        const provider = scalarText(message.provider)
+        const modelId = scalarText(message.model)
+        if (provider && modelId) session.autoTitle.model = { provider, modelId }
+      }
+    }
     const mapped = mapPiEventSafe(event, ctx, session.state)
     session.state = mapped.state
     for (const note of mapped.notifications) this.notify(note)
@@ -1098,7 +1148,11 @@ export class PiHost extends JsonRpcAgentHost {
       if (mapped.turnEnd.status === 'completed' && !session.meta.ephemeral && session.stopping?.turnId !== ctx.turnId) {
         session.promptSuggestion = { ...session.promptSuggestion, turnId: ctx.turnId, userItemId: openingUserItemId(session.state) }
         this.notifyPromptSuggestion(session)
-      } else delete session.promptSuggestion
+        void this.nameFirstTurn(session, ctx.turnId)
+      } else {
+        delete session.promptSuggestion
+        if (session.autoTitle?.turnId === ctx.turnId) session.autoTitle = {}
+      }
       delete session.pendingUserItem
       this.historyPages.clear(session.meta.id)
       this.historyMessages.clear(session.meta.id)
@@ -1217,6 +1271,7 @@ export class PiHost extends JsonRpcAgentHost {
   private finishTurn(session: PiSession, status: string, error: string | null): void {
     const turnId = session.turnId
     if (!turnId) return
+    if (session.autoTitle?.turnId === turnId) session.autoTitle = {}
     const ctx = { threadId: session.meta.id, turnId, cwd: session.meta.cwd }
     if (session.compacting && status === 'interrupted') {
       const item = session.state.items[`${turnId}-compact`]

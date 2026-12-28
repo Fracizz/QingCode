@@ -46,7 +46,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode`，或整份目录都缺少此字段（旧缓存、别名表）时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |
 | 归档 / 恢复 | ✓ | ✓ | ✓ | Claude 的终端、终端聊天和 SDK 模式均支持。Claude 和 pi 的归档标记由目标机 daemon 保存，不改写会话文件。 |
 | 永久删除（仅桌面） | ◐ | ✓ | ✗ | Claude 仅 SDK 模式支持，终端和终端聊天可归档。pi RPC 文档没有删除命令。 |
-| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。 |
+| 重命名 | ◐ | ✓ | ✓ | Claude 在原终端使用 `/rename` 持久改名，SDK 模式支持 `thread/name/set`。pi 使用 `set_session_name`。QingCode 新建的 pi 持久结构化对话在首轮成功后用同一模型额外请求一次简短标题，手动名称优先。 |
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |

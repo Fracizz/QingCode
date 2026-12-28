@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import type { AgentHostHub } from '../agentHost'
 import { createPiHost } from './host'
 import { PI_REVERT_COMMAND } from './historyRevert'
-import type { PiExitInfo, PiRpcProcess, PiRpcOptions, RpcRecord } from './rpc'
+import { PiRpcProcess, type PiExitInfo, type PiRpcOptions, type RpcRecord } from './rpc'
 import type { PiSessionInfo } from './sessions'
 
 interface FakeRpc extends PiRpcProcess {
@@ -1579,3 +1579,108 @@ describe('PiHost qingcode/commands/list', () => {
     h.host.shutdown()
   })
 })
+
+it.skipIf(process.env.QN_PI_E2E !== '1')('真实 pi 首轮自动命名写入原会话，不增加聊天消息', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'qn-pi-title-'))
+  const sent: { msg: ServerMessage }[] = []
+  const events: RpcRecord[] = []
+  const host = createPiHost({
+    send: (_, msg) => sent.push({ msg }),
+    broadcastRecv: (_, msg) => events.push(msg as RpcRecord),
+    broadcastEvt: () => {},
+    log: () => {},
+  }, {
+    createRpc: options => new PiRpcProcess({
+      ...options,
+      extraArgs: [...options.extraArgs ?? [], '--session-dir', cwd, '--no-extensions', '--no-tools', '--no-mcp', '--no-context-files'],
+    }),
+  })
+  try {
+    await host.open({})
+    host.handleClientMessage(1, { id: 1, method: 'thread/start', params: { cwd } })
+    await expect.poll(() => responseFor(sent, 1)?.result, { timeout: 15_000 }).toBeTruthy()
+    const { thread } = responseFor(sent, 1)?.result as { thread: { id: string } }
+    host.handleClientMessage(1, { id: 2, method: 'turn/start', params: {
+      threadId: thread.id, input: [{ type: 'text', text: '用一句话说明如何给数据库建立索引' }],
+    } })
+    await expect.poll(() => events.map(e => e.method), { timeout: 60_000 }).toContain('thread/name/updated')
+    const { threadName } = events.find(e => e.method === 'thread/name/updated')!.params as RpcRecord
+    expect(threadName).toBeTruthy()
+    const files = readdirSync(cwd, { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.jsonl'))
+    expect(files).toHaveLength(1)
+    const rows = readFileSync(join(cwd, files[0]!), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(rows).toContainEqual(expect.objectContaining({ type: 'session_info', name: threadName }))
+    expect(rows.filter(row => row.message?.role === 'user')).toHaveLength(1)
+  } finally {
+    host.shutdown()
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 10 })
+  }
+}, 90_000)
+
+it.each(['成功', '手动改名', '原生已有名称', '标题无效', '中断', '临时会话'] as const)(
+  'pi 首轮异步命名只尝试一次，%s', async scenario => {
+    const h = harness()
+    const threadId = 'fake-session'
+    const names: unknown[] = []
+    const request = (id: number, method: string, params: RpcRecord) =>
+      h.host.handleClientMessage(1, { id, method, params: { threadId, ...params } })
+    const input = [
+      { type: 'text', text: '如何修复登录超时' },
+      { type: 'text', text: PROJECT_TOOL_GUIDE_START + '\n工具说明' },
+    ]
+    const assistant = { role: 'assistant', provider: 'test', model: 'example', stopReason: 'stop', content: [{ type: 'text', text: '检查配置' }] }
+    try {
+      await h.host.open({})
+      request(1, 'thread/start', { cwd: '/work', ephemeral: scenario === '临时会话' })
+      await flush()
+      const main = h.rpc()
+      const finish = (aborted = false) => {
+        main.emit({ type: 'message_end', message: assistant })
+        main.emit({ type: 'agent_settled', aborted })
+      }
+      const commands: [string, RpcRecord][] = []
+      h.state.handleCommand = (type, payload) => {
+        commands.push([type, payload])
+        if (type === 'set_session_name') names.push(payload.name)
+        if (type === 'get_state' && scenario === '原生已有名称') {
+          return { success: true, data: { sessionId: threadId, sessionName: '原名' } }
+        }
+      }
+      request(2, 'turn/start', { input })
+      await flush()
+      finish(scenario === '中断')
+      await flush()
+      expect(h.broadcasts.some(e => e.msg.method === 'turn/completed')).toBe(true)
+      if (scenario === '中断' || scenario === '临时会话') {
+        expect(h.rpc()).toBe(main)
+        return
+      }
+      const worker = h.rpc()
+      expect(worker).not.toBe(main)
+      expect(h.rpcOptions.at(-1)?.extraArgs).toEqual(expect.arrayContaining(['--no-tools', '--no-session', '--no-extensions']))
+      expect(commands).toContainEqual(['set_model', { provider: 'test', modelId: 'example' }])
+      const prompt = commands.filter(([type]) => type === 'prompt').at(-1)?.[1].message
+      expect(prompt).toContain(input[0]!.text)
+      expect(prompt).not.toContain('工具说明')
+      if (scenario === '手动改名') {
+        request(3, 'thread/name/set', { name: '手动' })
+        await flush()
+      }
+      const text = scenario === '标题无效' ? '第一行\n第二行' : '“登录超时排查”'
+      worker.emit({ type: 'message_end', message: { ...assistant, content: [{ type: 'text', text }] } })
+      worker.emit({ type: 'agent_settled' })
+      await flush()
+      expect(worker.running).toBe(false)
+      const expected = scenario === '成功' ? ['登录超时排查'] : scenario === '手动改名' ? ['手动'] : []
+      expect(names).toEqual(expected)
+      expect(h.broadcasts.filter(e => e.msg.method === 'thread/name/updated').map(e => e.msg.params))
+        .toEqual(expected.map(threadName => ({ threadId, threadName })))
+      request(4, 'turn/start', { input })
+      await flush()
+      finish()
+      await flush()
+      expect(h.rpc()).toBe(worker)
+      expect(names).toEqual(expected)
+    } finally { h.host.shutdown() }
+  },
+)
