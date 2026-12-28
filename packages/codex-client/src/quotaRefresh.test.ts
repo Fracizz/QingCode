@@ -20,16 +20,19 @@ describe('自动读取额度', () => {
     expect(policy.begin('local:claude', 'claude', 'automatic', true, now + QUOTA_IDLE_MS + 1)).toBe(true)
   })
 
-  it('Codex 默认自动间隔 30 分钟，手动读取最短间隔两分钟，重置确认可以立即读取', () => {
+  it('Codex 默认自动间隔 30 分钟，手动读取最短间隔 5 分钟，重置确认可以立即读取', () => {
     const policy = new QuotaRefreshPolicy()
     const key = 'local:codex'
     const now = 2_000_000
     policy.observe(key, { agent: 'codex', active: true, idleForMs: null, attached: true }, now)
     expect(policy.begin(key, 'codex', 'automatic', true, now)).toBe(true)
     expect(policy.begin(key, 'codex', 'automatic', true, now + 120_000)).toBe(false)
-    expect(policy.begin(key, 'codex', 'manual', true, now + 119_999)).toBe(false)
-    expect(policy.begin(key, 'codex', 'manual', true, now + 120_000)).toBe(true)
-    const revalidatedAt = now + 120_001
+    const manualAt = now + 5 * 60_000
+    expect(policy.begin(key, 'codex', 'manual', true, manualAt - 1)).toBe(false)
+    expect(policy.begin(key, 'codex', 'manual', true, manualAt)).toBe(true)
+    expect(policy.begin(key, 'codex', 'manual', true, manualAt + 5 * 60_000 - 1)).toBe(false)
+    const revalidatedAt = manualAt + 5 * 60_000
+    expect(policy.begin(key, 'codex', 'manual', true, revalidatedAt)).toBe(true)
     expect(policy.begin(key, 'codex', 'revalidate', true, revalidatedAt)).toBe(true)
     expect(policy.begin(key, 'codex', 'automatic', true, revalidatedAt + 30 * 60_000 - 1)).toBe(false)
     expect(policy.begin(key, 'codex', 'automatic', true, revalidatedAt + 30 * 60_000)).toBe(true)

@@ -11,7 +11,11 @@ const RING = 'M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 
 const CURSOR = { x: 278, y: 336.6, width: 165, height: 57.2, rx: 12 }
 
 /** 应用图标，内联渲染避免额外请求。大尺寸与 branding/icon-desktop.svg 一致，小尺寸与扁平版 branding/icon.svg 一致。 */
-export function Logo({ size = 16, className = '' }: { size?: number; className?: string }) {
+export function Logo({ size = 16, className = '', markOnly = false }: {
+  size?: number
+  className?: string
+  markOnly?: boolean
+}) {
   return (
     <svg
       width={size}
@@ -21,12 +25,12 @@ export function Logo({ size = 16, className = '' }: { size?: number; className?:
       aria-hidden="true"
       className={`shrink-0 ${className}`}
     >
-      {size >= DETAILED_MIN_SIZE ? <DetailedMark /> : (
+      {!markOnly && size >= DETAILED_MIN_SIZE ? <DetailedMark /> : (
         <>
-          <rect width="512" height="512" rx="112" fill="#0A1012" />
+          {!markOnly && <rect width="512" height="512" rx="112" fill="#0A1012" />}
           <g transform={MARK_TRANSFORM}>
-            <path fill="#44E4B6" d={RING} />
-            <rect {...CURSOR} fill="#F6FCFA" />
+            <path fill={markOnly ? 'var(--color-qn-brand)' : '#44E4B6'} d={RING} />
+            <rect {...CURSOR} fill={markOnly ? 'var(--color-qn-text)' : '#F6FCFA'} />
           </g>
         </>
       )}
