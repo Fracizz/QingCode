@@ -192,7 +192,7 @@ function openNotificationSettings(channel?: 'connection') {
     toast(t('请在系统设置中打开 QingCode 的通知设置。'), { tone: 'warn' }))
 }
 
-function NotificationSettings({ background, reportSave }: { background: boolean; reportSave: (ok: boolean) => void }) {
+function NotificationSettings({ background, savingBackground, reportSave }: { background: boolean; savingBackground: boolean; reportSave: (ok: boolean) => void }) {
   const enabled = useMobilePreferences((state) => state.chatNotifications)
   const muted = useMobilePreferences((state) => state.mutedNotifications)
   const update = useMobilePreferences((state) => state.update)
@@ -239,12 +239,12 @@ function NotificationSettings({ background, reportSave }: { background: boolean;
 
   return (
     <>
-      <SwitchRow icon={Bell} title={t('是否通知消息')} checked={enabled}
+      <SwitchRow icon={Bell} title={t('是否通知消息')} checked={enabled} disabled={savingBackground}
         hint={enabled && allowed === false ? blocked : background
-          ? t('通知中不显示对话标题和消息正文。')
+          ? t('通知隐藏对话标题和正文。关闭消息通知也会暂停后台连接。')
           : t('锁屏或切到后台时需开启「后台保持连接」。')}
         onChange={(value) => {
-          reportSave(update({ chatNotifications: value }))
+          reportSave(update({ chatNotifications: value, backgroundWithoutNotifications: false }))
           setAllowed(null)
           if (value) void callDevice('notifications.request').catch(() => setAllowed(false))
         }} />
@@ -403,6 +403,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
     setSavingBackground(true)
     try {
       await callDevice<boolean>('background.set', { enabled })
+      if (!useMobilePreferences.getState().chatNotifications) {
+        reportLocalSave(update({ backgroundWithoutNotifications: enabled }))
+      }
       useApp.setState({ backgroundConnectionEnabled: enabled })
     } catch (err) {
       setBackgroundError(friendlyError(err, t('无法保存后台连接设置')))
@@ -549,7 +552,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
                 <RowText title={t('屏幕常亮')} hint={t('屏幕常亮需要支持此功能的 HTTPS 浏览器。')} />
               </div>
             )}
-            {native && <NotificationSettings background={background} reportSave={reportLocalSave} />}
+            {native && <NotificationSettings background={background} savingBackground={savingBackground} reportSave={reportLocalSave} />}
             {browserBuild && (pushUnavailable ? (
               <div className="qn-setting-row">
                 <RowIcon icon={Bell} />
@@ -563,7 +566,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             ))}
             {native && (
               <SwitchRow icon={Wifi} title={t('后台保持连接')} checked={background} disabled={savingBackground}
-                hint={t('切到后台或锁屏后保持电脑连接，继续处理已排队消息。')} onChange={(value) => void changeBackground(value)} />
+                hint={t('锁屏或切到后台后继续处理排队消息，通知栏会显示连接状态。')} onChange={(value) => void changeBackground(value)} />
             )}
             {background && (getWindowNativePort()?.notificationVersion?.() ?? 0) >= 4 && (
               <button type="button" className="qn-setting-row qn-setting-link" onClick={() => openNotificationSettings('connection')}>

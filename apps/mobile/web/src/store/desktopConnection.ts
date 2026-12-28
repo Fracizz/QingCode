@@ -7,6 +7,7 @@ import type { DraftImage } from '../composerLogic'
 import { offerAccountInvite } from '../accountState'
 import { noteLink, startLinkJournal } from '../linkJournal'
 import { draftFromInfo, hasHubLoginCode, hubRoutedConnection, isHubHost, isValidPairingCode, normalizeFingerprint, parseAddress, parsePairingLink, parsePort } from '../link'
+import { useMobilePreferences } from '../mobilePreferences'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
@@ -147,6 +148,46 @@ type DesktopConnectionContext = Pick<StoreApi<AppState>, 'getState' | 'setState'
   detachQuota: (key: string) => void
   restoreQuotaReadings: (conn: Connection) => Promise<Pick<AppState, 'quotaReadings' | 'cachedQuotaTargets'>>
   removeQuotaReadings: (id: string) => void
+}
+
+/** 保留原生后台开关的选择。消息关闭时，只有用户再次单独开启才允许常驻服务。 */
+export function bindBackgroundConnection({ getState, setState, subscribe }: Pick<StoreApi<AppState>, 'getState' | 'setState' | 'subscribe'>) {
+  const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
+    && !state.connectionVersionErrors[state.activeId]
+  let syncing = Promise.resolve<unknown>(undefined)
+  const sync = (state: AppState) => {
+    const active = hasDesktop(state)
+    const enabled = state.backgroundConnectionEnabled
+    syncing = syncing.then(() => callDevice('background.connection', { active, enabled })).catch(() => undefined)
+  }
+  let revision = 0
+  function refresh() {
+    const current = ++revision
+    const prefs = useMobilePreferences.getState()
+    if (!prefs.chatNotifications && !prefs.backgroundWithoutNotifications) {
+      setState({ backgroundConnectionEnabled: false })
+      return
+    }
+    void callDevice<boolean>('background.get').then((enabled) => {
+      if (current === revision && typeof enabled === 'boolean') setState({ backgroundConnectionEnabled: enabled })
+    }).catch(() => undefined)
+  }
+  refresh()
+  if (hasDesktop(getState())) sync(getState())
+  const stopApp = subscribe((state, previous) => {
+    if (state.backgroundConnectionEnabled !== previous.backgroundConnectionEnabled) revision++
+    else if (hasDesktop(state) === hasDesktop(previous)) return
+    sync(state)
+  })
+  const stopPreferences = useMobilePreferences.subscribe((now, before) => {
+    if (now.chatNotifications !== before.chatNotifications ||
+      now.backgroundWithoutNotifications !== before.backgroundWithoutNotifications) refresh()
+  })
+  return () => {
+    revision++
+    stopApp()
+    stopPreferences()
+  }
 }
 
 export function createDesktopConnection({
@@ -383,17 +424,7 @@ export function createDesktopConnection({
       const mock = isMockGateway()
       set({ mock })
       if (!mock && typeof window !== 'undefined' && window.QnNative) {
-        void callDevice<boolean>('background.get').then((enabled) => {
-          if (typeof enabled === 'boolean') set({ backgroundConnectionEnabled: enabled })
-        }).catch(() => undefined)
-        let syncing = Promise.resolve<unknown>(undefined)
-        const hasDesktop = (state: AppState) => !!state.activeId && !state.needsRepair[state.activeId]
-          && !state.connectionVersionErrors[state.activeId]
-        subscribe((state, previous) => {
-          const active = hasDesktop(state)
-          if (active === hasDesktop(previous)) return
-          syncing = syncing.then(() => callDevice('background.connection', { active })).catch(() => undefined)
-        })
+        bindBackgroundConnection({ getState: get, setState: set, subscribe })
       }
       let queueRetry: ReturnType<typeof setTimeout> | undefined
       const resumeQueues = (attempt = 0) => {

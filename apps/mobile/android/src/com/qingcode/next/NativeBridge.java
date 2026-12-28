@@ -387,7 +387,8 @@ public final class NativeBridge {
       if (setting) callback.setBackgroundConnectionEnabled((Boolean) value);
       else {
         if (!(Boolean) value) DesktopConnectionService.clearEndpoint(this);
-        callback.setDesktopConnectionActive((Boolean) value);
+        // 暂停常驻服务时保留当前事件流端点，重新开启后仍可接管断线恢复。
+        callback.setDesktopConnectionActive((Boolean) value && params.optBoolean("enabled", true));
       }
       return value;
     }

@@ -91,7 +91,7 @@ Android 桌面角标由系统管理。带地址的通知按原标签更新，每
 | `account.reset` | `{}` | `{ok:true}`；删除本机账户密钥 |
 | `background.get` | `{}` | 本机后台保持连接开关，默认 `true` |
 | `background.set` | `{enabled}` | 保存并返回开关值 |
-| `background.connection` | `{active}` | 同步当前是否有选中的电脑，返回 `active`。开关开启且有电脑时，Activity 在 onPause 启动连接服务，onResume 停止服务并撤下常驻通知。 |
+| `background.connection` | `{active,enabled?}` | 同步当前是否有选中的电脑及是否允许后台连接，返回 `active`。`enabled` 省略时按 true 处理，传 false 停止服务并保留前台事件流端点。原生开关开启、页面允许且有电脑时，Activity 在 onPause 启动连接服务，onResume 停止服务并撤下常驻通知。 |
 | `battery.status` | `{}` | `{ignoring}`：本应用是否已在系统电池优化白名单中 |
 | `battery.request` | `{}` | 在前台依次尝试打开电池优化豁免页、电池优化列表页、应用详情页，返回 `{opened:true}`；都不可用时报 `unsupported` |
 | `notifications.request` | `{}` | 主动启用对话通知时请求 Android 13 及以上的通知权限，返回 `true` 表示已处理请求。 |

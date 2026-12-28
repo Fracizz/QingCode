@@ -118,6 +118,7 @@ public final class DesktopConnectionService extends Service {
       background = value;
       if (!value && active != null) {
         active.reset();
+        active.stopForeground(STOP_FOREGROUND_REMOVE);
         active.stopSelf();
         active = null;
       }
@@ -256,6 +257,7 @@ public final class DesktopConnectionService extends Service {
       // 快速切回时 onResume 可能先到。先履行前台服务的启动约定，再结束这次启动。
       showNotification();
       if (!background) {
+        stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf(startId);
         return START_NOT_STICKY;
       }
