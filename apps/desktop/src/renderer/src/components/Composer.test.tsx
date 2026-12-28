@@ -442,7 +442,7 @@ it('运行中默认排队，支持右键选择与备用快捷键，保留手动�
   const root = createRoot(host)
   const onSend = vi.fn()
   const onInterrupt = vi.fn()
-  const render = (value: string, patch: Partial<Pick<ComponentProps<typeof Composer>, 'agent' | 'running' | 'sending' | 'steerBlocked'>> = {}) => act(() => root.render(
+  const render = (value: string, patch: Partial<Pick<ComponentProps<typeof Composer>, 'agent' | 'running' | 'sending' | 'steerBlocked' | 'onScheduleSend'>> = {}) => act(() => root.render(
     <TooltipProvider>
       <Composer suggestionBoundaryRef={createRef<HTMLDivElement>()} agent="codex" value={value} onChange={() => {}}
         onSend={onSend} onInterrupt={onInterrupt} running sending={false} error={null} onClearError={() => {}} {...patch} />
@@ -490,6 +490,17 @@ it('运行中默认排队，支持右键选择与备用快捷键，保留手动�
     await act(() => menuItem('引导')!.click())
     expect(onSend).toHaveBeenCalledWith('补充', 'steer')
     expect(button('排队')).not.toBeNull()
+
+    onSend.mockClear()
+    const onScheduleSend = vi.fn()
+    await render('授权了', { agent: 'pi', onScheduleSend })
+    expect(host.textContent).not.toContain('定时发送')
+    await openSendMenu('排队')
+    expect(menuItem('排队')).toBeDefined()
+    const schedule = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent === '定时发送')
+    await act(() => schedule!.click())
+    expect(onScheduleSend).toHaveBeenCalledOnce()
+    expect(onSend).not.toHaveBeenCalled()
 
     await render('补充', { steerBlocked: true })
     await openSendMenu('排队')

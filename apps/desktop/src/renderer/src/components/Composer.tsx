@@ -2,7 +2,7 @@ import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useStopSendGuard } from '../features/composer/useStopSendGuard'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
+import { ArrowUp, CalendarClock, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -26,7 +26,7 @@ import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../li
 import type { SendMode } from '../store/codex'
 import { ImagePreviewGroup } from './ImagePreview'
 import { LoadingIcon } from './LoadingIcon'
-import { ContextMenuContent, ContextMenuItem, Tip } from './primitives'
+import { ContextMenuContent, ContextMenuItem, ContextMenuSeparator, Tip } from './primitives'
 import { ErrorNote, IconButton } from './ui'
 import { AttachmentChip } from './ComposerAttachmentChip'
 import { SlashMenu } from './ComposerSlashMenu'
@@ -55,6 +55,7 @@ function DesktopComposerResize({ heightKey, onChange }: {
  */
 export function Composer({
   onSend,
+  onScheduleSend,
   onInterrupt,
   continueAction,
   running,
@@ -95,6 +96,7 @@ export function Composer({
   queuedEdit,
 }: {
   onSend: (text: string, mode: SendMode) => void | Promise<boolean>
+  onScheduleSend?: () => void
   onInterrupt: () => void | Promise<void>
   /** 上一轮被停止时，输入框为空的发送键改为继续。 */
   continueAction?: ContinueAction
@@ -237,7 +239,7 @@ export function Composer({
   // pi 原生没有审批机制，必须如实提示，不能伪造审批卡片。
   const noApprovals = !AGENT_CAPABILITIES[agent].approvals || capabilities?.approvals === false
   const showNoApprovals = !terminalScope && noApprovals && (!compact || !!sideScope)
-  const hasSendMenu = running && canSend && !compactionStarting
+  const hasSendMenu = (running || !!onScheduleSend) && canSend && !compactionStarting
   const alignSendMenu = (event: MouseEvent<HTMLElement>) => {
     const button = event.currentTarget.getBoundingClientRect()
     // 右键菜单以指针为锚点，偏移到按钮的右上角，避免点击位置改变摆放。
@@ -585,16 +587,24 @@ export function Composer({
                       <ContextMenuContent aria-label={t('发送方式')} side="top" sideOffset={sendMenuOffset.side}
                         align="end" alignOffset={sendMenuOffset.align} collisionPadding={8}
                         className="qn-chat-float qn-scroll max-h-(--radix-context-menu-content-available-height) overflow-y-auto overscroll-contain">
-                        <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
-                          {modeText.queue.label}
-                        </ContextMenuItem>
-                        <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
-                          onSelect={() => submit('steer')}>
-                          {modeText.steer.label}
-                        </ContextMenuItem>
-                        <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
-                          {modeText.immediate.label}
-                        </ContextMenuItem>
+                        {running && <>
+                          <ContextMenuItem hint={modeText.queue.hint} onSelect={() => submit('queue')}>
+                            {modeText.queue.label}
+                          </ContextMenuItem>
+                          <ContextMenuItem disabled={!canSteer} hint={canSteer ? modeText.steer.hint : t('当前无法引导')}
+                            onSelect={() => submit('steer')}>
+                            {modeText.steer.label}
+                          </ContextMenuItem>
+                          <ContextMenuItem disabled={!canInsert} hint={modeText.immediate.hint} onSelect={() => submit('immediate')}>
+                            {modeText.immediate.label}
+                          </ContextMenuItem>
+                        </>}
+                        {onScheduleSend && <>
+                          {running && <ContextMenuSeparator />}
+                          <ContextMenuItem icon={<CalendarClock size={14} />} onSelect={onScheduleSend}>
+                            {t('定时发送')}
+                          </ContextMenuItem>
+                        </>}
                       </ContextMenuContent>
                     </ContextMenu.Root>
                   ) : sendButton}

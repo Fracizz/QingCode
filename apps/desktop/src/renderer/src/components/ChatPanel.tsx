@@ -20,7 +20,7 @@ import { addTerminalAnnotation, appendProjectFileReference } from '../features/c
 import { useCwdUntrusted } from '../store/projectTrust'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
-import { ChatSchedule } from '../features/schedule/ChatSchedule'
+import { ChatSchedule, type ScheduleSendAction } from '../features/schedule/ChatSchedule'
 import { isSamePath, toWorkspaceRoot } from '../features/explorer/treeModel'
 import { TurnDeliveryCard } from '../features/turnDelivery/TurnDeliveryCard'
 import { approvalAttention } from '../features/turnDelivery/turnDeliveryModel'
@@ -300,6 +300,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   useAutoAgentFallback(visible, draftEmpty)
   const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
+  const [scheduleAction, setScheduleAction] = useState<ScheduleSendAction>()
   const composerInput = useRef<HTMLTextAreaElement>(null)
   let previewAnnotationBlock: string | undefined
   if (browserPreview && !browserPreview.document) {
@@ -540,6 +541,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       )) : <Composer
         key={draftKey}
         queuedEdit={queueEdit.actions}
+        onScheduleSend={scheduleAction?.open}
         piExtensionUi={view?.piExtensionUi}
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
@@ -599,6 +601,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       />}>
         {visible && currentTargetId && currentThreadId && targetState === 'ready' && !terminalLock && !confirmingCurrentThread &&
           <ChatSchedule key={`schedule:${chatKey}`} targetId={currentTargetId} agent={currentAgent} threadId={currentThreadId}
+            onActionChange={setScheduleAction}
             project={project && currentCwd && !untrustedCwd && isSamePath(toWorkspaceRoot(currentCwd), toWorkspaceRoot(project.path))
               ? { ...project, targetName: targets.find(({ id }) => id === currentTargetId)?.name ?? '' } : undefined}
             draft={editing ? undefined : stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} contentWidthClassName={contentWidthClassName} />}

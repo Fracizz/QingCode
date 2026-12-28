@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { CodexRpc, emptyState, pickAccountUsage, pickClaudeSnapshot } from '@qn/codex-client'
+import { CodexRpc, emptyState, pickAccountUsage, pickClaudeSnapshot, toModelOptions } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -7,6 +7,7 @@ import { sessionKey } from '../lib/agents'
 import { call } from '../lib/backend'
 import { BackendCodexTransport } from '../lib/codexTransport'
 import { useCodex } from '../store/codex'
+import { useModels } from '../store/models'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useSettings } from '../features/settings/settingsStore'
 import { useTargets } from '../store/targets'
@@ -107,7 +108,7 @@ it.each(['claude', 'pi'] as const)('选择 %s 后读取对应目标的历史用�
     const history = host.querySelector('[aria-label="目标机历史用量"]')
     expect(history?.textContent).toContain('来源 ccusage')
     expect(history?.textContent).toContain('目标机今日用量41tokens')
-    // Claude 有额度区，用分割线隔开；pi 只有历史用量，不画分割线。
+    // Claude 有额度区，用分割线隔开；此处 pi 未选择 OpenCode，仅显示历史用量。
     expect(history?.parentElement?.classList.contains('border-t')).toBe(agent === 'claude')
     const button = [...host.querySelectorAll('button')].find((item) => item.textContent?.trim() === '刷新')
     await act(() => button?.click())
@@ -174,6 +175,49 @@ it('Claude 额度条标出剩余时间并预测用完时间，目标机未上报
     useSettings.setState(previousSettings, true)
     useTargets.setState(previousTargets, true)
     useRateLimits.setState(previousLimits, true)
+    vi.mocked(call).mockReset()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('pi 按侧聊模型查询 OpenCode Go，刷新失败与切换提供方后撤下旧读数', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = [useTargets.getState(), useCodex.getState(), useModels.getState()] as const
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const transport = new BackendCodexTransport('local', 'pi')
+  const rpc = new CodexRpc(transport)
+  const request = vi.spyOn(rpc, 'request').mockResolvedValueOnce({ windows: [
+    { period: 'rolling', usedPercent: 10, resetsAt: null, limited: false },
+    { period: 'weekly', usedPercent: 8, resetsAt: null, limited: false },
+    { period: 'monthly', usedPercent: 34, resetsAt: null, limited: false },
+  ] }).mockResolvedValueOnce({ error: 'auth' })
+  const key = sessionKey('local', 'pi')
+  const models = toModelOptions(['other/model', 'opencode-go-zen/hy4'].map((model) => ({ id: model, model, displayName: model })), 'pi')
+  vi.mocked(call).mockResolvedValue({})
+  useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
+  useCodex.setState({ sessions: { [key]: {
+    key, targetId: 'local', agent: 'pi', rpc, transport, state: emptyState(), threadsAwaitingResume: new Set(),
+    opened: true, openedConfig: null, opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+  } } })
+  useModels.setState({ lists: { [key]: { models, loading: false, error: null } },
+    threadPrefs: { [key + '#side']: { model: 'opencode-go-zen/hy4', effort: null, serviceTier: null } } })
+  try {
+    await act(() => root.render(<RateLimitDetails agent="pi" targetId="local" threadId="side" />))
+    expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/pi/quota/read', { provider: 'opencode-go-zen' })
+    for (const value of ['5 小时 · 已用 10%', '每周 · 已用 8%', '每月 · 已用 34%', '剩余 66%']) expect(host.textContent).toContain(value)
+    await act(() => host.querySelector('button')!.click())
+    expect(host.textContent).toContain('认证失败')
+    expect(host.textContent).not.toContain('剩余 66%')
+    await act(() => root.render(<RateLimitDetails agent="pi" targetId="local" threadId="main" />))
+    expect(request).toHaveBeenCalledTimes(2)
+    expect(host.textContent).not.toContain('OpenCode Go')
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    useTargets.setState(previous[0], true)
+    useCodex.setState(previous[1], true)
+    useModels.setState(previous[2], true)
     vi.mocked(call).mockReset()
     vi.unstubAllGlobals()
   }

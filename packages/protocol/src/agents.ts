@@ -12,6 +12,8 @@ export type AgentCapabilities = {
   asyncQuestions: boolean
   threadGoals: boolean
   rateLimits: boolean
+  /** pi 的 OpenCode Go 提供方专用，不走通用账号额度 RPC。 */
+  openCodeGoQuota: boolean
   /** 桌面可核对外部换号，用户确认后仅重启空闲进程。 */
   accountSync: boolean
   accessModes: boolean
@@ -127,13 +129,13 @@ export const COMPACT_INSTRUCTIONS_LIMIT = 4096
 
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
-    serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true,
     sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
-    serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
+    serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, claudeFirstTurnReset: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false, accountSync: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
@@ -145,7 +147,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     terminalEffortFlagSince: '2.1.346', agentsSkillsSince: '2.1.356',
   },
   pi: {
-    serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
+    serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, openCodeGoQuota: true, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false, accountSync: false,
     sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',

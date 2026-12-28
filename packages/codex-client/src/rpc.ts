@@ -1,3 +1,4 @@
+import type { OpenCodeGoProvider, OpenCodeGoQuota } from '../../protocol/src/openCodeGo'
 import type { McpControlAction } from '../../protocol/src/messages'
 import { createProgressTimeout, type ProgressTimeout } from '../../protocol/src/progressTimeout'
 import type {
@@ -95,6 +96,7 @@ export type ClientRequestMap = {
     params: GetAccountRateLimitsParams
     result: GetAccountRateLimitsResponse
   }
+  'qingcode/pi/quota/read': { params: { provider: OpenCodeGoProvider }; result: OpenCodeGoQuota }
   'qingcode/claude/quota/read': {
     params: { mode: 'cache' | 'detail' }
     result: GetAccountRateLimitsResponse

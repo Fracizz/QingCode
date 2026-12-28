@@ -1,4 +1,9 @@
 import {
+  AGENT_CAPABILITIES,
+  openCodeGoProvider,
+  openCodeGoView,
+  requestOpenCodeGoQuota,
+  type OpenCodeGoQuota,
   CLAUDE_WAITING_FOR_QUOTA,
   accountReadErrorText,
   accountUsageChart,
@@ -42,6 +47,7 @@ import { ChevronDown } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { agentLabel, enabledAgents, sessionKey } from '../agents'
 import { getGateway } from '../client'
+import { prefsFor, resolveSelection } from '../models'
 import { useApp } from '../store'
 import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { gatewayAvailable } from '../targetConnection'
@@ -242,14 +248,62 @@ export function TargetRateLimits({ targetId, targetName, available }: {
   )
 }
 
+export function usePiQuota(targetId: string, available: boolean, revision: number) {
+  const key = sessionKey(targetId, 'pi')
+  const rpc = useApp((s) => available && AGENT_CAPABILITIES.pi.openCodeGoQuota && s.sessions[key]?.opened
+    ? s.sessions[key].rpc : undefined)
+  const missingModels = useApp((s) => !!rpc && !s.models[key])
+  useEffect(() => {
+    if (missingModels) void useApp.getState().loadModels(targetId, 'pi')
+  }, [missingModels, targetId])
+  const provider = useApp((s) => {
+    if (!rpc) return undefined
+    const models = s.models[key]?.models ?? []
+    const selected = s.selectedAgent === 'pi' && s.selectedTargetId === targetId
+    const threadId = selected ? s.selectedThreadId : null
+    const thread = threadId ? s.sessions[key]?.state.threads[threadId] : undefined
+    const draft = selected && s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined
+    const prefs = prefsFor(s.modelPrefs, 'pi', key, threadId, models, thread?.lastTurnConfig ?? thread?.savedConfig)
+    const model = draft?.prefs?.model ?? draft?.preset?.model ?? resolveSelection(models, prefs).model?.model
+    return openCodeGoProvider(model)
+  })
+  const [reading, setReading] = useState<{ rpc: typeof rpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
+  useEffect(() => {
+    setReading(undefined)
+    if (!rpc || !provider) return
+    let active = true
+    void requestOpenCodeGoQuota(rpc, provider).then((quota) => {
+      if (active) setReading({ rpc, provider, quota })
+    })
+    return () => { active = false }
+  }, [rpc, provider, revision])
+  if (!rpc || !provider) return null
+  return openCodeGoView(reading?.rpc === rpc && reading.provider === provider ? reading.quota : undefined)
+}
+
+export function OpenCodeGoDetails({ view }: { view: NonNullable<ReturnType<typeof usePiQuota>> }) {
+  return (
+    <section className="qn-quota-section" aria-label="OpenCode Go">
+      <h3 className="qn-quota-title">OpenCode Go</h3>
+      <div className="qn-surface qn-quota-card">
+        {view.message && <p role="status" className="qn-quota-sub">{view.message}</p>}
+        {view.rows?.map(({ period, label, value }) =>
+          <WindowRow key={period} label={label} window={value} readAt={null} blocked={false} now={Date.now()} />)}
+      </div>
+    </section>
+  )
+}
+
 function PiUsageDetails({ targetId, available }: { targetId: string; available: boolean }) {
   const usage = useUsageReport(targetId, 'pi', available)
+  const go = usePiQuota(targetId, available, usage.revision)
   return (
     <div className="qn-quota">
       <div className="qn-quota-head">
         <Button className="qn-quota-refresh" disabled={!available} onClick={usage.refresh}>{t('刷新')}</Button>
       </div>
-      {usage.report || usage.installHint ? <UsageHistorySection report={usage.report} installHint={usage.installHint} /> : <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
+      {go && <OpenCodeGoDetails view={go} />}
+      {usage.report || usage.installHint ? <UsageHistorySection report={usage.report} installHint={usage.installHint} /> : !go && <p className="qn-quota-sub">{t('暂无用量数据')}</p>}
     </div>
   )
 }

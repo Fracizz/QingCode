@@ -12,7 +12,7 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 
 // 与 SendQueue 等同级组件重复 key 时，React 切换对话会漏删旧按钮，越切越多。
-it.each(['主聊', '侧聊'])('%s仅有文字草稿时显示新建入口，切换对话后不残留且与输入框对齐', async (panel) => {
+it.each(['主聊', '侧聊'])('%s打字和切换对话不新增定时发送行，右键发送才可新建', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const codex = useCodex.getState()
@@ -56,23 +56,28 @@ it.each(['主聊', '侧聊'])('%s仅有文字草稿时显示新建入口，切�
     expect(scheduleButtons()).toHaveLength(0)
     await typeDraft('   \n')
     expect(scheduleButtons()).toHaveLength(0)
+    const sendButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!
+    const rows = () => host.querySelector('[data-chat-input-area]')!.firstElementChild!.childElementCount
+    const before = rows()
     await typeDraft('明早继续')
-    expect(scheduleButtons()).toHaveLength(1)
-    // 内容列和外层边距都与输入框相同，左边缘才会对齐。
-    const column = scheduleButtons()[0]!.closest('.mx-auto')!
-    const composer = host.querySelector('.qn-vt-composer')!
-    const layout = (element: Element) => [...element.classList].filter((name) => /^(max-w-|(@.*:)?px-)/.test(name))
-    expect(layout(column)).toEqual(layout(composer.firstElementChild!))
-    expect(layout(column)).not.toEqual([])
-    expect(layout(column.parentElement!)).toEqual(layout(composer))
+    expect(scheduleButtons()).toHaveLength(0)
+    expect(rows()).toBe(before)
+    expect(sendButton().getAttribute('aria-haspopup')).toBe('menu')
     for (const index of [1, 2, 0]) {
       await act(async () => switchTo(index))
-      if (index !== 0) expect(scheduleButtons()).toHaveLength(0)
       await typeDraft(`草稿 ${index}`)
-      expect(scheduleButtons()).toHaveLength(1)
+      expect(scheduleButtons()).toHaveLength(0)
+      expect(rows()).toBe(before)
     }
+    await act(async () => {
+      sendButton().dispatchEvent(new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
+    })
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].filter((item) => item.textContent === '定时发送')
+    expect(items).toHaveLength(1)
+    await act(async () => { items[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     await typeDraft('')
     expect(scheduleButtons()).toHaveLength(0)
+    expect(sendButton().hasAttribute('aria-haspopup')).toBe(false)
     expect(consoleError.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([])
   } finally {
     await act(() => root.unmount())

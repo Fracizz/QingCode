@@ -221,7 +221,7 @@ export function useChatCommands({
     onClose: () => setCommandDialog((current) => current?.key === draftKey && current.id === 'goal' ? null : current),
   } : undefined
   return {
-    activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
+    currentThreadId, activeCommand, commandMessage, commandName, commandPending, setCommandName, compactBlocked, compactWillQueue,
     commandReason, localCommands, slashItems, closeCommand, showCommand, runCommand, confirmCommand, refreshCommands, threads, threadAction,
   }
 }
@@ -272,7 +272,7 @@ export function ChatCommandDialogs({ commands, currentTargetId, currentAgent, ac
         ))}</ul>
       </Modal>}
       {activeCommand === 'status' && currentTargetId && <Modal title={t('用量详情')} onClose={closeCommand} width="max-w-md">
-        <RateLimitDetails targetId={currentTargetId} agent={currentAgent} />
+        <RateLimitDetails targetId={currentTargetId} agent={currentAgent} threadId={commands.currentThreadId} />
       </Modal>}
       {activeCommand === 'permissions' && <Modal title={t('对话访问权限')} onClose={closeCommand}>
         <p>{access?.label ?? t('Pi 不经审批直接执行工具')}</p>

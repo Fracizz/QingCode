@@ -11,7 +11,7 @@ import { AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, c
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
-import { ChatSchedule } from '../features/schedule/ChatSchedule'
+import { ChatSchedule, type ScheduleSendAction } from '../features/schedule/ChatSchedule'
 import { isSamePath, toWorkspaceRoot } from '../features/explorer/treeModel'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { stripAttachmentPlaceholders } from '../lib/attachments'
@@ -114,6 +114,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
   const queueEdit = useQueuedMessageEdit(sideOpen ? chatKey : null, skillList?.items)
   const editing = queueEdit.active
+  const [scheduleAction, setScheduleAction] = useState<ScheduleSendAction>()
   const composerInput = useRef<HTMLTextAreaElement>(null)
   const reply = useReply(addSideAnnotation, composerInput, !editing && !side?.expired && !side?.ending)
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
@@ -411,6 +412,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       <ChatInputArea questions={questions.panel} composer={<Composer
           key={ownerKey}
           queuedEdit={queueEdit.actions}
+          onScheduleSend={scheduleAction?.open}
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !!side.forked && !side.expired && !side.ending,
             (queueLength ?? 0) > 0, approvals.length > 0)}
@@ -453,6 +455,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
         />}>
         {visible && side.forked && !side.expired && sideThreadId && targetState === 'ready' &&
           <ChatSchedule key={`schedule:${chatKey}`} targetId={sideTargetId} agent={agent} threadId={sideThreadId} title={chatTitle}
+            onActionChange={setScheduleAction}
             project={scheduleProject ? { ...scheduleProject, targetName: targets.find(({ id }) => id === sideTargetId)?.name ?? '' } : undefined}
             draft={editing ? undefined : stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={resolveAccessMode(agent, accessDefaults, accessMode)}
             compact contentWidthClassName={contentWidthClassName} />}

@@ -44,7 +44,7 @@ import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import type { AgentKind, Target } from '../types'
 import { PullToRefresh } from './PullToRefresh'
-import { quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
+import { OpenCodeGoDetails, usePiQuota, quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Dialog, Empty, Loading, Note, StatusDot } from './ui'
@@ -206,7 +206,7 @@ function UsageHostCard({ target, onOpen }: { target: Target; onOpen: () => void 
             <div key={agent} className="qn-usage-meter">
               <div className="qn-usage-meter-head">
                 <span className="qn-usage-meter-name">{agentLabel(agent)}</span>
-                <span className="qn-usage-meter-value text-qn-muted">{t('不提供额度数据')}</span>
+                <span className="qn-usage-meter-value text-qn-muted">{t('查看用量详情')}</span>
               </div>
             </div>
           ) : <HostMeter key={agent} targetId={target.id} agent={agent} snapshot={agent === 'codex' ? codex : claude} now={now} />)}
@@ -295,6 +295,7 @@ function AgentUsage({ target, agent }: { target: Target; agent?: AgentKind }) {
   const [readingReports, setReadingReports] = useState(false)
   const reportsLoading = !!reportConnection && (readingReports || !reports)
   const [reportRevision, setReportRevision] = useState(0)
+  const go = usePiQuota(target.id, available && agent === 'pi', reportRevision)
   const showAccountUsage = useAccountUsageFallback(target.id, agent === 'codex' && available && opened,
     reports?.codex, reportsLoading, reportRevision)
 
@@ -371,7 +372,7 @@ function AgentUsage({ target, agent }: { target: Target; agent?: AgentKind }) {
       {agent === 'pi' && (
         <UsageCard agent="pi">
           <UsageSection agent="pi" title={t('额度')}>
-            <p className="qn-usage-empty-text">{t('不提供账号额度数据。打开对话即可查看用量。')}</p>
+            {go ? <OpenCodeGoDetails view={go} /> : <p className="qn-usage-empty-text">{t('打开使用 OpenCode Go 的 pi 对话后，可在此查看额度。')}</p>}
           </UsageSection>
           <UsageHistorySection report={reports?.pi} loading={reportsLoading} installHint={installHint('pi')} />
         </UsageCard>

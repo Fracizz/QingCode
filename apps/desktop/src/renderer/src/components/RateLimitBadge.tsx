@@ -1,6 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
   AGENT_CAPABILITIES,
+  openCodeGoProvider,
+  openCodeGoView,
+  requestOpenCodeGoQuota,
+  resolveModelSelection,
+  type OpenCodeGoQuota,
   t,
   accountReadErrorText,
   cachedQuotaReadAt,
@@ -37,6 +42,7 @@ import {
 import { entryFor, type RateLimitEntry } from '../lib/rateLimitsEntry'
 import { agentLabel, DEFAULT_AGENT, sessionKey } from '../lib/agents'
 import { useCodex } from '../store/codex'
+import { prefsFor, useModels } from '../store/models'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useTargets } from '../store/targets'
 import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
@@ -137,12 +143,14 @@ function Body({
   entry,
   now,
   popoverTitleId,
+  threadId,
 }: {
   targetId: string
   agent: AgentKind
   entry: DisplayQuotaEntry | undefined
   now: number
   popoverTitleId?: string
+  threadId?: string | null
 }) {
   const snapshot = entry?.snapshot ?? null
   const liveClaude = claudeHasWindows(snapshot)
@@ -168,6 +176,27 @@ function Body({
   const direct = useTargets((s) => s.targets.find((item) => item.id === targetId)?.kind === 'direct')
   const [reportLoading, setReportLoading] = useState(true)
   const [reportRevision, setReportRevision] = useState(0)
+  const piKey = sessionKey(targetId, 'pi')
+  const piRpc = useCodex((s) => ready && opened && AGENT_CAPABILITIES[agent].openCodeGoQuota
+    ? s.sessions[piKey]?.rpc : undefined)
+  const currentThread = useCodex((s) => s.currentTargetId === targetId && s.currentAgent === agent ? s.currentThreadId : null)
+  const provider = useModels((s) => {
+    if (!piRpc) return undefined
+    const prefs = prefsFor(s, targetId, agent, threadId === undefined ? currentThread : threadId)
+    return openCodeGoProvider(resolveModelSelection(s.lists[piKey]?.models ?? [], prefs).model?.model)
+  })
+  const [reading, setReading] = useState<{ rpc: typeof piRpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
+  const go = piRpc && provider && openCodeGoView(reading?.rpc === piRpc && reading.provider === provider ? reading.quota : undefined)
+  useEffect(() => {
+    setReading(undefined)
+    if (!piRpc || !provider) return
+    let active = true
+    void requestOpenCodeGoQuota(piRpc, provider).then((quota) => {
+      if (active) setReading({ rpc: piRpc, provider, quota })
+    })
+    return () => { active = false }
+  }, [piRpc, provider, reportRevision])
+
   const manualUsage = useRef(false)
   const busy = entry?.loading === true || (!report && entry?.usageLoading === true) || opening
   const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
@@ -328,11 +357,16 @@ function Body({
             )}
           </div>
         )}
-        {/* Claude、Codex 用分割线与上方额度区分；pi 没有额度区，历史用量直接置顶。 */}
-        {report && <div className={hasQuota ? 'border-t border-qn-border pt-4' : undefined}><TargetUsageSummary report={report} now={now} /></div>}
+        {go && <section className="space-y-2" aria-label="OpenCode Go">
+          <h3 className="font-semibold">OpenCode Go</h3>
+          {go.message && <p role="status" className="text-ui-sm text-qn-muted">{go.message}</p>}
+          {go.rows?.map(({ period, label, value }) =>
+            <WindowRow key={period} label={label} value={value} readAt={null} blocked={false} now={now} />)}
+        </section>}
+        {report && <div className={hasQuota || go ? 'border-t border-qn-border pt-4' : undefined}><TargetUsageSummary report={report} now={now} /></div>}
         {ccusageMissing && !report && agent !== 'codex' && ready && !reportLoading &&
           <CcusageInstallHint targetId={targetId} agent={agent} direct={direct} onInstalled={() => setReportRevision((revision) => revision + 1)} />}
-        {!hasQuota && !report && <p role="status" className="text-ui-sm text-qn-muted">
+        {!hasQuota && !go && !report && <p role="status" className="text-ui-sm text-qn-muted">
           {reportLoading ? t('正在处理用量报表…') : t('暂无用量数据')}
         </p>}
       </div>
@@ -340,11 +374,11 @@ function Body({
   )
 }
 
-export function RateLimitDetails({ targetId, agent }: {
-  targetId: string; agent: AgentKind
+export function RateLimitDetails({ targetId, agent, threadId }: {
+  targetId: string; agent: AgentKind; threadId?: string | null
 }) {
   const entry = useQuotaEntry(targetId, agent)
-  return <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={Date.now()} />
+  return <Body key={JSON.stringify([targetId, agent])} targetId={targetId} agent={agent} entry={entry} now={Date.now()} threadId={threadId} />
 }
 
 export function RateLimitBadge({

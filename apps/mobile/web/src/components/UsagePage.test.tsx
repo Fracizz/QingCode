@@ -343,7 +343,7 @@ it.each([
   try {
     await act(() => root.render(<UsageHome />))
     expect([...host.querySelectorAll('.qn-usage-meter-name')].map((node) => node.textContent)).toEqual(['Codex', 'Claude', 'Pi'])
-    expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('不提供额度数据'))
+    expect(host.querySelector('.qn-usage-meter:last-child .qn-usage-meter-value')?.textContent).toBe(t('查看用量详情'))
     // 主机卡片直接列出每个额度窗口的剩余比例。
     const windows = host.querySelectorAll('.qn-usage-meter-window')
     expect(windows).toHaveLength(1)
@@ -368,7 +368,7 @@ it.each([
     }))
     expect(host.querySelectorAll('.qn-usage-card')).toHaveLength(1)
     const piCard = host.querySelector('.qn-usage-card[aria-label="Pi"]')!
-    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('不提供账号额度数据。打开对话即可查看用量。'))
+    expect(piCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('打开使用 OpenCode Go 的 pi 对话后，可在此查看额度。'))
     expect(piCard.querySelector('[role="meter"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
@@ -623,5 +623,50 @@ it('经 Hub 直连的主机显示 Hub 和实际地址，不显示内部主机名
     host.remove()
     useApp.setState(initial, true)
     vi.unstubAllGlobals()
+  }
+})
+
+it('手机在 pi 主机详情中才查询 OpenCode Go，切换模型后隐藏该读数', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const desktop = {
+    id: 'go-desktop', name: 'Desktop', host: 'example.invalid', port: 38500,
+    fp: 'test', token: 'test', desktopName: 'Desktop', createdAt: Date.now(),
+  }
+  setGateway({ rpc: vi.fn().mockResolvedValue({}) } as unknown as Gateway)
+  const transport = new MobileCodexTransport('local', async () => undefined, 'pi')
+  const rpc = new CodexRpc(transport)
+  const request = vi.spyOn(rpc, 'request').mockResolvedValue({ windows: [
+    { period: 'monthly', usedPercent: 34, resetsAt: Date.now() / 1000 + 3600, limited: false },
+  ] })
+  const models = toModelOptions(['opencode-go/hy4', 'other/hy4'].map((model) => ({ id: model, model, displayName: model })), 'pi')
+  useApp.setState({
+    activeId: desktop.id, eventsConnected: true, connections: [desktop],
+    targets: [{ id: 'local', name: '本机', kind: 'local' }],
+    agentSettings: { defaultAgent: 'pi', agents: {} },
+    models: { 'pi:local': { models, loading: false, error: null } },
+    modelPrefs: { pi: { model: 'opencode-go/hy4', effort: null, serviceTier: null } },
+    sessions: { 'pi:local': {
+      key: 'pi:local', targetId: 'local', agent: 'pi', rpc, transport, state: emptyState(), opened: true, opening: false,
+      openError: null, lastSeq: null, resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(),
+    } },
+    loadTargets: vi.fn().mockResolvedValue(undefined), loadAgentSettings: vi.fn().mockResolvedValue(undefined),
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<UsageHome />))
+    expect(request).not.toHaveBeenCalled()
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-usage-host-open')!.click())
+    expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/pi/quota/read', { provider: 'opencode-go' })
+    expect(host.textContent).toContain('每月 · 已用 34%')
+    expect(host.textContent).toContain('剩余 66%')
+    expect(host.textContent).toContain('后重置')
+    await act(() => useApp.setState({ modelPrefs: { pi: { model: 'other/hy4', effort: null, serviceTier: null } } }))
+    expect(host.querySelector('[aria-label="OpenCode Go"]')).toBeNull()
+    expect(request).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    setGateway(null)
   }
 })

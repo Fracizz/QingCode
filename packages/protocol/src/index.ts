@@ -81,6 +81,7 @@ export type { ProcessAgentEntry, ProcessTerminalEntry, ProcessUsage, SystemProce
 export { QUOTA_ACTIVITY_EVENT, USAGE_MIN_INTERVAL_MS, type QuotaActivityEvent } from './quotaActivity'
 export * from './mobile'
 export * from './usageReports'
+export * from './openCodeGo'
 
 export { attachFramedStream } from './node'
 export { createProgressTimeout, type ProgressTimeout } from './progressTimeout'

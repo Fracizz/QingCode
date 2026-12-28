@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { COMPACT_INSTRUCTIONS_LIMIT, legacyGlobalAccessMode, readGlobalAccessModes, resolveAccessMode, sanitizeAgentPresets, sanitizeHiddenModels, turnAccessOverride, type AgentPresets, type GlobalAccessMode, type GlobalAccessModes, type HiddenModels } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isRemoteAgentEvent, parseAgent, parseMobileProjectAdd, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
+import { AGENT_CAPABILITIES, CODEX_THREAD_ACTION_FIELDS, classifyJsonRpc, isAgentConversationMode, isAgentKind, isCodexThreadActionMethod, isMobileRpcMethod, isMobileServerMethod, isOpenCodeGoProvider, isRemoteAgentEvent, parseAgent, parseMobileProjectAdd, validCodexThreadActionParams, type AgentConversationMode, type AgentKind, type MobileRpcMethod } from '@qn/protocol'
 import { configuredAgentOpen, configuredAgentRuntime } from '../../shared/agentOpenConfig'
 import type { DefaultAgents } from '../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../shared/defaultAgents'
@@ -43,6 +43,7 @@ const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
   ['account/read', []],
   ['account/rateLimits/read', []],
   ['qingcode/claude/quota/read', ['mode']],
+  ['qingcode/pi/quota/read', ['provider']],
   ['account/usage/read', []],
   ['account/rateLimitResetCredit/consume', ['idempotencyKey', 'creditId']],
   ['mcpServerStatus/list', ['threadId', 'detail', 'cursor']],
@@ -57,6 +58,7 @@ const AGENT_ONLY_METHODS = new Map<string, readonly AgentKind[]>([
   ['account/read', ['codex']],
   ['account/rateLimits/read', ['codex', 'claude']],
   ['qingcode/claude/quota/read', ['claude']],
+  ['qingcode/pi/quota/read', ['pi']],
   ['account/usage/read', ['codex']],
   ['account/rateLimitResetCredit/consume', ['codex']],
   ['mcpServerStatus/list', ['codex']],
@@ -141,7 +143,11 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
     if (isCodexThreadActionMethod(inner) && !validCodexThreadActionParams(inner, args)) {
       return { ok: false, code: 'invalid_params', message: '无效的对话目标参数' }
     }
-    if (inner === 'qingcode/claude/quota/read') {
+    if (inner === 'qingcode/pi/quota/read') {
+      if (!isRecord(args) || !isOpenCodeGoProvider(args.provider)) {
+        return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
+      }
+    } else if (inner === 'qingcode/claude/quota/read') {
       if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {
         return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
       }

@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, classifyJsonRpc, isOpenCodeGoProvider, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -49,6 +49,7 @@ import {
   type MapResult,
   type MapState,
 } from './items'
+import { createOpenCodeGoReader } from './openCodeGo'
 import { resolvePiExecutable, type PiExecutable } from './resolve'
 import { readVersionAsync } from '../versionProbe'
 import { PiRpcProcess, type PiRpcOptions, type RpcRecord } from './rpc'
@@ -130,6 +131,7 @@ export function createPiHost(
 }
 
 export class PiHost extends JsonRpcAgentHost {
+  private readOpenCodeGo = createOpenCodeGoReader()
   private opened = false
   private pi: PiExecutable | null = null
   private configuredPath: string | undefined
@@ -176,7 +178,7 @@ export class PiHost extends JsonRpcAgentHost {
     return false
   }
 
-  /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、无额度。 */
+  /** codex.open {agent:'pi'} 的结果：能力字段让前端如实标注无审批、按提供方读取额度。 */
   override async open(
     options: AgentOpenOptions = {},
   ): Promise<AgentOpenResult & { capabilities: AgentCapabilities }> {
@@ -237,6 +239,7 @@ export class PiHost extends JsonRpcAgentHost {
 
   protected closeAgent(): void {
     this.opened = false
+    this.readOpenCodeGo = createOpenCodeGoReader()
     this.models.close()
     this.historyPages.clear()
     this.historyMessages.clear()
@@ -325,6 +328,9 @@ export class PiHost extends JsonRpcAgentHost {
         return this.turnSteer(params)
       case 'turn/interrupt':
         return this.turnInterrupt(params)
+      case 'qingcode/pi/quota/read':
+        if (!this.pi || !isOpenCodeGoProvider(params.provider)) throw new AgentRpcError(-32602, 'Agent RPC 参数无效')
+        return this.readOpenCodeGo(this.pi, params.provider)
       case 'model/list':
         // 只列出用户已在 pi 里配置好的模型（官方 get_available_models），不新增提供方、不碰凭据。
         return this.modelList(params)

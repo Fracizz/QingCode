@@ -124,3 +124,15 @@ it('手机添加项目要求明确的信任选择，且只转发目录、主机�
   }
   expect(forwardRpcParams({ params: { ...params, id: 'other', hidden: true, extraDirs: ['/another'] } }, 'mobile.projects.add')).toEqual(params)
 })
+
+it('手机只可让 pi 查询列出的 OpenCode 提供方，不能指定地址或认证参数', () => {
+  const request = (agent: string, params: object) => ({
+    agent, targetId: 'local', msg: { id: 'q', method: 'qingcode/pi/quota/read', params },
+  })
+  const params = { provider: 'opencode-go-zen' }
+  const source = request('pi', { ...params, url: 'https://example.invalid', token: 'ignored', piPath: '/tmp/pi' })
+  expect(checkRpcWhitelist('codex.send', source).ok).toBe(true)
+  expect(forwardRpcParams({ params: source }, 'codex.send')).toEqual(request('pi', params))
+  expect(checkRpcWhitelist('codex.send', request('pi', { provider: 'opencode-other' })).ok).toBe(false)
+  for (const agent of ['codex', 'claude']) expect(checkRpcWhitelist('codex.send', request(agent, params)).ok).toBe(false)
+})

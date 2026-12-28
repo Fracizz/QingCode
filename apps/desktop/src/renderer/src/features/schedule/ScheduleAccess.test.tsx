@@ -9,7 +9,7 @@ import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { ScheduleTaskList } from './ScheduleTaskList'
 import { ScheduleEditor } from './ScheduleEditor'
-import { ChatSchedule } from './ChatSchedule'
+import { ChatSchedule, type ScheduleSendAction } from './ChatSchedule'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
 
@@ -152,8 +152,10 @@ it.each(['已取消', '已完成', '待发送'])('%s的定时发送只在查看�
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
+    let action: ScheduleSendAction | undefined
+    const onActionChange = (value: ScheduleSendAction | undefined) => { action = value }
     const render = (draft: string) => act(async () => root.render(<TooltipProvider>
-      <ChatSchedule targetId="local" agent="codex" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
+      <ChatSchedule onActionChange={onActionChange} targetId="local" agent="codex" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
     </TooltipProvider>))
     await render('')
     if (enabled) {
@@ -163,9 +165,13 @@ it.each(['已取消', '已完成', '待发送'])('%s的定时发送只在查看�
       expect(host.childElementCount).toBe(0)
     }
     await render('全新的草稿')
-    const button = host.querySelector('button')!
-    expect(button.textContent).toBe(enabled ? '查看定时发送' : '定时发送')
-    await act(async () => button.click())
+    if (enabled) {
+      expect(action).toBeUndefined()
+      await act(async () => host.querySelector('button')!.click())
+    } else {
+      expect(host.childElementCount).toBe(0)
+      await act(async () => action!.open())
+    }
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.querySelector('textarea')!.value).toBe(enabled ? '上次的任务' : '全新的草稿')
     expect(dialog.querySelector<HTMLInputElement>('input[placeholder="HH:MM"]')!.value).toBe(enabled ? '00:00' : '')
@@ -188,15 +194,19 @@ it('任务列表迟到时不闪出新建入口，清空草稿也不隐藏额度�
   })
   const host = document.createElement('div')
   const root = createRoot(host)
+  const onActionChange = vi.fn()
   const render = (draft: string) => act(async () => root.render(
-    <ChatSchedule targetId="local" agent="claude" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
+    <ChatSchedule onActionChange={onActionChange} targetId="local" agent="claude" threadId="thread" draft={draft} project={project} contentWidthClassName="max-w-4xl" />
   ))
   try {
     await render('新消息')
     expect(host.textContent).not.toContain('定时发送')
+    expect(onActionChange).not.toHaveBeenCalled()
     await act(async () => { list.resolve([]) })
-    expect(host.textContent).toContain('定时发送')
+    expect(onActionChange).toHaveBeenLastCalledWith({ open: expect.any(Function) })
+    expect(host.textContent).not.toContain('定时发送')
     await render('')
+    expect(onActionChange).toHaveBeenLastCalledWith(undefined)
     expect(host.textContent).not.toContain('定时发送')
     expect(host.textContent).toContain('重置后继续')
   } finally {

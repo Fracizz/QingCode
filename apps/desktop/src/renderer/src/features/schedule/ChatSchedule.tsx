@@ -1,5 +1,5 @@
 import { CalendarClock, Clock3 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { continuationConfirmation, continuationStatus, t } from '@qn/codex-client'
 import type { AgentKind, LimitContinuation, LimitContinuationChangedEvent, ScheduleAccessMode, ScheduleSkill, ScheduleSummary } from '@qn/protocol'
 import { Modal } from '../../components/ui'
@@ -10,7 +10,9 @@ import { onServerEvt } from '../workspace/serverCall'
 import { ScheduleEditor } from './ScheduleEditor'
 import { describeTime, isProjectTask, scheduleCall, scheduleError, statuses, type ScheduleProject } from './scheduleApi'
 
-export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access, compact, contentWidthClassName }: {
+export type ScheduleSendAction = { open: () => void }
+
+export function ChatSchedule({ targetId, agent, threadId, project, title, draft, skills, access, compact, contentWidthClassName, onActionChange }: {
   targetId: string
   agent: AgentKind
   threadId: string
@@ -21,6 +23,7 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
   access?: ScheduleAccessMode
   compact?: boolean
   contentWidthClassName: string
+  onActionChange: (action: ScheduleSendAction | undefined) => void
 }) {
   const cwd = project?.trusted ? project.path : undefined
   const [once, setOnce] = useState(false)
@@ -109,14 +112,21 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
   }
 
   const scheduled = !!task && (task.enabled || !!task.activeRun)
-  const showSchedule = once && project?.trusted && task !== undefined && (scheduled || !!draft?.trim())
+  const showSchedule = once && project?.trusted && scheduled
+  const canCreate = once && project?.trusted && task !== undefined && !scheduled && !!draft?.trim()
+  // 新建只在发送菜单里提供。切换会话或撤销信任时，同步移除旧会话的操作。
+  useLayoutEffect(() => {
+    if (!canCreate) return
+    onActionChange({ open: () => { setError(''); setEdit(true) } })
+    return () => onActionChange(undefined)
+  }, [canCreate, onActionChange])
   const taskStatus = task?.waitingForIdle ? t('等待空闲后发送')
     : task?.activeRun ? statuses[task.activeRun.status]
       : task?.nextRunAt != null ? describeTime(task.nextRunAt, task.cadence?.timeZone)
         : undefined
   if (!showSchedule && !record && !confirmation && !error && !edit && !cancelling) return null
   // 边距和宽度与输入框一致，宽窗口里不会贴到主区左侧。
-  return <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}><div className={cn('mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-ui-sm text-qn-muted', contentWidthClassName)}>
+  return <div className={compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}><div className={cn('mx-auto flex flex-wrap items-center gap-x-2 gap-y-1 py-0.5 text-ui-sm text-qn-muted empty:hidden', contentWidthClassName)}>
     {record && <div className="flex flex-wrap items-center gap-2">
       <Clock3 size={14} aria-hidden />
       <span>{continuationStatus(record, now)}</span>
@@ -128,9 +138,9 @@ export function ChatSchedule({ targetId, agent, threadId, project, title, draft,
     {showSchedule && <>
       <button type="button" className="qn-button-subtle qn-button-xs inline-flex items-center gap-1.5" disabled={!!task?.activeRun}
         onClick={() => { setError(''); setEdit(true) }}>
-        <CalendarClock size={14} aria-hidden />{scheduled ? t('查看定时发送') : t('定时发送')}
+        <CalendarClock size={14} aria-hidden />{t('查看定时发送')}
       </button>
-      {scheduled && taskStatus && <span>{taskStatus}</span>}
+      {taskStatus && <span>{taskStatus}</span>}
       {task?.enabled && !task.activeRun && <button type="button" className="qn-button-subtle qn-button-xs"
         onClick={() => { setError(''); setCancelling(true) }}>{t('取消定时发送')}</button>}
     </>}

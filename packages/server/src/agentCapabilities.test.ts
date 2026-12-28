@@ -10,6 +10,7 @@ import { createPiHost } from './pi/host'
 
 const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {
   rateLimits: 'account/rateLimits/read',
+  openCodeGoQuota: 'qingcode/pi/quota/read',
   rename: 'thread/name/set',
   delete: 'thread/delete',
   fork: 'thread/fork',
