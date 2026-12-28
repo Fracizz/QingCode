@@ -164,6 +164,7 @@ Windows 和 Android 会在启动时和定期检查更新，合计每 24 小时�
 - [帮助文档](./帮助文档.md)，含[快捷键](./帮助文档.md#快捷键)和[常见问题](./帮助文档.md#常见问题)
 - [网页版说明](./docs/web.md)
 - [Hub 部署说明](./apps/hub/README.md)
+- [用 Cloudflare 免费连接 Hub（Android，无需公网 IP）](./apps/hub/cloudflare.md)
 - [Agent 能力矩阵](./docs/agent-capabilities.md)和[电脑版与手机版能力对齐](./docs/client-capabilities.md)
 - [路线图](./docs/roadmap.md)
 
