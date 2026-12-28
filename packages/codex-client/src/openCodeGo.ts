@@ -83,11 +83,12 @@ export async function refreshOpenCodeGoQuota(
 }
 
 export function watchOpenCodeGoQuota(
-  rpc: CodexRpcLike, provider: OpenCodeGoProvider, minutes: number, update: (quota: Reading) => void,
+  rpc: CodexRpcLike, provider: OpenCodeGoProvider, minutes: number | null, update: (quota: Reading) => void,
 ): () => void {
   const entry = entryFor(rpc, provider)
   entry.listeners.add(update)
-  if (entry.value !== undefined && Date.now() - entry.at < minutes * 60_000) update(entry.value)
-  void refreshOpenCodeGoQuota(rpc, provider, minutes)
+  // 标题栏只订阅已有读数，自动查询仍受目标活动和前台状态控制。
+  if (entry.value !== undefined && (minutes === null || Date.now() - entry.at < minutes * 60_000)) update(entry.value)
+  if (minutes !== null) void refreshOpenCodeGoQuota(rpc, provider, minutes)
   return () => { entry.listeners.delete(update) }
 }

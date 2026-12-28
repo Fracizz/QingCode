@@ -39,6 +39,20 @@ function scriptLoginFields(form: HTMLFormElement) {
 
 // 独立的预览 preload 不向网页暴露任何 IPC。文件预览和子框架不采集表单。
 if (process.isMainFrame && (location.protocol === 'http:' || location.protocol === 'https:')) {
+  let suggesting = false
+  const suggest = (show: boolean) => {
+    if (!show && !suggesting) return
+    suggesting = show
+    ipcRenderer.send('browser-preview:login-suggestions', show)
+  }
+  const checkLoginField = (event: Event) => {
+    if (!event.isTrusted) return
+    const input = event.target
+    const fields = input instanceof HTMLInputElement && findBrowserLoginFields()
+    suggest(!!fields && !fields.password.value && (input === fields.account || input === fields.password))
+  }
+  window.addEventListener('focusin', checkLoginField, true)
+  window.addEventListener('click', checkLoginField, true)
   const edited = new WeakSet<HTMLInputElement>()
   const report = (fields: ReturnType<typeof findBrowserLoginFields>) => {
     if (!fields || !edited.has(fields.password)) return
@@ -49,7 +63,9 @@ if (process.isMainFrame && (location.protocol === 'http:' || location.protocol =
     }
   }
   window.addEventListener('input', (event) => {
-    if (event.isTrusted && event.target instanceof HTMLInputElement && event.target.type === 'password') edited.add(event.target)
+    if (!(event.target instanceof HTMLInputElement) || event.target.type !== 'password') return
+    if (event.target.value) suggest(false)
+    if (event.isTrusted) edited.add(event.target)
   }, true)
   window.addEventListener('submit', (event) => {
     if (!event.isTrusted || !navigator.userActivation.isActive || !(event.target instanceof HTMLFormElement)) return

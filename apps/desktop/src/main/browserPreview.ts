@@ -125,6 +125,12 @@ class DesktopBrowserPreview {
       if (event.senderFrame && event.senderFrame === this.contents.mainFrame &&
         (action === 'in' || action === 'out' || action === 'reset')) this.zoom(action)
     })
+    if (loginPreload) this.contents.ipc.on('browser-preview:login-suggestions', (event, show: unknown) => {
+      const frame = event.senderFrame
+      if (!frame || frame !== this.contents.mainFrame || !this.credentialScope || this.closed || typeof show !== 'boolean') return
+      if (show && (!this.view.getVisible() || this.selection || frame.url !== this.contents.getURL())) return
+      this.report({ type: 'login-suggestions', show })
+    })
     if (loginPreload) this.contents.ipc.on('browser-preview:login-submitted', (event, input: unknown) => {
       const frame = event.senderFrame
       if (!frame || frame !== this.contents.mainFrame) return

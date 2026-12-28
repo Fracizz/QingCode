@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
-import { ChevronLeft, ChevronRight, FileUp, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ChevronLeft, ChevronRight, FileUp, KeyRound, Pencil, Plus, Trash2, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { BrowserCredential, BrowserCredentialImport, BrowserCredentialInput, BrowserCredentialsApi } from '../../../../shared/browserPreview'
 import { Checkbox, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
@@ -25,6 +25,45 @@ function withSelection(before: Set<string>, ids: string[], checked: boolean): Se
 
 function accountLabel(account: BrowserCredential): string {
   return account.username || t('仅密码')
+}
+
+export function BrowserCredentialSuggestions({ api, target, origin, owner, onClose, onError }: {
+  api: Pick<BrowserCredentialsApi, 'list' | 'fill'>
+  target: string
+  origin: string
+  owner: string
+  onClose: () => void
+  onError: (message: string) => void
+}) {
+  const [accounts, setAccounts] = useState<BrowserCredential[]>([])
+  useEffect(() => {
+    let active = true
+    void api.list(target).then((items) => {
+      if (active) setAccounts(items.filter((item) => item.origin === origin))
+    }).catch(() => {})
+    return () => { active = false }
+  }, [api, target, origin])
+
+  if (!accounts.length) return null
+  const fill = async (id: string) => {
+    onClose()
+    if (!await api.fill(owner, id).catch(() => false)) {
+      onError(t('无法填充账号。请打开该网站的登录表单后重试。'))
+    }
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b border-qn-border px-3 py-1 text-ui-sm text-qn-text">
+      <KeyRound size={14} className="shrink-0" />
+      <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto">
+        {accounts.map((account) => (
+          <button key={account.id} type="button" className="qn-button-subtle shrink-0" onClick={() => void fill(account.id)}>
+            {t('填充账号 {account}', { account: accountLabel(account) })}
+          </button>
+        ))}
+      </div>
+      <IconButton size="sm" label={t('关闭')} onClick={onClose}><X size={14} /></IconButton>
+    </div>
+  )
 }
 
 function AccountList({ accounts, selected, disabled, onSelect, actions }: {

@@ -8,12 +8,26 @@ export function fillBrowserCredential(url: string, username: string, password: s
   const { account, password: field } = fields
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
   if (!setValue) return false
-  const fillAccount = account && username ? account : undefined
-  if (fillAccount) setValue.call(fillAccount, username)
-  setValue.call(field, password)
-  for (const input of fillAccount ? [fillAccount, field] : [field]) {
-    input.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+  // 受控表单可能在账号更新时重绘密码框，且只在失焦时重新校验必填项。
+  const fill = (input: HTMLInputElement, value: string) => {
+    input.focus({ preventScroll: true })
+    const current = location.href === url && findFields()
+    if (!current || current.password !== field || current.account !== account || field.value) return false
+    setValue.call(input, value)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true, inputType: 'insertReplacementText' }))
     input.dispatchEvent(new Event('change', { bubbles: true }))
+    // 从工具栏点选时，原生网页可能没有窗口焦点，Chromium 此时不会派发失焦事件。
+    let blurred = false
+    const markBlur = () => { blurred = true }
+    input.addEventListener('blur', markBlur)
+    input.blur()
+    input.removeEventListener('blur', markBlur)
+    if (!blurred) {
+      input.dispatchEvent(new FocusEvent('blur', { composed: true }))
+      input.dispatchEvent(new FocusEvent('focusout', { bubbles: true, composed: true }))
+    }
+    return input.value === value
   }
-  return true
+  if (account && username && !fill(account, username)) return false
+  return fill(field, password)
 }

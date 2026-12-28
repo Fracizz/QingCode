@@ -30,3 +30,29 @@ it('填充当前同源登录表单，拒绝其他页面、跨站提交及密码�
     document.body.replaceChildren()
   }
 })
+
+it('逐项填充受控表单，失焦时校验最新值，账号事件替换表单后停止', () => {
+  document.body.innerHTML = '<form><input autocomplete="username"><input type="password"></form>'
+  const [account, password] = Array.from(document.querySelectorAll('input'))
+  const rect = vi.spyOn(HTMLInputElement.prototype, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList)
+  const validated: string[] = []
+  try {
+    for (const input of [account!, password!]) {
+      let model = ''
+      input.addEventListener('input', () => { model = input.value })
+      input.addEventListener('blur', () => { validated.push(model) })
+    }
+    // 模拟账号管理弹窗持有窗口焦点。
+    password!.focus = () => {}
+    account!.addEventListener('input', () => { password!.value = '' })
+    expect(fillBrowserCredential(location.href, 'alice', 'fixture')).toBe(true)
+    expect(validated).toEqual(['alice', 'fixture'])
+    password!.value = ''
+    account!.addEventListener('blur', () => { password!.type = 'text' })
+    expect(fillBrowserCredential(location.href, 'bob', 'fixture')).toBe(false)
+    expect(password!.value).toBe('')
+  } finally {
+    rect.mockRestore()
+    document.body.replaceChildren()
+  }
+})

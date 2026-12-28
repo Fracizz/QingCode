@@ -21,7 +21,6 @@ import {
   remainingWindowParts,
   severity,
   severityForPercent,
-  tightestPercent,
   windowLabel,
   type ClaudeRateLimitSnapshot,
   type RateLimitWindow,
@@ -135,6 +134,27 @@ function WindowRow({
   )
 }
 
+function usePiQuota(targetId: string | null, threadId?: string | null, reportRevision?: number) {
+  const piKey = targetId ? sessionKey(targetId, 'pi') : null
+  const piRpc = useCodex((s) => piKey && s.sessions[piKey]?.opened
+    ? s.sessions[piKey]?.rpc : undefined)
+  const currentThread = useCodex((s) => s.currentTargetId === targetId && s.currentAgent === 'pi' ? s.currentThreadId : null)
+  const provider = useModels((s) => {
+    if (!piRpc || !targetId) return undefined
+    return piQuotaProvider(s, targetId, threadId === undefined ? currentThread : threadId)
+  })
+  const [reading, setReading] = useState<{ rpc: typeof piRpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
+  const go = piRpc && provider && openCodeGoView(reading?.rpc === piRpc && reading.provider === provider ? reading.quota : undefined)
+  useEffect(() => {
+    setReading(undefined)
+    if (!piRpc || !provider) return
+    return watchOpenCodeGoQuota(piRpc, provider,
+      reportRevision === undefined ? null : reportRevision > 0 ? 0 : useSettings.getState().settings.general.codexQuotaRefreshMinutes,
+      (quota) => setReading({ rpc: piRpc, provider, quota }))
+  }, [piRpc, provider, reportRevision])
+  return go
+}
+
 function Body({
   targetId,
   agent,
@@ -174,24 +194,7 @@ function Body({
   const direct = useTargets((s) => s.targets.find((item) => item.id === targetId)?.kind === 'direct')
   const [reportLoading, setReportLoading] = useState(true)
   const [reportRevision, setReportRevision] = useState(0)
-  const piKey = sessionKey(targetId, 'pi')
-  const piRpc = useCodex((s) => ready && opened && AGENT_CAPABILITIES[agent].openCodeGoQuota
-    ? s.sessions[piKey]?.rpc : undefined)
-  const currentThread = useCodex((s) => s.currentTargetId === targetId && s.currentAgent === agent ? s.currentThreadId : null)
-  const provider = useModels((s) => {
-    if (!piRpc) return undefined
-    return piQuotaProvider(s, targetId, threadId === undefined ? currentThread : threadId)
-  })
-  const [reading, setReading] = useState<{ rpc: typeof piRpc; provider: typeof provider; quota: OpenCodeGoQuota | null }>()
-  const go = piRpc && provider && openCodeGoView(reading?.rpc === piRpc && reading.provider === provider ? reading.quota : undefined)
-  useEffect(() => {
-    setReading(undefined)
-    if (!piRpc || !provider) return
-    return watchOpenCodeGoQuota(piRpc, provider,
-      reportRevision > 0 ? 0 : useSettings.getState().settings.general.codexQuotaRefreshMinutes,
-      (quota) => setReading({ rpc: piRpc, provider, quota }))
-  }, [piRpc, provider, reportRevision])
-
+  const go = usePiQuota(ready && AGENT_CAPABILITIES[agent].openCodeGoQuota ? targetId : null, threadId, reportRevision)
   const manualUsage = useRef(false)
   const busy = entry?.loading === true || (!report && entry?.usageLoading === true) || opening
   const hasQuota = AGENT_CAPABILITIES[agent].rateLimits
@@ -386,6 +389,7 @@ export function RateLimitBadge({
   terminalQuota?: ClaudeRateLimitSnapshot
 }) {
   const reported = useQuotaEntry(targetId, agent)
+  const go = usePiQuota(AGENT_CAPABILITIES[agent].openCodeGoQuota ? targetId : null)
   // 屏幕读数仅补足当前标题栏缺少的窗口，不写入账号缓存，也不用它判断是否阻断发送。
   const entry = agent === 'claude' && terminalQuota && !claudeQuotaBlocked(reported?.snapshot) &&
     (reported?.cached || !claudeHasWindows(reported?.snapshot))
@@ -409,9 +413,15 @@ export function RateLimitBadge({
   const level = severity(snapshot)
   // Claude 已触顶或只有单个上报值时沿用整句状态；有窗口数据时与 Codex 一样逐窗口展示。
   const claudeStatus = agent === 'claude' && (snapshot?.rateLimitReachedType || snapshot?.spendControlReached || !claudeHasWindows(snapshot))
-  const parts = claudeStatus ? [] : remainingWindowParts(snapshot)
-  const used = agent === 'codex' ? tightestPercent(snapshot) : null
-  const remaining = used === null ? null : Math.round(remainingQuotaPercent(used))
+  const parts = agent === 'pi'
+    ? (['rolling', 'weekly', 'monthly'] as const).flatMap((period) => {
+        const value = go?.rows?.find((row) => row.period === period)?.value
+        if (!value) return []
+        const label = period === 'rolling' ? '5h' : period === 'weekly' ? t('周') : t('月')
+        return [{ label, usedPercent: value.usedPercent, remaining: Math.round(remainingQuotaPercent(value.usedPercent)) }]
+      })
+    : claudeStatus ? [] : remainingWindowParts(snapshot)
+  const remaining = agent !== 'claude' && parts.length ? Math.min(...parts.map((part) => part.remaining)) : null
 
   return (
     <PopoverRoot

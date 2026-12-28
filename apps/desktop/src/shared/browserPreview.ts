@@ -72,6 +72,7 @@ export type BrowserPreviewEventPayload =
   | { type: 'selection-cancelled' }
   | { type: 'zoom'; percent: number }
   | { type: 'window-hidden' }
+  | { type: 'login-suggestions'; show: boolean }
   | { type: 'credential-offer'; offer: BrowserCredentialOffer | null }
 
 export type BrowserPreviewEvent = { owner: string } & BrowserPreviewEventPayload

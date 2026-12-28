@@ -525,6 +525,7 @@ export default {
   '{period} · 已用 {percent}%': '{period} · {percent}% used',
   '额度': 'Quota',
   '周': 'wk',
+  '月': 'mo',
   '今天': 'today',
   '明天': 'tomorrow',
   '昨天': 'yesterday',

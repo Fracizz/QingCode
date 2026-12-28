@@ -11,7 +11,7 @@ import { useModels } from '../store/models'
 import { quotaReadingKey, useRateLimits } from '../store/rateLimits'
 import { useSettings } from '../features/settings/settingsStore'
 import { useTargets } from '../store/targets'
-import { RateLimitDetails } from './RateLimitBadge'
+import { RateLimitBadge, RateLimitDetails } from './RateLimitBadge'
 
 vi.mock('../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/backend')>(),
@@ -203,10 +203,19 @@ it('pi 按侧聊模型查询 OpenCode Go，刷新失败与切换提供方后撤�
   useModels.setState({ lists: { [key]: { models, loading: false, error: null } },
     threadPrefs: { [key + '#side']: { model: 'opencode-go-zen/hy4', effort: null, serviceTier: null } } })
   try {
-    await act(() => root.render(<RateLimitDetails agent="pi" targetId="local" threadId="side" />))
+    useCodex.setState({ currentTargetId: 'local', currentAgent: 'pi', currentThreadId: 'side' })
+    const badge = <RateLimitBadge agent="pi" targetId="local" />
+    await act(() => root.render(badge))
+    expect(request).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('用量')
+    await act(() => root.render(<>{badge}<RateLimitDetails agent="pi" targetId="local" threadId="side" /></>))
+    const trigger = host.querySelector('[aria-label="查看 Pi 用量详情"]')!
+    expect(trigger.textContent).toBe('5h 剩 90%·周 剩 92%·月 剩 66%')
+    expect(trigger.querySelector('circle[pathLength]')?.getAttribute('stroke-dasharray')).toBe('66 100')
     expect(request).toHaveBeenCalledExactlyOnceWith('qingcode/pi/quota/read', { provider: 'opencode-go-zen' })
     for (const value of ['5 小时 · 已用 10%', '每周 · 已用 8%', '每月 · 已用 34%', '剩余 66%']) expect(host.textContent).toContain(value)
-    await act(() => host.querySelector('button')!.click())
+    await act(() => host.querySelectorAll('button')[1]!.click())
+    expect(trigger.textContent).toBe('用量')
     expect(host.textContent).toContain('认证失败')
     expect(host.textContent).not.toContain('剩余 66%')
     await act(() => root.render(<RateLimitDetails agent="pi" targetId="local" threadId="main" />))

@@ -38,7 +38,20 @@ it('从可信的脚本登录按钮和回车识别凭据，并保留原生提交�
 
   try {
     await import('./browserLogin')
+    password.value = ''
+    dispatch('focusin', account, { isTrusted: false })
+    form.action = 'https://other.test/login'
+    dispatch('focusin', account)
+    form.removeAttribute('action')
+    expect(send).not.toHaveBeenCalled()
+    dispatch('focusin', account)
+    expect(send).toHaveBeenCalledExactlyOnceWith('browser-preview:login-suggestions', true)
+    send.mockClear()
+    password.value = 'test-password'
     dispatch('input', password, { isTrusted: false })
+    expect(send).toHaveBeenCalledExactlyOnceWith('browser-preview:login-suggestions', false)
+    send.mockClear()
+    dispatch('focusin', password)
     clickLogin()
     expect(send).not.toHaveBeenCalled()
 
