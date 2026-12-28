@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from 'react'
-import { contextPreviewRows, claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, formatContextWindowTokens, modelPickerLabels, t, toggleHiddenModel, translateMessage, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type contextSpeed, type HiddenModels } from '@qn/codex-client'
+import { contextPreviewRows, claudeFastModeNotice, modelSpeedOptions, estimatedTurnUsage, formatContextWindowTokens, modelPickerLabels, modelPickerName, t, toggleHiddenModel, ULTRAFAST_BOLT_PATH, withoutHiddenModels, type contextSpeed, type HiddenModels } from '@qn/codex-client'
 import { Check, ChevronDown, Eye, EyeOff, RotateCw, SlidersHorizontal, Zap } from 'lucide-react'
 import type { AgentKind } from '../../../shared/backendApi'
 import { sessionKey } from '../lib/agents'
@@ -117,7 +117,7 @@ export function ModelPicker({ targetId, agent, threadId, open: controlledOpen, o
   // Claude 快速模式会额外计费，开启前单独确认。换会话或模型后作废。
   const [confirmFast, setConfirmFast] = useState(false)
   useEffect(() => { setConfirmFast(false) }, [targetId, agent, threadId, selection.model?.model, speeds.length])
-  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort))
+  const { name, effort, tooltip } = modelPickerLabels(selection.model, effortLabel(selection.effort), agent)
   const empty = models.length === 0 && !list?.loading && !list?.error
   if (!rpc || (!open && empty && agent !== 'pi')) return null
 
@@ -389,7 +389,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
           )}
           {managing && visible.map((model) => {
             const hidden = hiddenList?.includes(model.model) === true
-            const name = translateMessage(model.displayName)
+            const name = modelPickerName(model, agent)
             return (
               <button
                 key={model.id}
@@ -416,7 +416,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
                 onClick={() => pick(model.model)}
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ui font-medium text-qn-text">{translateMessage(model.displayName)}</span>
+                  <span className="block truncate text-ui font-medium text-qn-text">{modelPickerName(model, agent)}</span>
                   {model.description && (
                     <span className="mt-0.5 line-clamp-2 block text-ui-sm leading-5 text-qn-muted">
                       {localizeModelDescription(model.description)}

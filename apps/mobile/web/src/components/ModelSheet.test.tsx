@@ -8,6 +8,48 @@ import { useApp } from '../store'
 import { MobileCodexTransport } from '../transport'
 import { ModelPicker } from './ModelSheet'
 
+it('区分同名的 OpenCode 与 OpenCode Go 模型，并按提供方完整 ID 选择', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
+  const initial = useApp.getState()
+  const paid = 'opencode/deepseek-v4.1-flash'
+  const go = 'opencode-go/deepseek-v4.1-flash'
+  const setModelPrefs = vi.fn()
+  useApp.setState({
+    selectedThreadId: null, selectedLocalDraftId: null, eventsConnected: false, sessions: {},
+    agentSettings: null,
+    models: { 'pi:local': { models: toModelOptions([
+      { model: paid, displayName: 'DeepSeek V4.1 Flash' },
+      { model: go, displayName: 'DeepSeek V4.1 Flash', isDefault: true },
+    ], 'pi'), loading: false, error: null } },
+    modelPrefs: { pi: { model: paid, effort: null, serviceTier: null } },
+    setModelPrefs,
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="pi" open />))
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
+    expect(trigger.title).toBe('opencode / DeepSeek V4.1 Flash')
+    const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    expect(options.map((option) => option.textContent)).toEqual([
+      'opencode / DeepSeek V4.1 Flash', 'opencode-go / DeepSeek V4.1 Flash',
+    ])
+    expect(options[0]?.getAttribute('aria-selected')).toBe('true')
+    await act(() => options[1]?.click())
+    expect(setModelPrefs).toHaveBeenCalledExactlyOnceWith('local', 'pi', expect.objectContaining({ model: go }), null)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial)
+    for (const method of methods) Reflect.deleteProperty(dialog, method)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('手机模型按钮和候选列表隐藏模型名，取消隐藏后恢复显示', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

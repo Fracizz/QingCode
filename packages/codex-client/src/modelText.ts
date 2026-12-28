@@ -1,6 +1,7 @@
 // 模型选择器的说明文案：model/list 只给英文说明，中文界面用这里的译文，英文界面直接显示原文。电脑版与手机版共用。
 import { getLocale, t, translateMessage } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
+import { piModelProvider } from './agentAuth'
 
 const CJK = /[一-鿿]/
 const legacyClaudeAlias = /^(?:default|opus(?:plan)?|fable|sonnet|haiku)(?:\[1m\])?$/
@@ -14,10 +15,18 @@ const legacyClaudeName = /^(claude-[a-z0-9][a-z0-9.-]*(?:\[[a-z0-9]+\])?) \((.+)
 export function modelPickerLabels(
   selected: { model: string; displayName: string } | undefined,
   effortText: string,
+  agent?: AgentKind,
 ) {
   const effort = selected ? effortText : ''
-  const name = selected ? translateMessage(selected.displayName) : t('模型')
+  const name = selected ? modelPickerName(selected, agent) : t('模型')
   return { name, effort, tooltip: effort ? `${name} · ${effort}` : name }
+}
+
+/** 同名 pi 模型可能走不同提供方。把提供方放前面，窄屏截断时也能区分。 */
+export function modelPickerName(model: { model: string; displayName: string }, agent?: AgentKind): string {
+  const name = translateMessage(model.displayName)
+  const provider = agent === 'pi' ? piModelProvider(model.model) : undefined
+  return provider ? `${provider} / ${name}` : name
 }
 
 const claudeModelId = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i

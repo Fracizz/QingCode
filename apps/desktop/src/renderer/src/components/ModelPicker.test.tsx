@@ -119,6 +119,32 @@ it('pi 草稿自动显示模型，会话启动后立即重取模型', async () =
   }
 })
 
+it('pi 的同名候选模型显示提供方，并按完整 ID 选择', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const original = useModels.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const standard = 'opencode/deepseek-v4.1-flash'
+  const go = 'opencode-go/deepseek-v4.1-flash'
+  session.rpc.request.mockResolvedValueOnce({ data: [
+    { model: standard, displayName: 'DeepSeek V4.1 Flash', isDefault: true },
+    { model: go, displayName: 'DeepSeek V4.1 Flash' },
+  ] })
+  try {
+    await act(() => root.render(<ModelPicker targetId="local" agent="pi" threadId="pi-thread" open />))
+    const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+    expect(options.map((option) => option.textContent)).toEqual([
+      'opencode / DeepSeek V4.1 Flash', 'opencode-go / DeepSeek V4.1 Flash',
+    ])
+    await act(() => options[1]?.click())
+    expect(overridesFor('local', 'pi', 'pi-thread').model).toBe(go)
+  } finally {
+    await act(() => root.unmount())
+    useModels.setState(original)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('Claude 模型按钮从首次渲染就隐藏模型名，候选和搜索也遵循隐藏设置', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const originalModels = useModels.getState()
