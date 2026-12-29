@@ -1,114 +1,109 @@
 ---
 name: local-beta-build
 description: >-
-  拉取最新代码并构建新的 QingCode beta 版本（优先通过 agent-cli-x 在 10.87 的 D:\Code\QingCode 构建，不可用时在本机；不提交、不打标签、不推送、不发布）。
-  触发词：本地构建 beta、构建新的 beta 版本、新的 BT 版本、beta 打包、拉取代码然后本地构建、local beta build。
+  Pull the latest code and build a new QingCode beta version (prefer building via agent-cli-x on 10.87 at D:\Code\QingCode; fall back to the local machine if unavailable; do not commit, tag, push, or publish).
+  Trigger words: 本地构建 beta, 构建新的 beta 版本, 新的 BT 版本, beta 打包, 拉取代码然后本地构建, local beta build.
 ---
 
-# 本地 beta 打包
+# Local Beta Build
 
-本技能对应仓库常规发版前流程：先把代码拉到 `test` 分支最新，再把 beta 号 +1，最后用统一 CLI 在本地出包。**日常测试默认不带 `--size-optimized`**（普通 release，增量快）；用户说「正式 beta / 体积优化 / 与 CI 一致 / 发布前验收」时才带（见第 3 步）。只做本地动作：**不 commit、不 tag、不 push、不发布 Release**，除非用户另行要求。
+This skill follows the repository's standard pre-release workflow: first pull the code to the latest `test` branch, then increment the beta number by 1, and finally build the package locally using the unified CLI. **Routine testing does not use `--size-optimized` by default** (standard release, fast incremental builds); include it only when the user says "正式 beta / 体积优化 / 与 CI 一致 / 发布前验收" (official beta / size optimization / CI parity / pre-release acceptance) (see step 3). Perform local actions only: **do not commit, tag, push, or publish a Release** unless the user requests otherwise.
 
-本技能是**项目级技能**：唯一事实来源在仓库 `.claude/skills/local-beta-build/`，用 `cs-skills-deploy --project D:\Code\QingCode` 同步到仓库内 `.claude` / `.codex` / `.cursor` / `.agents`。不要同步到 `~/.claude`、`~/.codex`、`~/.cursor`、`~/.agents` 等全局目录，也不要发布到远端技能库。
+This skill is a **project-level skill**: the single source of truth is in the repository at `.claude/skills/local-beta-build/`, synced into the repository's `.claude` / `.codex` / `.cursor` / `.agents` via `cs-skills-deploy --project D:\Code\QingCode`. Do not sync to global directories such as `~/.claude`, `~/.codex`, `~/.cursor`, or `~/.agents`, and do not publish to a remote skill library.
 
-## 0. 选择构建机（优先 10.87）
+## 0. Choose the build machine (prefer 10.87)
 
-先探测 agent-cli-x 节点 **192.168.10.87**（`windows-91295`）是否可用，可用就在它的 `D:\Code\QingCode` 上执行下文全部步骤；不可用才回退到本机当前仓库。
+First check whether the agent-cli-x node **192.168.10.87** (`windows-91295`) is available. If it is available, execute all the steps below against its `D:\Code\QingCode`; otherwise, fall back to the current repository on the local machine.
 
 ```powershell
-agent-cli-x peer list 10.87          # exit 1 = 未登记 → 回退本机
-agent-cli-x info windows-91295       # exit 100/101/106 等 = 不可达/授权问题 → 回退本机，并在汇报里说明原因
+agent-cli-x peer list 10.87          # exit 1 = not registered → fall back to local machine
+agent-cli-x info windows-91295       # exit 100/101/106 etc. = unreachable/authorization issue → fall back to local machine and explain the reason in the report
 agent-cli-x exec windows-91295 --cwd dl: --timeout 120 "Set-Location -LiteralPath 'D:\Code\QingCode'; git status -sb"
 ```
+- This node has no workspace pointing to the repo (only `dl` / `cdrive`, with read-only path permissions), so **do not use `read`/`edit`/`write` to modify repo files**: use `exec --cwd dl:` for every command, with `Set-Location -LiteralPath 'D:\Code\QingCode'` at the start of the command, and use `pnpm bump:version <版本>` to change the version.
+- Each `exec` runs in a new shell, with no directory or environment variables preserved between steps; for multi-line commands or commands with complex quoting, write a local script first and then use `exec --script`.
+- Use background mode for packaging: `exec ... "pnpm package:local start --jobs 3"` (add `--size-optimized` for the official beta) to get a run-id, then poll with `exec ... "pnpm package:local status <run-id>"` (or use `exec --detach` + `job logs windows-91295 <id> --follow`). Do not hold the default timeout with long foreground commands.
+- Leave build artifacts in `D:\Code\QingCode\release\` on 10.87; do not copy them back to the local machine unless the user asks; state in your report that the build was done on 10.87 and give the remote path.
+- Write timing records as usual to the **build machine's** repo `.dev/beta-build-timings.md` (append via `exec` on 10.87).
+- Do not call `agent-cli-x` again inside the node's `exec` (relaying is forbidden); if you encounter `not allowed to relay`, stop and inform the user.
 
-- 该节点没有指向仓库的 workspace（只有 `dl` / `cdrive`，路径权限只读），所以**不要用 `read`/`edit`/`write` 改仓库文件**：每条命令都用 `exec --cwd dl:`，在命令开头 `Set-Location -LiteralPath 'D:\Code\QingCode'`，改版本号用 `pnpm bump:version <版本>`。
-- 每次 `exec` 都是新 Shell，步骤之间不保留目录与环境变量；多行或引号复杂的命令先写本地脚本再 `exec --script`。
-- 打包用后台模式：`exec ... "pnpm package:local start --jobs 3"`（正式 beta 追加 `--size-optimized`）拿到 run-id，再用 `exec ... "pnpm package:local status <run-id>"` 轮询（或用 `exec --detach` + `job logs windows-91295 <id> --follow`）。不要用前台长命令占住默认超时。
-- 产物留在 10.87 的 `D:\Code\QingCode\release\`，用户未要求时不要拷回本机；汇报里写明是在 10.87 构建，并给出远端路径。
-- 耗时记录照常写到**构建机**仓库的 `.dev/beta-build-timings.md`（在 10.87 上用 `exec` 追加）。
-- 不要在节点的 `exec` 里再调用 `agent-cli-x`（禁止中转）；遇到 `not allowed to relay` 停止并告知用户。
+## Pre-flight Checks
 
-## 前置检查
+- The current branch should be `test` (tracking `origin/test`); master usually lags behind test, so do not package from master.
+- Toolchain: pnpm 11.0.8, Node >= 22.12; Rust and Android toolchains per `mobile/README.md` (if the Android toolchain is missing, the APK is skipped and desktop artifacts are not blocked).
+- Changes to only the 2 version files (`package.json`, `tauri.conf.json`) in the workspace are normal (uncommitted after the last beta packaging); do not treat them as dirty changes and roll them back.
 
-- 当前分支应为 `test`（跟踪 `origin/test`），master 通常落后于 test，不要从 master 打包。
-- 工具链：pnpm 11.0.8、Node >= 22.12；Rust 与 Android 工具链按 `mobile/README.md`（缺 Android 工具链时 APK 会被跳过，不阻断桌面产物）。
-- 工作区里只有 2 个版本号文件（`package.json`、`tauri.conf.json`）的改动是正常的（上次 beta 打包后未提交），不要当成脏改动回滚。
-
-## 1. 拉取代码
+## 1. Pull the Code
 
 ```powershell
 git fetch --all --prune
 git status -sb
-git rev-list --left-right --count origin/test...HEAD   # 左=远端独有，右=本地独有
+git rev-list --left-right --count origin/test...HEAD   # left = remote-only, right = local-only
 ```
+- If behind (left side is non-zero) and the working tree is clean: `git pull --ff-only`.
+- If behind but the working tree has version number changes: run `git stash push` first, then `git pull --ff-only`, then **discard the stash** and re-bump according to step 2 (do not merge conflicting version numbers).
+- Local version number changes only affect the packaged version and do not block pulling; confirm that `git status -sb` is in sync with `origin/test` before continuing.
 
-- 若落后（左侧非 0）且工作区干净：`git pull --ff-only`。
-- 若落后但工作区有版本号改动：先 `git stash push` 再 `git pull --ff-only`，随后**丢弃 stash** 并按第 2 步重新 bump（不要 merge 冲突的版本号）。
-- 本地版本号改动只影响打包版本，不阻塞拉取；确认 `git status -sb` 与 `origin/test` 同步后再继续。
+## 2. Bump the version number
 
-## 2. 提升版本号
+Read the `version` in `package.json` (in the form `0.1.18-beta.18`), and increment the beta sequence number by 1 (→ `0.1.18-beta.19`). The following must be modified in sync:
 
-读取 `package.json` 的 `version`（形如 `0.1.18-beta.18`），beta 序号 +1（→ `0.1.18-beta.19`）。必须同步修改：
-
-| 文件 | 位置 |
+| File | Location |
 | --- | --- |
 | `package.json` | `version` |
 | `src-tauri/tauri.conf.json` | `version` |
 
-可直接用 `pnpm bump:version <版本>`。**不要**改 `src-tauri/Cargo.toml`、`qingcode-server/Cargo.toml`、`Cargo.lock` 的版本：
-它们固定为 `0.0.0`，Rust 侧版本由 build.rs 从 `tauri.conf.json` 读取；bump Cargo 版本会换新的 crate 哈希，增量缓存作废且旧缓存目录堆积。打包成功后会自动按策略清理 `src-tauri/target` 的增量缓存。
+You can use `pnpm bump:version <版本>` directly. **Do not** change the versions in `src-tauri/Cargo.toml`, `qingcode-server/Cargo.toml`, or `Cargo.lock`:
+they are fixed at `0.0.0`, and the Rust-side version is read from `tauri.conf.json` by build.rs; bumping the Cargo version produces new crate hashes, invalidating the incremental cache and causing old cache directories to accumulate. After a successful packaging, the incremental cache in `src-tauri/target` is automatically cleaned up according to policy.
 
-校验无残留旧版本：
+Verify that no old version remnants remain:
 
 ```powershell
 rg -n "0\.1\.18-beta\.\d+" --glob '!node_modules' --glob '!target' --glob '!release' --glob '!dist'
 ```
+The beta version strings in `src/test-pages/` and `scripts/web-tests/` are test fixtures; do not change them.
 
-`src/test-pages/`、`scripts/web-tests/` 里的 beta 版本字符串是测试 fixture，不要改。
-
-## 3. 本地打包
+## 3. Local packaging
 
 ```powershell
-pnpm package:local start --jobs 3                    # 默认（日常测试）：后台普通 release 构建，返回 run-id
-pnpm package:local start --jobs 3 --size-optimized   # 正式 beta：后台体积优化构建，与 CI 产物一致
-pnpm package:local                                   # 前台：安装版 + Server 离线包 + APK
-pnpm package:local status <run-id>                   # 查看状态与各阶段日志
-pnpm package:local cancel <run-id>                   # 取消（--task apk 只取消 APK）
+pnpm package:local start --jobs 3                    # default (daily testing): background normal release build, returns run-id
+pnpm package:local start --jobs 3 --size-optimized   # official beta: background size-optimized build, consistent with CI artifacts
+pnpm package:local                                   # foreground: installer + Server offline package + APK
+pnpm package:local status <run-id>                   # view status and logs for each stage
+pnpm package:local cancel <run-id>                   # cancel (--task apk cancels only the APK)
 ```
+- **When to include `--size-optimized`**: By default (for daily tests like "local build Beta" or "new BT version"), **do not** include it — use `[profile.release]` (opt-level 2, codegen-units 16, no LTO, incremental), which usually produces a build in one or two minutes when only changing the frontend or a small amount of Rust; note in the report: "ordinary release, size is larger than CI artifacts (installer about +19%, Server offline package about +25%)". Include it only when the user explicitly says "official beta", "size optimization", "consistent with CI", "pre-release acceptance", or needs to send the package to someone else.
+- `--size-optimized` is converted by the unified CLI into `-SizeOptimized` and forwarded to the two Rust stages `server` / `installer` (`opt-level = "s"` + fat LTO + codegen-units 1, incremental disabled), making the artifact size match the CI release. Use `pnpm package:local --plan --size-optimized` to first confirm the parameter has been forwarded.
+- With size optimization, dependency crate caches can still be reused, but the project's own crates are rebuilt in full each time, and fat LTO is redone entirely each time, with a lower bound of about 12 minutes (measured 707–930s, with `installer` slowest at 440–580s): **be sure to use `start` background mode** and poll `status`, or tee the output to a log under `.dev/`; do not use a foreground command with the default 2-minute timeout. Using `start` is also recommended for ordinary releases, since the first time you switch profiles, dependencies must be recompiled once under the new settings.
+- Time consumption does not rely on manual timing: the run-id recorded by `start` already contains `startedAt` / `finishedAt` and the start/end times of each `tasks[]` entry; Step 4 uses this to calculate the total time and per-segment time. Only when running `pnpm package:local` in the foreground do you need to record the start and end times yourself.
+- Only one unified packaging task is allowed per workspace; do not run it concurrently with other packaging scripts (`pnpm package`, `package:exe`, etc.).
+- When `active.lock` is reported, first confirm that the PID in it and the Cargo/Java child processes have exited before deleting the lock.
+- After each successful build, `release/` only keeps the latest 3 semantic versions; this is normal cleanup.
 
-- **何时带 `--size-optimized`**：默认（「本地构建 beta」「新的 BT 版本」等日常测试）**不带**，走 `[profile.release]`（opt-level 2、codegen-units 16、无 LTO、增量），只改前端或少量 Rust 时通常一两分钟出包；汇报里注明「普通 release，体积比 CI 产物大（安装版约 +19%、Server 离线包约 +25%）」。用户明确说「正式 beta」「体积优化」「与 CI 一致」「发布前验收」或要把包发给别人时才带。
-- `--size-optimized` 由统一 CLI 转成 `-SizeOptimized` 转发给 `server` / `installer` 两个 Rust 阶段（`opt-level = "s"` + fat LTO + codegen-units 1、关闭 incremental），产物体积与 CI 发布一致。用 `pnpm package:local --plan --size-optimized` 可先确认参数已转发。
-- 体积优化时依赖 crate 的缓存仍可复用，但项目自身 crate 每次全量重编，fat LTO 每次整体重做，下限约 12 分钟（实测 707～930s，`installer` 440～580s 最慢）：**务必用 `start` 后台模式**并轮询 `status`，或把输出 tee 到 `.dev/` 下的日志，不要用默认 2 分钟超时的前台命令。普通 release 也建议用 `start`，首次切换 profile 时依赖要按新设置重编一次。
-- 耗时不靠人工计时：`start` 记录的 run-id 里已有 `startedAt` / `finishedAt` 与每个 `tasks[]` 的起止时间，第 4 步据此计算总耗时与分段耗时。只有走前台 `pnpm package:local` 时才需要自己记下开始与结束时间。
-- 同一工作区只允许一个统一打包任务，不要与其他打包脚本（`pnpm package`、`package:exe` 等）并发。
-- 报 `active.lock` 时，先确认其中的 PID 与 Cargo/Java 子进程已退出再删除锁。
-- `release/` 每次成功打包后只保留最近 3 个语义化版本，属正常清理。
-
-## 4. 验收与汇报
+## 4. Acceptance and Reporting
 
 ```powershell
 Get-ChildItem release | Sort-Object LastWriteTime -Descending | Select-Object -First 8 Name,Length,LastWriteTime
 ```
+- Success is determined by the **current timestamp** `release/QingCode_<版本>-setup.exe`, `release/QingCode-servers.zip`, `release/QingCode_<版本>-android.apk` + `release/QingCode-Android.apk`; old files from failed/cancelled runs do not count as artifacts.
+- Report contents: pull result (whether there are new commits, whether up to date), new version number, **total Windows exe duration and total APK duration**, and the path, size, and timestamp of each artifact; if the APK is skipped due to a missing toolchain, this must be stated explicitly.
+- Do not run `pnpm smoke:start`: it targets the unversioned `release/QingCode.exe`, and the local beta build does not generate that alias.
+- After finishing, the version number change is still uncommitted; inform the user and wait for whether to commit (commit message format: `chore: bump version to <版本> for local beta build`).
 
-- 成功依据是**本次时间戳**的 `release/QingCode_<版本>-setup.exe`、`release/QingCode-servers.zip`、`release/QingCode_<版本>-android.apk` + `release/QingCode-Android.apk`；失败/取消阶段的旧文件不算产物。
-- 汇报内容：拉取结果（是否有新提交、是否 up to date）、新版本号、**Windows exe 总耗时与 APK 总耗时**、各产物路径与大小/时间；APK 因缺工具链跳过时必须明确说明。
-- 不要运行 `pnpm smoke:start`：它针对无版本号的 `release/QingCode.exe`，本地 beta 打包不生成该别名。
-- 结束后版本号改动仍未提交，告知用户并等待是否提交（提交信息格式：`chore: bump version to <版本> for local beta build`）。
+### Recording and Reporting Build Durations
 
-### 打包耗时记录与汇报
+Every build must have its duration recorded; do not just describe it from memory in the reply:
 
-每次打包都必须记录耗时，不能只在回复里凭感觉描述：
-
-1. 取数：`pnpm package:local status <run-id>`。分段耗时按各 `tasks[]` 的 `startedAt` / `finishedAt` 计算（`frontend`、`icons`、`server`、`embed`、`installer`、`apk`）；三个汇总口径都要算：
-   - **Windows exe 总耗时** = `installer.finishedAt - run.startedAt`：从开跑到安装版 exe 产物完成，含前置 `frontend` / `icons` / `server` / `embed`（即用户实际等桌面安装版的时间）。
-   - **APK 总耗时** = `apk.finishedAt - run.startedAt`：从开跑到 APK 产物完成（与 exe 并行，通常短于 exe）。
-   - **全流程总耗时** = `run.finishedAt - run.startedAt`。
-   失败或取消时用最后一个时间戳并标注未完成，不要当作成功耗时记录。备注列要写清 `冷构建` / `增量构建` 与 `体积优化 --size-optimized` / `普通 release`；两类耗时差距大，与上一条记录比较时只比同类。
-2. 追加一行到 `.dev/beta-build-timings.md`（`.dev` 已在 `.gitignore` 中，只留本地、不提交；文件不存在先写表头；备注列写清 `冷构建` / `增量构建`、失败或取消的阶段、APK 是否因缺工具链跳过；时间用本地时区，同一条记录内格式一致）：
+1. Fetch the data: `pnpm package:local status <run-id>`. Calculate per-stage durations from each `tasks[]` entry's `startedAt` / `finishedAt` (`frontend`, `icons`, `server`, `embed`, `installer`, `apk`); compute all three summary metrics:
+   - **Total Windows exe duration** = `installer.finishedAt - run.startedAt`: from run start to completion of the installer exe artifact, including the preceding `frontend` / `icons` / `server` / `embed` (i.e. the time the user actually waits for the desktop installer).
+   - **Total APK duration** = `apk.finishedAt - run.startedAt`: from run start to completion of the APK artifact (runs in parallel with exe, usually shorter than exe).
+   - **Total full-pipeline duration** = `run.finishedAt - run.startedAt`.
+   On failure or cancellation, use the last timestamp and mark it as incomplete; do not record it as a successful duration. The notes column must clearly state `冷构建` / `增量构建` and `体积优化 --size-optimized` / `普通 release`; the two duration types differ greatly, so when comparing with the previous record, only compare like with like.
+2. Append a row to `.dev/beta-build-timings.md` (`.dev` is already in `.gitignore`, so keep it local only and do not commit it; if the file does not exist, write the table header first; in the notes column, clearly state `冷构建` / `增量构建`, the stage where failure or cancellation occurred, and whether the APK was skipped due to a missing toolchain; use the local timezone for times, with a consistent format within a single record):
 
 ```markdown
-| 完成时间 | 版本 | run-id | Windows exe 总耗时 | APK 总耗时 | 全流程总耗时 | 分段耗时 | 备注 |
+| Completion time | Version | run-id | Windows exe total duration | APK total duration | Full-process total duration | Per-stage duration | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-21 21:31 | 0.1.19-beta.5 | mwqg1t10-4eeb7544 | 144s | 13s | 144s | frontend 8s / icons 1s / server 42s / embed 1s / installer 100s / apk 12s | 增量构建 |
+| 2026-11-21 21:31 | 0.1.19-beta.5 | mwqg1t10-4eeb7544 | 144s | 13s | 144s | frontend 8s / icons 1s / server 42s / embed 1s / installer 100s / apk 12s | incremental build |
 ```
-3. 汇报里给出：**Windows exe 总耗时**（桌面安装版从开跑到出包）、APK 总耗时、全流程总耗时、最慢阶段（通常 `installer` 的 Cargo/NSIS 或 `server`）、以及与上一条同类记录的 **Windows exe 总耗时** 差值（例如 `较 beta.4 增量构建 +12s`）。`.dev/beta-build-timings.md` 里没有历史记录时只报本次。
+3. The report should give: **Windows exe total time** (desktop installer from start to final package), APK total time, end-to-end total time, the slowest stage (usually `installer`'s Cargo/NSIS or `server`), and the difference in **Windows exe total time** from the previous record of the same kind (e.g., `+12s vs. beta.4 incremental build`). If `.dev/beta-build-timings.md` has no history, report only the current run.
