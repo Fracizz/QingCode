@@ -226,7 +226,10 @@ export function SettingsPage({
         </div>
 
         <div ref={scrollRef} className="qn-scroll qn-grouped-page min-w-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-5xl px-8 py-6">
+          <div className={cn(
+            'mx-auto px-8 py-6',
+            shown.length === 1 && shown[0]?.id === 'mobile' ? 'max-w-7xl' : 'max-w-5xl',
+          )}>
             <ErrorNote message={error} onClose={dismissError} />
             {searching && (
               <p role="status" className="mb-4 text-ui text-qn-muted">
