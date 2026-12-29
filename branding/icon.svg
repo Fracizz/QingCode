@@ -19,8 +19,8 @@
       <stop offset="1" stop-color="#b5c9c6"/>
     </linearGradient>
     <linearGradient id="ring" x1=".15" y1="0" x2=".76" y2=".95">
-      <stop offset="0" stop-color="#69ffbc"/>
-      <stop offset=".21" stop-color="#15db9c"/>
+      <stop offset="0" stop-color="#26e5a6"/>
+      <stop offset=".21" stop-color="#0ad29c"/>
       <stop offset=".5" stop-color="#00b29f"/>
       <stop offset=".72" stop-color="#008385"/>
       <stop offset="1" stop-color="#004750"/>
