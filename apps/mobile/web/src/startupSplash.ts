@@ -15,8 +15,7 @@ export function startSplash(root: HTMLElement): void {
     return
   }
 
-  const { theme, reduceMotion } = useMobilePreferences.getState()
-  document.documentElement.dataset.theme = theme
+  const { reduceMotion } = useMobilePreferences.getState()
   document.documentElement.toggleAttribute('data-reduce-motion', reduceMotion)
   const reduced = reduceMotion || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
   const status = splash.querySelector('.qn-splash-status')

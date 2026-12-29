@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mobilePreferencesKey, readInitialTheme } from './initialTheme'
 import { useMobilePreferences } from './mobilePreferences'
 import { startSplash } from './startupSplash'
 import { useApp } from './store'
@@ -19,7 +20,20 @@ afterEach(() => {
   document.body.replaceChildren()
   delete document.documentElement.dataset.theme
   document.documentElement.removeAttribute('data-reduce-motion')
+  window.localStorage.removeItem(mobilePreferencesKey)
+  vi.unstubAllGlobals()
   vi.useRealTimers()
+})
+
+it.each([
+  ['light', true, true, 'dark'],
+  ['light', true, false, 'light'],
+  ['light', false, true, 'light'],
+  ['gray', false, false, 'gray'],
+] as const)('启动主题 %s，跟随深色 %s，系统深色 %s 时使用 %s', (theme, followSystemDark, dark, expected) => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: dark && query === '(prefers-color-scheme: dark)' }))
+  window.localStorage.setItem(mobilePreferencesKey, JSON.stringify({ theme, followSystemDark }))
+  expect(readInitialTheme()).toBe(expected)
 })
 
 it('本地数据就绪即允许操作，进场页同时淡出', () => {

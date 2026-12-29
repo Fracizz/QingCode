@@ -1,8 +1,77 @@
-<!-- 桌面、托盘和官网共用纯色母版。修改后同步 Logo.tsx、两端进场页、手机主屏和 Android 前景，再运行 pnpm icons。 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="#090A0E">
-  <path id="tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
-  <g id="mark">
-    <path fill="#45EFBC" d="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z"/>
-    <rect id="cursor" x="284" y="343" width="150" height="48" rx="7" fill="#F7FCFC"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- 24–48 px 加粗折带，16 和 20 px 单独对齐像素并留出缺口。 -->
+  <style>
+    .medium, .small, .tiny { display: none }
+    @media (max-width: 48px) { .detail { display: none } .medium { display: inline } }
+    @media (max-width: 20px) { .medium { display: none } .small { display: inline } }
+    @media (max-width: 16px) { .small { display: none } .tiny { display: inline } }
+  </style>
+  <defs>
+    <path id="tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
+    <linearGradient id="face" x1=".34" y1="0" x2=".57" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".47" stop-color="#f7fbfa"/>
+      <stop offset="1" stop-color="#deeeeb"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#feffff"/>
+      <stop offset="0.5" stop-color="#dee9e6"/>
+      <stop offset="1" stop-color="#b5c9c6"/>
+    </linearGradient>
+    <linearGradient id="ring" x1=".15" y1="0" x2=".76" y2=".95">
+      <stop offset="0" stop-color="#69ffbc"/>
+      <stop offset=".21" stop-color="#15db9c"/>
+      <stop offset=".5" stop-color="#00b29f"/>
+      <stop offset=".72" stop-color="#008385"/>
+      <stop offset="1" stop-color="#004750"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="0" y1=".2" x2="1" y2=".6">
+      <stop offset="0" stop-color="#009789"/>
+      <stop offset=".49" stop-color="#00cda5"/>
+      <stop offset="1" stop-color="#37e9ad"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
+      <stop stop-color="#002e36" stop-opacity="0"/>
+      <stop offset="1" stop-color="#002e36" stop-opacity=".84"/>
+    </linearGradient>
+    <clipPath id="bend">
+      <rect x="140" y="338" width="201" height="96"/>
+    </clipPath>
+    <filter id="s" x="-50%" y="-50%" width="200%" height="220%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#004f49" flood-opacity=".18"/>
+    </filter>
+    <linearGradient id="ringMid" x1=".15" y1="0" x2=".76" y2=".95">
+      <stop offset="0" stop-color="#0cd498"/>
+      <stop offset=".49" stop-color="#00aa91"/>
+      <stop offset=".81" stop-color="#007575"/>
+      <stop offset="1" stop-color="#005b60"/>
+    </linearGradient>
+    <linearGradient id="tailMid" x1="0" y1=".2" x2="1" y2=".6">
+      <stop offset="0" stop-color="#008673"/>
+      <stop offset=".43" stop-color="#00b28d"/>
+      <stop offset="1" stop-color="#03c98f"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="url(#edge)"/>
+  <use href="#tile" fill="url(#face)" transform="translate(2 2) scale(.99219 .98828)"/>
+  <g class="detail">
+    <g filter="url(#s)">
+      <path fill="url(#ring)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z"/>
+      <path fill="url(#fold)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z" clip-path="url(#bend)"/>
+      <path fill="url(#tail)" d="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z"/>
+    </g>
+  </g>
+  <g class="medium">
+    <path fill="url(#ringMid)" d="M244 426 A173 173 0 1 1 411.04 298 H334.42 A101 101 0 1 0 244 354 H338 L314 413 L244 426 Z"/>
+    <path fill="url(#fold)" d="M244 426 A173 173 0 1 1 411.04 298 H334.42 A101 101 0 1 0 244 354 H338 L314 413 L244 426 Z" clip-path="url(#bend)"/>
+    <path fill="url(#tailMid)" d="M243 426 C276 426 280 343 331 343 H444 C414 350 409 426 354 426 Z"/>
+  </g>
+  <g class="small">
+    <path fill="#008472" d="M230.4 435 A179.2 179.2 0 1 1 421.36 281.6 H341.55 A102.4 102.4 0 1 0 230.4 357.59 Z"/>
+    <path fill="#009980" d="M266 435.2 C302 400 296 358.4 348 358.4 H456 C425 390 429 435.2 366 435.2 Z"/>
+  </g>
+  <g class="tiny">
+    <path fill="#008472" d="M224 446.28 A192 192 0 1 1 429.32 288 H343.69 A108.8 108.8 0 1 0 224 363.62 Z"/>
+    <path fill="#009980" d="M260 448 C297 399 290 352 348 352 H456 C425 388 429 448 366 448 Z"/>
   </g>
 </svg>

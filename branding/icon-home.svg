@@ -1,8 +1,35 @@
-<!-- 网页主屏由系统裁切，底色铺满画布。光标最远点距中心不超过 204.8，落在 40% 安全圆内。 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <rect width="512" height="512" fill="#090A0E"/>
-  <g transform="translate(256 256) scale(0.91) translate(-256 -256)">
-    <path fill="#45EFBC" d="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z"/>
-    <rect x="284" y="343" width="150" height="48" rx="7" fill="#F7FCFC"/>
+<!-- Web 主屏由系统裁切。折带末端位于半径 204.8 的安全圆内。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="face" x1=".34" y1="0" x2=".57" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset=".47" stop-color="#f7fbfa"/>
+      <stop offset="1" stop-color="#deeeeb"/>
+    </linearGradient>
+    <linearGradient id="ring" x1=".15" y1="0" x2=".76" y2=".95">
+      <stop offset="0" stop-color="#69ffbc"/>
+      <stop offset=".21" stop-color="#15db9c"/>
+      <stop offset=".5" stop-color="#00b29f"/>
+      <stop offset=".72" stop-color="#008385"/>
+      <stop offset="1" stop-color="#004750"/>
+    </linearGradient>
+    <linearGradient id="tail" x1="0" y1=".2" x2="1" y2=".6">
+      <stop offset="0" stop-color="#009789"/>
+      <stop offset=".49" stop-color="#00cda5"/>
+      <stop offset="1" stop-color="#37e9ad"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
+      <stop stop-color="#002e36" stop-opacity="0"/>
+      <stop offset="1" stop-color="#002e36" stop-opacity=".84"/>
+    </linearGradient>
+    <clipPath id="bend">
+      <rect x="140" y="338" width="201" height="96"/>
+    </clipPath>
+  </defs>
+  <rect width="512" height="512" fill="url(#face)"/>
+  <g transform="translate(256 256) scale(0.98) translate(-256 -256)">
+    <path fill="url(#ring)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z"/>
+    <path fill="url(#fold)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z" clip-path="url(#bend)"/>
+    <path fill="url(#tail)" d="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z"/>
   </g>
 </svg>

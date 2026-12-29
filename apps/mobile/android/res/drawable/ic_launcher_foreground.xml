@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 将 512 的图标画布居中映射到 72dp 可见区域，光标右下角距中心约 31.4dp，位于 33dp 安全圆内。 -->
+<!-- 翡翠折带。与桌面母版同形，日夜配色由系统资源选择，最远点距中心约 28dp。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
@@ -10,11 +11,45 @@
         android:scaleY="0.140625"
         android:translateX="18"
         android:translateY="18">
-        <path
-            android:fillColor="#FF45EFBC"
-            android:pathData="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z" />
-        <path
-            android:fillColor="#FFF7FCFC"
-            android:pathData="M291,343h136a7,7 0,0 1,7 7v34a7,7 0,0 1,-7 7H291a7,7 0,0 1,-7 -7v-34a7,7 0,0 1,7 -7z" />
+        <path android:pathData="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="128" android:startY="88"
+                    android:endX="331" android:endY="401"
+                    android:type="linear">
+                    <item android:offset="0" android:color="@color/qn_icon_loop_0" />
+                    <item android:offset="0.22" android:color="@color/qn_icon_loop_1" />
+                    <item android:offset="0.5" android:color="@color/qn_icon_loop_2" />
+                    <item android:offset="0.73" android:color="@color/qn_icon_loop_3" />
+                    <item android:offset="1" android:color="@color/qn_icon_loop_4" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <group>
+            <clip-path android:pathData="M140,338H341V434H140Z" />
+            <path android:pathData="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:startX="175" android:startY="342"
+                        android:endX="279" android:endY="398"
+                        android:type="linear">
+                        <item android:offset="0" android:color="@color/qn_icon_fold_0" />
+                        <item android:offset="1" android:color="@color/qn_icon_fold_1" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+        <path android:pathData="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="243" android:startY="355.6"
+                    android:endX="436" android:endY="386.8"
+                    android:type="linear">
+                    <item android:offset="0" android:color="@color/qn_icon_tail_0" />
+                    <item android:offset="0.48" android:color="@color/qn_icon_tail_1" />
+                    <item android:offset="1" android:color="@color/qn_icon_tail_2" />
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
 </vector>

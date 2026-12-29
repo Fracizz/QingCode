@@ -40,6 +40,8 @@
   --qn-motion-long: 220ms;
   --qn-motion-page: 300ms;
   --qn-motion-splash: 750ms;
+  --qn-splash-fold-opacity: .55;
+  --qn-splash-shadow-opacity: .31;
   --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
@@ -86,6 +88,25 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --color-qn-splash-face-0: #ffffff;
+  --color-qn-splash-face-1: #f7fbfa;
+  --color-qn-splash-face-2: #deeeeb;
+  --color-qn-splash-edge-0: #feffff;
+  --color-qn-splash-edge-1: #dee9e6;
+  --color-qn-splash-edge-2: #b5c9c6;
+  --color-qn-splash-ring-0: #69ffbc;
+  --color-qn-splash-ring-1: #15db9c;
+  --color-qn-splash-ring-2: #00b29f;
+  --color-qn-splash-ring-3: #008385;
+  --color-qn-splash-ring-4: #004750;
+  --color-qn-splash-tail-0: #009789;
+  --color-qn-splash-tail-1: #00cda5;
+  --color-qn-splash-tail-2: #37e9ad;
+  --color-qn-splash-fold-0: #002e36;
+  --color-qn-splash-fold-1: #002e36;
+  --color-qn-splash-shadow: #004f49;
+  --qn-splash-fold-opacity: .84;
+  --qn-splash-shadow-opacity: .18;
   --color-qn-bg: #ffffff;
   --color-qn-panel: #f8faf9;
   --color-qn-card: #f1f4f3;
@@ -206,6 +227,10 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash[data-leaving] { opacity: 0; transform: scale(1.03); pointer-events: none; }
 
+/* 入口读出保存的主题前先暂停图标入场，避免慢网络下先闪过默认的墨黑底。 */
+:root:not([data-theme]) .qn-splash-logo { visibility: hidden; }
+:root:not([data-theme]) .qn-splash-logo * { animation-play-state: paused; }
+
 .qn-splash-logo {
   width: clamp(92px, 29vw, 128px);
   overflow: visible;
@@ -214,19 +239,16 @@ html { touch-action: pan-x pan-y; }
 .qn-splash-logo * { transform-box: fill-box; }
 
 .qn-splash-tile {
-  fill: var(--color-qn-splash-tile);
   transform-origin: center;
   animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
 }
 
 .qn-splash-ring {
-  fill: var(--color-qn-splash-ring);
   transform-origin: center;
   animation: qn-splash-ring 520ms 220ms var(--qn-ease-emphasized) both;
 }
 
 .qn-splash-cursor {
-  fill: var(--color-qn-splash-cursor);
   transform-origin: left center;
   animation: qn-splash-cursor 420ms 400ms var(--qn-ease-emphasized) both;
 }

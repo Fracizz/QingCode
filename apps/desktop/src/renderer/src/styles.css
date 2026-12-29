@@ -58,9 +58,6 @@
   --color-qn-muted: #a1a1aa;
   --color-qn-dim: #8a8a8a;
   --color-qn-brand: #68dfc6;
-  --color-qn-logo-tile: #090a0e;
-  --color-qn-logo-ring: #45efbc;
-  --color-qn-logo-cursor: #f7fcfc;
   --color-qn-accent: #4f8cff;
   --color-qn-ok: #6fcf8f;
   --color-qn-warn: #e2b55d;
@@ -2135,4 +2132,13 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   .qn-graph-node { --qn-device-icon-size: 26px; }
   .qn-graph-node .text-ui { font-size: 13px; }
   .qn-graph-node .text-ui-sm, .qn-graph-activity { font-size: 11px; }
+}
+
+/* 内联品牌资源，浏览器工作台也能使用，小尺寸由 SVG 自身的视口决定。 */
+.qn-app-logo {
+  display: inline-block;
+  background: center / contain no-repeat url('../../../../../branding/icon-desktop.svg?inline');
+}
+html[data-theme="light"] .qn-app-logo {
+  background-image: url('../../../../../branding/icon-windows.svg?inline');
 }
