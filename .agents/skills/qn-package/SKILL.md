@@ -1,15 +1,15 @@
 ---
 name: qn-package
-description: 为当前 QingCode Next 项目构建 beta（BT）或正式版。用于打包、出包、打 BT、打正式版以及 Windows 安装包或 Android APK 请求。默认构建两个平台并把校验过的产物取回本机。
+description: Build beta (BT) or stable releases for the current QingCode Next project. Used for packaging, making releases, building BT, building stable releases, and requests for Windows installers or Android APKs. By default, builds both platforms and retrieves the verified artifacts to the local machine.
 ---
 
-# QingCode Next 打包
+# QingCode Next Packaging
 
-在当前仓库根目录运行 `python scripts/qn-package.py`。默认在 `windows-91295`（10.87）上并行构建同版本的 Windows x64 NSIS 安装包和 Android APK。使用现有工具链，按历史最高编号递增 beta 序号。所选平台全部成功并校验后归档。默认的 all 目标还会在本机用 Go 从同一提交编译 Linux x64 与 arm64 的 QingCode Hub 部署包，与安装包、APK 写入同一份校验清单。传输目录在 `D:/Code/QingCode-next/release/.qn-transfers`，通过 agent-cli-x 的 `qn-transfer:` 访问。构建机按产物时间保留最近两个版本，同时清理旧版归档、桌面构建输出、过期传输目录和超过一天的未完成传输目录。也会清理旧下载目录下符合相同条件的打包目录。取回后再次验证 SHA-256，将产物和 `SHA256SUMS-<版本>.txt` 放入仓库根的 `release/`，本机也仅保留最近两个版本。
+Run `python scripts/qn-package.py` from the current repository root. By default, builds the same version's Windows x64 NSIS installer and Android APK in parallel on `windows-91295` (10.87). Uses the existing toolchain, incrementing the beta sequence number based on the highest historical number. Archives after all selected platforms succeed and are verified. The default all target also compiles Linux x64 and arm64 QingCode Hub deployment packages locally with Go from the same commit, and writes them into the same checksum manifest as the installers and APKs. The transfer directory is `D:/Code/QingCode-next/release/.qn-transfers`, accessed via `qn-transfer:` of agent-cli-x. The build machine keeps the two most recent versions by artifact time, while cleaning up old version archives, desktop build output, expired transfer directories, and incomplete transfer directories older than one day. It also cleans up packaging directories under the old download directory that meet the same conditions. After retrieval, verifies SHA-256 again, and places the artifacts and `SHA256SUMS-<version>.txt` into `release/` at the repository root; the local machine also keeps only the two most recent versions.
 
-- 「all」或「BT」使用一次默认命令。独立打包请求共用构建目录和版本归档，会在构建机排队。只有用户明确要求「正式版」或 `stable` 时才加 `--stable`。
-- 单独打 Windows 或 Android 时分别追加 `desktop` 或 `android`。用户指定基础版本时加 `--base-version X.Y.Z`。用户明确要求产物留在构建机时才加 `--remote-only`。
-- 打包源为当前 Git 提交。用户要求把未提交代码也打入时，先确认其提交授权。打包本身使用 `--publish never`。提交、推送源代码或发布产物分别按用户授权处理。发布到 GitHub 时必须同时上传安装包、APK、两份 Hub 部署包和校验清单，缺少 Hub 包时先按[发版说明](../../../docs/release-notes/README.md)补齐。
-- 监控任务直到所选目标完成。传输中断时，从日志中的传输路径取回构建机仍保留的同一版本，按 `SHA256SUMS` 校验并归档到本机 `release/`，再运行 `node apps/desktop/build/release-retention.mjs` 清理本机旧版本。交付时给出版本、源提交和产物的可点击文件链接。缺依赖时报告具体名称。
+- Use the default command once for "all" or "BT". Separate packaging requests share the build directory and version archive, and queue up on the build machine. Only add `--stable` when the user explicitly requests "stable" or `stable`.
+- When packaging Windows or Android separately, append `desktop` or `android` respectively. When the user specifies a base version, add `--base-version X.Y.Z`. Only add `--remote-only` when the user explicitly requests that artifacts remain on the build machine.
+- The packaging source is the current Git commit. When the user requests including uncommitted code, first confirm their authorization to commit. Packaging itself uses `--publish never`. Committing, pushing source code, or publishing artifacts are handled separately according to user authorization. When publishing to GitHub, the installer, APK, both Hub deployment packages, and the checksum manifest must all be uploaded; if Hub packages are missing, first fill them in according to the [release notes](../../../docs/release-notes/README.md).
+- Monitor the task until the selected targets complete. If the transfer is interrupted, retrieve the same version still retained on the build machine from the transfer path in the log, verify it according to `SHA256SUMS`, archive it to the local `release/`, and then run `node apps/desktop/build/release-retention.mjs` to clean up old local versions. On delivery, provide the version, source commit, and clickable file links to the artifacts. If dependencies are missing, report the specific names.
 
-后续修改此技能时，以本目录为源，通过 `cs-skills-deploy` 的 `--project <仓库根目录>` 同步到 Codex、Cursor 和 Claude 项目目录。
+When modifying this skill subsequently, use this directory as the source and sync it to the Codex, Cursor, and Claude project directories via `cs-skills-deploy` with `--project <repository root>`.

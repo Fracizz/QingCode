@@ -1,27 +1,26 @@
 ---
 name: hubctl
-description: 用 hubctl 管理 QingCode Hub。适用于添加或切换本地 Hub 配置、检查多个 Hub 的连接、查看或撤销设备，以及在服务器上创建、列出或停用普通账户。
+description: Manage QingCode Hub with hubctl. Use when adding or switching local Hub configurations, checking connectivity to multiple Hubs, viewing or revoking devices, or creating, listing, or deactivating regular accounts on a server.
 ---
 
-# QingCode Hub 管理
+# QingCode Hub Management
 
-用 `hubctl hub list` 核对名称、地址和当前选择（星号）。未安装 hubctl 时，在仓库的 `apps/hub` 目录用 `go run . ctl` 替代 `hubctl`。完整参数见 `hubctl --help`。
+Use `hubctl hub list` to verify names, addresses, and the current selection (asterisk). If hubctl is not installed, use `go run . ctl` in the repository's `apps/hub` directory instead of `hubctl`. See `hubctl --help` for all options.
 
-- 查全部状态用 `hubctl status --all --json`。部分连接失败时仍要汇报成功的结果。
-- 查指定 Hub 用 `hubctl devices list --hub NAME --json`。单次操作用 `--hub NAME`，用户要求切换默认值时才用 `hubctl hub use NAME`。
-- 导入并持久化用 `hubctl hub add NAME --login-file FILE`。首次添加自动选中。`hubctl hub remove NAME --yes` 仅删除本地配置。
-- 撤销设备前核对所属 Hub 和完整设备 ID，再用 `hubctl devices revoke ID --hub NAME --yes`。
+- To check all statuses, use `hubctl status --all --json`. When some connections fail, still report the successful results.
+- To check a specific Hub, use `hubctl devices list --hub NAME --json`. For a single operation, use `--hub NAME`; only use `hubctl hub use NAME` when the user asks to switch the default.
+- To import and persist a configuration, use `hubctl hub add NAME --login-file FILE`. The first added Hub is selected automatically. `hubctl hub remove NAME --yes` deletes only the local configuration.
+- Before revoking a device, verify the Hub it belongs to and the full device ID, then use `hubctl devices revoke ID --hub NAME --yes`.
 
-## 在服务器上管理普通账户
+## Managing Regular Accounts on a Server
 
-从本机访问 Hub 服务器时，默认按 `sshctl` 技能使用其目录内的可执行文件。先用 `sshctl search -s HOST` 从主机清单确认目标，再用 `sshctl exec` 检查 Hub 实例并执行账户管理。上传管理工具和取回登录配置文件时用 `sshctl scp`。仅在用户明确要求时才直接调用 `ssh` 或 `scp`。
+When accessing a Hub server from the local machine, use the executable in its directory according to the `sshctl` skill by default. First use `sshctl search -s HOST` to confirm the target from the host inventory, then use `sshctl exec` to inspect the Hub instance and manage accounts. Use `sshctl scp` to upload management tools and retrieve login configuration files. Directly invoke `ssh` or `scp` only when the user explicitly requests it.
 
-核对实例的数据目录、管理地址及 Hub 服务用户，再在目标服务器上以该服务用户执行以下命令。本地选中的 Hub 不影响这些命令。
+Verify the instance's data directory, management address, and Hub service user, then run the following commands on the target server as that service user. The locally selected Hub does not affect these commands.
 
 ```sh
 hubctl users list --data DIR
 hubctl users create USER --data DIR --host HOST --port PORT --out FILE
 hubctl users disable USER --data DIR --yes
 ```
-
-用户名以小写字母开头，只含小写字母、数字、下划线和连字符，最长 40 位。登录码写入新的私有文件，交付时提供文件或路径，不在聊天或日志中打印登录码和本地配置内容。仅在用户明确要求对应操作时使用 `--yes`，停用账户会撤销其全部设备。
+Usernames start with a lowercase letter and contain only lowercase letters, digits, underscores, and hyphens, up to 40 characters long. Write the login code to a new private file and provide the file or its path upon delivery; do not print the login code or local configuration contents in chat or logs. Use `--yes` only when the user explicitly requests the corresponding operation; disabling an account revokes all of its devices.
