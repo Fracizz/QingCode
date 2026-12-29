@@ -1,6 +1,6 @@
 // 浏览器开发模式：无 window.QnNative 时用内存假数据把全部页面点通（多 Agent、只读文件/差异；不触网、不打印凭据）。
 import {
-  encodeAccountInvite, AGENT_CAPABILITIES, agentLabel, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
+  encodeAccountInvite, AGENT_CAPABILITIES, agentLabel, isMarkdownPath, isMobileRpcMethod, isMobileServerMethod, isMobileTerminalMethod,
   QUOTA_ACTIVITY_EVENT, legacyGlobalAccessMode, resolveAccessMode, turnAccessOverride, type AccessDefaults, type MobileTerminalMethod,
 } from '@qn/codex-client'
 import type { TermInfo, TermOutputChunk, ThreadUnreadEntry } from '@qn/protocol'
@@ -180,9 +180,12 @@ const TINY_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII='
 /** 每次最多返回 8 KiB，便于在浏览器里看到"已截断 / 加载更多"。 */
 const MOCK_READ_CAP = 8 * 1024
+// 模拟文件内容固定，连续分块读取应返回同一版本。
+const MOCK_PROJECT_FILE_MTIME = Date.now()
 
 function mockText(path: string): string {
   const lines = [`// mock file: ${path}`]
+  if (isMarkdownPath(path)) lines.push('', `# ${basename(path)}`, '')
   for (let index = 2; index <= 800; index += 1) lines.push(`line ${index}: const value${index} = ${index * 7}`)
   return `${lines.join('\n')}\n`
 }
@@ -190,7 +193,7 @@ function mockText(path: string): string {
 function mockRead(path: string, params: JsonRecord): JsonRecord {
   if (!path) throw new MockError('params', '缺少 path')
   if (/missing/i.test(path)) throw new MockError('not_found', '文件不存在')
-  const mtimeMs = Date.now()
+  const mtimeMs = MOCK_PROJECT_FILE_MTIME
   if (/\.(png|jpe?g|gif|webp)$/i.test(path)) {
     return { path, content: TINY_PNG, encoding: 'base64', size: 68, mtimeMs, offset: 0, length: 68, truncated: false, binary: true }
   }
@@ -236,7 +239,6 @@ const MOCK_PROJECT_PATHS = [
   'README.md', '.gitignore', 'docs', 'docs/mvp.md',
   'apps', 'apps/mobile', 'apps/mobile/web', 'apps/mobile/web/src', 'apps/mobile/web/src/store.ts',
 ]
-const MOCK_PROJECT_FILE_MTIME = Date.now()
 const mockBase64 = (bytes: Uint8Array) => btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
 
 function mockProjectFiles(method: string, params: JsonRecord): JsonRecord {

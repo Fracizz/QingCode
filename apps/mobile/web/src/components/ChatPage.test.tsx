@@ -150,28 +150,35 @@ it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与�
     expect(bubble()?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(useApp.getState().sendPreviews[threadKey]).toBeUndefined()
 
-    // 电脑代发已有对话时，空的 turn/started 可能先到。
+    // 电脑代发已有对话时，轮次先开始，用户气泡和回复正文稍后回显。
     await act(() => useApp.setState({ sessions: { [key]: { ...session, state: start } } }))
     expect(bubble()).toBeNull()
-    expect(progress()).toBeNull()
-    // 思考条目在手机上隐藏，即使它先到也不能单独显示回复进度。
+    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    expect(progress()?.textContent).toContain('正在思考…')
+    // 思考条目在消息区隐藏，输入框上方仍保留提示。
     const thinking = applyNotification(start, { method: 'item/started', params: { threadId: 'thread', turnId: 'turn', startedAtMs: 100,
       item: { type: 'reasoning', id: 'reasoning', summary: [], content: [] } } })
     await act(() => useApp.setState({ sessions: { [key]: { ...session, state: thinking } } }))
     expect(bubble()).toBeNull()
-    expect(progress()).toBeNull()
+    expect(progress()?.textContent).toContain('正在思考…')
     const active = thinking.threads.thread!
     const withHistory: typeof thinking = { threads: { thread: {
       ...active, items: [{ kind: 'user', id: 'older-message', text: '上一轮消息' }, ...active.items],
     } } }
     await act(() => useApp.setState({ sessions: { [key]: { ...session, state: withHistory } } }))
     expect(bubble()?.textContent).toBe('上一轮消息')
-    expect(progress()).toBeNull()
-    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: applyNotification(withHistory, echo) } } }))
+    expect(progress()?.textContent).toContain('正在思考…')
+    const echoed = applyNotification(withHistory, echo)
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: echoed } } }))
     const echoedBubble = host.querySelectorAll('.qn-user-bubble').item(1)
     expect(echoedBubble?.textContent).toBe('首条消息')
     expect(echoedBubble?.closest('.qn-message-enter')).toBeNull()
     expect(echoedBubble?.compareDocumentPosition(progress()!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    const replying = applyNotification(echoed, { method: 'item/agentMessage/delta', params: {
+      threadId: 'thread', turnId: 'turn', itemId: 'reply', delta: '收到',
+    } })
+    await act(() => useApp.setState({ sessions: { [key]: { ...session, state: replying } } }))
+    expect(progress()?.textContent).toContain('正在回复…')
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -227,9 +227,9 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash[data-leaving] { opacity: 0; transform: scale(1.03); pointer-events: none; }
 
-/* 入口读出保存的主题前先暂停图标入场，避免慢网络下先闪过默认的墨黑底。 */
-:root:not([data-theme]) .qn-splash-logo { visibility: hidden; }
-:root:not([data-theme]) .qn-splash-logo * { animation-play-state: paused; }
+/* 主题未就绪时透出原生窗口底色，整段进场动画从主题就绪后才开始。 */
+:root:not([data-theme]) { background: transparent; color-scheme: normal; }
+:root:not([data-theme]) body { display: none; }
 
 .qn-splash-logo {
   width: clamp(92px, 29vw, 128px);

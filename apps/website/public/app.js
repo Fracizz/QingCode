@@ -25,47 +25,6 @@
   });
   window.matchMedia('(max-width: 900px)').addEventListener('change', () => setMenu(false));
 
-  // 首屏只演示跨设备操作，不连接真实主机或发送命令。
-  const examples = {
-    claude: ['给订单接口补上测试，跑一下看看。', '已补齐订单创建和取消的测试用例。', 'orders', 42, 3],
-    codex: ['修复重复扣款的问题，再跑一遍测试。', '已为支付重试加上重复请求检查。', 'payments', 18, 6],
-    pi: ['给搜索加上防抖，跑一下相关测试。', '已设置输入停顿 300 毫秒后再搜索。', 'search', 16, 4],
-  };
-  const demo = document.querySelector('.demo');
-  const decisions = demo.querySelector('.decision');
-  const replay = demo.querySelector('.replay');
-  const run = demo.querySelector('.run');
-  function showDecision(state) {
-    const pending = state === 'pending';
-    run.dataset.state = state;
-    run.querySelector('span').textContent = { pending: '等待审批', allow: '测试通过', reject: '已拒绝' }[state];
-    run.querySelector('use').setAttribute('href', { pending: '#clock', allow: '#check', reject: '#cross' }[state]);
-    decisions.hidden = !pending;
-    replay.hidden = pending;
-  }
-  const agents = document.querySelectorAll('[data-agent]');
-  agents.forEach(button => button.addEventListener('click', () => {
-    agents.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
-    const [request, explanation, file, added, removed] = examples[button.dataset.agent];
-    demo.querySelector('.reply img').src = button.querySelector('img').src;
-    demo.querySelector('.reply b').textContent = button.textContent;
-    demo.querySelector('.request').textContent = request;
-    demo.querySelector('.explain').textContent = explanation;
-    demo.querySelector('.diff span').textContent = file + (file === 'orders' ? '.test.ts' : '.ts');
-    demo.querySelector('.diff b').textContent = '+' + added;
-    demo.querySelector('.diff em').textContent = '−' + removed;
-    demo.querySelector('.command code').textContent = 'pnpm test ' + file;
-    showDecision('pending');
-  }));
-  decisions.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
-    showDecision(button.dataset.decision);
-    replay.focus({ preventScroll: true });
-  }));
-  replay.addEventListener('click', () => {
-    showDecision('pending');
-    decisions.querySelector('button').focus({ preventScroll: true });
-  });
-
   const stage = document.querySelector('.stage');
   const preview = document.querySelector('#preview');
   const screenshot = preview.querySelector('img');
@@ -73,8 +32,8 @@
   const views = document.querySelectorAll('[data-view]');
   const phones = document.querySelector('.phones');
   const descriptions = {
-    claude: screenshot.alt,
-    codex: 'Codex 为商品搜索增加防抖，右侧查看代码差异',
+    claude: document.querySelector('.story img').alt,
+    codex: screenshot.alt,
   };
 
   views.forEach(button => {
@@ -85,19 +44,24 @@
       phones.hidden = !stage.hidden;
       if (stage.hidden) return;
       screenshot.alt = descriptions[key];
-      screenshot.src = preview.href = zoom.href = 'assets/v14-' + key + '.webp';
+      screenshot.src = preview.href = zoom.href = 'assets/windows-' + key + '.webp';
     });
   });
 
   const dialog = document.querySelector('dialog');
   const large = dialog.querySelector('.large');
   const image = large.querySelector('img');
-  for (const link of [preview, zoom, ...phones.querySelectorAll('a')]) {
+  const original = dialog.querySelector('a');
+  image.addEventListener('load', () => {
+    original.textContent = `查看原图（${image.naturalWidth} × ${image.naturalHeight}）`;
+  });
+  for (const link of [preview, zoom, ...document.querySelectorAll('.phones a, .story a')]) {
     link.addEventListener('click', event => {
       if (!dialog.showModal || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
-      image.src = link.href;
-      image.alt = link.querySelector('img')?.alt ?? screenshot.alt;
+      const source = link.querySelector('img') ?? screenshot;
+      image.src = original.href = link.href;
+      image.alt = source.alt;
       large.classList.remove('actual');
       dialog.showModal();
     });

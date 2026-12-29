@@ -1,6 +1,8 @@
+import type { MobileServerCall } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { createStore } from 'zustand/vanilla'
 import type { AppState } from '../store'
+import { PROJECT_PREVIEW_MAX_BYTES, READ_CHUNK_BYTES } from '../viewer'
 import { createFileViewer } from './fileViewer'
 
 it('终端聊天的 ~/ 用终端目标的 Windows 主目录，展开路径不提示切换工作区', async () => {
@@ -47,4 +49,28 @@ it('电脑返回其他工作区的文件时更新路径并提示，续读使用�
   // 仅分隔符不同时仍是同一个文件。
   await actions.openFile({ path: 'D:/repo-go/view.go' })
   expect(store.getState().viewer?.notice).toBeNull()
+})
+
+it('项目预览按字节读完刚好 2 MiB 的文本，文件增长超限时停止读取', async () => {
+  let size = PROJECT_PREVIEW_MAX_BYTES
+  const request = vi.fn(async (_target: string, call: MobileServerCall) => {
+    if (call.method !== 'fs.read') throw new Error('Expected fs.read')
+    const { offset = 0, length = READ_CHUNK_BYTES } = call.params
+    return { content: 'a'.repeat(length), length, offset, size, mtimeMs: 1, truncated: offset + length < size }
+  })
+  const store = createStore<AppState>(() => ({ viewer: null }) as unknown as AppState)
+  const { actions } = createFileViewer(store, () => '/repo', request)
+  const source = { project: { id: 'repo', targetId: 'ssh', name: 'repo', path: '/repo', lastOpenedAt: 0 } }
+  await actions.openFile({ path: '/repo/README.md' }, source)
+  expect(store.getState().viewer?.file).toMatchObject({ size, length: size, truncated: false })
+  expect(request.mock.calls.map(([, call]) => call.method === 'fs.read' ? call.params.offset ?? 0 : null)).toEqual(
+    [0, READ_CHUNK_BYTES, 2 * READ_CHUNK_BYTES, 3 * READ_CHUNK_BYTES],
+  )
+
+  size += 1
+  request.mockClear()
+  await actions.openFile({ path: '/repo/README.md' }, source)
+  await actions.loadMoreFile()
+  expect(store.getState().viewer?.file).toMatchObject({ size, content: '' })
+  expect(request).toHaveBeenCalledTimes(1)
 })

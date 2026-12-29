@@ -2,11 +2,14 @@
     <style name="QingCodeTheme" parent="QingCodeBaseTheme" />
 
     <style name="QingCodeBaseTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:isLightTheme">@bool/qn_light_theme</item>
         <item name="android:windowBackground">@color/qn_background</item>
         <item name="android:colorBackground">@color/qn_background</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:windowLightStatusBar">@bool/qn_light_theme</item>
+        <item name="android:windowLightNavigationBar">@bool/qn_light_theme</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>

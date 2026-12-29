@@ -1,4 +1,4 @@
-// 入口在主界面分包加载前就要确定启动页配色，这里不依赖 React、原生桥或翻译模块。
+// 入口在主界面分包加载前就要确定启动页配色，不加载 React 或异步 RPC。
 export const mobilePreferencesKey = 'qn.mobile.preferences'
 export type MobileTheme = 'dark' | 'gray' | 'light'
 
@@ -9,6 +9,13 @@ export function parseTheme(value: unknown): MobileTheme {
 }
 
 export function initialSystemDark(): boolean {
+  // WebView 的媒体查询可能跟随壳的 Activity 主题，与 Android 当前设置相反。
+  try {
+    const light = window.QnNative?.systemLight?.()
+    if (typeof light === 'boolean') return !light
+  } catch {
+    // 旧壳和浏览器沿用媒体查询。
+  }
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches === true
 }
 

@@ -7,6 +7,8 @@ export interface QnNativeLike {
   request(json: string): string
   /** 旧版 APK 没有该方法。 */
   setLocale?(preference: string): void
+  systemLight?(): boolean
+  setLaunchTheme?(theme: string, followSystemDark: boolean): void
   networkState?(): string
   notificationVersion?(): number
   launchSafeMode?(): boolean

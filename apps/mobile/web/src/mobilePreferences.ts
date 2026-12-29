@@ -129,6 +129,15 @@ export function useMobileAppearance(grouped = false) {
   const effectiveTheme = followSystemDark && systemDark ? 'dark' : theme
 
   useLayoutEffect(() => {
+    try {
+      // 保存手选值，避免把系统临时切到的深色当作下次启动的固定主题。
+      getWindowNativePort()?.setLaunchTheme?.(theme, followSystemDark)
+    } catch {
+      // 原生启动底色同步失败时，页面主题仍然可用。
+    }
+  }, [theme, followSystemDark])
+
+  useLayoutEffect(() => {
     if (getWindowNativePort()) {
       let awaitingInitial = true
       const onSystemTheme = (light: boolean) => {

@@ -26,7 +26,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
 import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection, sameDraftProject, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey } from '../store/chatState'
-import { chatTimeline, isChatVisible, replyProgressLabel } from '../chatGroups'
+import { chatTimeline, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
 import { saveCachedHistoryPosition } from '../offlineHistory'
 import { changeThreadPreference, threadPreferenceKey, useWorkspacePreferences, workspaceProject } from '../workspace'
@@ -301,10 +301,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     (submitting || item.id === relayId) && item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
     !(firstSendConfirmed && item.id === sendPreview?.id)) : undefined
   const submittingId = running ? undefined : pendingUser?.id
-  // 轮次开始、思考和命令可能先于消息到达。等本地气泡或本轮可见条目出现，再显示普通回复进度。
-  const waitingForTurnItems = running && !pendingUser && !(preview && firstSendConfirmed)
-    && (!view.activeTurnId || !items.findLast((item) => isChatVisible(item)
-      && (activeItemIds?.includes(item.id) ?? !view.turns?.length)))
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
   // 空闲发送也会先入库再交给电脑。正文回显可能早于代发回执，两个阶段都按同一消息 ID 去重。
   const queueBubbleId = useMemo(() => {
@@ -316,10 +312,11 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   }, [eventsConnected, syncing, queueHead, preview?.id, items])
   const syncError = syncing && !versionIncompatible ? session?.recoveryError ?? session?.openError ??
     (cached && !openingCurrent && !session?.linkInterrupted ? t('对话同步未完成') : null) : null
+  // 轮次已在运行时立即显示进度，用户消息和首段输出可能晚于运行状态到达。
   const progress = !eventsConnected || syncing || approvals.length > 0 || (running && (turnError || retry)) ? null
     : running ? view.activity === 'input' ? t('等待输入…')
       : view.activity === 'pending' ? t('等待审批…')
-        : stalled ?? waiting ?? (waitingForTurnItems ? null : replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds))
+        : stalled ?? waiting ?? replyProgressLabel(agentLabel(selectedAgent), items, activeItemIds)
     : subagentProgressLabel(relatedThreads, selectedThreadId) ?? null
   // 点状态条打开对应的面板：运行中看任务清单，本轮结束后看仍在运行的子会话。
   const progressSheet: DockSheet | undefined = running ? view.plan?.steps.length ? 'plan' : undefined

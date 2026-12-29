@@ -9,6 +9,7 @@ import { browserBuild } from '../browserGateway'
 import { getGateway } from '../client'
 import { copyWithFeedback } from '../clipboard'
 import { cancelProjectDownload, currentDownload, startProjectDownload, subscribeDownload } from '../downloads'
+import { joinPath } from '../fileLinks'
 import { getWindowNativePort, NativeRequestError } from '../native'
 import { folderCrumbs, formatFileTime, parentFolder, projectRpc, type DeviceDownload, type ProjectFile, type ProjectFiles } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -16,7 +17,7 @@ import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import { launchTerminal } from '../terminalLaunch'
 import type { Project } from '../types'
-import { formatBytes } from '../viewer'
+import { formatBytes, PROJECT_PREVIEW_MAX_BYTES } from '../viewer'
 import { displayPath, threadPreferenceKey, toggleProjectPin, updateWorkspaceProjects, useWorkspace, useWorkspacePreferences, workspaceProjectKey } from '../workspace'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { SearchField } from './SearchField'
@@ -273,6 +274,7 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
   const [starting, setStarting] = useState<string | null>(null)
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
   const requestConnect = useApp((s) => s.requestConnect)
+  const openFile = useApp((s) => s.openFile)
   const fileAvailable = Boolean(getWindowNativePort())
   const locale = getLocale() === 'en' ? 'en-US' : 'zh-CN'
 
@@ -434,7 +436,11 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
               const state = fileState(entry)
               return (
                 <li key={entry.path} className="flex items-center border-b border-qn-divider last:border-0">
-                  <button className="qn-row min-w-0 flex-1 items-start py-2.5 pr-1 pl-3" type="button" onClick={() => setSelected(entry)}>
+                  <button className="qn-row min-w-0 flex-1 items-start py-2.5 pr-1 pl-3" type="button" onClick={() => {
+                    if (entry.size <= PROJECT_PREVIEW_MAX_BYTES) {
+                      void openFile({ path: joinPath(project.path, entry.path) }, { project })
+                    } else setSelected(entry)
+                  }}>
                     <FileText size={18} strokeWidth={1.75} className="mt-px shrink-0 text-qn-muted" aria-hidden />
                     <span className="min-w-0 flex-1">
                       {/* 同前缀的文件（如只差版本号的安装包）截断成一行无法区分，名称最多折两行。 */}
@@ -466,7 +472,8 @@ function ProjectFileBrowser({ project, desktopId, onClose }: {
         )}
       </div>
       {selected && (browserBuild ? (
-        <BrowserDownloadDialog key={selected.path} desktopId={desktopId} project={project} file={selected} onClose={() => setSelected(null)} />
+        <BrowserDownloadDialog key={selected.path} desktopId={desktopId} project={project} file={selected}
+          notice={t('文件超过 2 MiB，可下载后查看。')} onClose={() => setSelected(null)} />
       ) : (
         <FileDetails file={selected} locale={locale} job={job} state={fileState(selected)} fileAvailable={fileAvailable} busy={busy}
           onDownload={() => { setSelected(null); void download(selected) }} onCancel={cancelDownload} onClose={() => setSelected(null)} />
@@ -524,6 +531,7 @@ function FileDetails({ file, locale, job, state, fileAvailable, busy, onDownload
         {formatBytes(file.size)}{file.mtimeMs > 0 && ` · ${new Date(file.mtimeMs).toLocaleString(locale)}`}
       </p>
       <div className="mt-3">
+        <p className="qn-hint mb-2">{t('文件超过 2 MiB，可下载后查看。')}</p>
         {state === 'running' && job ? (
           <>
             <DownloadProgress job={job} />

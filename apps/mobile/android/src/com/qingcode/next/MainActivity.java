@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
@@ -53,7 +54,6 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   private static final String ASSET_PREFIX = ORIGIN + "/assets/web/";
   private static final String ASSET_ROOT = "web/";
   private static final String START_URL = ASSET_PREFIX + "index.html";
-  private static final int BACKGROUND = 0xFF0E1110;
   private static final String CSP = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; "
     + "connect-src 'none'; frame-src 'none'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -89,10 +89,12 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     applyKeepScreenOn();
 
     FrameLayout root = new FrameLayout(this);
-    root.setBackgroundColor(BACKGROUND);
+    int background = LaunchTheme.background(this);
+    getWindow().setBackgroundDrawable(new ColorDrawable(background));
+    root.setBackgroundColor(background);
     configureInsets(root);
     webView = new WebView(this);
-    webView.setBackgroundColor(BACKGROUND);
+    webView.setBackgroundColor(background);
     webView.setFitsSystemWindows(false);
     root.addView(webView, new FrameLayout.LayoutParams(
       FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
@@ -100,6 +102,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
     bridge = new NativeBridge(this, this, shareInbox);
     webView.addJavascriptInterface(bridge, "QnNative");
     setContentView(root);
+    setSystemBars(background == getColor(R.color.qn_light), background);
     root.requestApplyInsets();
     capturePairingIntent(getIntent());
     if (saved == null) captureShareIntent(getIntent());
@@ -324,7 +327,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
   }
 
   @Override public void setSystemBars(boolean light, Integer background) {
-    int color = background != null ? background : light ? Color.WHITE : BACKGROUND;
+    int color = background != null ? background : getColor(light ? R.color.qn_light : R.color.qn_dark);
     runOnUiThread(() -> {
       if (destroyed) return;
       Window window = getWindow();
@@ -473,13 +476,7 @@ public final class MainActivity extends Activity implements NativeBridge.Callbac
       WindowManager.LayoutParams attributes = window.getAttributes();
       attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
       window.setAttributes(attributes);
-    } else {
-      window.setStatusBarColor(BACKGROUND);
-      window.setNavigationBarColor(BACKGROUND);
     }
-    // 冷启动先按默认深色显示，由 WebView 根据已保存主题同步系统栏。
-    View decor = window.getDecorView();
-    decor.setSystemUiVisibility(0);
   }
 
   private void configureInsets(View root) {

@@ -272,6 +272,17 @@ public final class NativeBridge {
   public int shareVersion() { return 1; }
 
   @JavascriptInterface
+  public boolean systemLight() {
+    return (appContext.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+      != Configuration.UI_MODE_NIGHT_YES;
+  }
+
+  @JavascriptInterface
+  public void setLaunchTheme(String theme, boolean followSystemDark) {
+    if (!closed.get()) LaunchTheme.save(appContext, theme, followSystemDark);
+  }
+
+  @JavascriptInterface
   public String networkState() {
     return callback.networkState();
   }
@@ -434,10 +445,7 @@ public final class NativeBridge {
       callback.setKeepScreenOn((Boolean) enabled);
       return enabled;
     }
-    if ("appearance.systemTheme".equals(method)) {
-      return (appContext.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-        != Configuration.UI_MODE_NIGHT_YES;
-    }
+    if ("appearance.systemTheme".equals(method)) return systemLight();
     if ("appearance.systemBars".equals(method)) {
       Object light = params.opt("light");
       if (!(light instanceof Boolean)) throw new BridgeException("bad_request", "系统栏外观设置无效");

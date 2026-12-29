@@ -26,11 +26,23 @@
   <b>English</b> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
+QingCode brings local and remote projects into one window. Your code and agents stay on the machine where you started, and you can continue the same chat on your phone.
+
+**Track down duplicate orders at your desk.** On a slow connection, double-clicking “Place order” creates two orders. Ask Claude Code to reproduce it on `dev-linux`, expand the failed test in the chat, and review the fix in the diff on the right.
+
 <p align="center">
-  <a href="./docs/screenshots/windows-claude.png"><img src="./docs/screenshots/windows-claude.png" width="100%" alt="Claude running tests in a project on a remote server, with changed files and checks listed on the right" /></a>
+  <a href="./docs/screenshots/windows-claude.png"><img src="./docs/screenshots/windows-claude.png" width="100%" alt="Claude Code chat with a failed test, turn times, and tok/s alongside the checkout diff" /></a>
+  <br /><sub>Each turn shows elapsed time and output speed in tok/s. View in 4K · <a href="./docs/screenshots/windows-claude.png">Claude Code in light mode</a> · <a href="./docs/screenshots/windows-codex.png">Codex in dark mode</a></sub>
 </p>
 
-QingCode is a desktop workbench for the coding agents you already use. Your projects stay on the PCs and servers where they live, and you work with all of them from one window. Ask Claude to run the tests on a server, approve the next step from your phone, then return to the same chat at your desk.
+**Switch machines from the top of your phone screen.** [Connect your computers and servers to one Hub account](./HELP.md#reach-every-device-with-one-account). Open **My devices** on Android to see which machines are online. Tap `dev-linux` to find the “Duplicate orders” chat, then tap `Win-PC` at the top to browse projects on that computer.
+
+<p align="center">
+  <a href="./docs/screenshots/hub-devices.png"><img src="./docs/screenshots/hub-devices.png" width="32%" alt="My devices showing online status and direct or Hub routes for five machines" /></a>
+  <a href="./docs/screenshots/hub-sessions.png"><img src="./docs/screenshots/hub-sessions.png" width="32%" alt="The top device bar shows dev-linux connected via Hub above the shop-web chats" /></a>
+  <a href="./docs/screenshots/hub-projects.png"><img src="./docs/screenshots/hub-projects.png" width="32%" alt="Win-PC selected in the top device bar with six projects on that machine" /></a>
+  <br /><sub>Select a phone screenshot to see the full 2512 × 5520 image. Device names, projects, chats, and speed readings are sample data.</sub>
+</p>
 
 ## Why QingCode
 
@@ -40,11 +52,6 @@ QingCode is a desktop workbench for the coding agents you already use. Your proj
 - **Your own agents and accounts.** QingCode runs the official programs you installed and signed in to. It ships no model, proxies no model requests, and never reads or stores your agent credentials.
 - **Remote access you can host.** Connect your phone directly, or through a [QingCode Hub](./apps/hub/README.md) on your own server.
 - **The rest of the dev loop.** Files, diffs, Git, terminals, a browser preview, run configurations, and scheduled tasks sit next to the chat.
-
-<p align="center">
-  <a href="./docs/screenshots/mobile-overview.png"><img src="./docs/screenshots/mobile-overview.png" width="100%" alt="Four mobile screens: Connections, Sessions, Projects, and Usage" /></a>
-  <br /><sub>Screenshots show demo data.</sub>
-</p>
 
 ## Quick start
 
@@ -58,7 +65,7 @@ Get the latest version from [GitHub Releases](https://github.com/Fracizz/QingCod
 | macOS, Apple silicon | `*-macos-arm64.dmg` |
 | macOS, Intel | `*-macos-x64.dmg` |
 | Linux x64 | `*-linux-x64.tar.gz`, then extract and run `qingcode` |
-| Android 8.0+ | `*-android.apk`, which needs a running desktop app |
+| Android 8.0+ | `*-android.apk`, connects to a paired computer or an online device in your account |
 
 Choose the standard downloads above for most setups. If your computer is offline and your Windows x64 or Linux x64 (glibc) SSH host lacks Node.js, choose a file with `-offline` in its name from a stable GitHub release. Both editions work without installing Node.js on your computer. See [Install notes](#install-notes) for Gatekeeper, Ubuntu, and checksums.
 
@@ -79,7 +86,7 @@ Install at least one agent on the machine where your project lives, and sign in 
 
 ### 4. Connect your phone (optional)
 
-Turn on the gateway in **Settings → Mobile access** and scan the pairing code with the Android app. On an iPhone, use the [mobile web app](./docs/web.en.md). If the phone can't reach your computer directly, [connect through a self-hosted Hub](./HELP.md#connect-through-a-self-hosted-hub). Hub access over the public internet is still being validated.
+Sign in to Hub under **Settings → Mobile access → My devices**, choose **Add phone**, and scan the code on Android. You can also enable the gateway for direct pairing with a single computer. On an iPhone, use the [mobile web app](./docs/web.en.md). If the phone can't reach your computer directly, [connect through a self-hosted Hub](./HELP.md#connect-through-a-self-hosted-hub). Hub access over the public internet is still being validated.
 
 ## Features
 
@@ -116,14 +123,16 @@ All three modes can use the skills in your project or user `.agents/skills` fold
 
 ```mermaid
 flowchart LR
-  phone["Android app or mobile browser"] -->|"direct or self-hosted Hub"| desktop["QingCode desktop app"]
+  phone["Android app"] -->|"same account, directly or via Hub"| remote["Linux or Windows host"]
+  phone -->|"paired"| desktop["QingCode desktop app"]
+  web["Mobile browser"] --> desktop
   desktop --> local["This computer"]
-  desktop -->|"SSH or TLS"| remote["Linux or Windows host"]
+  desktop -->|"SSH or TLS"| remote
   local --> a1["Codex · Claude Code · pi"]
   remote --> a2["Codex · Claude Code · pi"]
 ```
 
-Each target machine runs the same small QingCode server, which starts the official agents and keeps chats and terminals alive. Your phone reaches those machines through the paired desktop app, so that computer must stay on.
+Each target machine runs the same small QingCode server, which starts the official agents and keeps chats and terminals alive. Android can reach an online device in your account even when the computer that created the account is off. If you connect through a paired desktop app, keep that computer and QingCode running.
 
 You decide on approvals, either one by one or through the access mode you choose. QingCode uses only public interfaces, and its logs never contain tokens, passwords, or private keys. The [agent adapter rules](./docs/agent-adapters.md) (Chinese) set out the full terms.
 

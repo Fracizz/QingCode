@@ -36,6 +36,18 @@ it.each([
   expect(readInitialTheme()).toBe(expected)
 })
 
+it.each([
+  ['light', true, true, 'light'],
+  ['gray', true, true, 'gray'],
+  ['light', true, false, 'dark'],
+  ['light', false, false, 'light'],
+] as const)('WebView 媒体查询与 Android 相反时，%s 跟随深色 %s，系统浅色 %s 首帧用 %s', (theme, followSystemDark, light, expected) => {
+  vi.stubGlobal('QnNative', { systemLight: () => light })
+  vi.stubGlobal('matchMedia', () => ({ matches: light }))
+  window.localStorage.setItem(mobilePreferencesKey, JSON.stringify({ theme, followSystemDark }))
+  expect(readInitialTheme()).toBe(expected)
+})
+
 it('本地数据就绪即允许操作，进场页同时淡出', () => {
   const splash = document.getElementById('qn-splash')!
   const root = document.getElementById('root')!

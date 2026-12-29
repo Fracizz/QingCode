@@ -29,6 +29,11 @@
 
 `reason` 在新原生壳上区分 `peer_closed`（读到流结束）、`interrupted`（读失败或主动关闭）与 `heartbeat_timeout`。旧壳仍可能仅返回 `error`。线路用网关事件流响应的 `X-QingCode-Link-Route` 头，手机连接日志与 `mobile.linkDrop` 只使用固定枚举及时间。
 
+## 启动主题
+
+- `window.QnNative.systemLight()` 同步返回 Android 当前应用配置是否为浅色，与 `appearance.systemTheme` 一致。进场页和首次挂载使用同步值，旧壳和手机网页回退到媒体查询。
+- `window.QnNative.setLaunchTheme(theme, followSystemDark)` 只保存手选的 `light`、`gray` 或 `dark` 和跟随开关，供下次启动使用。Android 12 起同时同步应用日夜模式。系统自动变色不改写手选值。
+
 ## 启动保护与系统分享
 
 - `window.QnNative.launchSafeMode()` 同步返回是否在安全模式；旧壳省略此方法。Android 在前台加载前记录启动，到页面可见并在前台稳定 5 秒后清除本轮失败记录。主动退出或进入后台时撤销未崩溃的尝试。连续两次未完成时，页面打开工作台并提供「照常打开」。

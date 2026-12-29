@@ -55,60 +55,58 @@ nav { margin-left: auto; margin-right: 32px }
 nav, .platforms { color: var(--body) }
 .git { border: 1px solid var(--line); padding: 0 11px; height: 36px; border-radius: 9px }
 .git > span { border-left: 1px solid var(--line); padding-left: 9px }
-.hero.wrap { display: grid; grid-template-columns: 46% 47%; justify-content: space-between; align-items: center; padding-block: calc(var(--header) + clamp(64px, 6vw, 102px)) clamp(70px, 6vw, 102px) }
 h1 { font-size: clamp(50px, 4.55vw, 69px); line-height: 1.14; font-weight: 800; letter-spacing: -.025em }
 h1 span { display: inline-block; width: .51em; height: .115em; border-radius: .02em; margin-left: .09em; background: #12b892; vertical-align: -.025em }
 .intro p { font-size: clamp(17px, 1.34vw, 20px); line-height: 1.7; margin-top: 23px; color: var(--body); max-width: 25em; text-wrap: balance }
-.agents, .agents button, .toolbar, .host, .project, .reply, .diff, .run, .mobile-title, .command, .replay:not([hidden]) { display: flex; align-items: center }
-.agents { gap: 9px; margin-top: 28px }
-.agents button { border-radius: 22px; gap: 7px; border: 1px solid var(--line); padding: 0 14px; min-height: 36px; background: white; font-size: 14px; font-weight: 600; transition: border-color .15s }
-.agents img, .reply img { width: 18px; height: 18px }
-img[src$="/pi.svg"] { transform: scale(1.55) }
-.agents button:hover, .agents button[aria-pressed=true] { border-color: #6fbaa8; background: #f1fbf7 }
 .cta { gap: 12px; margin-top: 30px }
 .platforms { font-size: 14px; margin-top: 17px }
 .platforms i { padding-inline: 8px; font-style: normal }
 .platforms a:hover { text-decoration: underline; text-underline-offset: 4px }
 
-/* Interactive example. No commands leave the browser. */
-.demo { position: relative; padding: 0 5% 72px 0; font-size: 15px }
-.window, .approval { background: white; border: 1px solid #dce0e4; border-radius: 17px; box-shadow: 0 14px 36px -12px #232d3b1a, 0 3px 6px #1e293b05; overflow: hidden }
-.toolbar { gap: 9px; padding: 0 18px; height: 49px; background: #f1f2f4; border-bottom: 1px solid var(--line); font-weight: 650; letter-spacing: -.03em }
-.toolbar svg { color: #797f89; width: 17px }
-.host { margin: 0 7px 0 auto; font-weight: 500; gap: 7px; font-size: 13px; color: var(--body); letter-spacing: 0 }
-.host i { width: 7px; height: 7px; background: #15b08a; border-radius: 50% }
-.conversation { padding: 22px 25px 32px }
-.project, .reply, .diff, .run, .mobile-title, .command, .replay { gap: 8px }
-.project { font-size: 14px; color: #626c77 }
-.project b { color: var(--ink) }
-.project span { margin: 0 3px; color: #a4acb6 }
-.project svg, .diff svg, .run svg, .replay svg, .command svg { width: 16px; height: 16px }
-.request { width: fit-content; margin: 25px 0 24px auto; background: #e1f7ef; color: #124637; padding: 11px 15px; line-height: 1.5; border-radius: 13px 13px 4px 13px }
-.explain { line-height: 1.6; margin-top: 9px }
-.diff { margin-top: 14px; font: 14px ui-monospace, Consolas, monospace; border: 1px solid var(--line); border-radius: 9px; padding: 12px; background: #fafbfc }
-.diff svg, .command svg { color: var(--body) }
-.diff b { margin-left: auto; color: var(--green) }
-.diff em { font-style: normal; color: #b33e3e }
-.run { margin-top: 24px; font-size: 14px; color: #95580b }
-.run[data-state=allow] { color: var(--green) }
-.run[data-state=reject] { color: var(--body) }
-.approval { position: absolute; bottom: 0; right: 0; width: 61%; padding: 16px 18px; border-radius: 15px; box-shadow: 0 17px 36px -9px #19263622, 0 2px 6px #1926360a }
-.mobile-title { font-weight: 650 }
-.mobile-title svg { color: var(--green); width: 18px }
-.mobile-title span { margin-left: auto; font-size: 12px; color: #646c76; font-weight: 400 }
-.command { margin-block: 14px }
-.command code { background: transparent; padding: 0; color: var(--ink); font-size: 14px }
-.decision:not([hidden]) { display: grid; grid-template-columns: 1fr 1.35fr; gap: 9px }
-.approval button { min-height: 35px; border-radius: 8px; font-size: 14px; font-weight: 550; background: #eff1f3 }
-.approval button:hover { background: #e5e9ec }
-.approval [data-decision=allow] { background: var(--green); color: white }
-.approval [data-decision=allow]:hover { background: #066251 }
-.replay { justify-content: center; width: 100% }
-.highlights { display: grid; grid-template-columns: repeat(3,1fr); gap: 6%; padding: 48px 0 54px; border-block: 1px solid var(--line) }
-.highlights svg { color: var(--green); width: 27px; height: 27px; stroke-width: 1.65 }
-.highlights h2 { font-size: 21px; letter-spacing: -.025em; margin: 14px 0 10px }
-.highlights p { color: var(--body); font-size: 16px; line-height: 1.8; text-wrap: pretty }
-.gallery { padding-top: clamp(44px, 5vw, 80px) }
+/* 按电脑和手机截图的宽高比分配列宽，让三张原图等高 */
+.daily, .bar, .gallery { width: min(92%, 1620px) }
+.daily { padding-block: calc(var(--header) + clamp(36px, 4vw, 66px)) clamp(36px, 4vw, 60px) }
+.lead { display: flex; justify-content: space-between; align-items: center; gap: 28px }
+.lead h1 { font-size: clamp(38px, 3.65vw, 62px); line-height: 1.2 }
+.lead p { max-width: none; margin-top: 16px; font-size: clamp(16px, 1.16vw, 19px); text-wrap: pretty }
+.get-app { flex: none; text-align: center }
+.get-app .cta { margin-top: 0 }
+.story { display: grid; grid-template-columns: 3.906fr 1fr 1fr; gap: clamp(16px, 1.8vw, 32px); margin-top: clamp(34px, 3.6vw, 60px) }
+.story figure { min-width: 0 }
+.story figcaption { gap: 7px; margin-bottom: 14px; color: var(--ink); font-weight: 600; font-size: clamp(15px, 1.13vw, 18px) }
+.story figcaption svg { color: var(--green) }
+.story a { display: block; border-radius: 14px; box-shadow: 0 0 0 1px #10273720, 0 14px 36px -14px #08263430; overflow: hidden; cursor: zoom-in }
+.story img { display: block; width: 100%; height: auto }
+.story figure:not(:first-child) a { border-radius: 9% / 4.1% }
+.daily .gallery-note { margin-top: 25px }
+@media (max-width: 1000px) {
+  .lead { flex-direction: column; align-items: flex-start; gap: 22px }
+  .get-app { display: flex; align-items: center; gap: 24px }
+  .get-app .platforms { margin-top: 0 }
+  .story { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 5% }
+  .story figure:first-child { grid-column: 1 / -1 }
+  .daily { max-width: 740px }
+}
+@media (max-width: 680px) {
+  .daily { padding-block: 92px 30px }
+  .lead h1 { font-size: clamp(34px, 10vw, 46px); text-wrap: balance }
+  .lead p { margin-top: 13px; font-size: 16px }
+  .get-app { display: block; text-align: left }
+  .get-app .platforms { margin-top: 12px }
+  .story { margin-top: 28px }
+  .story a { border-radius: 7px }
+  .story figcaption { margin-bottom: 10px; gap: 5px; font-size: 14px }
+  .story figcaption svg { width: 16px; height: 16px }
+  .daily .gallery-note { font-size: 12px; margin-top: 17px }
+}
+@media (max-width: 480px) {
+  .story { grid-template-columns: 1fr }
+}
+@media (max-width: 340px) {
+  .story figcaption { font-size: 13px }
+}
+
+.gallery { border-top: 1px solid var(--line); padding-top: clamp(44px, 5vw, 80px) }
 figcaption { gap: 18px; margin-bottom: 36px }
 figcaption h2 { margin-right: auto }
 
@@ -138,7 +136,8 @@ figcaption h2 { margin-right: auto }
 .zoom::before { content: ""; position: absolute; left: -10px; width: 1px; height: 20px; background: var(--line) }
 dialog { padding: 0; border: none; background: transparent; max-width: 96vw; max-height: 98dvh; color: white }
 dialog::backdrop { background: #05141de8 }
-dialog form { display: flex; justify-content: end }
+dialog form { display: flex; justify-content: space-between; align-items: center }
+dialog form a { font-size: 14px; text-decoration: underline; text-underline-offset: 3px }
 dialog button { display: grid; place-items: center; width: 44px; height: 44px }
 dialog button:focus-visible { outline-offset: -3px }
 .large { max-height: 88dvh; max-width: 96vw; overflow: auto; border-radius: 9px; cursor: zoom-in }
@@ -190,14 +189,9 @@ footer .brand { margin-right: auto; font-size: 19px; color: var(--ink) }
 @media (max-width: 1060px) {
   :root { --width: 89%; --header: 72px }
   nav { gap: 18px; margin-right: 22px }
-  .intro p br { display: none }
   .section { grid-template-columns: 36% 57% }
   .section p, dd { font-size: 15px }
   dl { grid-template-columns: 32% 1fr }
-  .demo { font-size: 14px }
-  .approval { width: 65% }
-  .conversation { padding-inline: 18px }
-  .highlights { gap: 4% }
 }
 @media (max-width: 900px) {
   :root { --header: 66px }
@@ -209,21 +203,12 @@ footer .brand { margin-right: auto; font-size: 19px; color: var(--ink) }
   .open nav { display: block }
   nav a { height: 46px }
   .actions { margin: 0 16px 0 auto; gap: 18px }
-  .hero.wrap { max-width: 600px; grid-template-columns: 1fr; padding-block: 116px 58px; gap: 52px }
   .intro p { max-width: none }
-  .demo { font-size: 16px }
-  .conversation { padding-inline: 24px }
-  .approval { width: 59% }
-  .highlights, .gallery { max-width: 670px }
-  .highlights { grid-template-columns: 1fr; gap: 28px; padding-block: 36px }
-  .highlights div { padding-left: 40px; position: relative }
-  .highlights svg { position: absolute; top: 1px; left: 0; width: 23px; height: 23px }
-  .highlights h2 { font-size: 19px; margin: 0 0 6px }
-  .highlights p { font-size: 15px }
   figcaption { flex-wrap: wrap; gap: 10px; margin-bottom: 22px }
   figcaption h2 { width: 100%; margin-bottom: 10px }
   .zoom { margin-left: auto }
   .zoom::before { display: none }
+  .gallery { max-width: 670px }
   .section { max-width: 670px; grid-template-columns: 1fr; gap: 38px }
   .text-link { margin-top: 14px }
   .section p { margin-top: 12px }
@@ -239,23 +224,12 @@ footer .brand { margin-right: auto; font-size: 19px; color: var(--ink) }
   .git > svg { width: 21px; height: 21px }
   .git > span { display: none }
   .git { padding: 0; border: none }
-  .hero.wrap { padding-block: 89px 44px; gap: 30px }
   h1 { font-size: clamp(36px, 10.7vw, 52px); letter-spacing: -.025em }
   .intro p { font-size: 16px; line-height: 1.65; margin-top: 14px }
-  .agents { gap: 7px; margin-top: 17px }
-  .agents button { padding: 0 11px; gap: 6px }
   .cta { gap: 10px; margin-top: 18px }
   .button { height: 45px; padding: 0 16px; font-size: 15px; gap: 7px; border-radius: 9px }
   .button svg { width: 18px; height: 18px }
   .platforms { font-size: 13px; margin-top: 12px }
-  .demo { font-size: 14px; padding: 0 3.5% 69px 0 }
-  .conversation { padding: 16px 16px 27px }
-  .toolbar { height: 43px; padding-inline: 14px }
-  .request { margin-block: 15px; padding: 10px 12px }
-  .approval { width: min(69%, 264px); padding: 13px }
-  .command { margin-block: 11px }
-  .run { gap: 5px; font-size: 13px; margin-top: 22px }
-  .approval button { min-height: 39px }
   .screen { border-radius: 7px; box-shadow: 0 0 0 1px #1027371a, 0 12px 24px -10px #08263430 }
   figcaption { gap: 6px }
   .switcher { gap: 3px }
@@ -279,13 +253,7 @@ footer .brand { margin-right: auto; font-size: 19px; color: var(--ink) }
 }
 @media (max-width: 370px) {
   .switcher svg { display: none }
-  .agents button { padding: 0 9px; font-size: 13px }
   .intro p { font-size: 16px }
-  .run svg { display: none }
-  .approval { width: 70%; padding-inline: 10px }
-  .mobile-title { gap: 4px }
-  .conversation { padding-inline: 12px }
-  .request, .explain { font-size: 13px }
   .cta { gap: 7px }
   .button { padding-inline: 12px; font-size: 14px }
   summary { font-size: 15px }
