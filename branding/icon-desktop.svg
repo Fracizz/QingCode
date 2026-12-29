@@ -1,20 +1,6 @@
-<!-- 桌面、安装包和网页图标母版。底块铺满画布，只有圆环带贴边柔光，白色光标保持锐利。
-     同步桌面 Logo.tsx 和进场页。运行 pnpm icons 生成各尺寸图标，32px 以下使用纯色无光版本。 -->
+<!-- 桌面、托盘和官网共用纯色母版。修改后同步 Logo.tsx、两端进场页、手机主屏和 Android 前景，再运行 pnpm icons。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-  <defs>
-    <path id="tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
-    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">
-      <stop offset="0" stop-color="#2BEAB0"/>
-      <stop offset="0.5" stop-color="#50FAC5"/>
-      <stop offset="1" stop-color="#98FFDE"/>
-    </linearGradient>
-    <filter id="halo" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-      <feDropShadow dx="0" dy="0" stdDeviation="19" flood-color="#00F6AF" flood-opacity="0.399" />
-    </filter>
-  </defs>
-  <use href="#tile" fill="#0A1012"/>
-  <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
-    <path fill="url(#ring)" filter="url(#halo)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
-    <rect id="cursor" x="278" y="336.6" width="165" height="57.2" rx="12" fill="#F6FCFA"/>
-  </g>
+  <path fill="#090A0E" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
+  <path fill="#45EFBC" d="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z"/>
+  <rect id="cursor" x="284" y="343" width="150" height="48" rx="7" fill="#F7FCFC"/>
 </svg>

@@ -737,7 +737,7 @@ it.each([
     { type: 'text', text: '补充要求', text_elements: [] },
     { type: 'mention', name: 'note.txt', path: '/tmp/note.txt' },
   ]
-  const pending = pendingSteerItem(agent, 'steer', input)
+  const pending = { ...pendingSteerItem(agent, 'steer', input), accepted: true as const }
   const view: ThreadView = { id: threadId, status: 'running', activeTurnId: 'turn', items: [pending], pendingApprovals: [] }
   const session = {
     key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set<string>(),
@@ -1166,7 +1166,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
   const view: ThreadView = {
     id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
     items: [...(agent === 'codex' ? [{ kind: 'user' as const, id: 'first', text: '第一轮' }] : []),
-      { kind: 'user', id: 'second', text: '第二轮', pending: true, inputExtras: [attachment] }],
+      { kind: 'user', id: 'second', text: '第二轮', pending: true, accepted: true, inputExtras: [attachment] }],
     turns: [...(agent === 'codex' ? [{ id: 'old', ...stopped, itemIds: ['first'] }] : []),
       { id: 'latest', ...stopped, itemIds: ['second'] }],
   }
@@ -1197,6 +1197,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(composerButton()?.getAttribute('aria-label')).toBe('继续')
     expect(composerButton()?.disabled).toBe(false)
     let stoppedMessage = host.querySelector('[data-chat-item="second"]')!
+    expect(stoppedMessage.textContent).not.toContain('正在发送…')
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     expect(continueButtons()[0]?.parentElement).toBe(edit.parentElement)
     expect(edit.parentElement?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
@@ -1307,6 +1308,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     expect(host.querySelector('[data-chat-attention="turn-error"]')).toBeNull()
     expect(host.textContent).toContain('接着做完了')
+    expect(host.querySelector('[data-chat-item="second"]')?.textContent).not.toContain('正在发送…')
   } finally {
     await act(() => root.unmount())
     host.remove()

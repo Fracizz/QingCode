@@ -150,7 +150,7 @@ describe('发送修订', () => {
     fakeRevert({ result: { turn: { id: 'stopped-early', status: 'interrupted', items: [] } } })
     expect(await useCodex.getState().send('原消息未回显', chat)).toBe(true)
     const pending = viewItems(chat.threadId).at(-1)!
-    expect(pending).toMatchObject({ kind: 'user', pending: true, text: '原消息未回显' })
+    expect(pending).toMatchObject({ kind: 'user', pending: true, accepted: true, text: '原消息未回显' })
 
     fakeRevert({ result: { turn: { id: 'revision', status: 'inProgress', items: [] } } })
     expect(await useCodex.getState().sendRevision(chat, pending.id, input)).toBe(true)

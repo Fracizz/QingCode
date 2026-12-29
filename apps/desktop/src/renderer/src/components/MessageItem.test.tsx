@@ -450,14 +450,22 @@ it('发送失败的气泡可点「重新发送」，未确认送达不提供', a
   const host = document.createElement('div')
   const root = createRoot(host)
   const retry = vi.fn()
-  const item = { kind: 'user', id: 'failed', text: '重发这条' } as const
+  const item = { kind: 'user', id: 'failed', text: '重发这条', pending: true } as const
+  const render = (sendError?: 'failed' | 'unconfirmed') => act(() => root.render(
+    <TooltipProvider><MessageItem item={{ ...item, sendError }}
+      retryAction={sendError === 'failed' ? { disabled: false, onClick: retry } : undefined} /></TooltipProvider>,
+  ))
   try {
-    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'failed' }} retryAction={{ disabled: false, onClick: retry }} />))
+    await render()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在发送…')
+    await render('failed')
+    expect(host.textContent).not.toContain('正在发送…')
     const button = Array.from(host.querySelectorAll('button')).find((node) => node.textContent === '重新发送')
     await act(() => button!.click())
     expect(retry).toHaveBeenCalledOnce()
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
-    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'unconfirmed' }} />))
+    await render('unconfirmed')
+    expect(host.textContent).not.toContain('正在发送…')
     expect(Array.from(host.querySelectorAll('button')).some((node) => node.textContent === '重新发送')).toBe(false)
   } finally {
     await act(() => root.unmount())

@@ -1,47 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 前景沿用 branding/icon.svg 的 512 坐标系，图形外框中心 (263.7,246.2) 对准画布中心 (54,54) 缩放 0.135，图形宽约 48dp；光标条右下角距中心约 31dp，在 33dp 安全圆内。
-     薄荷青渐变和柔光与 icon-home.svg 一致，光晕随前景一起移动。 -->
+<!-- 将 512 的图标画布居中映射到 72dp 可见区域，光标右下角距中心约 31.4dp，位于 33dp 安全圆内。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.135"
-        android:scaleY="0.135"
-        android:translateX="18.4"
-        android:translateY="20.76">
-        <path android:pathData="M-116.1,246.4a360,360 0,1 1,720 0a360,360 0,1 1,-720 0z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:type="radial"
-                    android:centerX="246"
-                    android:centerY="250"
-                    android:gradientRadius="281">
-                    <item android:offset="0" android:color="#FF0E181A" />
-                    <item android:offset="0.5" android:color="#FF0D2523" />
-                    <item android:offset="1" android:color="#FF0A1012" />
-                </gradient>
-            </aapt:attr>
-        </path>
+        android:scaleX="0.140625"
+        android:scaleY="0.140625"
+        android:translateX="18"
+        android:translateY="18">
         <path
-            android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H315.66A99,99 0,1 0,256 344.66Z">
-            <aapt:attr name="android:fillColor">
-                <gradient
-                    android:type="linear"
-                    android:startX="133"
-                    android:startY="114"
-                    android:endX="365"
-                    android:endY="403">
-                    <item android:offset="0" android:color="#FF21D3A1" />
-                    <item android:offset="0.5" android:color="#FF42E4B4" />
-                    <item android:offset="1" android:color="#FF89F9D8" />
-                </gradient>
-            </aapt:attr>
-        </path>
+            android:fillColor="#FF45EFBC"
+            android:pathData="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z" />
         <path
-            android:fillColor="#FFF6FCFA"
-            android:pathData="M290,336.6h141a12,12 0,0 1,12 12v33.2a12,12 0,0 1,-12 12h-141a12,12 0,0 1,-12 -12v-33.2a12,12 0,0 1,12 -12z" />
+            android:fillColor="#FFF7FCFC"
+            android:pathData="M291,343h136a7,7 0,0 1,7 7v34a7,7 0,0 1,-7 7H291a7,7 0,0 1,-7 -7v-34a7,7 0,0 1,7 -7z" />
     </group>
 </vector>

@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 13+ 主题图标沿用彩色前景的大小和位置；圆环缺口是真实几何，单色下光标条与圆环仍然分开。 -->
+<!-- 主题图标与彩色前景共用轮廓，保留圆环与光标之间的缺口。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.135"
-        android:scaleY="0.135"
-        android:translateX="18.4"
-        android:translateY="20.76">
+        android:scaleX="0.140625"
+        android:scaleY="0.140625"
+        android:translateX="18"
+        android:translateY="18">
         <path
             android:fillColor="#FFFFFFFF"
-            android:pathData="M256,405.44A159.5,159.5 0,1 1,388.08 314.6H315.66A99,99 0,1 0,256 344.66ZM290,336.6h141a12,12 0,0 1,12 12v33.2a12,12 0,0 1,-12 12h-141a12,12 0,0 1,-12 -12v-33.2a12,12 0,0 1,12 -12z" />
+            android:pathData="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 ZM291,343h136a7,7 0,0 1,7 7v34a7,7 0,0 1,-7 7H291a7,7 0,0 1,-7 -7v-34a7,7 0,0 1,7 -7z" />
     </group>
 </vector>

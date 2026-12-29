@@ -1,5 +1,4 @@
-// 用 Electron 离屏渲染图标母版：branding/icon-desktop.svg 生成安装包用的 ICO / PNG 和网页图标，
-// branding/icon-home.svg 生成手机主屏图标，branding/icon.svg（扁平版）生成 16px 托盘图标。
+// 用 Electron 离屏渲染图标。桌面和网页共用纯色母版，手机主屏另用可裁切的 icon-home.svg。
 // 同时生成更新安装窗口（build/update-window.nsh）顶部的图标位图。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
@@ -7,7 +6,6 @@ const fs = require('fs')
 const path = require('path')
 
 const root = path.resolve(__dirname, '..')
-const flatSvg = fs.readFileSync(path.join(root, 'branding/icon.svg'), 'utf8')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
 // 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，圆环边缘会发虚。
@@ -16,7 +14,7 @@ const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
   ['branding/icon-512.png', 512, desktopSvg],
   ['branding/icon-home-512.png', 512, homeSvg],
-  ['apps/desktop/src/renderer/public/icon.png', 256, flatSvg],
+  ['apps/desktop/src/renderer/public/icon.png', 256, desktopSvg],
 ]
 
 // 更新安装窗口的图标区：96px 逻辑宽高内居中放 72px 图标，底色与窗口底色相同。各缩放比例单独出图，避免系统缩放发虚。
@@ -49,18 +47,8 @@ function svgForSize(svg, size) {
   return svg.replace('<svg ', `<svg width="${size}" height="${size}" `)
 }
 
-// 小尺寸保留桌面底块，圆环不加柔光，使用扁平版的纯色。
-const DETAILED_MIN_SIZE = 32
-const RING_STYLE = 'fill="url(#ring)" filter="url(#halo)"'
-const flatRing = flatSvg.match(/<path fill="(#[0-9A-Fa-f]{6})"/)?.[1]
-if (!flatRing || !desktopSvg.includes(RING_STYLE)) {
-  throw new Error('图标母版的圆环或光晕已变更，请同步小尺寸图标生成逻辑')
-}
-const smallDesktopSvg = desktopSvg.replace(RING_STYLE, `fill="${flatRing}"`)
-
 async function render(win, svg, size) {
-  const source = svg === desktopSvg && size < DETAILED_MIN_SIZE ? smallDesktopSvg : svg
-  const html = `<html><body style="margin:0;background:transparent">${svgForSize(source, size)}</body></html>`
+  const html = `<html><body style="margin:0;background:transparent">${svgForSize(svg, size)}</body></html>`
   return (await captureIcon(win, html, size)).toPNG()
 }
 
@@ -130,6 +118,10 @@ app.whenReady().then(async () => {
     fs.mkdirSync(path.dirname(out), { recursive: true })
     fs.writeFileSync(out, await render(win, svg, size))
   }
+  // README 和官网都使用独立的静态资源，避免手动同步时遗漏。
+  fs.writeFileSync(path.join(root, 'branding/icon.svg'), desktopSvg)
+  fs.writeFileSync(path.join(root, 'apps/website/public/assets/icon.svg'), desktopSvg)
+  fs.copyFileSync(path.join(root, 'branding/icon-512.png'), path.join(root, 'apps/website/public/assets/icon-512.png'))
   const artDir = path.join(root, 'apps/desktop/build/update-window')
   fs.mkdirSync(artDir, { recursive: true })
   for (const scale of UPDATE_ART.scales) fs.writeFileSync(path.join(artDir, `logo-${scale}.bmp`), await renderUpdateArt(win, scale))

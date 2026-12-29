@@ -155,6 +155,19 @@ func ownerLoginURL(c config, identity identity) string {
 }
 
 func main() {
+	args := os.Args[1:]
+	// 部署包只需一个二进制。另存为 hubctl 时直接进入管理界面，避免无参数时启动服务。
+	cli := strings.TrimSuffix(strings.ToLower(filepath.Base(os.Args[0])), ".exe") == "hubctl"
+	if !cli && len(args) > 0 && args[0] == "ctl" {
+		cli, args = true, args[1:]
+	}
+	if cli {
+		if err := runCLI(args, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "hubctl:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	cfg, err := parseConfig(os.Args[1:])
 	if errors.Is(err, flag.ErrHelp) {
 		return

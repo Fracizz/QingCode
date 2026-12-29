@@ -83,22 +83,6 @@ func startTestHub(t *testing.T, cfg config) *testHub {
 	return nil
 }
 
-func pinned(host, fingerprint string) *tls.Config {
-	return &tls.Config{
-		ServerName: host, InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
-		VerifyConnection: func(state tls.ConnectionState) error {
-			if len(state.PeerCertificates) == 0 {
-				return errors.New("missing certificate")
-			}
-			sum := sha256.Sum256(state.PeerCertificates[0].Raw)
-			if hex.EncodeToString(sum[:]) != fingerprint {
-				return errors.New("fingerprint does not match")
-			}
-			return nil
-		},
-	}
-}
-
 func (h *testHub) stop(t *testing.T) {
 	t.Helper()
 	if h.done == nil {
