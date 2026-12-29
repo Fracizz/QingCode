@@ -229,6 +229,23 @@ describe('限额重置后单次继续', () => {
     else expect(h.get().status).toBe('cancelled')
   })
 
+  it.skipIf(process.platform === 'win32')('移除遗留 Windows 项目时，即使没有普通任务也取消对应续发', () => {
+    const first = setup('codex')
+    first.issued('first')
+    first.enable()
+    first.service.stop()
+    const file = path.join(cwd, 'schedules.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    stored.continuations[0].cwd = stored.continuations[0].realCwd = 'D:\\code\\EcoPaste'
+    fs.writeFileSync(file, JSON.stringify(stored))
+
+    const resumed = setup('codex')
+    resumed.service.request('schedule.pauseProject', { cwd: 'd:/code/other' })
+    expect(resumed.get().status).toBe('scheduled')
+    expect(resumed.service.request('schedule.pauseProject', { cwd: 'd:/code/ecopaste' })).toEqual({ paused: 0 })
+    expect(resumed.get().status).toBe('cancelled')
+  })
+
   it('重启保留等待，恢复后错过的安排与结果未知的发送都不会再发', async () => {
     const first = setup('claude')
     first.issued('first')
