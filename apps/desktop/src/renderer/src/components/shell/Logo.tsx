@@ -45,20 +45,17 @@ function DetailedMark() {
     <>
       <defs>
         <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">
-          <stop offset="0" stopColor="#21D3A1" />
-          <stop offset="0.5" stopColor="#42E4B4" />
-          <stop offset="1" stopColor="#89F9D8" />
+          <stop offset="0" stopColor="#2BEAB0" />
+          <stop offset="0.5" stopColor="#50FAC5" />
+          <stop offset="1" stopColor="#98FFDE" />
         </linearGradient>
-        <radialGradient id={`${id}-halo`} gradientUnits="userSpaceOnUse" cx="246" cy="250" r="281">
-          <stop offset="0" stopColor="#0E181A" />
-          <stop offset="0.5" stopColor="#0D2523" />
-          <stop offset="1" stopColor="#0A1012" />
-        </radialGradient>
+        <filter id={`${id}-halo`} x="-20%" y="-20%" width="140%" height="140%" colorInterpolationFilters="sRGB">
+          <feDropShadow dx="0" dy="0" stdDeviation="19" floodColor="#00F6AF" floodOpacity="0.399" />
+        </filter>
       </defs>
       <path fill="#0A1012" d={TILE} />
-      <path fill={`url(#${id}-halo)`} d={TILE} />
       <g transform={MARK_TRANSFORM}>
-        <path fill={`url(#${id})`} d={RING} />
+        <path fill={`url(#${id})`} filter={`url(#${id}-halo)`} d={RING} />
         <rect {...CURSOR} fill="#F6FCFA" />
       </g>
     </>

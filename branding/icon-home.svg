@@ -1,5 +1,5 @@
 <!-- 手机网页主屏图标由系统裁切，不加圆角或留白。圆环和光标略向左上移动，保持在半径 40% 的安全圆内。
-     颜色与 icon-desktop.svg、Android 自适应图标一致。改动后运行 pnpm icons。 -->
+     颜色与 Android 自适应图标一致，保留手机主屏的背景柔光。改动后运行 pnpm icons。 -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
   <defs>
     <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">

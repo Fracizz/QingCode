@@ -45,36 +45,43 @@ function buildIco(images) {
   return Buffer.concat([header, dir, ...images.map((x) => x.png)])
 }
 
-// 桌面母版四周有留白（viewBox 从负坐标开始）。留白取整数物理像素，底块边缘才落在像素边界上，小图标不发虚。
-// 扁平版和主屏版 viewBox 从 0 开始，保持原样。
 function svgForSize(svg, size) {
-  return svg
-    .replace('<svg ', `<svg width="${size}" height="${size}" `)
-    .replace(/viewBox="-(\d+) -\1 (\d+) \2"/, (_, pad, box) => {
-      const margin = Math.round(size * pad / box)
-      const tile = box - 2 * pad
-      const unit = tile / (size - 2 * margin)
-      return `viewBox="${-margin * unit} ${-margin * unit} ${size * unit} ${size * unit}"`
-    })
+  return svg.replace('<svg ', `<svg width="${size}" height="${size}" `)
 }
 
-// 小尺寸保留桌面底块和留白，圆环使用扁平版的纯色。
+// 小尺寸保留桌面底块，圆环不加柔光，使用扁平版的纯色。
 const DETAILED_MIN_SIZE = 32
-const HALO_LAYER = '<use href="#tile" fill="url(#halo)"/>'
+const RING_STYLE = 'fill="url(#ring)" filter="url(#halo)"'
 const flatRing = flatSvg.match(/<path fill="(#[0-9A-Fa-f]{6})"/)?.[1]
-if (!flatRing || !desktopSvg.includes(HALO_LAYER) || !desktopSvg.includes('url(#ring)')) {
+if (!flatRing || !desktopSvg.includes(RING_STYLE)) {
   throw new Error('图标母版的圆环或光晕已变更，请同步小尺寸图标生成逻辑')
 }
-const smallDesktopSvg = desktopSvg.replace(HALO_LAYER, '').replace('url(#ring)', flatRing)
+const smallDesktopSvg = desktopSvg.replace(RING_STYLE, `fill="${flatRing}"`)
 
 async function render(win, svg, size) {
   const source = svg === desktopSvg && size < DETAILED_MIN_SIZE ? smallDesktopSvg : svg
   const html = `<html><body style="margin:0;background:transparent">${svgForSize(source, size)}</body></html>`
+  return (await captureIcon(win, html, size)).toPNG()
+}
+
+async function captureIcon(win, html, size) {
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)
+  // 用最终布局把桌面光标的四条直边对齐到整像素，保留圆角的抗锯齿。
+  await win.webContents.executeJavaScript(`{
+    const cursor = document.getElementById('cursor')
+    if (cursor) {
+      const { a, d, e, f } = cursor.getScreenCTM()
+      const { left, top, right, bottom } = cursor.getBoundingClientRect()
+      cursor.setAttribute('x', (Math.round(left) - e) / a)
+      cursor.setAttribute('y', (Math.round(top) - f) / d)
+      cursor.setAttribute('width', (Math.round(right) - Math.round(left)) / a)
+      cursor.setAttribute('height', (Math.round(bottom) - Math.round(top)) / d)
+    }
+  }`)
   await new Promise((r) => setTimeout(r, 150))
   const img = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
-  return img.resize({ width: size, height: size, quality: 'best' }).toPNG()
+  return img.resize({ width: size, height: size, quality: 'best' })
 }
 
 // NSIS 的 STATIC 控件只认 BMP。写 24 位、自下而上的位图，行宽按 4 字节对齐。
@@ -105,11 +112,7 @@ async function renderUpdateArt(win, scale) {
   const size = px(UPDATE_ART.box)
   const html = `<html><body style="margin:0;display:grid;place-items:center;width:${size}px;height:${size}px;background:${UPDATE_ART.background}">`
     + `${svgForSize(desktopSvg, px(UPDATE_ART.icon))}</body></html>`
-  await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
-  win.setContentSize(size, size)
-  await new Promise((r) => setTimeout(r, 150))
-  const image = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
-  return toBmp(image.resize({ width: size, height: size, quality: 'best' }))
+  return toBmp(await captureIcon(win, html, size))
 }
 
 app.disableHardwareAcceleration()
