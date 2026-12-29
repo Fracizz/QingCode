@@ -12,7 +12,11 @@ description: 用 hubctl 管理 QingCode Hub。适用于添加或切换本地 Hub
 - 导入并持久化用 `hubctl hub add NAME --login-file FILE`。首次添加自动选中。`hubctl hub remove NAME --yes` 仅删除本地配置。
 - 撤销设备前核对所属 Hub 和完整设备 ID，再用 `hubctl devices revoke ID --hub NAME --yes`。
 
-普通账户管理在目标服务器上以 Hub 服务用户执行。核对实例的数据目录和管理地址，本地选中的 Hub 不影响这些命令。
+## 在服务器上管理普通账户
+
+从本机访问 Hub 服务器时，默认按 `sshctl` 技能使用其目录内的可执行文件。先用 `sshctl search -s HOST` 从主机清单确认目标，再用 `sshctl exec` 检查 Hub 实例并执行账户管理。上传管理工具和取回登录配置文件时用 `sshctl scp`。仅在用户明确要求时才直接调用 `ssh` 或 `scp`。
+
+核对实例的数据目录、管理地址及 Hub 服务用户，再在目标服务器上以该服务用户执行以下命令。本地选中的 Hub 不影响这些命令。
 
 ```sh
 hubctl users list --data DIR
