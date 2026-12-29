@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Windows ICO。底板、圆环和光标沿用 icon-desktop.svg 的几何形状。 -->
+  <style>
+    .small { display: none }
+    @media (max-width: 48px) {
+      .detail { display: none }
+      .small { display: inline }
+      #cursor { fill: #2185f5 }
+      #reflection { filter: none }
+    }
+    @media (max-width: 47px) {
+      #mark { filter: none }
+    }
+  </style>
+  <defs>
+    <linearGradient id="porcelain" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="42%" stop-color="#f8fbff"/>
+      <stop offset="88%" stop-color="#e7eef6"/>
+      <stop offset="100%" stop-color="#f8fcff"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="26%" stop-color="#fcfeff"/>
+      <stop offset="74%" stop-color="#c5d5e0"/>
+      <stop offset="90%" stop-color="#afbccc"/>
+      <stop offset="100%" stop-color="#e1ebf7"/>
+    </linearGradient>
+    <linearGradient id="aqua" x1=".21" y1="0" x2=".72" y2="1">
+      <stop offset="0%" stop-color="#a7ffb7"/>
+      <stop offset="14%" stop-color="#29f4ac"/>
+      <stop offset="34%" stop-color="#02d6b6"/>
+      <stop offset="58%" stop-color="#00b5cd"/>
+      <stop offset="77%" stop-color="#0085ea"/>
+      <stop offset="100%" stop-color="#1645dc"/>
+    </linearGradient>
+    <linearGradient id="small" x1=".2" y1="0" x2=".75" y2="1">
+      <stop offset="0%" stop-color="#02da92"/>
+      <stop offset="40%" stop-color="#00bda7"/>
+      <stop offset="75%" stop-color="#0089da"/>
+      <stop offset="100%" stop-color="#1b65e2"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="white" stop-opacity="0.67"/>
+      <stop offset="38%" stop-color="white" stop-opacity="0.08"/>
+      <stop offset="66%" stop-color="#1681e9" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#033581" stop-opacity="0.37"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#75eaff"/>
+      <stop offset="9%" stop-color="#4ac3ff"/>
+      <stop offset="31%" stop-color="#2d98ff"/>
+      <stop offset="83%" stop-color="#1555e1"/>
+      <stop offset="100%" stop-color="#1d37b0"/>
+    </linearGradient>
+    <linearGradient id="reflected" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#003766" stop-opacity="0.22"/>
+      <stop offset="40%" stop-color="#033894" stop-opacity="0.02"/>
+      <stop offset="85%" stop-color="#03ffff" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#a0faff" stop-opacity="0.54"/>
+    </linearGradient>
+    <radialGradient id="turquoise">
+      <stop offset="0%" stop-color="#00ded3" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#00ded3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blue">
+      <stop offset="0%" stop-color="#237afc" stop-opacity="0.24"/>
+      <stop offset="100%" stop-color="#237afc" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="white">
+      <stop offset="0%" stop-color="white" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="white" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="contact" x="-60%" y="-100%" width="220%" height="340%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="3" stdDeviation="2" flood-color="#183657" flood-opacity="0.19"/>
+    </filter>
+    <filter id="diffuse" x="-60%" y="-100%" width="220%" height="340%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="12" stdDeviation="11" flood-color="#086186" flood-opacity="0.19"/>
+    </filter>
+    <filter id="blur2" x="-100%" width="300%" y="-150%" height="400%">
+      <feGaussianBlur stdDeviation="2"/>
+    </filter>
+    <filter id="blur5" x="-100%" width="300%" y="-150%" height="400%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <path id="base" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
+    <path id="ring" d="M254 416.484 A164 164 0 1 1 393.63 313 H334.386 A111 111 0 1 0 254 363.236 Z"/>
+    <clipPath id="inside">
+      <use href="#ring"/>
+    </clipPath>
+    <clipPath id="key">
+      <use href="#cursor"/>
+    </clipPath>
+    <clipPath id="plate">
+      <use href="#base"/>
+    </clipPath>
+  </defs>
+  <g class="detail">
+    <g clip-path="url(#plate)">
+      <use href="#base" fill="url(#rim)"/>
+      <use href="#base" transform="translate(3 2) scale(.988 .979)" fill="url(#porcelain)"/>
+      <ellipse cx="156" cy="316" rx="174" ry="207" fill="url(#turquoise)" opacity=".55"/>
+      <ellipse cx="363" cy="393" rx="166" ry="120" fill="url(#blue)" opacity=".75"/>
+      <use href="#base" transform="translate(7 6) scale(.973 .968)" fill="none" stroke="white" stroke-width="8" opacity=".8" filter="url(#blur5)"/>
+      <use href="#base" transform="translate(4 4) scale(.984 .978)" fill="none" stroke="white" stroke-width="2.7" opacity=".9"/>
+    </g>
+  </g>
+  <use class="small" href="#base" fill="url(#porcelain)" stroke="#b6c6d5" stroke-opacity=".48" stroke-width="10"/>
+  <g id="reflection" filter="url(#diffuse)">
+    <g id="mark" transform="translate(256 256) scale(1.045) translate(-256 -256)" filter="url(#contact)">
+      <g class="detail" clip-path="url(#inside)">
+        <use href="#ring" fill="url(#aqua)"/>
+        <path d="M59 319Q206 178 415 178L436 52H42Z" fill="url(#glass)" opacity=".56"/>
+        <path d="M56 277Q201 375 426 196L449 433H51Z" fill="url(#reflected)" opacity=".55"/>
+        <use href="#ring" fill="none" stroke="#003b68" stroke-width="13" opacity=".42" transform="translate(1 -4)" filter="url(#blur5)"/>
+        <use href="#ring" fill="none" stroke="white" stroke-width="8" opacity=".72" transform="translate(0 5)" filter="url(#blur5)"/>
+        <use href="#ring" fill="none" stroke="url(#glass)" stroke-width="4.6"/>
+        <path d="M88 229 A158 158 0 0 1 310 109" fill="none" stroke="white" opacity=".72" stroke-linecap="round" stroke-width="2.5" filter="url(#blur2)"/>
+        <ellipse cx="165" cy="117" rx="47" ry="5" transform="rotate(-30 165 117)" fill="url(#white)" opacity=".8"/>
+        <path d="M146 318A117 117 0 0 0 247 370" fill="none" stroke="#b4ffff" stroke-width="5" filter="url(#blur2)" opacity=".54"/>
+        <ellipse cx="377" cy="302" rx="60" ry="12" fill="url(#turquoise)"/>
+      </g>
+      <use class="small" href="#ring" fill="url(#small)"/>
+      <g fill="url(#bar)">
+        <rect id="cursor" x="284" y="343" width="150" height="48" rx="7"/>
+      </g>
+      <g class="detail" clip-path="url(#key)">
+        <path d="M270 333H452L438 353Q380 350 275 380Z" fill="white" opacity=".16"/>
+        <use href="#cursor" fill="none" stroke="url(#glass)" stroke-width="5"/>
+        <ellipse cx="331" cy="347" rx="61" ry="3" fill="url(#white)"/>
+      </g>
+    </g>
+  </g>
+</svg>

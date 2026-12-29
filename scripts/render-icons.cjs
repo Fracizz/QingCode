@@ -1,4 +1,4 @@
-// 用 Electron 离屏渲染图标。桌面和网页共用纯色母版，手机主屏另用可裁切的 icon-home.svg。
+// 用 Electron 离屏渲染图标。Windows ICO 和手机主屏有独立母版，其他入口共用桌面纯色母版。
 // 同时生成更新安装窗口（build/update-window.nsh）顶部的图标位图。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
@@ -7,29 +7,10 @@ const path = require('path')
 
 const root = path.resolve(__dirname, '..')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
+const windowsSvg = fs.readFileSync(path.join(root, 'branding/icon-windows.svg'), 'utf8')
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
 // 覆盖 16、24、32、48 逻辑像素从 100% 到 200% 的常用缩放档位，避免 175% 下的 42px、56px 图标二次缩放。
 const ICO_SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 84, 96, 128, 256]
-// Windows ICO 的高光在石墨黑底上向四周渐隐，避免沿轮廓描边在小尺寸下形成亮线。
-const windowsSvg = desktopSvg.replace(/(<path id="tile" [^>]+\/>)\s*<g id="mark">/, `<defs>
-    $1
-    <linearGradient id="base" x1="0" x2="0" y1="0" y2="1">
-      <stop offset="0" stop-color="#26272A"/>
-      <stop offset="0.3" stop-color="#17181B"/>
-      <stop offset="0.74" stop-color="#07080A"/>
-      <stop offset="1" stop-color="#000000"/>
-    </linearGradient>
-    <radialGradient id="light" cx="0.5" cy="0.1" r="0.68" gradientTransform="scale(1 0.58)">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.11"/>
-      <stop offset="0.35" stop-color="#FFFFFF" stop-opacity="0.081"/>
-      <stop offset="0.7" stop-color="#FFFFFF" stop-opacity="0.022"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <use href="#tile" fill="url(#base)"/>
-  <use href="#tile" fill="url(#light)"/>
-  <g id="mark" transform="translate(256 256) scale(0.95) translate(-256 -256)">`)
-if (windowsSvg === desktopSvg) throw new Error('桌面图标母版缺少 tile 底块或 mark 前景组')
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
   ['branding/icon-512.png', 512, desktopSvg],
