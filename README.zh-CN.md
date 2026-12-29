@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases/latest"><strong>下载</strong></a> ·
+  <a href="https://qingcode.pages.dev/">官网</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
   <a href="./帮助文档.md">帮助文档</a> ·
@@ -188,6 +189,7 @@ pnpm check    # 类型检查和测试
 | `apps/desktop` | Electron 桌面版（React、TypeScript） |
 | `apps/mobile` | 手机网页版和 Android 外壳 |
 | `apps/hub` | 自托管 Hub，使用 Go 编写 |
+| [`apps/website`](./apps/website/) | QingCode 官网，使用静态 HTML、CSS 和 JavaScript |
 | `packages/server` | 运行在每台目标机上的 server |
 | `packages/codex-client` | 桌面与手机共用的对话逻辑 |
 | `packages/protocol` | 应用与 server 之间的消息类型 |

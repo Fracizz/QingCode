@@ -8,6 +8,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://qingcode.pages.dev/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
   <a href="./HELP.md">User guide</a> ·
@@ -185,6 +186,7 @@ pnpm check    # type checks and tests
 | `apps/desktop` | Electron desktop app (React, TypeScript) |
 | `apps/mobile` | Mobile web app and the Android shell |
 | `apps/hub` | Self-hosted Hub, written in Go |
+| [`apps/website`](./apps/website/) | QingCode website (static HTML, CSS, and JavaScript) |
 | `packages/server` | Server that runs on each target machine |
 | `packages/codex-client` | Chat logic shared by desktop and mobile |
 | `packages/protocol` | Message types between the app and the server |
