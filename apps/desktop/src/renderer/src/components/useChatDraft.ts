@@ -11,7 +11,7 @@ import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
 import { startConversation } from '../features/terminal/agentConversation'
 import { takeHandoffDraft, useHandoff } from '../features/handoff/handoffStore'
-import { screenFiles, useImageSupport } from '../features/composer'
+import { screenFiles, useImageSupport, type ImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
 
@@ -45,8 +45,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const annotationCounter = useRef(0)
   const sendingDraftKeys = useRef(new Set<string>())
   const [startingTerminal, setStartingTerminal] = useState(false)
-  const [readingImages, setReadingImages] = useState(0)
-  const attachmentReads = useRef(new Map<string | symbol, Map<string, PendingImage>>())
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const side = useCodex((state) => sideDraft ? state.sideChats[draftKey] : undefined)
   const localDraft = drafts[draftKey] ?? emptyDraft
@@ -77,28 +75,16 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
       return drafts
     })
   }
-  const setDraft = (value: string) => {
-    const pending = attachmentReads.current.get(attachmentKey)
-    if (pending) {
-      for (const name of pending.keys()) {
-        if (!value.includes(imagePlaceholder(name))) pending.delete(name)
-      }
-      if (!pending.size) attachmentReads.current.delete(attachmentKey)
-      setReadingImages(pending.size)
-    }
-    updateDraft((item) => ({
-      ...item,
-      text: value,
-      attachments: retainDraftAttachments(item.text, value, item.attachments),
-    }))
-  }
   const setAnnotations = (change: (items: Annotation[]) => Annotation[]) =>
     updateDraft((item) => ({ ...item, annotations: change(item.annotations) }))
-  const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
-    updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
   const setSkills = (skills: SkillRef[]) =>
     updateDraft((item) => ({ ...item, skills: { ...item.skills, [currentAgent]: skills } }))
   const imageSupport = useImageSupport(currentTargetId, currentAgent, !!currentTargetId, currentThreadId, sideDraft?.model)
+
+  const { setDraft, attach, addAttachments, removeAttachment } = useDraftAttachments({
+    draft, attachments, attachmentKey, currentTargetId, targets, imageSupport, updateDraft, isCurrentDraft,
+    blocked: () => sending || (!currentThreadId && sendingDraftKeys.current.has(draftKey)), open: side?.open,
+  })
 
   const knownSkills = useMemo(() => [...skills, ...(skillList?.items ?? [])], [skills, skillList?.items])
   const addAnnotation = (quote: string, comment: string, screenshotId?: string) => {
@@ -216,13 +202,82 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     }
   }
 
+  const addBrowserAnnotation = (quote: string, comment: string, screenshot?: File): boolean => {
+    if (!quote.trim() || !isCurrentDraft() || sending || sendingDraftKeys.current.has(draftKey)) return false
+    const attachment = screenshot && imageSupport.allowed ? addAttachments([{ file: screenshot, name: screenshot.name }])[0] : undefined
+    if (attachment) {
+      updateDraft((item) => ({
+        ...item,
+        text: insertImagePlaceholders(item.text, [attachment.name]).value,
+      }))
+    }
+    // 用附件 id 绑定截图，避免用户移除截图后添加的同名文件被误删。
+    addAnnotation(quote, comment, attachment?.id)
+    return true
+  }
+
+  // 迁移来的对话预填说明和记录附件，已有草稿保留在后面。
+  const handoffPending = useHandoff((state) => !sideDraft && draftKey in state.drafts)
+  useLayoutEffect(() => {
+    const incoming = handoffPending ? takeHandoffDraft(draftKey) : undefined
+    if (!incoming) return
+    const { name, path, size } = incoming.file
+    updateDraft((item) => ({
+      ...item,
+      text: incoming.text + item.text,
+      attachments: [{ id: `handoff-${path}`, kind: 'file', name, size, localPath: '', targetPath: path, status: 'ready' }, ...item.attachments],
+    }))
+  }, [handoffPending, draftKey])
+
+  return {
+    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit, submitToTerminal, startingTerminal,
+    attach,
+  }
+}
+
+type AttachmentDraft = Pick<Draft, 'text' | 'attachments'>
+
+/** 主草稿和排队编辑稿各自持有读图任务，按草稿标识隔离异步回写。 */
+export function useDraftAttachments<T extends AttachmentDraft>({
+  draft, attachments, attachmentKey, currentTargetId, targets, imageSupport, updateDraft, isCurrentDraft, blocked, open,
+}: {
+  draft: string
+  attachments: Attachment[]
+  attachmentKey: string | symbol
+  currentTargetId: string | null
+  targets: readonly Target[]
+  imageSupport: ImageSupport
+  updateDraft: (change: (current: T) => T) => void
+  isCurrentDraft: () => boolean
+  blocked?: () => boolean
+  open?: boolean
+}) {
+  const [readingImages, setReadingImages] = useState(0)
+  const attachmentReads = useRef(new Map<string | symbol, Map<string, PendingImage>>())
+  const setDraft = (value: string) => {
+    const pending = attachmentReads.current.get(attachmentKey)
+    if (pending) {
+      for (const name of pending.keys()) {
+        if (!value.includes(imagePlaceholder(name))) pending.delete(name)
+      }
+      if (!pending.size) attachmentReads.current.delete(attachmentKey)
+      setReadingImages(pending.size)
+    }
+    updateDraft((item) => ({
+      ...item,
+      text: value,
+      attachments: retainDraftAttachments(item.text, value, item.attachments),
+    }))
+  }
+  const setAttachments = (change: (items: Attachment[]) => Attachment[]) =>
+    updateDraft((item) => ({ ...item, attachments: change(item.attachments) }))
   const notify = (message: string) => useCodex.setState({ notice: message })
 
   const patchAttachment = (id: string, patch: Partial<Attachment>) =>
     setAttachments((prev) => prev.map((item) => (item.id === id ? ({ ...item, ...patch } as Attachment) : item)))
 
   const addAttachments = (sources: DraftClipboardAttachment[], fromTarget?: string): Pick<Attachment, 'id' | 'name'>[] => {
-    if (!currentTargetId || sending || (!currentThreadId && sendingDraftKeys.current.has(draftKey))) {
+    if (!currentTargetId || blocked?.()) {
       if (fromTarget) notify(t('正在发送另一条消息，请稍后重试'))
       return []
     }
@@ -323,20 +378,6 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     return added
   }
 
-  const addBrowserAnnotation = (quote: string, comment: string, screenshot?: File): boolean => {
-    if (!quote.trim() || !isCurrentDraft() || sending || sendingDraftKeys.current.has(draftKey)) return false
-    const attachment = screenshot && imageSupport.allowed ? addAttachments([{ file: screenshot, name: screenshot.name }])[0] : undefined
-    if (attachment) {
-      updateDraft((item) => ({
-        ...item,
-        text: insertImagePlaceholders(item.text, [attachment.name]).value,
-      }))
-    }
-    // 用附件 id 绑定截图，避免用户移除截图后添加的同名文件被误删。
-    addAnnotation(quote, comment, attachment?.id)
-    return true
-  }
-
   const clipboardAttachments = (): DraftClipboardAttachment[] => [
     ...Array.from(attachmentReads.current.get(attachmentKey)?.values() ?? [], ({ name, file }) => ({ name, file })),
     ...attachments.flatMap((item) => item.sourceFile ? [{
@@ -363,26 +404,13 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     })
   }
 
-  // 迁移来的对话预填说明和记录附件，已有草稿保留在后面。
-  const handoffPending = useHandoff((state) => !sideDraft && draftKey in state.drafts)
-  useLayoutEffect(() => {
-    const incoming = handoffPending ? takeHandoffDraft(draftKey) : undefined
-    if (!incoming) return
-    const { name, path, size } = incoming.file
-    updateDraft((item) => ({
-      ...item,
-      text: incoming.text + item.text,
-      attachments: [{ id: `handoff-${path}`, kind: 'file', name, size, localPath: '', targetPath: path, status: 'ready' }, ...item.attachments],
-    }))
-  }, [handoffPending, draftKey])
-
   // 切换草稿后只跟踪当前输入框的读图进度。
   useLayoutEffect(() => {
     setReadingImages(attachmentReads.current.get(attachmentKey)?.size ?? 0)
-  }, [draftKey, attachmentKey, side?.open])
+  }, [attachmentKey, open])
 
   return {
-    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit, submitToTerminal, startingTerminal,
+    setDraft, addAttachments, removeAttachment,
     attach: {
       attachments, imageSupport,
       onAddFiles: (files: File[]) => addAttachments(files.map((file) => ({ file, name: file.name }))).map(({ name }) => name),

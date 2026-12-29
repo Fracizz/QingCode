@@ -193,6 +193,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   return (
     <Dialog title={version ? t('QingCode {version} 可更新', { version }) : t('软件更新')}
       className="qn-app-update" onClose={() => setOpen(false)}>
+      {version && <p className="mb-3 shrink-0 text-sm text-qn-text">{t('更新不会中断你的对话或正在运行的终端任务。')}</p>}
       <div className="qn-app-update-body qn-scroll space-y-3">
         {offer && offer.version === version && <>
           {offer.notes.zh && offer.notes.en && (

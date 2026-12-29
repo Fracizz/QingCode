@@ -52,30 +52,42 @@ export function queuedMessageDraft(text: string, input: readonly UserInput[]) {
   return { text: attachmentDraftText(body, images), images }
 }
 
+export type AddedQueueAttachment = { name: string; dataUrl: string } | FileRef
+
+/** 资源类 mention 不是文件，原样保留。 */
+export function queuedMessageFiles(input: readonly UserInput[]) {
+  return input.flatMap((item, index) => item.type === 'mention' && !/^[a-z][a-z0-9+.-]*:\/\//i.test(item.path)
+    ? [{ index, name: item.name, path: item.path }] : [])
+}
+
 export function editQueuedMessage(original: string, draft: string, input: readonly UserInput[],
-  availableSkills: readonly QueuedMessageSkill[] = [], removedImages?: readonly number[]) {
+  availableSkills: readonly QueuedMessageSkill[] = [], removedAttachments?: readonly number[], added: readonly AddedQueueAttachment[] = []) {
   const selected = input.filter((item) => item.type === 'skill')
   // 队列里已有的路径优先，即使技能表还没加载，也能保留用户原先选中的技能。
   const { skills } = takeSkillTokens(draft, [...selected, ...availableSkills])
   let body = draft
   let notes = original.slice(queuedMessageBody(original, input).length).trim()
   const removed = new Set<number>()
-  if (removedImages) {
+  if (removedAttachments || added.length) {
     const originalNotes = splitNotes(original, imageCount(input))
     const images = queuedImages(input, originalNotes.images)
-    if (images.some((image) => image.dataUrl)) {
-      for (const image of images) {
-        if (image.dataUrl && removedImages.includes(image.index)) removed.add(image.index)
-      }
-      const remaining = images.filter((image) => !removed.has(image.index))
-      body = composeAttachmentText(draft, remaining.filter((image) => image.dataUrl), remaining)
+    const editable = [...images.filter((image) => image.dataUrl), ...queuedMessageFiles(input)]
+    for (const { index } of editable) {
+      if (removedAttachments?.includes(index)) removed.add(index)
+    }
+    if (editable.length || added.length) {
+      const labels = [...editable.filter(({ index }) => !removed.has(index)), ...added]
+      const remaining = [...images.filter(({ index }) => !removed.has(index)), ...added.filter((item) => 'dataUrl' in item)]
+      body = composeAttachmentText(draft, labels, remaining)
       notes = originalNotes.fileNote
     }
   }
   return {
     text: body.trim() ? (notes ? `${body.trimEnd()}\n\n${notes}` : body) : '',
     input: [...skills.map(({ name, path }): UserInput => ({ type: 'skill', name, path })),
-      ...input.filter((item, index) => item.type !== 'skill' && !removed.has(index))],
+      ...input.filter((item, index) => item.type !== 'skill' && !removed.has(index)),
+      ...added.map((item): UserInput => 'dataUrl' in item
+        ? { type: 'image', url: item.dataUrl } : { type: 'mention', name: item.name, path: item.path })],
   }
 }
 

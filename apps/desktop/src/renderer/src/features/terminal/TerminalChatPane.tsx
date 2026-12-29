@@ -8,7 +8,7 @@ import { threadListFor } from '../../store/codexState'
 import { ChatFind } from '../../components/ChatFind'
 import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type AgentKind, type TermInfo } from '@qn/protocol'
 import {
-  addDraftQuote, basename, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
+  addDraftQuote, attachmentDraftText, terminalImageNames, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
   accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSendWaitMessage, terminalSubmittingId, terminalThreadStatus, translateMessage,
@@ -368,6 +368,23 @@ export function TerminalChatPane({
   const connected = visible && ready && ptyWritable
   const queueEdit = useTerminalQueueEdit(state, controller, !connected)
   const editing = queueEdit.edit
+  const editDraft = useMemo(() => {
+    if (!editing) return
+    if (editing.draft) return editing.draft
+    const { text, images } = editing.original
+    const names = terminalImageNames(text, images)
+    const files = images.map((path, index) => ({ path, name: names[index]! }))
+    return restoredTerminalDraft({ text: attachmentDraftText(text, files), files })
+  }, [editing])
+  const editBlocked = editDraft && attachmentsBlocking(editDraft.attachments)
+  const updateComposerDraft = (change: (previous: TerminalChatDraft) => TerminalChatDraft) => {
+    if (!editDraft) return setDraft(change)
+    queueEdit.update((current) => {
+      const draft = change(current.draft ?? editDraft)
+      const item = terminalChatMessage(draft.text, draft.attachments, state?.skills)
+      return { ...current, draft, item: item ?? current.item }
+    })
+  }
   const reply = useReply(addAnnotation, textarea, ready && !editing)
   const editingIndex = editing?.index
   useLayoutEffect(() => {
@@ -520,7 +537,7 @@ export function TerminalChatPane({
       if (controller.current !== chat) return
       // 只替换尚未删除的占位，上传期间可以继续改草稿或添加下一批。
       const skipped = batch.filter((item) => !resolved.has(item))
-      setDraft((previous) => {
+      updateComposerDraft((previous) => {
         const current = removeChatAttachments(previous, skipped)
         return { ...current, attachments: current.attachments.map((item) =>
           item.kind === 'file' ? resolved.get(item) ?? item : item) }
@@ -532,7 +549,7 @@ export function TerminalChatPane({
       if (controller.current !== chat) return
       const message = translateMessage(friendlyError(error, t('附件上传失败')))
       setActionError(message)
-      setDraft((previous) => ({
+      updateComposerDraft((previous) => ({
         ...previous,
         attachments: previous.attachments.map((item) => item.kind === 'file' && batch.includes(item)
           ? { ...item, status: 'error', error: message } : item),
@@ -542,14 +559,14 @@ export function TerminalChatPane({
 
   const addFiles = (files: File[]) => {
     if (!ready || !files.length || !controller.current) return []
-    const taken = attachments.map((item) => item.name)
+    const taken = (editDraft?.attachments ?? attachments).map((item) => item.name)
     const batch = files.map((file): FileAttachment => {
       const name = uniqueImageName(file.name, taken)
       taken.push(name)
       return { id: String(nextId.current++), kind: 'file', name, size: file.size,
         localPath: '', targetPath: null, status: 'uploading' }
     })
-    setDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...batch] }))
+    updateComposerDraft((previous) => ({ ...previous, attachments: [...previous.attachments, ...batch] }))
     void upload(files, batch)
     return batch.map((item) => item.name)
   }
@@ -864,13 +881,13 @@ export function TerminalChatPane({
             inPlanMode: state?.permissionMode === 'plan' }}
           contentWidthClassName={width} suggestionBoundaryRef={scroll}
           compact={compact}
-          queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave, cancel: queueEdit.cancel,
+          queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave && !editBlocked, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
-          value={editing?.item.text ?? draftText} annotationCount={editing ? 0 : annotations.filter(({ quote }) => quote.trim()).length}
+          value={editDraft?.text ?? draftText} annotationCount={editing ? 0 : annotations.filter(({ quote }) => quote.trim()).length}
           context={compact && !editing && <SideQuotes annotations={annotations} onRemove={removeAnnotation} onEdit={(id, quote) => {
             setDraft((current) => ({ ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, quote } : item) }))
           }} />}
-          onChange={(text) => editing ? queueEdit.change({ ...editing.item, text }) : setDraft((previous) => ({
+          onChange={(text) => updateComposerDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
           }))}
           running={!!state?.working} sending={!!state?.sending}
@@ -883,25 +900,17 @@ export function TerminalChatPane({
             skills: [], knownSkills, onSkillsChange: () => {}, onCommand: () => {},
           }}
           shortcuts={editing ? undefined : { entries: shortcuts, sendBlocked: !writable, queued: false }}
-          attach={editing ? {
-            attachments: editing.item.images.map((path, index) => ({
-              kind: 'file', id: String(index), name: basename(path), status: 'ready', localPath: path, targetPath: path,
-            })),
-            imageSupport: { allowed: true, reason: null },
-            onRemoveAttachment: (id) => queueEdit.change({
-              ...editing.item, images: editing.item.images.filter((_, index) => String(index) !== id),
-            }),
-          } : {
-            attachments: displayAttachments, imageSupport: { allowed: true, reason: null },
-            blockedReason: pending ?? (!unsupported && !writable && !canQueue && !canResume && !canStash && !canAttempt
+          attach={{
+            attachments: editDraft?.attachments ?? displayAttachments, imageSupport: { allowed: true, reason: null },
+            blockedReason: editing ? editBlocked : pending ?? (!unsupported && !writable && !canQueue && !canResume && !canStash && !canAttempt
               ? t('请到终端检查提示或未发送的输入。') : null),
             onAddFiles: ready ? addFiles : undefined,
             // 草稿附件只有目标路径，这里只接收从消息或主聊草稿复制来的原文件。
             clipboard: { getAttachments: () => [], paste: (sources) => addFiles(sources.map(({ file }) => file)) },
             onRemoveAttachment: (id) => {
-              const item = attachments.find((entry) => entry.id === id)
+              const item = (editDraft?.attachments ?? attachments).find((entry) => entry.id === id)
               if (!item) return
-              setDraft((current) => removeChatAttachments(current, [item]))
+              updateComposerDraft((current) => removeChatAttachments(current, [item]))
               textarea.current?.focus()
             },
           }}

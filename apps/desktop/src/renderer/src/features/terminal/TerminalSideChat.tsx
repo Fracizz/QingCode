@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { ResizeHandle } from '../../components/ResizeHandle'
 import { ChatSideHeader } from '../../components/ChatLayout'
-import { SideChatTabs } from '../../components/SideChatTabs'
+import { SideChatTabs, type SideChatCloseTarget } from '../../components/SideChatTabs'
 import { ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { SIDE_CHAT_DEFAULT_WIDTH, sideChatLayout } from '../../lib/layout'
 import { useTargets } from '../../store/targets'
@@ -29,8 +29,8 @@ export function TerminalSideChatPanel({ owner, visible, onAdd }: { owner: string
   const [chatToolsHost, setChatToolsHost] = useState<HTMLDivElement | null>(null)
   const [preferredWidth, setPreferredWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH)
   const [availableWidth, setAvailableWidth] = useState(SIDE_CHAT_DEFAULT_WIDTH + 48)
-  const [confirmEnd, setConfirmEnd] = useState(false)
-  useLayoutEffect(() => setConfirmEnd(false), [chatKey])
+  const [confirmEnd, setConfirmEnd] = useState<SideChatCloseTarget>()
+  useLayoutEffect(() => setConfirmEnd(undefined), [chatKey])
   const [ending, setEnding] = useState(false)
   const { docked, min, max, width } = sideChatLayout(preferredWidth, availableWidth)
   const open = !!chat?.open
@@ -50,13 +50,13 @@ export function TerminalSideChatPanel({ owner, visible, onAdd }: { owner: string
   }, [open, visible])
 
   if (!chat || !open) return null
-  const end = async () => {
+  const end = async (key: string) => {
     setEnding(true)
     try {
-      await useTerminalSideChats.getState().end(chatKey)
+      await useTerminalSideChats.getState().end(key)
     } finally {
       setEnding(false)
-      setConfirmEnd(false)
+      setConfirmEnd(undefined)
     }
   }
 
@@ -82,12 +82,13 @@ export function TerminalSideChatPanel({ owner, visible, onAdd }: { owner: string
           <IconButton label={t('收起侧边对话')} tooltipSide="bottom" onClick={() => useTerminalSideChats.getState().collapse(owner)}>
             <PanelRightClose size={16} />
           </IconButton>
-          <IconButton label={t('关闭分支对话')} tooltipSide="bottom" danger disabled={ending || chat.opening} onClick={() => setConfirmEnd(true)}>
+          {keys.length === 1 && <IconButton label={t('关闭分支对话')} tooltipSide="bottom" danger
+            disabled={ending || chat.opening} onClick={() => setConfirmEnd({ key: chatKey })}>
             <X size={16} />
-          </IconButton>
+          </IconButton>}
       </>} />
-      <SideChatTabs activeKey={chatKey} onSelect={(key) => useTerminalSideChats.getState().select(key)}
-        tabs={keys.map((key, index) => ({ key, title: chats[key]!.label?.split('\n')[0] || null, status: statuses[index] ?? null }))} />
+      <SideChatTabs activeKey={chatKey} onClose={setConfirmEnd} onSelect={(key) => useTerminalSideChats.getState().select(key)}
+        tabs={keys.map((key, index) => ({ key, closeDisabled: ending || chats[key]!.opening, title: chats[key]!.label?.split('\n')[0] || null, status: statuses[index] ?? null }))} />
       <div className="relative min-h-0 flex-1">
         {chat.opening && <div className="flex h-full items-center justify-center"><Spinner label={t('正在创建分支对话…')} /></div>}
         {chat.error && <ErrorNote className="m-4" message={chat.error} />}
@@ -104,14 +105,15 @@ export function TerminalSideChatPanel({ owner, visible, onAdd }: { owner: string
           )
         })}
       </div>
-      {confirmEnd && (
-        <Modal title={t('关闭分支对话？')} onClose={() => setConfirmEnd(false)}
-          description={t('分支终端将关闭。分支对话会保留在对话列表中，之后可以继续。')}
+      {confirmEnd && chats[confirmEnd.key] && (
+        <Modal title={t('关闭分支对话？')} onClose={() => setConfirmEnd(undefined)}
+          description={<>{confirmEnd.name && <span className="block truncate">{confirmEnd.name}</span>}
+            {t('分支终端将关闭。分支对话会保留在对话列表中，之后可以继续。')}</>}
           width="max-w-md" bodyClassName="hidden" children={null}
           footer={(
             <div className="flex justify-end gap-2">
-              <button type="button" className="qn-button-subtle" onClick={() => setConfirmEnd(false)}>{t('取消')}</button>
-              <button type="button" className="qn-button" disabled={ending} onClick={() => void end()}>{t('关闭分支对话')}</button>
+              <button type="button" className="qn-button-subtle" onClick={() => setConfirmEnd(undefined)}>{t('取消')}</button>
+              <button type="button" className="qn-button" disabled={ending || chats[confirmEnd.key]?.opening} onClick={() => void end(confirmEnd.key)}>{t('关闭分支对话')}</button>
             </div>
           )} />
       )}

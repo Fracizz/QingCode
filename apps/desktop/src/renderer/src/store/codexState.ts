@@ -1,6 +1,6 @@
 import type { StoreApi } from 'zustand'
 import type {
-  ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
+  AddedQueueAttachment, ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
   MessageRevisionMode, SendMode, SessionStatus, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
 import { t, threadDisplayStatus } from '@qn/codex-client'
@@ -371,7 +371,7 @@ export type CodexState = {
   /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
   holdPendingSend: (chat: ChatAddress, id: number) => ((resume?: boolean) => void) | null
   /** 修改排队消息正文、技能和图片；需先 holdPendingSend。 */
-  editPendingSend: (chat: ChatAddress, id: number, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[]) => boolean
+  editPendingSend: (chat: ChatAddress, id: number, text: string, availableSkills?: readonly QueuedMessageSkill[], removedAttachments?: readonly number[], added?: readonly AddedQueueAttachment[]) => boolean
   /** 把排队消息补充到当前一轮；现在不能引导时消息留在队列。 */
   steerPendingSend: (chat: ChatAddress, id: number) => Promise<boolean>
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
@@ -391,7 +391,7 @@ export type CodexState = {
   /** 把当前侧聊的持久分支切到主区继续，成功后侧聊卸下。 */
   promoteSideChat: () => Promise<boolean>
   /** branch：持久分支关闭后保留在会话列表（keep），或按 Agent 能力删除或归档（remove）。 */
-  endSideChat: (discardUnsent?: boolean, branch?: 'keep' | 'remove') => Promise<void>
+  endSideChat: (discardUnsent?: boolean, branch?: 'keep' | 'remove', sideKey?: string) => Promise<void>
   setSideDraft: (draft: string) => void
   clearSideError: () => void
   closeSideChat: () => void

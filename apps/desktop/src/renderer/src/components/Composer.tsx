@@ -271,6 +271,27 @@ export function Composer({
     </button>
   )
 
+  const attachmentPicker = attach?.onAddFiles && (
+    <>
+      <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
+        <IconButton label={t('添加附件')} tooltip={false} disabled={disabled || (terminalScope && sending)} onClick={() => fileRef.current?.click()}>
+          <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+        </IconButton>
+      </Tip>
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const files = [...(event.target.files ?? [])]
+          event.target.value = ''
+          if (files.length) addFiles(files)
+        }}
+      />
+    </>
+  )
+
   return (
     <div className={cn('qn-vt-composer shrink-0 pb-3 pt-1', compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6')}>
       <div ref={suggestionAnchorRef} className={cn('relative mx-auto', contentWidthClassName)}>
@@ -485,6 +506,7 @@ export function Composer({
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 pl-(--qn-composer-padding-inline) pr-3 pt-1">
               <span className="text-ui-sm font-medium text-qn-muted">{t('重新编辑排队消息')}</span>
               <div className="ml-auto flex items-center gap-1.5">
+                {attachmentPicker}
                 <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
                   <Trash2 size={15} aria-hidden />
                 </IconButton>
@@ -535,26 +557,7 @@ export function Composer({
             </div>
             <div className="ml-auto flex shrink-0 items-center gap-1">
               {trailing}
-              {attach?.onAddFiles && (
-                <>
-                  <Tip align="end" label={imageSupport.allowed ? t('添加图片或文件（也可粘贴、拖入）') : t('{reason}，只能添加文件', { reason: translateMessage(imageSupport.reason ?? '') })}>
-                    <IconButton label={t('添加附件')} tooltip={false} disabled={disabled || (terminalScope && sending)} onClick={() => fileRef.current?.click()}>
-                      <Paperclip size={18} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-                    </IconButton>
-                  </Tip>
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    multiple
-                    hidden
-                    onChange={(event) => {
-                      const files = [...(event.target.files ?? [])]
-                      event.target.value = ''
-                      if (files.length) addFiles(files)
-                    }}
-                  />
-                </>
-              )}
+              {attachmentPicker}
               {running && (
                 <IconButton
                   label={interrupting ? t('正在中断') : t('停止运行')}

@@ -147,15 +147,19 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const selected = sources.find((asset) => asset.source === chosenSource) ?? sources[0]
   const alternatives = !cancelling && progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
+  const details = [
+    currentVersion && t('当前版本 {version}', { version: currentVersion }),
+    selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),
+  ].filter(Boolean).join(' · ')
 
   return (
     <Modal
       icon={<Logo size={40} />}
       title={update ? t('QingCode {version} 可更新', { version: update.version }) : t('软件更新')}
-      description={[
-        currentVersion && t('当前版本 {version}', { version: currentVersion }),
-        selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),
-      ].filter(Boolean).join(' · ') || undefined}
+      description={update ? <>
+        {details}
+        <span className="block text-qn-text">{t('更新不会中断你的对话或正在运行的终端任务。')}</span>
+      </> : details}
       className="max-h-[min(560px,calc(100vh-80px))]"
       onClose={installing ? undefined : () => setOpen(false)}
       footer={(update || error) && (

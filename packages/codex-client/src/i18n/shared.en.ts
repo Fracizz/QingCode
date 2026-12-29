@@ -422,6 +422,7 @@ export default {
   '正在检查更新…': 'Checking for updates…',
   '检查更新失败，请稍后重试。': 'Could not check for updates. Try again later.',
   'QingCode {version} 可更新': 'QingCode {version} is available',
+  '更新不会中断你的对话或正在运行的终端任务。': 'Updating won’t interrupt your conversations or tasks running in the terminal.',
   '此版本未提供升级说明。': 'No release notes are available for this version.',
   '当前已是最新版本。': 'You’re up to date.',
   '从 {source} 下载': 'Download from {source}',

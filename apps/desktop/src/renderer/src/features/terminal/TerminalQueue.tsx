@@ -5,8 +5,9 @@ import { useEffect, useRef, useState, type ComponentType, type ReactNode, type R
 import { ChatQueueCard, ChatQueueRow, chatQueueActionClass } from '../../components/ChatQueue'
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '../../components/primitives'
 import { Badge, IconButton } from '../../components/ui'
+import type { TerminalChatDraft } from './terminalChatDraft'
 
-type Edit = { index: number; version: string; item: TerminalQueueItem; original: TerminalQueueItem }
+type Edit = { session: symbol; draft?: TerminalChatDraft; index: number; version: string; item: TerminalQueueItem; original: TerminalQueueItem }
 type QueueAction = { label: string; Icon: typeof Pencil; onSelect(): void; disabled?: boolean; hint?: string; pending?: boolean }
 
 type MoreProps = { preview: string; actions: QueueAction[] }
@@ -243,7 +244,8 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
   const canSave = !!(edit && !locked && !stale && isQueueMessage(edit.item.text, edit.item.images,
     { pathMessages: !!state?.pathMessages, allowCompact: state?.queueCompact, allowSkill: state?.queueSkills && (isTerminalChatSkill(edit.item.text, state.skills) ||
       terminalSkillInvocation(edit.item.text) === terminalSkillInvocation(edit.original.text)) }) &&
-    (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length))
+    (edit.item.text !== edit.original.text || edit.item.images.length !== edit.original.images.length ||
+      edit.item.images.some((path, index) => path !== edit.original.images[index])))
 
   async function start(index: number) {
     const current = controller.current
@@ -253,14 +255,19 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
     reserving.current = true
     try {
       const reserved = await current.beginQueueEdit?.(version)
-      if (reserved && controller.current === current) setEdit({ index, version: reserved, item, original: item })
+      if (reserved && controller.current === current) setEdit({ session: Symbol(), index, version: reserved, item, original: item })
     } finally {
       reserving.current = false
     }
   }
 
+  // 上传完成前可能已取消或重新打开同一行，回写只属于发起上传的那次编辑。
+  function update(change: (current: Edit) => Edit) {
+    setEdit((current) => current && current.session === edit?.session ? change(current) : current)
+  }
+
   function change(item: TerminalQueueItem) {
-    setEdit((current) => current && { ...current, item })
+    update((current) => ({ ...current, item }))
   }
 
   function cancel() {
@@ -281,5 +288,5 @@ export function useTerminalQueueEdit(state: TerminalChatState | null, controller
     if (await controller.current?.finishQueueEdit?.(next, edit.version)) setEdit(undefined)
   }
 
-  return { edit, start, change, cancel, save, remove, canSave, stale }
+  return { edit, start, change, update, cancel, save, remove, canSave, stale }
 }

@@ -869,6 +869,8 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
   const initial = useCodex.getState()
   const targetId = 'local'
   const agent = 'codex'
+  const readImage = vi.spyOn(attachmentIo, 'readImage')
+  const upload = vi.spyOn(attachmentIo, 'uploadToTarget').mockResolvedValue('/uploads/report.txt')
   const owner = { targetId, agent, threadId: 'main-edit' } as const
   const sideThreadId = 'side-edit'
   const chat = panel === '主对话' ? owner : { ...owner, threadId: sideThreadId }
@@ -960,8 +962,46 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
     expect(send).not.toHaveBeenCalled()
     expect(sendSide).not.toHaveBeenCalled()
 
+    const paste = (files: File[]) => act(() => {
+      area.setSelectionRange(area.value.length, area.value.length)
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: { files, types: ['Files'], getData: () => '' } })
+      area.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    })
     await openEdit()
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除 image.png"]')!.click())
+    upload.mockRejectedValueOnce(new Error('上传失败'))
+    await paste([new File(['f'], 'failed.txt')])
+    await press('Enter')
+    expect(queued().text).toBe(saved)
+    expect(area.value).toContain('[failed.txt]')
+    await press('Escape')
+    const screenshot = new File(['a'], 'image.png', { type: 'image/png' })
+    let finish!: (result: { dataUrl: string; size: number }) => void
+    readImage.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await openEdit()
+    await paste([screenshot])
+    await press('Enter')
+    expect(queued().text).toBe(saved)
+    await press('Escape')
+    await openEdit()
+    const added = { dataUrl: 'data:image/png;base64,AQ==', size: 1 }
+    readImage.mockResolvedValueOnce(added)
+    await paste([screenshot, new File(['r'], 'report.txt')])
+    await act(() => finish({ dataUrl: 'data:image/png;base64,Ag==', size: 1 }))
+    const updated = changed + ' [image-2.png] [report.txt]'
+    expect(area.value).toBe(updated)
+    expect(host.querySelector('button[aria-label="查看图片 image-2.png"] img')?.getAttribute('src')).toBe(added.dataUrl)
+    await press('Enter')
+    expect(queued()).toMatchObject({ text: updated, input: [
+      { type: 'text', text: updated }, image, { type: 'image', url: added.dataUrl },
+      { type: 'mention', name: 'report.txt', path: '/uploads/report.txt' },
+    ] })
+    expect(area.value).toBe('原来的草稿')
+    await openEdit()
+    for (const name of ['report.txt', 'image-2.png', 'image.png']) {
+      await act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="移除 ${name}"]`)!.click())
+    }
     await press('Enter', { ctrlKey: true })
     const withoutImage = '新正文\n第二行'
     expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
@@ -984,6 +1024,8 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
     expect(release).toBeTypeOf('function')
     release?.(false)
   } finally {
+    readImage.mockRestore()
+    upload.mockRestore()
     await act(() => root.unmount())
     host.remove()
     useCodex.setState(initial, true)

@@ -47,6 +47,8 @@ it('后台下载关闭弹层后，回到应用可以取原生进度和安装已�
   }
   try {
     await act(() => root.render(<AppUpdateDialog ready />))
+    expect(host.querySelector('dialog')?.textContent).toContain('更新不会中断你的对话或正在运行的终端任务。')
+    expect(host.querySelector('.qn-app-update-body')?.textContent).toBe('此版本未提供升级说明。')
     await click('从 GitHub 下载')
     expect(host.querySelector('[role="status"]')?.textContent).toBe('正在从 GitHub 下载')
     expect(host.querySelector('progress')?.getAttribute('value')).toBe('35')
@@ -57,6 +59,7 @@ it('后台下载关闭弹层后，回到应用可以取原生进度和安装已�
     await act(() => { window.dispatchEvent(new Event('qn-resume')) })
     expect(useToasts.getState().items.at(-1)?.message).toContain('0.0.5-beta.70 已下载')
     await act(() => checkForAppUpdates())
+    expect(host.querySelector('dialog')?.textContent).toContain('更新不会中断你的对话或正在运行的终端任务。')
     await click('安装 0.0.5-beta.70')
     expect(device).toHaveBeenCalledWith('updates.install', { id: 'verified-apk' }, 300_000)
     expect(device.mock.calls.filter(([method]) => method === 'updates.releaseDownload')).toHaveLength(1)

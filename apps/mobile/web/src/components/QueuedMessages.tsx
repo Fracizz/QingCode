@@ -23,8 +23,8 @@ const newChatActions = [
 type EditImage = QueuedMessageImage & DraftImage
 const noop = () => {}
 
-export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
-  running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[]; bubbleId?: string
+export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnavailable }: {
+  running: boolean; canSteer: boolean; skills?: readonly QueuedMessageSkill[]; bubbleId?: string; imageUnavailable?: string
 }) {
   const sends = useApp(selectedQueuedSends)
   const accessPreference = useApp(selectedAccessPreference)
@@ -41,7 +41,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
   const sendInNewThread = useApp((state) => state.sendQueuedInNewThread)
   const agent = useApp((state) => state.selectedAgent)
   const canContinue = AGENT_CAPABILITIES[agent].fork
-  const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: EditImage[]; initialImages: EditImage[] } | null>(null)
+  const [edit, setEdit] = useState<{ id: string; text: string; initial: string; images: readonly DraftImage[]; initialImages: EditImage[] } | null>(null)
   const [saving, setSaving] = useState(false)
   const [resumingId, setResumingId] = useState<string | null>(null)
   const [steeringId, setSteeringId] = useState<string | null>(null)
@@ -125,7 +125,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
     setSaving(true)
     setEditError(false)
     try {
-      if (await saveEdit(edit.id, edit.text, skills, removedImages)) closeEditor()
+      if (await saveEdit(edit.id, edit.text, skills, removedImages, addedImages)) closeEditor()
       else setEditError(true)
     } finally {
       setSaving(false)
@@ -135,8 +135,9 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
   const restoreArchived = AGENT_CAPABILITIES[agent].archive && isArchivedThreadError(first?.error)
   const edited = queue.find((item) => item.id === edit?.id)
   const removedImages = edit?.initialImages.filter((image) => !edit.images.includes(image)).map(({ index }) => index) ?? []
-  const canSave = !!(edit && edited && !saving && (edit.text !== edit.initial || removedImages.length > 0) &&
-    (edit.text.trim() || edited.attachments.some((image, index) => image.type !== 'skill' && !removedImages.includes(index)) || edited.annotations.length))
+  const addedImages = edit?.images.filter((image) => !edit.initialImages.some((original) => original === image)) ?? []
+  const canSave = !!(edit && edited && !saving && (edit.text !== edit.initial || removedImages.length > 0 || addedImages.length > 0) &&
+    (edit.text.trim() || addedImages.length || edited.attachments.some((image, index) => image.type !== 'skill' && !removedImages.includes(index)) || edited.annotations.length))
   const movingMessage = queue.find((item) => item.id === destination?.id)
   const continuing = destination?.mode === 'continue'
   const destinationTitle = continuing ? t('新对话继续') : t('新对话开始')
@@ -298,11 +299,9 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId }: {
       {edit && edited && (
         <Dialog title={t('重新编辑排队消息')} onClose={() => { if (!saving) closeEditor() }}>
           {editError && <Note tone="error" message={t('无法保存修改，请检查消息大小或手机存储后重试。')} />}
-          <Composer key={edit.id} draftKey={`queue-edit:${edit.id}`} agent={agent} text={edit.text} images={edit.images}
+          <Composer key={edit.id} draftKey={`queue-edit:${edit.id}`} agent={agent} text={edit.text} images={edit.images} imageUnavailable={imageUnavailable}
             onChangeText={(text, suppliedImages) => setEdit((current) => current ? {
-              ...current, text, images: suppliedImages
-                ? current.images.filter((image) => suppliedImages.includes(image))
-                : retainDraftAttachments(current.text, text, current.images),
+              ...current, text, images: retainDraftAttachments(current.text, text, suppliedImages ?? current.images),
             } : current)}
             running={false} sending={saving} disabled={saving} canSteer={false} placeholder={t('排队消息正文')}
             annotations={[]} onUpdateAnnotation={noop} onRemoveAnnotation={noop}

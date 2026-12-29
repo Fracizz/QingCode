@@ -55,7 +55,7 @@ export type ComposerProps = ({
   onInterrupt: () => void
 } | {
   terminal?: never
-  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void; images?: TerminalComposer['images'] }
+  queuedEdit: { canSave: boolean; save: () => void; cancel: () => void; terminal?: Pick<TerminalComposer, 'images' | 'pickImages' | 'onFiles' | 'uploading' | 'available'> }
   onSend?: never
   onInterrupt?: never
 } | {
@@ -180,7 +180,8 @@ export function Composer({
   const editorHost = useAtomicComposer(textarea, mirror, () => setCaret(textarea.current?.selectionStart ?? null))
   const pendingCaret = useRef<number | null>(null)
   // 终端聊天每次渲染都传入新的图片数组，按文件名缓存，避免反复重建标签。
-  const imageNames = JSON.stringify((terminal?.images ?? queuedEdit?.images ?? images).map(({ name }) => name))
+  const terminalAttachments = terminal ?? queuedEdit?.terminal
+  const imageNames = JSON.stringify((terminalAttachments?.images ?? images).map(({ name }) => name))
   const { imageTokens, imagePattern } = useMemo(() => {
     const imageTokens = new Map((JSON.parse(imageNames) as string[]).map((name) => [imagePlaceholder(name), name]))
     return { imageTokens, imagePattern: attachmentTextPattern(imageTokens.keys()) }
@@ -313,9 +314,9 @@ export function Composer({
     if (images.length >= MAX_IMAGES) return toast(t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }), { tone: 'warn' })
     void pickImages(files)
   }
-  const receiveFiles = queuedEdit ? undefined
-    : !terminal ? disabled || sending ? undefined : dropImages
-      : terminal.available && !terminal.uploading ? terminal.onFiles : undefined
+  const receiveFiles = terminalAttachments
+    ? terminalAttachments.available && !terminalAttachments.uploading ? terminalAttachments.onFiles : undefined
+    : disabled || sending ? undefined : dropImages
 
   async function pickImages(browserFiles?: File[]) {
     if (disabled || imageUnavailable || imagePick.current || images.length >= MAX_IMAGES) return
@@ -465,7 +466,7 @@ export function Composer({
     if (queuedEdit) {
       if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
         event.preventDefault()
-        if (queuedEdit.canSave && !event.repeat) queuedEdit.save()
+        if (queuedEdit.canSave && !imagePick.current && !event.repeat) queuedEdit.save()
       }
       return
     }
@@ -541,10 +542,32 @@ export function Composer({
     })
   }
 
-  const previews = terminal?.images ?? queuedEdit?.images ?? images.map((image) => ({
+  const previews = terminalAttachments?.images ?? images.map((image) => ({
     name: image.name, preview: image.dataUrl,
     remove: () => onChangeText(removePlaceholder(text, image.name), images.filter((item) => item !== image)),
   }))
+
+  const attachmentPicker = <>
+    {!terminalAttachments && browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
+      onChange={(event) => {
+        const files = Array.from(event.currentTarget.files ?? [])
+        event.currentTarget.value = ''
+        if (files.length > 0) void pickImages(files)
+      }} />}
+    {terminalAttachments ? terminalAttachments.pickImages && <Button variant="ghost" className="qn-icon-button"
+      aria-label={terminalAttachments.uploading ? t('正在上传附件…') : t('添加图片')} aria-busy={terminalAttachments.uploading}
+      disabled={!terminalAttachments.available || terminalAttachments.uploading} onClick={terminalAttachments.pickImages}>
+      {terminalAttachments.uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
+    </Button> : <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
+      title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
+      onClick={() => {
+        // Safari 要求系统选图在用户点击产生的激活期间打开。
+        if (browserBuild) imageInput.current?.click()
+        else void pickImages()
+      }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
+      <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
+    </Button>}
+  </>
 
   return (
     <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
@@ -662,7 +685,7 @@ export function Composer({
         {previews.length > 0 && (
           <ComposerImages key={draftKey} triggers={imagePreviewTriggers} disabled={!terminal && Boolean(disabled || sending || picking)}
             images={previews.map((image, index) => {
-              const indexed = terminal || queuedEdit?.images
+              const indexed = terminalAttachments
               return { ...image, key: indexed ? index : image.name,
                 removeLabel: indexed ? t('移除图片 {name}', { name: image.name }) : t('移除 {name}', { name: image.name }) }
             })} />
@@ -753,36 +776,19 @@ export function Composer({
         </div>
         {queuedEdit ? (
           <div className="qn-composer-toolbar justify-end gap-2">
+            {attachmentPicker}
             <Button disabled={!text.trim()} onClick={(event) => void copyWithFeedback(text, { from: event.currentTarget })}>
               {t('复制')}
             </Button>
             <Button type="button" disabled={sending} onClick={queuedEdit.cancel}>{t('取消')}</Button>
-            <Button type="button" variant="primary" disabled={!queuedEdit.canSave} onClick={queuedEdit.save}>{t('保存')}</Button>
+            <Button type="button" variant="primary" disabled={!queuedEdit.canSave || picking} onClick={queuedEdit.save}>{t('保存')}</Button>
           </div>
         ) : <div className="qn-composer-toolbar">
           <div className="qn-composer-tools">{toolbar}</div>
           {/* 常用操作靠右、离拇指近：上下文环、添加图片、发送/停止；低频的访问模式与模型在左。 */}
           <div className="qn-composer-actions">
             {trailing}
-            {!terminal && browserBuild && <input ref={imageInput} type="file" accept="image/*,.heic,.heif" multiple={images.length < MAX_IMAGES - 1} hidden
-              onChange={(event) => {
-                const files = Array.from(event.currentTarget.files ?? [])
-                event.currentTarget.value = ''
-                if (files.length > 0) void pickImages(files)
-              }} />}
-            {terminal ? terminal.pickImages && <Button variant="ghost" className="qn-icon-button"
-              aria-label={terminal.uploading ? t('正在上传附件…') : t('添加图片')} aria-busy={terminal.uploading}
-              disabled={!terminal.available || terminal.uploading} onClick={terminal.pickImages}>
-              {terminal.uploading ? <LoadingIcon size={16} /> : <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />}
-            </Button> : <Button variant="ghost" className="qn-icon-button" aria-label={t('添加图片')}
-              title={imageUnavailable ?? (images.length >= MAX_IMAGES ? t('一条消息最多 {max} 张图片', { max: MAX_IMAGES }) : undefined)}
-              onClick={() => {
-                // Safari 要求系统选图在用户点击产生的激活期间打开。
-                if (browserBuild) imageInput.current?.click()
-                else void pickImages()
-              }} disabled={Boolean(disabled || picking || sending || imageUnavailable || images.length >= MAX_IMAGES)}>
-              <ImagePlus size={20} strokeWidth={1.75} absoluteStrokeWidth aria-hidden />
-            </Button>}
+            {attachmentPicker}
             {running && (
               <Button variant="ghost" className="qn-stop-button" aria-label={interrupting ? t('正在中断') : t('停止运行')}
                 aria-busy={interrupting} disabled={interrupting || (terminal && (!terminal.available || terminal.busy))}

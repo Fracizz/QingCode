@@ -124,7 +124,7 @@ it.each([
     expect(endSideChat).not.toHaveBeenCalled()
     await act(() => end.click())
     await act(() => dialogButton('结束对话').click())
-    expect(endSideChat).toHaveBeenCalledExactlyOnceWith(true)
+    expect(endSideChat).toHaveBeenCalledExactlyOnceWith(true, 'keep', sideKey)
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -269,25 +269,50 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   }
 })
 
-it('多个侧聊显示切换条，可新建、切换，草稿各自保留', async () => {
+it('多个侧聊可分别关闭，关闭后台标签保留当前草稿，剩一条时恢复顶栏关闭按钮', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="toolbar"][aria-label="切换侧边对话"] button')]
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="toolbar"][aria-label="切换侧边对话"] button[aria-pressed]')]
+  const close = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="关闭 ${name}"]`)!
+  const headerClose = () => host.querySelector('header button[aria-label="结束侧边对话"]')
+  const confirm = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+    .find((button) => button.textContent === '结束对话')!
   try {
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: 'parent', currentCwd: '/work', sideChats: {}, activeSides: {} })
     useCodex.getState().openSideChat()
     useCodex.getState().setSideDraft('检查配置')
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     expect(tabs()).toHaveLength(0)
+    expect(headerClose()).toBeTruthy()
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="新建侧边对话"]')!.click())
     expect(tabs().map((tab) => tab.textContent)).toEqual(['检查配置', '侧边对话 2'])
+    expect(headerClose()).toBeNull()
+    expect(close('检查配置')).toBeTruthy()
+    expect(close('侧边对话 2')).toBeTruthy()
     expect(tabs().map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('')
     await act(() => tabs()[0]!.click())
     expect(tabs().map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')
+    await act(() => close('侧边对话 2').click())
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.textContent).toContain('侧边对话 2')
+    expect(dialog.textContent).not.toContain('未发送的内容会被丢弃')
+    expect(tabs()[0]!.getAttribute('aria-pressed')).toBe('true')
+    await act(() => confirm().click())
+    expect(tabs()).toHaveLength(0)
+    expect(headerClose()).toBeTruthy()
+    expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')
+
+    await act(() => useCodex.getState().addSideChat())
+    await act(() => useCodex.getState().setSideDraft('另一条'))
+    await act(() => close('另一条').click())
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('未发送的内容会被丢弃')
+    await act(() => confirm().click())
+    expect(headerClose()).toBeTruthy()
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')
   } finally {
     await act(() => root.unmount())

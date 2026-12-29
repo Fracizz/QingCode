@@ -783,7 +783,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           since={turnStartMs(activeTurn)}
           onOpen={progressSheet && (() => changeDockSheet(progressSheet))}
           openLabel={progressSheet === 'subagents' ? t('子代理') : undefined} />}
-        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} bubbleId={queueBubbleId} />}
+        queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} bubbleId={queueBubbleId} imageUnavailable={imageUnavailable} />}
         notices={<>
         {connection && selectedTargetId && selectedThreadId && eventsConnected && targetReady && !versionIncompatible &&
           !terminalLink && !terminalHibernated && selectedAgent !== 'pi' &&
