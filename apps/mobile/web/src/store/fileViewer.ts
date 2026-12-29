@@ -1,4 +1,4 @@
-import { isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
+import { expandHomePath, isHomePath, isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
@@ -71,11 +71,19 @@ export function createFileViewer(
         },
       })
       try {
-        // 手机按 1 MiB 拉取 HTML，为网关响应的 JSON 转义留出余量。
-        const params = isImagePath(location.path) || isPdfPath(location.path)
-          ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
-          : { path: location.path, length: isHtmlPath(location.path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
         let path = location.path
+        if (isHomePath(path)) {
+          const home = await serverReq(targetId, { method: 'fs.home', params: {} })
+          if (token !== viewerToken) return
+          const absolute = expandHomePath(path, home)
+          if (!absolute) throw new Error(t('读取主目录失败'))
+          path = absolute
+          patchViewer(token, { path })
+        }
+        // 手机按 1 MiB 拉取 HTML，为网关响应的 JSON 转义留出余量。
+        const params = isImagePath(path) || isPdfPath(path)
+          ? { path, encoding: 'base64' as const, ...(isPdfPath(path) ? { length: 5 * 1024 * 1024 } : {}) }
+          : { path, length: isHtmlPath(path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
         const read = async (offset?: number) => {
           const request = offset === undefined ? { ...params, searchWorktrees: true } : { ...params, path, offset }
           const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), path)
@@ -84,10 +92,10 @@ export function createFileViewer(
         }
         const first = await read()
         path = first.path
-        const result = isHtmlPath(location.path)
+        const result = isHtmlPath(path)
           ? await completeHtmlRead(first, read, () => token === viewerToken)
           : first
-        const moved = projectPathKey(path) !== projectPathKey(location.path)
+        const moved = projectPathKey(path) !== projectPathKey(params.path)
         patchViewer(token, {
           loading: false, file: result,
           // 续读、复制路径和下载都要使用实际打开的文件。

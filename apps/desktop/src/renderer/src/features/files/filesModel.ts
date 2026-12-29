@@ -1,6 +1,6 @@
 import type { FsReadResult } from '@qn/protocol'
 import { isMermaidPath } from '@qn/codex-client/browser/mermaidPreview'
-import { isHtmlPath, isMarkdownPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
+import { isHomePath, isHtmlPath, isMarkdownPath, projectPathKey, t, translateMessage } from '@qn/codex-client'
 import type { OpenDiffRequest, OpenRequest, ReviewFile } from '../workspace/openers'
 import { basename, csvDelimiter, dirname } from './fileLinks'
 import { applyDiskText, type Eol } from './editModel'
@@ -193,15 +193,16 @@ export function upsertTab(tabs: Tab[], incoming: Tab, forcePreview = false): Ups
   return { tabs: next, id: existing.id, created: false, retry }
 }
 
-/** 读取改用另一个工作区的文件；该文件已有标签时合并过去。 */
-export function relocateTab(tabs: Tab[], id: string, path: string): UpsertResult | null {
+/** 主目录展开或切到另一工作区后，复用实际路径已有的标签和未保存的编辑。 */
+export function relocateTab(tabs: Tab[], id: string, path: string, forcePreview = false): UpsertResult | null {
   const tab = tabs.find((item) => item.id === id)
   if (!tab) return null
-  const moved: Tab = {
-    ...tab, path, cwd: dirname(path), title: basename(path) || path, busy: false, searchWorktrees: undefined,
-    notice: t('会话目录中没有该文件，已打开同一仓库另一个工作区中的文件：{path}', { path }),
+  const moved: Tab = { ...tab, path, cwd: dirname(path), title: basename(path) || path, busy: false }
+  if (!isHomePath(tab.path)) {
+    moved.searchWorktrees = undefined
+    moved.notice = t('会话目录中没有该文件，已打开同一仓库另一个工作区中的文件：{path}', { path })
   }
-  const merged = upsertTab(tabs.filter((item) => item.id !== id), moved)
+  const merged = upsertTab(tabs.filter((item) => item.id !== id), moved, forcePreview)
   return merged.created ? { ...merged, tabs: tabs.map((item) => (item.id === id ? moved : item)) } : merged
 }
 
@@ -305,7 +306,7 @@ export function changedPaths(payload: unknown): string[] {
 export function watchPaths(tabs: Tab[], targetId: string): string[] {
   const paths = new Set<string>()
   for (const tab of tabs) {
-    if (tab.kind === 'file' && tab.targetId === targetId) paths.add(tab.path)
+    if (tab.kind === 'file' && tab.targetId === targetId && !isHomePath(tab.path)) paths.add(tab.path)
   }
   return [...paths]
 }
@@ -314,7 +315,7 @@ export function watchPaths(tabs: Tab[], targetId: string): string[] {
 export function watchKey(tabs: Tab[]): string {
   const keys = new Set<string>()
   for (const tab of tabs) {
-    if (tab.kind === 'file') keys.add(`${tab.targetId}\u0000${tab.path}`)
+    if (tab.kind === 'file' && !isHomePath(tab.path)) keys.add(`${tab.targetId}\u0000${tab.path}`)
   }
   return [...keys].sort().join('\n')
 }

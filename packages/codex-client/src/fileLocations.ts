@@ -24,7 +24,7 @@ const WINISH_ROOT = /^\/[A-Za-z]:[\\/]/
 const OTHER_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/
 const FILE_EXT = /\.[A-Za-z][A-Za-z0-9_+~-]{0,15}$/
 const SPECIAL_PREFIX = /^(?:\.{1,2}|~)[\\/]/
-const HOME_PREFIX = /^~[\\/]/
+const HOME_PREFIX = /^~[\\/]+/
 const FRAGMENT = /^L?(\d+)(?:C(\d+))?(?:-L?(\d+)(?:C(\d+))?)?$/i
 const COLON_SUFFIX = /:(\d+)(?::(\d+))?$/
 const SEPARATORS = /[\\/]+/
@@ -107,6 +107,18 @@ export function projectPathKey(path: string): string {
 
 export function isAbsolutePath(path: string): boolean {
   return /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path.trim())
+}
+
+export function isHomePath(path: string): boolean {
+  return HOME_PREFIX.test(path)
+}
+
+/** 只用文件所属目标的 fs.home 响应展开 ~，分隔符也跟随目标主目录。 */
+export function expandHomePath(path: string, home: unknown): string | null {
+  if (!isHomePath(path)) return path
+  const base = (home as { path?: unknown } | null)?.path
+  if (typeof base !== 'string' || !isAbsolutePath(base)) return null
+  return joinPath(base, path.replace(HOME_PREFIX, ''))
 }
 
 /** 以 base（通常是 cwd）的分隔符风格拼接并规范化；绝对片段会重置 base。 */
@@ -242,7 +254,7 @@ export function isFileWithLineSuffix(value: string): boolean {
 
 /**
  * 把 Markdown / 文本里的 href 解析为本地文件位置；其他协议返回 null。
- * 相对路径按 cwd 解析（cwd 为空时无法解析）；~/ 原样保留（客户端不知道目标机 home）。
+ * 相对路径按 cwd 解析（cwd 为空时无法解析）；~/ 留给查看器打开时按目标机主目录展开。
  */
 export function parseFileHref(href: string, cwd: string, allowBareLocation = false): FileLocation | null {
   const raw = unwrapFileHref(href)
@@ -273,7 +285,10 @@ export function parseFileHref(href: string, cwd: string, allowBareLocation = fal
   if (WINISH_ROOT.test(path)) path = path.slice(1)
 
   let resolved: string
-  if (isAbsolutePath(path) || HOME_PREFIX.test(path)) {
+  if (isHomePath(path)) {
+    // 提前折叠 ~/../ 会丢掉主目录这个起点。
+    resolved = path
+  } else if (isAbsolutePath(path)) {
     resolved = normalizePath(path, pathStyle(path))
   } else {
     const base = cwd.trim()

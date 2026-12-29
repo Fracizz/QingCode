@@ -3,7 +3,7 @@
 
 export type OpenFileRequest = {
   targetId: string
-  /** 绝对路径 */
+  /** 绝对路径，或由文件查看器按目标机主目录展开的 ~/ 路径。 */
   path: string
   /** 1 起始 */
   line?: number
