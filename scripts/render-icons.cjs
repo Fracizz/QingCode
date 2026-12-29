@@ -10,23 +10,29 @@ const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'),
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
 // 覆盖 16、24、32、48 逻辑像素从 100% 到 200% 的常用缩放档位，避免 175% 下的 42px、56px 图标二次缩放。
 const ICO_SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 84, 96, 128, 256]
-// 仅 Windows ICO 在左下和右上加对称高光。沿底块轮廓向内保留半条描边，在 42px 下约为 1px。
-if (!desktopSvg.includes('id="tile"') || !desktopSvg.includes('<g id="mark">')) {
-  throw new Error('桌面图标母版缺少 tile 底块或 mark 前景组')
-}
-const windowsSvg = desktopSvg.replace('<g id="mark">', `<defs>
-    <linearGradient id="rim" x1="0" y1="1" x2="1" y2="0">
-      <stop offset="0.06" stop-color="white" stop-opacity="0.35"/>
-      <stop offset="0.20" stop-color="white" stop-opacity="0.10"/>
-      <stop offset="0.35" stop-color="white" stop-opacity="0"/>
-      <stop offset="0.65" stop-color="white" stop-opacity="0"/>
-      <stop offset="0.80" stop-color="white" stop-opacity="0.10"/>
-      <stop offset="0.94" stop-color="white" stop-opacity="0.35"/>
+// 只有 Windows ICO 使用金属黑底。复用母版轮廓，分别绘制底色和向内裁切的上沿高光。
+const windowsSvg = desktopSvg.replace(/(<path id="tile" [^>]+\/>)\s*<g id="mark">/, `<defs>
+    $1
+    <linearGradient id="base" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#414144"/>
+      <stop offset="0.17" stop-color="#333437"/>
+      <stop offset="0.37" stop-color="#1B1C1F"/>
+      <stop offset="0.53" stop-color="#070709"/>
+      <stop offset="0.68" stop-color="#010102"/>
+      <stop offset="1" stop-color="#000000"/>
+    </linearGradient>
+    <linearGradient id="light" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.39"/>
+      <stop offset="0.11" stop-color="#FFFFFF" stop-opacity="0.17"/>
+      <stop offset="0.32" stop-color="#FFFFFF" stop-opacity="0.045"/>
+      <stop offset="0.48" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
     <clipPath id="inside"><use href="#tile"/></clipPath>
   </defs>
-  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="24" clip-path="url(#inside)"/>
+  <use href="#tile" fill="url(#base)"/>
+  <use href="#tile" fill="none" stroke="url(#light)" stroke-width="17" clip-path="url(#inside)"/>
   <g id="mark" transform="translate(256 256) scale(0.95) translate(-256 -256)">`)
+if (windowsSvg === desktopSvg) throw new Error('桌面图标母版缺少 tile 底块或 mark 前景组')
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
   ['branding/icon-512.png', 512, desktopSvg],
