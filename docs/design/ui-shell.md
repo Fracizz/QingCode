@@ -280,8 +280,8 @@ Radix 浮层经 `primitives.tsx` 自动带上；非 Radix 浮层（斜杠菜单�
 - 按钮、链接、可点击行和拖拽手柄使用默认箭头光标，禁止使用 `pointer`、`grab`、`grabbing` 手形光标。用悬停样式、焦点轮廓或握把图标表达交互。文本编辑、缩放和尺寸调整使用各自的专用光标。
 - 悬停显出的操作统一用 Tailwind 的 `hover:` / `group-hover:`。触屏点按后由 `lib/touch.ts` 给所在分组加属性来显出，首次点按不会触发刚出现的按钮。
 - 输入框的右键菜单由 `EditMenu` 统一提供，打开期间输入框保持焦点。新增输入框无须单独处理。
-- 「翡翠折带」Q 的白瓷母版是 `branding/icon-windows.svg`，墨黑母版是 `branding/icon-desktop.svg`。Windows ICO、托盘和安装更新窗口用白瓷，桌面进场页沿用固定深色背景并用墨黑。应用内 `Logo` 跟随主题，浅色用白瓷，深色和灰色用墨黑。侧栏底部的 14 px 标记省去底板，用主题品牌色和正文色分开圆环与尾笔。
-- 24–48 px 图标加粗折带并去掉投影，16 和 20 px 分别绘制纯色圆环和独立尾笔。运行 `pnpm icons` 生成各尺寸资源，托盘直接读取 16 px 成品。修改母版时同步两端进场页、Android 启动器图标和 `branding/icon-home.svg`，保留系统裁切安全区。
+- 「翡翠折带」Q 的纯白底母版是 `branding/icon-windows.svg`，墨黑母版是 `branding/icon-desktop.svg`。Windows ICO、托盘和安装更新窗口用纯白底，桌面进场页沿用固定深色背景并用墨黑。应用内 `Logo` 跟随主题，浅色用纯白底，深色和灰色用墨黑。侧栏底部的 14 px 标记省去底板，用主题品牌色和正文色分开圆环与尾笔。
+- 24–48 px 图标加粗折带并去掉投影，16 和 20 px 分别绘制纯色圆环和独立尾笔。运行 `pnpm icons` 生成各尺寸资源，托盘直接读取 16 px 成品。修改母版时同步两端进场页、Android 启动器图标和 `branding/icon-home.svg`，保留系统裁切安全区。Android 浅色图标与 Web 主屏共用满版纯白底母版，生成 192 px 的 xxxhdpi PNG；深色沿用自适应图标和单色图层。
 - 刷新 / 重新检测 / 重试统一用 `RotateCw`（加载中加 `animate-spin`）；`RotateCcw` 只表示“放弃/撤销更改”。
 
 ### 状态语义（`lib/targetStatus.ts` 统一）
