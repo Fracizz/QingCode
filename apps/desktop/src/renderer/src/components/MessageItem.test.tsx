@@ -653,7 +653,7 @@ it('编辑重发在参数原位展示重复技能，删除最后一个标签后�
   }
 })
 
-it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
+it('对话图片可拖动调整预览大小、最大化和用滚轮连续缩放，方向键只在同一条消息内切换', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -728,16 +728,20 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     expect(dialog.open).toBe(true)
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
-    const scroll = async (deltaY: number, ctrlKey: boolean) => {
+    const scroll = async (deltaY: number, ctrlKey = false) => {
       const event = new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true })
-      // Ctrl 滚轮缩放按动画帧合并，等一帧让缩放生效。
+      // 滚轮缩放按动画帧合并，等一帧让缩放生效。
       await act(async () => {
         second.dispatchEvent(event)
         await new Promise((resolve) => requestAnimationFrame(resolve))
       })
       return event.defaultPrevented
     }
-    expect(await scroll(-100, false)).toBe(false)
+    expect(await scroll(-10)).toBe(true)
+    expect(zoom()).toBe('102%')
+    expect(await scroll(-90)).toBe(true)
+    expect(zoom()).toBe('122%')
+    expect(await scroll(100)).toBe(true)
     expect(zoom()).toBe('100%')
     expect(await scroll(-100, true)).toBe(true)
     expect(zoom()).toBe('122%')

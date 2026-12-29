@@ -115,14 +115,17 @@ describe('发送修订', () => {
   const later = makeTurn('later-turn', 'later-message', '原对话后续消息')
   const thread = (id: string, turns: ReturnType<typeof makeTurn>[], status = 'idle') => ({ id, cwd: '/project', status: { type: status }, turns })
   const sent = () => callMock.mock.calls.filter(([method]) => method === 'codex.send').map(([, params]) => params.msg)
-  /** 模拟 app-server：revert 后历史只剩 prior，turn/start 按 turnResult 应答。 */
-  const fakeRevert = (turnResult: unknown) => callMock.mockImplementation((method: string, params?: CallParams) => {
+  /** 模拟 app-server：revert 后返回指定的历史页，turn/start 按 turnResult 应答。 */
+  const fakeRevert = (
+    turnResult: unknown,
+    page: { data: typeof prior[]; nextCursor: string | null } = { data: [prior], nextCursor: null },
+  ) => callMock.mockImplementation((method: string, params?: CallParams) => {
     const msg = params?.msg
     if (method !== 'codex.send' || !msg) return fakeCall(method, params)
     switch (msg.method) {
       case 'thread/revert': emitRecv({ id: msg.id, result: { thread: thread(chat.threadId, []), turnsBackwardsCursor: 'c', itemsBackwardsCursor: null } }); break
       case 'thread/read': emitRecv({ id: msg.id, result: { thread: thread(chat.threadId, []) } }); break
-      case 'thread/turns/list': emitRecv({ id: msg.id, result: { data: [prior], nextCursor: null } }); break
+      case 'thread/turns/list': emitRecv({ id: msg.id, result: page }); break
       case 'turn/start': emitRecv({ id: msg.id, ...(turnResult as object) }); break
       default: return fakeCall(method, params)
     }
@@ -144,6 +147,22 @@ describe('发送修订', () => {
     expect(sent().filter((msg) => msg.method === 'turn/start')).toMatchObject([{ params: { threadId: chat.threadId, input } }])
     expect(useCodex.getState().currentThreadId).toBe(chat.threadId)
     expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '修订内容'])
+  })
+
+  it('回退后的近期页只包含上一轮时，仍保留已加载的更早消息', async () => {
+    fakeRevert({ result: { turn: { id: 'new', status: 'inProgress', items: [] } } }, { data: [original], nextCursor: 'prior' })
+    expect(await useCodex.getState().sendRevision(chat, 'later-message', input)).toBe(true)
+    expect(viewItems(chat.threadId).map((item) => item.kind === 'user' && item.text)).toEqual(['保留的历史', '原来的消息', '修订内容'])
+  })
+
+  it('Codex 同轮追加的消息即使从旧编辑框提交也不回退整轮', async () => {
+    const extra = makeTurn(original.id, 'extra', '追加引导')
+    emitRecv({ method: 'thread/started', params: { thread: thread(chat.threadId, [extra]) } })
+    const before = viewItems(chat.threadId)
+    expect(before.at(-1)?.id).toBe('extra')
+    expect(await useCodex.getState().sendRevision(chat, 'extra', input)).toBe(false)
+    expect(sent().some((msg) => msg.method === 'thread/revert' || msg.method === 'turn/start')).toBe(false)
+    expect(viewItems(chat.threadId)).toEqual(before)
   })
 
   it('启动已确认但原消息还未回显就停止时，按实际轮次回退并重发', async () => {

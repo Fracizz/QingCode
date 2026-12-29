@@ -48,6 +48,17 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   return s
 }
 
+it('回退通知按指定消息截断，较早的实时轮次也包含该消息时保留前文', () => {
+  const state = loadThread(emptyState(), { id: 't1', turns: [
+    { id: 'live', items: [item('userMessage', 'first'), item('agentMessage', 'reply'), item('userMessage', 'edit')] },
+    { id: 'saved', items: [item('userMessage', 'edit'), item('agentMessage', 'removed')] },
+  ] } as unknown as LoadableThread)
+  const reverted = note('thread/reverted', { threadId: 't1', beforeTurnId: 'saved', beforeItemId: 'edit' })
+  const next = reduce(state, [reverted, reverted])
+  expect(next.threads.t1?.items.map(({ id }) => id)).toEqual(['first', 'reply'])
+  expect(next.threads.t1?.turns).toMatchObject([{ id: 'live', itemIds: ['first', 'reply'] }])
+})
+
 it('重新打开对话时恢复历史累计用量，后续单次读数保留累计值', () => {
   const sessionUsage = { totalTokens: 80, estimatedCostUsd: 0.2 }
   const history = { id: 't1', tokenUsage: { sessionUsage }, turns: [] } as unknown as LoadableThread

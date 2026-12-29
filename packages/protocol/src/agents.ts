@@ -32,7 +32,7 @@ export type AgentCapabilities = {
   sessionStoragePath: boolean
   /** 原会话内回退到某一轮之前（编辑重发）。 */
   revert: boolean
-  /** 回退目标可为轮次内的引导消息，按该消息所属轮次回退。 */
+  /** 能在保留同轮前文的前提下回退到引导消息之前。仅支持整轮回退时必须为 false。 */
   revertSteeredTurn: boolean
   /** 在同一原生会话中从第一轮重新开始。 */
   revertFirstTurn: boolean
@@ -130,7 +130,7 @@ export const COMPACT_INSTRUCTIONS_LIMIT = 4096
 export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabilities>>> = {
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
-    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: true, revertFirstTurn: true, compact: true, steer: true, skills: true,
+    rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true,
     sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },

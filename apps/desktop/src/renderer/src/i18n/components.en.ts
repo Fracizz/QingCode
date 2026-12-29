@@ -834,8 +834,8 @@ export default {
   '图片缩放': 'Image zoom',
   '缩小': 'Zoom out',
   '放大': 'Zoom in',
-  '缩小（Ctrl + 滚轮向下）': 'Zoom out (Ctrl + scroll down)',
-  '放大（Ctrl + 滚轮向上）': 'Zoom in (Ctrl + scroll up)',
+  '缩小（滚轮向下）': 'Zoom out (scroll down)',
+  '放大（滚轮向上）': 'Zoom in (scroll up)',
   '原始尺寸': 'Actual size',
   '图片查看区域': 'Image viewer',
 

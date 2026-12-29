@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { saveUpdateCheck } from '@qn/codex-client'
+import { saveUpdateCheck, updateStatusText } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -86,14 +86,20 @@ it('Android 关闭启动检查后仅按定时检查，关闭定时后恢复前�
     saveUpdateCheck('startup', false)
     await act(() => root.render(<AppUpdateDialog ready />))
     expect(count()).toBe(0)
-    await act(() => { vi.advanceTimersByTime(86_400_000) })
+    await act(() => { vi.advanceTimersByTime(6 * 3_600_000) })
     expect(count()).toBe(1)
+    expect(updateStatusText()).toContain('下次重试')
+    await act(() => { vi.advanceTimersByTime(15 * 60_000) })
+    expect(count()).toBe(2)
+    expect(updateStatusText()).toContain('重试失败')
+    await act(() => { vi.advanceTimersByTime(15 * 60_000) })
+    expect(count()).toBe(2)
     saveUpdateCheck('periodic', false)
     await act(() => {
       vi.advanceTimersByTime(86_400_000)
       window.dispatchEvent(new Event('qn-resume'))
     })
-    expect(count()).toBe(1)
+    expect(count()).toBe(2)
   } finally {
     await act(() => root.unmount())
     vi.useRealTimers()

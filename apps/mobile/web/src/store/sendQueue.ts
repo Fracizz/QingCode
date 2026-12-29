@@ -394,7 +394,7 @@ export function createSendQueue({
     if (!isCurrent()) return
     session.resumedCodexThreads.add(threadId)
     patchSession(session.key, (value) => ({
-      ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+      ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before, { preserveEarlier: true }),
     }), session)
   }
 
@@ -833,10 +833,9 @@ export function createSendQueue({
         reverted = true
         session.loadedThreads.delete(threadId)
         if (!isSessionCurrent()) throw switched()
-        const beforeItemId = turn.itemIds.find((id) => latest.items.some((item) => item.id === id))
         patchSession(session.key, (value) => ({
           ...value,
-          state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+          state: truncateThreadHistory(value.state, threadId, turn.id, itemId),
         }), session)
         // 首条消息前没有可显示的历史。分支侧聊若重读，会把继承的主聊内容带进侧栏。
         if (mode === 'revert') {
@@ -844,7 +843,7 @@ export function createSendQueue({
           const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
           if (!isSessionCurrent()) throw switched()
           patchSession(session.key, (value) => ({
-            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before, { preserveEarlier: true }),
           }), session)
         }
         if (!isCurrent()) throw switched()

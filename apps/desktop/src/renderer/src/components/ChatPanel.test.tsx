@@ -1150,7 +1150,7 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -1309,6 +1309,13 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(host.querySelector('[data-chat-attention="turn-error"]')).toBeNull()
     expect(host.textContent).toContain('接着做完了')
     expect(host.querySelector('[data-chat-item="second"]')?.textContent).not.toContain('正在发送…')
+    // 历史记录中的引导可能没有 steering 标记，仍不能单独回退。
+    await act(() => setView({ ...view, status: 'idle', activity: 'completed',
+      items: [...view.items, { kind: 'user', id: 'ask', text: '新问题' }, { kind: 'user', id: 'extra', text: '补充说明' }],
+      turns: [...view.turns!, { id: 'new', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['ask', 'extra'] }] }))
+    expect(host.querySelector('[data-chat-item="ask"] [aria-label="编辑消息"]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-item="extra"] [aria-label="复制消息"]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-item="extra"] [aria-label="编辑消息"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

@@ -30,6 +30,12 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
   let reverted = false
   let rejectClaude = false
   let rejectFirst = false
+  const turn = (id: string) => ({ id, status: 'completed', items: [
+    { type: 'userMessage', id: 'u-' + id, text: id },
+    { type: 'agentMessage', id: 'a-' + id, text: '回复' },
+  ] })
+  const target = turn('t-demo')
+  target.items.push({ type: 'userMessage', id: 'extra', text: '轮内引导' })
   const rpc = vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
     const [, method, params] = args
     const payload = params as { agent?: string; msg?: { id: string; method: string; params?: { threadId?: string } } }
@@ -44,8 +50,10 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
     if (reverted && msg.method === 'thread/read' && msg.params?.threadId === 't-demo') {
       return { reply: { id: msg.id, result: { thread } } } as never
     }
-    if (reverted && msg.method === 'thread/turns/list' && msg.params?.threadId === 't-demo') {
-      return { reply: { id: msg.id, result: { data: [], nextCursor: null } } } as never
+    if (msg.method === 'thread/turns/list' && msg.params?.threadId === 't-demo') {
+      const result = reverted ? { data: [turn('prior')], nextCursor: 'older' }
+        : { data: [target, turn('prior'), turn('older')], nextCursor: null }
+      return { reply: { id: msg.id, result } } as never
     }
     if (payload.agent === 'claude' && msg.method === 'thread/revert' && rejectFirst) {
       return { reply: { id: msg.id, error: { code: -32602, message: 'Claude 暂不支持从首轮原地重新发送' } } } as never
@@ -67,6 +75,12 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
     await advance(state().selectTarget('local'))
     await advance(state().selectProject('p-local'), 250)
     expect(await advance(state().openThread('t-demo', 'codex'))).toBe(true)
+    const codexView = () => state().sessions['codex:local']?.state.threads['t-demo']
+    expect(codexView()?.items.at(-1)?.id).toBe('extra')
+    const invalid = state().sendRevision('extra', '不能回退整轮', [])
+    await vi.advanceTimersByTimeAsync(35)
+    expect(releaseRevert).toBeUndefined()
+    expect(await invalid).toBe(false)
     const revision = state().sendRevision('u-t-demo', '回退后的修改', [])
     await vi.advanceTimersByTimeAsync(35)
     expect(releaseRevert).toBeTypeOf('function')
@@ -74,7 +88,8 @@ it('手机修订处理中断首轮、发送失败和切走后的历史与队列'
     releaseRevert!()
     expect(await advance(revision)).toBe(false)
     expect(queue('codex', 't-demo')).toMatchObject([{ text: '回退后的修改', error: '历史已回退，修改后的消息已放入队列' }])
-    expect(state().sessions['codex:local']?.state.threads['t-demo']?.items).toEqual([])
+    expect(codexView()?.items.map(({ id }) => id)).toEqual(['u-older', 'a-older', 'u-prior', 'a-prior'])
+    expect(codexView()?.historyCursor).toBeNull()
     expect(rpc.mock.calls).not.toContainEqual([conn, 'codex.send', expect.objectContaining({ msg: expect.objectContaining({ method: 'turn/start' }) })])
 
     expect(await advance(state().openThread('c-demo', 'claude'))).toBe(true)

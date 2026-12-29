@@ -51,6 +51,31 @@ describe('轮次定位', () => {
 describe('编辑重发规则（两端共用）', () => {
   const openers = turnOpeningMessages({ items, turns })
 
+  it.each(['codex', 'claude', 'pi'] as const)('%s 只回退开场消息，历史缺少引导标记时也不会误删同轮前文', (agent) => {
+    const view: ThreadView = {
+      id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [],
+      items: [...items, user('unmarked'), user('next', { steering: 'nextTurn' })],
+      turns: [turns[0]!, turn('two', 'u2', 'a2', 's2', 'unmarked'), turn('three', 'next')],
+    }
+    const modes = messageRevisionModes(view, AGENT_CAPABILITIES[agent])
+    expect(modes.get('u2')).toBe('revert')
+    expect(modes.get('next')).toBe('revert')
+    expect(modes.has('s2')).toBe(false)
+    expect(modes.has('unmarked')).toBe(false)
+  })
+
+  it.each(['completed', 'interrupted'] as const)('超长轮次只加载尾页时，不把页首用户消息当作开场（%s）', (outcome) => {
+    const view: ThreadView = {
+      id: 'thread', status: 'idle', activity: outcome, activeTurnId: null, pendingApprovals: [],
+      items: [user('late')], turns: [{ ...turn('two', 'late'), outcome }],
+      historyCursor: { turn: { id: 'two', items: [], itemsView: 'notLoaded', rootTurnId: null, status: outcome,
+        error: null, startedAt: null, completedAt: null, durationMs: null }, items: 'older', nextTurn: null },
+    }
+    for (const caps of Object.values(AGENT_CAPABILITIES)) {
+      expect(messageRevisionModes(view, caps).get('late')).not.toBe('revert')
+    }
+  })
+
   it('运行中都不能改；支持轮内消息回退的 Agent 可修改引导消息', () => {
     expect(canReviseMessage({ revert: true, revertSteeredTurn: true }, true, 'u1', openers)).toBe(false)
     expect(canReviseMessage({ revert: true, revertSteeredTurn: true }, false, 's2', openers)).toBe(true)

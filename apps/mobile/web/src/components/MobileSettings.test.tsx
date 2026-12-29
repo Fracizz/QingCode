@@ -234,11 +234,12 @@ it('Android 软件更新可选每三天，关闭定期检查后保留频率', as
     await act(() => root.render(<MobileSettings onClose={() => {}} />))
     const section = host.querySelector('[aria-label="软件更新"]')!
     const frequency = section.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!
-    expect(frequency.textContent).toContain('每天')
+    expect(section.textContent).toContain('尚未检查更新')
+    expect(frequency.textContent).toContain('每 6 小时')
     await act(() => frequency.click())
     const choices = Array.from(document.querySelectorAll<HTMLButtonElement>('[aria-label="检查频率"] [role="radio"]'))
-    expect(choices.map((item) => item.textContent)).toEqual(['每天', '每三天', '每周'])
-    await act(() => choices[1]!.click())
+    expect(choices.map((item) => item.textContent)).toEqual(['每 6 小时', '每天', '每三天', '每周'])
+    await act(() => choices[2]!.click())
     await act(() => section.querySelector<HTMLButtonElement>('[aria-label="定期检查更新"]')!.click())
     expect(frequency.disabled).toBe(true)
     expect(frequency.textContent).toContain('每三天')

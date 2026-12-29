@@ -142,7 +142,7 @@ You decide on approvals, either one by one or through the access mode you choose
 
 <br />
 
-Windows and Android check for updates at startup and on a schedule, at most once every 24 hours in total. You can turn off either check or change the interval under **Software update** in settings. When a version is on both GitHub and Gitee, you can choose the source, even during the download. Updates install only after you confirm.
+Windows and Android check for updates at startup and every 6 hours by default. If an automatic check fails, QingCode retries once after 15 minutes. Settings show the last check, its result and the next scheduled check. You can turn off either check or change the interval under **Software update** in settings. When a version is on both GitHub and Gitee, you can choose the source, even during the download. Updates install only after you confirm.
 
 Stable builds receive stable updates. Beta builds can receive newer beta or stable releases. Windows updates keep your current edition. The offline edition receives only stable updates from GitHub. On macOS and Linux, download new versions from the release page.
 

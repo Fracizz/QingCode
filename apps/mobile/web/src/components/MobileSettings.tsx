@@ -1,6 +1,6 @@
 import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
-  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
+  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
@@ -288,6 +288,7 @@ function NotificationSettings({ background, savingBackground, reportSave }: { ba
 }
 
 function TelemetrySettings() {
+  const status = useSyncExternalStore(subscribeUpdateStatus, updateStatusText)
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState(false)
   const change = (...args: Parameters<typeof saveUpdateCheck>) => {
@@ -299,11 +300,15 @@ function TelemetrySettings() {
   return (
     <SettingGroup title={t('软件更新')}
       footnote={t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
+      <div className="qn-setting-row" aria-live="polite">
+        <RowIcon icon={Info} />
+        <RowText title={t('检查记录')} hint={<span className="whitespace-pre-line">{status}</span>} />
+      </div>
       <SwitchRow icon={Power} title={t('启动时检查更新')}
-        hint={t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。')}
+        hint={t('每次重新启动应用时检查更新。')}
         checked={checks.startup} onChange={(value) => change('startup', value)} />
       <SwitchRow icon={Clock} title={t('定期检查更新')}
-        hint={t('从上次自动检查起计时。如果错过检查，下次启动或恢复运行时会补查一次。')}
+        hint={t('默认每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。')}
         checked={checks.periodic} onChange={(value) => change('periodic', value)} />
       <ChoiceRow icon={CalendarDays} title={t('检查频率')} value={checks.intervalDays} options={updateIntervalOptions()}
         disabled={!checks.periodic} onChange={(value) => change('intervalDays', value)} />
