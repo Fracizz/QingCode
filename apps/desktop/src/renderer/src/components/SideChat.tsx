@@ -425,7 +425,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           annotationCount={editing ? 0 : annotationCount}
           context={!editing && <SideQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
-          onSend={(text, mode) => questions.guard(() => submit(text, mode))}
+          onSend={(text, mode) => questions.guard(() => submit(text, mode), running && mode === 'queue')}
           continueAction={editing ? undefined : continueAction}
           onInterrupt={interruptSide}
           running={running}

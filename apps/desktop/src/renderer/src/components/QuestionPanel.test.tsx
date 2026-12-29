@@ -95,9 +95,48 @@ it('直接发消息需要明确跳过，取消和切换对话都不发送', asyn
   await act(() => root.render(<Chat scope="other" />))
   expect(host.querySelector('dialog')).toBeNull()
   expect(send).not.toHaveBeenCalled()
+  expect(dismiss).not.toHaveBeenCalled()
   await click('发送')
   await click('跳过并发送')
   expect(send).toHaveBeenCalledOnce()
+})
+
+it.each([false, true])('跳过并发送只关闭确认时仍未答的题，保留排队的答案和新提问，手机 %s', async (mobile) => {
+  const questions = first.kind === 'agent' ? first.asyncQuestions! : []
+  const queue = [{ id: 7, text: asyncQuestionReply(questions, { [questions[0]!.id]: ['甲'] }) }]
+  const render = (items: ItemView[], pending?: QueuedAnswer[]) =>
+    act(() => root.render(<Chat scope={'skip-' + mobile} items={items} mobile={mobile} queue={pending} />))
+  let finish!: () => void
+  send.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(true) }))
+  await render([first, second])
+  await click('发送')
+  await render([first, second], queue)
+  await click('跳过并发送')
+  expect(dismiss).not.toHaveBeenCalled()
+  await render([first, second, ask('三')], queue)
+  await act(() => finish())
+  expect(dismiss).toHaveBeenCalledExactlyOnceWith([
+    questions[1]!.id, ...(second.kind === 'agent' ? second.asyncQuestions!.map(({ id }) => id) : []),
+  ])
+  expect(withdraw).not.toHaveBeenCalled()
+  expect(send).toHaveBeenCalledOnce()
+})
+
+it('发送失败保留问题和回答草稿，消息已提交但关闭失败时只重试跳过', async () => {
+  await act(() => root.render(<Chat scope="skip-failure" />))
+  await click('甲')
+  send.mockResolvedValueOnce(false)
+  await click('发送')
+  await click('跳过并发送')
+  expect(dismiss).not.toHaveBeenCalled()
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toBe('甲')
+  dismiss.mockRejectedValueOnce(new Error('离线'))
+  await click('发送')
+  await click('跳过并发送')
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('无需重新发送')
+  await click('跳过')
+  expect(dismiss).toHaveBeenCalledTimes(2)
+  expect(send).toHaveBeenCalledTimes(2)
 })
 
 it('同步请求继续用原请求作答，不缓存秘密表单，不触发跳过确认', async () => {

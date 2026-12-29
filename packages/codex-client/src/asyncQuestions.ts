@@ -99,7 +99,7 @@ export function chatQuestions(
       key: JSON.stringify(['request', request.requestId, request.itemId]), request, questions: request.questions,
     })
   }
-  let outstanding = 0
+  const outstandingIds: string[] = []
   if (items.some((item) => item.kind === 'agent' && item.asyncQuestions?.length)) {
     const { answered, pending, accepted } = asyncQuestionAnswerState(items, queue, dismissed)
     // 队首暂停后，排在后面的答案也不会自动送出。
@@ -111,7 +111,7 @@ export function chatQuestions(
       if (!questions?.length) continue
       const kept = stopped.filter(({ replies }) => replies.some(({ questionItemId }) => questions.some(({ id }) => id === questionItemId)))
       const submitting = !kept.length && questions.some(({ id }) => pending.has(id))
-      outstanding += questions.filter(({ id }) => !pending.has(id)).length
+      for (const { id } of questions) if (!pending.has(id)) outstandingIds.push(id)
       const target = questions.every(({ id }) => accepted.has(id)) ? settling : groups
       target.push({
         key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
@@ -122,7 +122,8 @@ export function chatQuestions(
       })
     }
   }
-  return { groups, settling, outstanding, tracked: [...groups, ...settling].reduce((count, group) => count + (group.request ? 1 : group.questions.length), 0) }
+  const tracked = [...groups, ...settling].reduce((count, group) => count + (group.request ? 1 : group.questions.length), 0)
+  return { groups, settling, outstanding: outstandingIds.length, outstandingIds, tracked }
 }
 
 export type QuestionGroup = {

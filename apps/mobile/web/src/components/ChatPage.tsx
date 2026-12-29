@@ -825,7 +825,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             const sent = send(text, images, false, mode)
             jumpToLatest()
             return sent
-          })}
+          }, running && mode === 'queue')}
           onInterrupt={() => void stopTurn()}
           continueAction={interrupted ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined}
           interrupting={stopping}

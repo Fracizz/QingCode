@@ -546,7 +546,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
-        onSend={(text, mode) => questions.guard(() => submit(text, mode))}
+        onSend={(text, mode) => questions.guard(() => submit(text, mode), running && mode === 'queue')}
         onInterrupt={interrupt}
         continueAction={editing || terminalLock ? undefined : continueAction}
         running={running}

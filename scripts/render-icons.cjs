@@ -8,8 +8,25 @@ const path = require('path')
 const root = path.resolve(__dirname, '..')
 const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
-// 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，圆环边缘会发虚。
-const ICO_SIZES = [16, 20, 24, 32, 40, 48, 60, 64, 72, 84, 96, 128, 256]
+// 覆盖 16、24、32、48 逻辑像素从 100% 到 200% 的常用缩放档位，避免 175% 下的 42px、56px 图标二次缩放。
+const ICO_SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 84, 96, 128, 256]
+// 仅 Windows ICO 在左下和右上加对称高光。沿底块轮廓向内保留半条描边，在 42px 下约为 1px。
+if (!desktopSvg.includes('id="tile"') || !desktopSvg.includes('<g id="mark">')) {
+  throw new Error('桌面图标母版缺少 tile 底块或 mark 前景组')
+}
+const windowsSvg = desktopSvg.replace('<g id="mark">', `<defs>
+    <linearGradient id="rim" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0.06" stop-color="white" stop-opacity="0.35"/>
+      <stop offset="0.20" stop-color="white" stop-opacity="0.10"/>
+      <stop offset="0.35" stop-color="white" stop-opacity="0"/>
+      <stop offset="0.65" stop-color="white" stop-opacity="0"/>
+      <stop offset="0.80" stop-color="white" stop-opacity="0.10"/>
+      <stop offset="0.94" stop-color="white" stop-opacity="0.35"/>
+    </linearGradient>
+    <clipPath id="inside"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" fill="none" stroke="url(#rim)" stroke-width="24" clip-path="url(#inside)"/>
+  <g id="mark" transform="translate(256 256) scale(0.95) translate(-256 -256)">`)
 const PNG_OUT = [
   ['apps/desktop/build/icon.png', 1024, desktopSvg],
   ['branding/icon-512.png', 512, desktopSvg],
@@ -111,7 +128,7 @@ app.whenReady().then(async () => {
   })
   win.webContents.setZoomFactor(1)
   const images = []
-  for (const size of ICO_SIZES) images.push({ size, png: await render(win, desktopSvg, size) })
+  for (const size of ICO_SIZES) images.push({ size, png: await render(win, windowsSvg, size) })
   fs.writeFileSync(path.join(root, 'apps/desktop/build/icon.ico'), buildIco(images))
   for (const [file, size, svg] of PNG_OUT) {
     const out = path.join(root, file)

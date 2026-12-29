@@ -24,8 +24,8 @@ function historyFixture() {
     const index = rows().indexOf(this)
     return index < 0 ? new DOMRect() : new DOMRect(0, index * 20 - scroller().scrollTop, 100, 20)
   })
-  const measure = () => Object.defineProperties(scroller(), {
-    scrollHeight: { get: () => rows().length * 20 }, clientHeight: { value: 200 },
+  const measure = (extraHeight = () => 0) => Object.defineProperties(scroller(), {
+    scrollHeight: { get: () => rows().length * 20 + extraHeight() }, clientHeight: { value: 200 },
   })
   const cleanup = async () => {
     await act(() => root.unmount())
@@ -77,6 +77,42 @@ it('主聊按消息锚点恢复旧页，等待首批数据且不会在其他主�
     expect(history.pinned).toBe(true)
     expect(scroller().scrollTop).toBe(1000)
     expect(hasReadingPosition(a)).toBe(false)
+  } finally {
+    await cleanup()
+  }
+})
+
+it('切换后图片先于滚动事件撑高正文时继续贴底，手动上翻后停止跟随', async () => {
+  const { root, scroller, measure, cleanup } = historyFixture()
+  let resize!: () => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: () => void) { resize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  let history!: ReturnType<typeof useChatHistory>
+  function Conversation({ chat }: { chat: string }) {
+    history = useChatHistory({ flow: messages(0, 60), chatKey: chat, loadEarlierHistory: async () => {} })
+    return <div ref={history.scrollRef} onScroll={history.onScroll}><div ref={history.contentRef}>
+      {history.visibleFlow.map(({ key }) => <div key={key} data-chat-entry={key} />)}
+    </div></div>
+  }
+  try {
+    await act(() => root.render(<Conversation chat="a" />))
+    let imageHeight = 0
+    measure(() => imageHeight)
+    await act(() => root.render(<Conversation chat="b" />))
+    expect(scroller().scrollTop).toBe(1000)
+    imageHeight = 100
+    await act(() => { scroller().dispatchEvent(new Event('scroll')) })
+    resize()
+    expect(history.pinned).toBe(true)
+    expect(scroller().scrollTop).toBe(1100)
+    scroller().scrollTop = 800
+    await act(() => { scroller().dispatchEvent(new Event('scroll')) })
+    resize()
+    expect(history.pinned).toBe(false)
+    expect(scroller().scrollTop).toBe(800)
   } finally {
     await cleanup()
   }

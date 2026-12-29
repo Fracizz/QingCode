@@ -122,7 +122,7 @@ function EarlierQuestions({ cursor, loadEarlier, mobile }: Pick<Options, 'cursor
   </div>
 }
 
-function SkipConfirmation({ mobile, finish }: { mobile?: boolean; finish: (skip: boolean) => void }) {
+function SkipConfirmation({ mobile, queueing, finish }: { mobile?: boolean; queueing: boolean; finish: (skip: boolean) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   useLayoutEffect(() => {
     const node = dialog.current!
@@ -132,7 +132,7 @@ function SkipConfirmation({ mobile, finish }: { mobile?: boolean; finish: (skip:
   }, [])
   return <dialog ref={dialog} aria-label={t('跳过未回答的问题？')} onCancel={() => finish(false)}
     className="m-auto max-w-[min(24rem,90vw)] rounded-xl bg-qn-panel p-4 text-sm text-qn-text shadow-lg backdrop:bg-qn-text/20">
-    <p>{t('发送普通消息会跳过此前未回答的问题。')}</p>
+    <p>{queueing ? t('将跳过此前未回答的问题，消息会排队等待本轮结束后发送。') : t('发送普通消息会跳过此前未回答的问题。')}</p>
     <div className="mt-4 flex justify-end gap-2">
       <ChatRequestButton mobile={mobile} onClick={() => finish(false)}>{t('先回答')}</ChatRequestButton>
       <ChatRequestButton mobile={mobile} variant="primary" onClick={() => finish(true)}>{t('跳过并发送')}</ChatRequestButton>
@@ -143,21 +143,21 @@ function SkipConfirmation({ mobile, finish }: { mobile?: boolean; finish: (skip:
 const noItems: ItemView[] = []
 
 export function useQuestionPanel(options: Options) {
-  const { scope, mobile, items, approvals, queue, asyncEnabled, dismissed, reported, cursor, offline, sending } = options
-  const { groups, settling, outstanding, tracked } = useMemo(() =>
+  const { scope, mobile, items, approvals, queue, asyncEnabled, dismissed, dismiss, withdraw, reported, cursor, offline, sending } = options
+  const { groups, settling, outstandingIds, tracked } = useMemo(() =>
     chatQuestions(approvals, asyncEnabled ? items : noItems, queue, dismissed), [approvals, items, asyncEnabled, queue, dismissed])
   const missing = asyncEnabled && !!cursor && reported > tracked
   const [keys, settlingKeys] = useMemo(() => [groups, settling].map((list) => list.map((group) => JSON.stringify([
     scope, group.key, group.questions.map((q) => [q.id, q.question]),
   ]))) as [string[], string[]], [scope, groups, settling])
   const version = JSON.stringify([scope, keys])
-  const needsConfirmation = !!outstanding || missing
+  const needsConfirmation = outstandingIds.length > 0 || missing
   const [selected, setSelected] = useState<string>()
   const [collapsedAt, collapse] = useState<string>()
   const collapsed = collapsedAt === version
-  const [closing, setClosing] = useState<{ key: string; failed?: true }>()
+  const [closing, setClosing] = useState<{ scope: string; ids: string[]; afterSend: boolean; failed?: true }>()
   // 先确认再调用原发送函数，取消或切换会话时不触碰编辑器草稿。
-  const [confirmation, setConfirmation] = useState<{ resolve: (skip: boolean) => void }>()
+  const [confirmation, setConfirmation] = useState<{ queueing: boolean; resolve: (ids: string[] | null) => void }>()
   const unanswered = (entry: QuestionGroup) => entry.request ? !options.submitting(entry.request.requestId)
     : !entry.submitting && !entry.retained
   const chosen = keys.indexOf(selected ?? '')
@@ -172,13 +172,29 @@ export function useQuestionPanel(options: Options) {
   useLayoutEffect(() => {
     setConfirmation(undefined)
   }, [version, offline, needsConfirmation])
-  useLayoutEffect(() => () => confirmation?.resolve(false), [confirmation])
+  useLayoutEffect(() => () => confirmation?.resolve(null), [confirmation])
 
-  const guard = useCallback((send: () => Promise<boolean>) => {
+  const close = useCallback(async (ids: string[], action: 'skip' | 'send', retained?: QueuedAnswer['id'][]) => {
+    const attempt = { scope, ids, afterSend: action === 'send' }
+    setClosing(attempt)
+    try {
+      await dismiss(ids)
+      retained?.forEach((id) => withdraw(id))
+      setClosing((current) => current === attempt ? undefined : current)
+    } catch {
+      setClosing((current) => current === attempt ? { ...attempt, failed: true } : current)
+    }
+  }, [scope, dismiss, withdraw])
+
+  const guard = useCallback(async (send: () => Promise<boolean>, queueing = false) => {
     if (!needsConfirmation) return send()
-    if (confirmation) return Promise.resolve(false)
-    return new Promise<boolean>((resolve) => setConfirmation({ resolve })).then((skip) => skip ? send() : false)
-  }, [needsConfirmation, confirmation])
+    if (confirmation) return false
+    const ids = await new Promise<string[] | null>((resolve) => setConfirmation({ resolve, queueing }))
+    if (!ids || !(await send())) return false
+    // 排队或引导成功后可能很久才有回显。只关闭本次确认的未答题，关闭失败也不能重发消息。
+    if (ids.length) void close(ids, 'send')
+    return true
+  }, [needsConfirmation, confirmation, close])
 
   function open(target: QuestionGroup) {
     setSelected(keys[groups.indexOf(target)])
@@ -187,18 +203,8 @@ export function useQuestionPanel(options: Options) {
   const record = (target: QuestionGroup | undefined) => target
     ? <QuestionRecord key={target.key} text={target.questions[0]!.question} open={() => open(target)} /> : null
   const request = group?.request
-  const closingState = closing?.key === currentKey ? closing : undefined
+  const closingState = !request && closing?.scope === scope && group?.questions.some(({ id }) => closing.ids.includes(id)) ? closing : undefined
   const busy = request ? options.submitting(request.requestId) : group?.submitting || (!!closingState && !closingState.failed)
-  async function close(ids: string[], retained?: QueuedAnswer['id'][]) {
-    setClosing({ key: currentKey })
-    try {
-      await options.dismiss(ids)
-      retained?.forEach((id) => options.withdraw(id))
-      setClosing(undefined)
-    } catch {
-      setClosing({ key: currentKey, failed: true })
-    }
-  }
   const total = groups.reduce((sum, entry) => sum + entry.questions.length, 0)
   const status = group?.retained ? t('回答已保留')
     : busy ? mobile ? t('正在提交') : t('提交中…')
@@ -225,7 +231,7 @@ export function useQuestionPanel(options: Options) {
         submitting={busy} offline={offline || (!request && sending)} savedAnswers={group.retained?.answers}
         onSubmit={(answers) => {
           const reply = request ? '' : asyncQuestionReply(group.questions, answers)
-          if (!request && !reply) return void close(group.questions.map(({ id }) => id), group.retained?.queueIds)
+          if (!request && !reply) return void close(group.questions.map(({ id }) => id), 'skip', group.retained?.queueIds)
           // 提交后转到下一组未答的题。固定选择，避免这组退回时打断正在填写的题。
           const next = [...groups.slice(index + 1), ...groups.slice(0, index)].find(unanswered)
           setSelected(next ? keys[groups.indexOf(next)] : currentKey)
@@ -233,11 +239,12 @@ export function useQuestionPanel(options: Options) {
           options.reply(reply, group.retained?.queueIds ?? [])
         }} />
       {closingState?.failed && <p role="alert" className="mt-2 text-right text-xs text-qn-danger">
-        {t('未能关闭提问，请检查连接，或更新目标服务后重试。')}
+        {closingState.afterSend ? t('消息已提交，未能关闭提问。可点「跳过」重试，无需重新发送。')
+          : t('未能关闭提问，请检查连接，或更新目标服务后重试。')}
       </p>}
     </QuestionPanel>}
-    {confirmation && <SkipConfirmation mobile={mobile} finish={(skip) => {
-      confirmation.resolve(skip)
+    {confirmation && <SkipConfirmation mobile={mobile} queueing={confirmation.queueing} finish={(skip) => {
+      confirmation.resolve(skip ? outstandingIds : null)
       setConfirmation(undefined)
       if (!skip) {
         const target = groups.find((entry) => !entry.request && unanswered(entry))

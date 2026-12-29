@@ -344,7 +344,7 @@ export type CodexState = {
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
   setDraftAgent: (agent: AgentKind) => void
   setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void
-  openThread: (threadId: string, agent?: AgentKind) => Promise<void>
+  openThread: (threadId: string, agent?: AgentKind, options?: { restoreReadingPosition?: boolean }) => Promise<void>
   loadEarlierHistory: (beforeApply: () => void, sideKey?: string) => Promise<void>
   openingThread: ChatAddress | null
   /** Codex 找不到历史、无法打开的对话；主区显示横幅，提供归档、重试和新建对话。 */

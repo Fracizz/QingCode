@@ -7,7 +7,7 @@ import {
 } from '@qn/codex-client'
 import type { AgentKind, AppSettings } from '../../../shared/backendApi'
 import { on } from '../lib/backend'
-import { hasReadingPosition } from '../lib/chatReadingPositions'
+import { hasReadingPosition, rememberReadingPosition } from '../lib/chatReadingPositions'
 import { friendlyError, isActiveWriterError } from '../lib/errors'
 import {
   mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
@@ -547,7 +547,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
       return failures
     },
 
-    openThread: async (threadId, agent) => {
+    openThread: async (threadId, agent, options) => {
       const dock = useDock.getState()
       if (dock.view !== 'preview') dock.setView('chat')
       const state = get()
@@ -576,6 +576,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
         set({ error: t('正在更新该对话，请稍后重试') })
         return
       }
+      // 缓存命中时会立即渲染。普通切换从最新消息开始，只有重启自动续读才恢复旧锚点。
+      if (!options?.restoreReadingPosition && !isMainChat(state, chat)) rememberReadingPosition(chatKey)
       const token = ++openThreadToken
       const isCurrent = () => token === openThreadToken
       const key = sessionKey(targetId, picked)

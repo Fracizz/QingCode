@@ -1384,6 +1384,73 @@ it('提问提交期间禁用表单，发送失败后保留答案以便重试', a
   }
 })
 
+it.each(['主对话', '侧边对话'])('%s运行中跳过并发送图片，保留原队列顺序，不等回显就关闭提问', async (panel) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const key = sessionKey(targetId, agent)
+  const parentThreadId = 'main-skip'
+  const side = panel === '侧边对话'
+  const threadId = side ? 'side-skip' : parentThreadId
+  const chat = { targetId, agent, threadId } as const
+  const queueKey = pendingSendKey(chat)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const questions = parseAsyncQuestions('ask', [{ title: '选择入口？' }])
+  const view: ThreadView = { id: threadId, status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'ask', text: '选择入口？', streaming: false, asyncQuestions: questions }] }
+  const first = { id: 99, text: '', input: [{ type: 'image', url: 'data:image/png;base64,AA==' } satisfies UserInput], overrides: {} }
+  const dataUrl = 'data:image/png;base64,cG5n'
+  const readImage = vi.spyOn(attachmentIo, 'readImage').mockResolvedValue({ dataUrl, size: 3 })
+  const call = vi.spyOn(backend, 'call').mockResolvedValue({})
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: parentThreadId, currentCwd: null,
+      sessions: { [key]: { key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } },
+        threadsAwaitingResume: new Set(), opened: true, openedConfig: { directory: undefined, accessModes: true },
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null } },
+      sideChats: {}, pendingSends: { [queueKey]: [first] } })
+    if (side) useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
+      ...chat, parentThreadId, cwd: null, open: true, busy: false, expired: false, error: null,
+      draft: '', draftId: Symbol(), firstMessage: '', annotations: [],
+    } } })
+    await act(() => root.render(<TooltipProvider>{side ? <SideChat /> : <ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} />}</TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    const file = new File(['png'], 'image.png', { type: 'image/png' })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '' } })
+    await act(() => area.dispatchEvent(paste))
+    expect(area.value).toContain('[image.png]')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="排队"]')!.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('排队等待本轮结束')
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([first])
+    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '跳过并发送')!.click())
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([first, expect.objectContaining({
+      input: expect.arrayContaining([{ type: 'image', url: dataUrl }]),
+    })])
+    expect(area.value).toBe('')
+    expect(host.querySelector('[data-question-panel]')).toBeNull()
+    expect(host.querySelector('[data-chat-entry="question"]')).toBeNull()
+    expect(call).toHaveBeenCalledWith('server.req', { targetId, method: 'thread.attention.dismiss',
+      params: { agent, threadId, questionIds: [questions[0]!.id] } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    call.mockRestore()
+    readImage.mockRestore()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['主对话', '侧边对话'])('%s可以在轮次结束后回答 Codex 异步提问', async (panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

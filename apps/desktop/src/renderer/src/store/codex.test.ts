@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addOptimisticUser, DRAFT_THREAD_ID, loadThread, pendingSteerItem, STREAM_FLUSH_MS, threadDisplayStatus, type UserInput } from '@qn/codex-client'
 import type { SshTarget } from '../../../shared/backendApi'
-import { flushReadingPositions, rememberReadingPosition } from '../lib/chatReadingPositions'
+import { flushReadingPositions, hasReadingPosition, rememberReadingPosition } from '../lib/chatReadingPositions'
 import { defaultAppSettings } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
 import { sessionKey } from '../lib/agents'
@@ -2529,7 +2529,34 @@ describe('打开历史会话', () => {
     }
   })
 
-  it.each(['codex', 'claude', 'pi'] as const)('有阅读位置时 %s 首屏读完整页，跨项目切回只核对最近四轮并保留旧消息', async (agent) => {
+  it.each(['codex', 'claude', 'pi'] as const)('手动切换 %s 主聊时在显示缓存前清除旧阅读位置', async (agent) => {
+    const store = useCodex.getState
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (msg?.method !== 'thread/resume') return fakeCall(method, params)
+      emitRecv({ id: msg.id, result: history(msg.params!.threadId!) }, agent)
+      return {}
+    })
+    store().setContext('local', '/one')
+    const key = pendingSendKey({ targetId: 'local', agent, threadId: 'long' })
+    try {
+      rememberReadingPosition(key, { key: 'old', offset: -5 })
+      await store().openThread('long', agent)
+      expect(hasReadingPosition(key)).toBe(false)
+      rememberReadingPosition(key, { key: 'old', offset: -20 })
+      await store().openThread('other', agent)
+      expect(store().currentThreadId).toBe('other')
+      const returning = store().openThread('long', agent)
+      expect(store().currentThreadId).toBe('long')
+      expect(hasReadingPosition(key)).toBe(false)
+      await returning
+    } finally {
+      rememberReadingPosition(key)
+      flushReadingPositions()
+    }
+  })
+
+  it.each(['codex', 'claude', 'pi'] as const)('重启续读时 %s 首屏读完整页，跨项目切回只核对最近四轮并保留旧消息', async (agent) => {
     const store = useCodex.getState
     const limits: number[] = []
     const turns = Array.from({ length: 32 }, (_, index) => ({
@@ -2551,7 +2578,7 @@ describe('打开历史会话', () => {
     const key = pendingSendKey({ targetId: 'local', agent, threadId: 'long' })
     rememberReadingPosition(key, { key: 'reply-1', offset: 5 })
     try {
-      await store().openThread('long', agent)
+      await store().openThread('long', agent, { restoreReadingPosition: true })
     } finally {
       rememberReadingPosition(key)
       flushReadingPositions()
