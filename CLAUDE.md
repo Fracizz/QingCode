@@ -1,47 +1,51 @@
-# QingCode Next 开发约定
+# QingCode Next Development Conventions
 
-`AGENTS.md` 与 `CLAUDE.md` 保持全文一致。修改任一文件时，在同一改动中同步另一份，用 `cmp -s AGENTS.md CLAUDE.md` 校验。
+`AGENTS.md` and `CLAUDE.md` must remain identical in full. When modifying either file, synchronize the other in the same change and verify with `cmp -s AGENTS.md CLAUDE.md`.
 
-先读只读的 [MVP 设计](docs/mvp.md)，再从[路线图](docs/roadmap.md)找到相关任务卡，按范围修改、按验收项验证。MVP 架构、协议和接口以设计为准。文档未明确的细节采用最简单可行方案，交付时注明假设。
+First read the read-only [MVP design](docs/mvp.md), then find the relevant task card in the [roadmap](docs/roadmap.md), make changes within scope, and verify against the acceptance items. The MVP architecture, protocol, and interfaces follow the design. For details not specified in the documentation, use the simplest viable approach and note assumptions at delivery.
 
-## Agent 与客户端适配
+## Agent and Client Adaptation
 
-- **Codex、Claude、pi**：用户在目标机上安装所选 Agent，并在开始对话前在官方程序中完成登录或提供方配置。QingCode 驱动已认证的官方程序，只基于厂商官方公开且适用于当前集成场景的能力开发。先读 [Agent 适配规范](docs/agent-adapters.md)和[能力矩阵](docs/agent-capabilities.md)，合规条款优先。daemon 初始化并中继 Codex，Claude 与 pi 各由桥接层转换为共用协议。审批由用户决定，日志禁止输出 token、密码或私钥。
-- **按能力适配**：变更对话功能时核对三种 Agent，按 `AGENT_CAPABILITIES` 和目标实际能力决定入口与降级。能力变化同步声明和矩阵，共用逻辑放在 `packages/codex-client`。
-- **Claude 集成与认证边界**：所有 Claude 集成操作都须使用 Anthropic 官方公开、目标版本支持且适用于该用途的 SDK 或 CLI 能力，见 [Agent 适配规范](docs/agent-adapters.md#21-claude-agent-sdk-使用范围)。QingCode 可以通过官方接口只读查询必要的认证状态。登录、登出和鉴权配置由用户在目标机的官方程序中处理，QingCode 禁止读取鉴权配置和凭据，也禁止代办任何认证变更。
-- **电脑与手机**：共享行为变更时核对桌面主聊、侧聊和手机适用入口，验证受影响的 Agent 与客户端组合。交互按鼠标、键盘或触屏调整，变更记入[双端能力对齐](docs/client-capabilities.md)并注明平台差异。新增手机 RPC 时核对网关白名单。
+- **Codex, Claude, pi**: The user installs the chosen Agent on the target machine and completes login or provider configuration in the official program before starting a conversation. QingCode drives the authenticated official program and develops only against capabilities that are officially public from the vendor and applicable to the current integration scenario. First read the [Agent adaptation specification](docs/agent-adapters.md) and [capability matrix](docs/agent-capabilities.md); compliance clauses take precedence. The daemon initializes and relays Codex, while Claude and pi are each converted by a bridge layer to the shared protocol. Approvals are decided by the user, and logs must not output tokens, passwords, or private keys.
+- **Adapt by capability**: When changing conversation features, check all three Agents and determine entry points and fallbacks based on `AGENT_CAPABILITIES` and the target's actual capabilities. When capabilities change, synchronize the declarations and matrix, and place shared logic in `packages/codex-client`.
+- **Claude integration and authentication boundaries**: All Claude integration operations must use SDK or CLI capabilities that are officially public from Anthropic, supported by the target version, and applicable to that use case; see the [Agent adaptation specification](docs/agent-adapters.md#21-claude-agent-sdk-使用范围). QingCode may query necessary authentication status read-only through official interfaces. Login, logout, and authentication configuration are handled by the user in the official program on the target machine; QingCode is prohibited from reading authentication configuration and credentials and from performing any authentication changes on the user's behalf.
+- **Desktop and mobile**: When shared behavior changes, check the applicable entry points in desktop main chat, side chat, and mobile, and verify the affected Agent and client combinations. Adjust interactions for mouse, keyboard, or touch, record changes in [desktop-mobile capability alignment](docs/client-capabilities.md), and note platform differences. When adding mobile RPCs, check the gateway allowlist.
 
-## 改动从哪里入手
+## Where to Start Changes
 
-桌面请求从 renderer 经 MessagePort 到 backend，再连接目标机上的 daemon。本机和 SSH 目标运行同一份 server。手机通过已配对电脑的网关访问目标。
+Desktop requests go from the renderer via MessagePort to the backend, then connect to the daemon on the target machine. Local and SSH targets run the same server. Mobile accesses targets through the gateway of a paired computer.
 
-| 改动内容 | 代码入口 |
+| Change area | Code entry point |
 | --- | --- |
-| backend 与 daemon 之间的帧、请求和事件类型 | `packages/protocol/src`。Codex 官方协议生成物在 `vendor/codex-protocol`，只读。 |
-| 目标机上的 Agent 会话 | `packages/server/src` 下的 `codexHost.ts`、`claude/`、`pi/`。能力声明在 `packages/protocol/src/agents.ts`。 |
-| 目标机上的文件、Git、终端 | `packages/server/src` 下的 `workspace/` 与 `terminal/`。 |
-| 桌面与手机共用的对话状态、额度、RPC | `packages/codex-client/src`。两端共用的消息处理逻辑放在这里。 |
-| Electron 进程间调用、SSH、部署 | `apps/desktop/src/shared/backendApi.ts` 定义桌面调用契约；`apps/desktop/src` 下的 `backend/` 负责连接与部署，`main/` 负责原生窗口和 safeStorage，`preload/` 暴露桥接接口。 |
-| 桌面界面 | `apps/desktop/src/renderer/src`。文件、Git、终端、设置等功能在 `features/`，布局遵循[桌面 UI 规范](docs/design/ui-shell.md)。 |
-| 手机 Web、Android、电脑侧网关 | `apps/mobile/web/src`、`apps/mobile/android`、`apps/desktop/src/backend/mobile`。 |
+| Frame, request, and event types between backend and daemon | `packages/protocol/src`. Official Codex protocol generated artifacts are in `vendor/codex-protocol` and are read-only. |
+| Agent sessions on the target machine | `codexHost.ts`, `claude/`, and `pi/` under `packages/server/src`. Capability declarations are in `packages/protocol/src/agents.ts`. |
+| Files, Git, and terminal on the target machine | `workspace/` and `terminal/` under `packages/server/src`. |
+| Conversation state, quotas, and RPC shared by desktop and mobile | `packages/codex-client/src`. Shared message handling logic for both clients goes here. |
+| Electron inter-process calls, SSH, and deployment | `apps/desktop/src/shared/backendApi.ts` defines the desktop invocation contract; `backend/` under `apps/desktop/src` handles connection and deployment, `main/` handles native windows and safeStorage, and `preload/` exposes the bridge interface. |
+| Desktop UI | `apps/desktop/src/renderer/src`. Features such as files, Git, terminal, and settings are in `features/`; layout follows the [desktop UI specification](docs/design/ui-shell.md). |
+| Mobile Web, Android, and computer-side gateway | `apps/mobile/web/src`, `apps/mobile/android`, `apps/desktop/src/backend/mobile`. |
 
-## 实现约束
+## Implementation Constraints
 
-- TypeScript strict、ESM、两空格、单引号。分号沿用文件风格，默认省略。中文注释说明原因。纯逻辑与 I/O 分离，Vitest 单测就近放在 `*.test.ts`。
-- UI 颜色只用 `@theme` token。可输入控件外框对比度 ≥ 3:1，次要文字 ≥ 4.5:1，详见[对比度规范](docs/design/contrast.md)。
-- 电脑和手机界面的控件使用项目图标，禁止用系统或浏览器自带图标。按钮、链接和拖拽手柄沿用箭头光标，操作说明用界面内文案或应用内提示组件。详见[图标与光标规范](docs/design/ui-shell.md#图标与光标)。
-- Node 侧仅用内置模块和任务卡允许的已装依赖。禁止运行 `pnpm install`、`pnpm add`、`npm install` 或下载资源。任何 `package.json`、`pnpm-lock.yaml` 和根配置均不得修改。缺依赖时报告名称和用途，由总管处理。
-- 旧项目 `D:\code\qingcode` 只读。禁止执行 `git commit`、`git push`、`git checkout`、`git stash`，由总管审查后提交。
+- TypeScript strict, ESM, two-space indentation, single quotes. Follow the file's style for semicolons; omit them by default. Separate pure logic from I/O, and place Vitest unit tests nearby in `*.test.ts`.
+- Use only `@theme` tokens for UI colors. Outlines of input controls must have contrast ≥ 3:1, and secondary text ≥ 4.5:1; see the [contrast specification](docs/design/contrast.md) for details.
+- Controls in desktop and mobile UIs must use project icons; system or browser built-in icons are prohibited. Buttons, links, and drag handles use the arrow cursor, and usage instructions use in-UI copy or the in-app tooltip component. See the [icon and cursor specification](docs/design/ui-shell.md#图标与光标) for details.
+- On the Node side, use only built-in modules and already-installed dependencies permitted by the task card. Do not run `pnpm install`, `pnpm add`, `npm install`, or download resources. Do not modify any `package.json`, `pnpm-lock.yaml`, or root configuration. If a dependency is missing, report its name and purpose for the lead to handle.
+- The legacy project `D:\code\qingcode` is read-only. Do not run `git commit`, `git push`, `git checkout`, or `git stash`; the lead reviews and commits.
 
-## 开发与验收
+## Development and Acceptance
 
-以下命令从仓库根运行。桌面联调用 `pnpm dev`，它先构建 server，再启动 Electron。
+Run the following commands from the repository root. For desktop integration, use `pnpm dev`; it builds the server first, then starts Electron.
 
-| 场景 | 命令或验收入口 |
+| Scenario | Command or acceptance entry point |
 | --- | --- |
-| 类型检查 | 桌面用 `pnpm --filter @qn/desktop typecheck`，覆盖 Node 和 Web 两套配置。其他包用 `pnpm exec tsc -p <包路径>/tsconfig.json`。 |
-| 定向测试 | `pnpm exec vitest run <改动目录>`。例如手机网关联动可用 `pnpm exec vitest run apps/mobile/web/src apps/desktop/src/backend/mobile`。 |
-| 全仓回归 | `pnpm check` 运行各包类型检查和 Vitest。 |
-| 平台验收 | 手机 Web 构建用 `pnpm --filter @qn/mobile build:web`。原生改动见 [Android 测试说明](apps/mobile/android/tests/README.md)，Windows 目标见 [Windows 验收说明](docs/windows-acceptance.md)。 |
+| Type checking | For desktop, use `pnpm --filter @qn/desktop typecheck`, which covers both Node and Web configurations. For other packages, use `pnpm exec tsc -p <包路径>/tsconfig.json`. |
+| Targeted tests | `pnpm exec vitest run <改动目录>`. For example, mobile gateway integration can use `pnpm exec vitest run apps/mobile/web/src apps/desktop/src/backend/mobile`. |
+| Full-repository regression | `pnpm check` runs type checking and Vitest for each package. |
+| Platform acceptance | For mobile Web builds, use `pnpm --filter @qn/mobile build:web`. For native changes, see the [Android testing guide](apps/mobile/android/tests/README.md); for Windows targets, see the [Windows acceptance guide](docs/windows-acceptance.md). |
 
-交付时列出改动文件、实现要点、验证命令及结果、未完成项与假设，以及需总管处理的依赖或跨包接口问题。
+At delivery, list the changed files, implementation highlights, verification commands and results, unfinished items and assumptions, and any dependency or cross-package interface issues requiring the lead's attention.
+
+## Documentation Language
+
+Write documentation in English by default. Code comments and docstrings should be written in English unless a task explicitly requires otherwise.

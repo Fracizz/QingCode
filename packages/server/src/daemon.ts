@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import {
   PROTOCOL_VERSION,
+  DELEGATION,
   PROJECT_BRIDGE,
   PROJECT_EXTRA_DIRS_METHOD,
   attachFramedStream,
@@ -52,13 +53,14 @@ import { checkHello } from './validation'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
-import { createWorktreeHandlers } from './workspace/git/worktree'
+import { createWorktreeService } from './workspace/git/worktree'
 import { terminalManager } from './terminal/index'
 import { conptyHost } from './terminal/windowsConptyHost'
 import { UnreadStore } from './unreadStore'
 import { ThreadAttention } from './threadAttention'
 import { isScheduleClient, ScheduleRunner } from './schedule/runner'
 import { ScheduleService } from './schedule/service'
+import { DelegationRunner, isDelegationClient } from './delegation/runner'
 import { RgPlugin } from './rgPlugin'
 import { AgentInstallError, installAgent } from './workspace/agents/install'
 import { createAgentAuthProbe } from './workspace/agents/authStatus'
@@ -119,6 +121,7 @@ const ADMIN_METHODS = new Set([
   'codex.mcpReload',
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
+  DELEGATION.run, DELEGATION.send, DELEGATION.stop, DELEGATION.read, DELEGATION.list, DELEGATION.diff, DELEGATION.cleanup,
 ])
 
 interface ShutdownFarewell {
@@ -155,7 +158,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
 
   const runs = new RunManager({ log: (message) => logger.info(message), onWorkEnded: () => notifyIdleWaiters() })
   const probeAgentAuth = createAgentAuthProbe()
-  const workspaceHandlers = createWorkspaceHandlers(runs, createWorktreeHandlers(paths.stateDir, () => hasActiveWork()))
+  const worktrees = createWorktreeService(paths.stateDir, () => hasActiveWork())
+  const workspaceHandlers = createWorkspaceHandlers(runs, worktrees.handlers)
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
   const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
@@ -205,6 +209,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         runner.receiveResponse(agent, msg.msg)
         return
       }
+      if (isDelegationClient(clientId) && msg.t === 'codex.recv') {
+        delegation.receiveResponse(clientId, agent, msg.msg)
+        return
+      }
       const session = clients.get(clientId)
       if (session?.hello) {
         if (session.origin === 'direct' && msg.t === 'codex.recv' && msg.seq !== null && !isRemoteAgentEvent(msg.msg)) return
@@ -215,6 +223,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastRecv(seq, msg) {
       runner.receive(agent, msg)
+      delegation.receive(agent, msg)
       attention.observe(agent, msg)
       // 先广播未读事件再转发 turn/completed，正在查看该会话的客户端随后会回写已读。
       if (msg.method === 'turn/completed') {
@@ -251,6 +260,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         attention.exited(agent)
         quota.clear(agent)
         runner.exited(agent)
+        delegation.exited(agent)
       }
       broadcastAll({ t: 'evt', name, payload: payload ?? null })
       if (name === 'codex.exited') notifyIdleWaiters()
@@ -274,6 +284,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
   }
   const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters())
+  const delegation = new DelegationRunner(paths.stateDir, hosts,
+    (task) => broadcastUi(DELEGATION.update, task),
+    () => logger.warn('派发任务记录读写失败'),
+    worktrees, () => notifyIdleWaiters())
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message))
@@ -391,7 +405,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
           })
         case PROJECT_BRIDGE.open:
-          return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir))
+          if (p?.delegation === true && p.agent === undefined) return sendErr(session, id, 'params', '请选择主控 Agent。')
+          return sendOk(session, id, projectBridge.open(session.id, (frame) => session.conn.send(frame), paths.stateDir,
+            p?.delegation === true ? agent : undefined))
         case PROJECT_BRIDGE.installSkill:
           if (p?.agent === undefined) return sendErr(session, id, 'params', '请选择要安装项目 Skill 的 Agent。')
           return sendOk(session, id, await installProjectSkill(agent))
@@ -557,6 +573,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (!runner.matchesOpen(agent, {
             codexPath, claudePath, piPath, codexHome, claudeConfigDir,
           })) return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
+          if (!delegation.matchesOpen(agent, { codexPath, claudePath, piPath, codexHome, claudeConfigDir })) {
+            return sendErr(session, id, 'config_dir_busy', '派发任务正在运行，请稍后切换 Agent 配置')
+          }
           const host = hosts[agent]
           const opened = await host.open(openOptions)
           return sendOk(session, id, {
@@ -641,6 +660,22 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'schedule.delete':
         case 'schedule.pauseProject':
           return sendOk(session, id, schedule.request(method, p ?? {}))
+        case DELEGATION.run:
+          if (restarting.has(agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          return sendOk(session, id, await delegation.run(p ?? {}))
+        case DELEGATION.send:
+          if (restarting.has(delegation.read(p?.id).agent)) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
+          return sendOk(session, id, await delegation.send(p ?? {}))
+        case DELEGATION.stop:
+          return sendOk(session, id, delegation.stop(p?.id))
+        case DELEGATION.read:
+          return sendOk(session, id, delegation.read(p?.id))
+        case DELEGATION.list:
+          return sendOk(session, id, delegation.list())
+        case DELEGATION.diff:
+          return sendOk(session, id, await delegation.diff(p?.id))
+        case DELEGATION.cleanup:
+          return sendOk(session, id, await delegation.cleanup(p?.id))
         case 'thread.unread.list':
           return sendOk(session, id, { threads: unread.list() })
         case 'thread.attention.list':
@@ -746,6 +781,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     stopEventLoopProbe()
     schedule.stop()
     runner.stop()
+    delegation.shutdown()
     for (const host of Object.values(hosts)) host.shutdown()
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
@@ -762,7 +798,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasActiveWork = (): boolean =>
-    runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
+    runner.blocksUpgrade || delegation.busy || restarting.size > 0 || installing.size > 0 ||
     Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || !!host.backgroundTasks) ||
     terminalManager().activeCount > 0 ||
     runs.activeCount() > 0

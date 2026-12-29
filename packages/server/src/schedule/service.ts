@@ -8,7 +8,8 @@ import {
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { WorkspaceError } from '../workspace/index'
 import { nextScheduleAt, parseCadence } from './cadence'
-import { runtimeConfig, runtimePath, type ScheduleRunner } from './runner'
+import type { ScheduleRunner } from './runner'
+import { parseScheduleRuntime } from './runtime'
 
 const MAX_TASKS = 100
 const KEEP_RUNS = 50
@@ -154,7 +155,7 @@ export class ScheduleService {
     if (!previous && this.data.tasks.length >= MAX_TASKS) throw new WorkspaceError('conflict', '当前目标的定时任务已达上限')
     if (previous?.runs.some(unfinished)) throw new WorkspaceError('conflict', '任务正在运行，请等待结束后再编辑')
     const realCwd = resolveProject(cwd)
-    const runtime = parseRuntime(agent, params.runtime)
+    const runtime = parseScheduleRuntime(agent, params.runtime)
     const skills = scheduleSkillsInPrompt(prompt, params.skills ?? (previous?.agent === agent ? previous.skills : undefined))
     const task: Task = {
       id: previous?.id ?? randomUUID(), cwd, realCwd, name, agent, cadence, enabled, access,
@@ -393,23 +394,4 @@ function resolveProject(cwd: string): string {
     // 项目目录不存在或已失去访问权。
   }
   throw new WorkspaceError('not_found', '定时任务的项目目录不可用')
-}
-
-function parseRuntime(agent: AgentKind, value: unknown): ScheduleRuntime {
-  const raw = asRecord(value)
-  const options: ScheduleRuntime = {}
-  const keys = agent === 'codex' ? ['codexPath', 'codexHome'] as const
-    : agent === 'claude' ? ['claudePath', 'claudeConfigDir'] as const : ['piPath'] as const
-  for (const key of keys) {
-    const item = raw[key]
-    if (item === undefined) continue
-    if (typeof item !== 'string' || item.length > 1024 || item.includes('\0')) {
-      throw new WorkspaceError('params', 'Agent 路径配置无效')
-    }
-    options[key] = item
-  }
-  const executable = runtimePath(agent, options)
-  if (executable && !path.isAbsolute(executable)) throw new WorkspaceError('params', 'Agent 可执行文件需要绝对路径')
-  runtimeConfig(agent, options)
-  return options
 }

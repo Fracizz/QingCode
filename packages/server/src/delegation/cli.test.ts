@@ -1,0 +1,116 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { PROJECT_BRIDGE } from '@qn/protocol'
+import { parseDelegationCli, runDelegationCli } from './cli'
+
+const prefix = ['--state-dir', '/tmp', '--route', 'route', '--thread', 'main-thread']
+const running = { id: 'task', agent: 'pi', cwd: '/repo', status: 'waiting', turns: 1, createdAt: 0, updatedAt: 1 }
+const setup = () => {
+  const io = { stdout: vi.fn(), stderr: vi.fn() }
+  const client = { request: vi.fn(async (): Promise<unknown> => ({ ok: true, data: running })), close: vi.fn() }
+  return { io, client, connect: vi.fn(async () => client) }
+}
+afterEach(() => vi.useRealTimers())
+
+it('解析子命令、提示词互斥以及 wait 超时边界', () => {
+  expect(parseDelegationCli([...prefix, 'start', '--target', 'worker', '--agent', 'claude',
+    '--cwd', '/repo', '--prompt', 'hello', '--json'])).toMatchObject({
+    thread: 'main-thread', json: true, action: { operation: 'start', agent: 'claude', prompt: 'hello' },
+  })
+  expect(parseDelegationCli([...prefix, 'wait', 'id'])).toMatchObject({ timeout: 300 })
+  expect(parseDelegationCli([...prefix, 'wait', 'id', '--timeout', '1800'])).toMatchObject({ timeout: 1800 })
+  expect(() => parseDelegationCli([...prefix, 'wait', 'id', '--timeout', '1801'])).toThrow(/1800/)
+  expect(() => parseDelegationCli([...prefix, 'send', 'id', '--prompt', 'a', '--prompt-file', 'b'])).toThrow(/exactly one/)
+  expect(() => parseDelegationCli([...prefix, 'targets', '--access', 'fullAccess'])).toThrow()
+  expect(() => parseDelegationCli([...prefix, 'read'])).toThrow()
+  const start = [...prefix, 'start', '--target', 'local', '--agent', 'codex', '--cwd', '/repo', '--prompt', 'hello']
+  expect(parseDelegationCli([...start, '--wait', '--timeout', '9', '--worktree', 'new', '--base', 'origin/test']))
+    .toMatchObject({ wait: true, timeout: 9, action: { worktree: { base: 'origin/test' } } })
+  for (const flags of [['--worktree', 'reuse'], ['--base', 'HEAD'], ['--worktree', 'new', '--base', '-bad'],
+    ['--timeout', '9'], ['--wait', '--wait']]) expect(() => parseDelegationCli([...start, ...flags])).toThrow()
+  expect(() => parseDelegationCli([...prefix, 'cleanup', 'task'])).toThrow()
+})
+
+it('读取 UTF-8 提示词文件并带原始会话 id 发起 IPC 请求', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qn-agents-cli-'))
+  try {
+    const file = join(dir, 'task.txt')
+    await writeFile(file, '请检查结果\n')
+    const { io, client, connect } = setup()
+    expect(await runDelegationCli([...prefix, 'send', 'task', '--prompt-file', file], io, connect)).toBe(0)
+    expect(client.request).toHaveBeenCalledWith(PROJECT_BRIDGE.call, {
+      kind: 'delegation', route: 'route', thread: 'main-thread', action: { operation: 'send', id: 'task', prompt: '请检查结果\n' },
+    }, expect.any(Number))
+    expect(client.close).toHaveBeenCalledOnce()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+it('在 3 秒间隔查询并在时限处退出 3', async () => {
+  vi.useFakeTimers()
+  const { io, client, connect } = setup()
+  const delay = vi.fn(async (ms: number) => { vi.setSystemTime(Date.now() + ms) })
+  expect(await runDelegationCli([...prefix, 'wait', 'task', '--timeout', '7', '--json'], io, connect, delay)).toBe(3)
+  expect(delay.mock.calls).toEqual([[3000], [3000], [1000]])
+  expect(client.request).toHaveBeenCalledTimes(3)
+  expect(JSON.parse(io.stdout.mock.calls[0]![0])).toMatchObject({ ok: false, error: { code: 'timeout', message: expect.stringContaining('wait again') } })
+})
+
+it('任一终态退出 0，skill 的 JSON 不需要路由', async () => {
+  const { io, client, connect } = setup()
+  client.request.mockResolvedValueOnce({ ok: true, data: { ...running, status: 'failed', error: 'agent_exited' } })
+  expect(await runDelegationCli([...prefix, 'wait', 'task'], io, connect)).toBe(0)
+  expect(await runDelegationCli(['skill', '--json'], io, connect)).toBe(0)
+  expect(connect).toHaveBeenCalledOnce()
+  expect(JSON.parse(io.stdout.mock.calls[1]![0])).toMatchObject({ ok: true, data: expect.stringContaining('Users handle approvals') })
+})
+
+it('start --wait 使用同一连接等待返回的任务 id，仅输出终态', async () => {
+  const { io, client, connect } = setup()
+  const start = [...prefix, 'start', '--target', 'local', '--agent', 'pi', '--cwd', '/repo', '--prompt', 'hello', '--wait', '--json']
+  client.request.mockResolvedValueOnce({ ok: true, data: running })
+    .mockResolvedValueOnce({ ok: true, data: running })
+    .mockResolvedValueOnce({ ok: true, data: { ...running, status: 'completed', result: 'done' } })
+  const delay = vi.fn(async () => {})
+  expect(await runDelegationCli(start, io, connect, delay)).toBe(0)
+  expect(connect).toHaveBeenCalledOnce()
+  expect(client.request).toHaveBeenNthCalledWith(1, PROJECT_BRIDGE.call,
+    expect.objectContaining({ action: { operation: 'start', target: 'local', agent: 'pi', cwd: '/repo', prompt: 'hello' } }), expect.any(Number))
+  expect(client.request).toHaveBeenNthCalledWith(2, PROJECT_BRIDGE.call,
+    expect.objectContaining({ action: { operation: 'read', id: 'task' } }), expect.any(Number))
+  expect(delay).toHaveBeenCalledExactlyOnceWith(3000)
+  expect(io.stdout).toHaveBeenCalledOnce()
+  expect(JSON.parse(io.stdout.mock.calls[0]![0])).toMatchObject({ ok: true, data: { status: 'completed', result: 'done' } })
+
+  vi.useFakeTimers()
+  io.stdout.mockClear()
+  const advance = async (ms: number) => { vi.setSystemTime(Date.now() + ms) }
+  expect(await runDelegationCli([...start, '--timeout', '2'], io, connect, advance)).toBe(3)
+  expect(JSON.parse(io.stdout.mock.calls[0]![0])).toMatchObject({ data: { id: 'task' }, error: { code: 'timeout' } })
+})
+
+it('原样输出或保存补丁，超限时保留已有文件', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'qn-agents-diff-'))
+  try {
+    const out = join(dir, 'changes.patch')
+    const patch = 'diff --git a/file b/file\n+内容\n'
+    const data = { patch, base: 'base', head: 'head', files: 1 }
+    const args = [...prefix, 'diff', 'task']
+    const { io, client, connect } = setup()
+    client.request.mockResolvedValue({ ok: true, data })
+    expect(await runDelegationCli(args, io, connect)).toBe(0)
+    expect(io.stdout).toHaveBeenCalledExactlyOnceWith(patch)
+    expect(await runDelegationCli([...args, '--out', out, '--json'], io, connect)).toBe(0)
+    expect(await readFile(out, 'utf8')).toBe(patch)
+    expect(JSON.parse(io.stdout.mock.calls[1]![0])).toEqual({ ok: true, data })
+    client.request.mockResolvedValue({ ok: true, data: { ...data, patch: '', truncated: true } })
+    expect(await runDelegationCli([...args, '--out', out], io, connect)).toBe(1)
+    expect(await readFile(out, 'utf8')).toBe(patch)
+    expect(io.stderr).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('transfer limit'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

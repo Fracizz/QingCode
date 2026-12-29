@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
 import { isDeepStrictEqual } from 'node:util'
-import { AGENT_CAPABILITIES, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
+import { AGENT_CAPABILITIES, AGENT_TOOL_GUIDE_START, classifyJsonRpc, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, USAGE_MIN_INTERVAL_MS, type AgentCapabilities, type JsonRpcId } from '@qn/protocol'
 import {
   AgentHostError,
   JsonRpcAgentHost,
@@ -535,7 +535,10 @@ export class PiHost extends JsonRpcAgentHost {
   private piTurnInput(threadId: string, input: unknown): unknown {
     if (!AGENT_CAPABILITIES.pi.ephemeralNoTools || !this.metas.get(threadId)?.ephemeral || !Array.isArray(input)) return input
     // 临时 pi 对话通过官方 --no-tools 运行，工具说明只提供给能执行的会话。
-    return input.filter((item) => !scalarText(asRecord(item)?.text).startsWith(PROJECT_TOOL_GUIDE_START + '\n'))
+    return input.filter((item) => {
+      const text = scalarText(asRecord(item)?.text)
+      return !text.startsWith(PROJECT_TOOL_GUIDE_START + '\n') && !text.startsWith(AGENT_TOOL_GUIDE_START + '\n')
+    })
   }
 
   private async turnStart(params: Json): Promise<Json> {

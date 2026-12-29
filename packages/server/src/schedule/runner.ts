@@ -6,10 +6,11 @@ import {
 } from '@qn/protocol'
 import type { TurnStartParams } from '../../../../vendor/codex-protocol/ts/v2/TurnStartParams'
 import type { ThreadStartParams } from '../../../../vendor/codex-protocol/ts/v2/ThreadStartParams'
-import { AgentHostError, parseAgentConfigDir, type AgentHost } from '../agentHost'
+import { AgentHostError, type AgentHost } from '../agentHost'
 import { SCHEDULE_THREAD_BUSY } from '../agentRpcError'
 import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import { codexSandboxType, codexThreadSandbox, scheduleTurnAccess } from './access'
+import { runtimeConfig, runtimePath } from './runtime'
 
 const CLIENT_ID = -1
 const START_TIMEOUT = 60_000
@@ -67,15 +68,6 @@ function matchesProject(reportedCwd: unknown, cwd: string): boolean {
   } catch {
     return false
   }
-}
-
-export function runtimeConfig(agent: AgentKind, options: ScheduleRuntime): string | undefined {
-  if (agent === 'codex') return parseAgentConfigDir(options.codexHome, 'CODEX_HOME')
-  if (agent === 'claude') return parseAgentConfigDir(options.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
-}
-
-export function runtimePath(agent: AgentKind, options: ScheduleRuntime): string | undefined {
-  return (agent === 'codex' ? options.codexPath : agent === 'claude' ? options.claudePath : options.piPath)?.trim() || undefined
 }
 
 export class ScheduleRunner {

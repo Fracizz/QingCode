@@ -4,7 +4,7 @@ import path from 'node:path'
 import { expect, it, vi } from 'vitest'
 import type { ManagedGitWorktree } from '@qn/protocol'
 import { runGit } from './run'
-import { createWorktreeHandlers } from './worktree'
+import { createWorktreeService } from './worktree'
 
 it('复用同一创建请求，清理时保护文件和任务并保留分支', async () => {
   const temp = await fs.mkdtemp(path.join(os.tmpdir(), 'qn-worktree-'))
@@ -12,7 +12,7 @@ it('复用同一创建请求，清理时保护文件和任务并保留分支', a
   const state = path.join(temp, 'state')
   const busy = vi.fn(() => false)
   const ctx = { clientId: 1, emit: vi.fn(), onClose: vi.fn(), log: vi.fn() }
-  const create = createWorktreeHandlers(state, busy)
+  const create = createWorktreeService(state, busy).handlers
   const id = '7c699b59-fa33-4684-9afe-562754da83b8'
   const source = path.join(repo, 'nested')
   const params = { cwd: source, id }
@@ -32,7 +32,7 @@ it('复用同一创建请求，清理时保护文件和任务并保留分支', a
     expect(worktree).toMatchObject({ id, cwd: path.join(state, 'worktrees', id), branch: `qn/${id}` })
     expect(worktree.projectCwd).toBe(path.join(worktree.cwd, 'nested'))
     expect(await fs.readFile(path.join(worktree.cwd, 'example.txt'), 'utf8')).toBe('原始文件')
-    expect(await createWorktreeHandlers(state, busy)['git.worktree.create']!(params, ctx)).toEqual(worktree)
+    expect(await createWorktreeService(state, busy).handlers['git.worktree.create']!(params, ctx)).toEqual(worktree)
     expect(await create['git.worktree.list']!({ cwd: worktree.cwd }, ctx)).toEqual({ worktrees: [worktree] })
     expect((await runGit(repo, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(commit)
 

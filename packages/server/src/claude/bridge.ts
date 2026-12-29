@@ -865,9 +865,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!threadId || !name) throw new AgentRpcError(-32602, 'threadId 与对话名称不能为空')
     const session = await this.sessionFor(scope, threadId)
     if (session.meta.ephemeral) throw new AgentRpcError(-32602, '临时对话不能重命名')
-    const reader = this.sessionReader(scope)
-    if (!reader.renameSession) throw new AgentRpcError(-32601, 'Claude 不支持重命名对话')
-    await reader.renameSession(threadId, name, { dir: session.meta.cwd })
+    // 新会话还没有 transcript，首轮由 SDK 的 title 选项落盘。
+    if (session.queryCreated) {
+      const reader = this.sessionReader(scope)
+      if (!reader.renameSession) throw new AgentRpcError(-32601, 'Claude 不支持重命名对话')
+      await reader.renameSession(threadId, name, { dir: session.meta.cwd })
+    }
     session.meta.name = name
     const meta = scope.metas.get(threadId)
     if (meta) meta.name = name
@@ -1170,7 +1173,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         }
         : session.queryCreated
           ? { resume: session.meta.id, ...(session.historyCut ? { resumeSessionAt: session.historyCut.keepThroughId } : {}) }
-          : { sessionId: session.meta.id }),
+          : { sessionId: session.meta.id, ...(session.meta.name ? { title: session.meta.name } : {}) }),
     }
     const query = deps.query({ prompt: input, options })
     session.query = query
