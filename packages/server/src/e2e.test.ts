@@ -704,6 +704,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const replaceState = path.join(oldRoot, 'state')
     const heartbeat = path.join(oldRoot, 'workspace-heartbeat')
     let replacePid = 0
+    let writerPid: number | undefined
     let runPid: number | undefined
     try {
       // 用插件把 package.json 内联版本换成旧版，模拟已部署的旧 daemon。
@@ -764,6 +765,18 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
         const bridge = new Bridge(oldBundle, replaceState)
         try {
           expect((await bridge.hello(oldInfo.token)).t).toBe('welcome')
+          // 模拟升级前仍持有对话写锁的 app-server，关闭 stdin 和 SIGTERM 都不能让它立即退出。
+          const slowWriter = JSON.stringify([process.execPath, '-e', `
+            process.on('SIGTERM', () => {})
+            setTimeout(() => process.exit(0), 15000)
+            require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+              const { id } = JSON.parse(line)
+              if (id) console.log(JSON.stringify({ id, result: {} }))
+            })
+          `])
+          await bridge.req('codex.open', { codexPath: slowWriter })
+          writerPid = (await bridge.req('codex.status')).pid as number
+          expect(alive(writerPid)).toBe(true)
           expect(await bridge.req('server.awaitIdle')).toEqual({})
         } finally {
           bridge.close()
@@ -864,6 +877,10 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(info.version).toBe(VERSION)
       expect(info.pid).not.toBe(oldInfo.pid)
       expect(info.token).toBe(oldInfo.token)
+      if (writerPid) {
+        expect(alive(writerPid)).toBe(false)
+        writerPid = undefined
+      }
 
       const bridge = new Bridge(bundle, replaceState)
       expect((await bridge.hello(info.token)).t).toBe('welcome')
@@ -882,6 +899,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       bridge.close()
       await until(() => !alive(info.pid), 5_000)
     } finally {
+      if (writerPid && alive(writerPid)) process.kill(writerPid, 'SIGKILL')
       if (runPid) {
         try {
           process.kill(-runPid, 'SIGKILL')

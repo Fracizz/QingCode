@@ -66,6 +66,7 @@ import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } 
 import { checkHello } from './validation'
 import { extendDaemonPath, isPrivateRuntime } from './nodePath'
 import { isOlderBuild, type BuildInfo } from './versionOrder'
+import { readReplaceRecord, replaceCooling } from './replaceRecord'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
 import { createHandoffHandlers } from './workspace/git/handoff'
@@ -361,13 +362,21 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     const hub = hubFor(agent)
     const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
     if (agent === 'codex') {
-      return new CodexHost(hub, { ...hostOptions, onRateLimits: (response) => {
-        schedule.observeCredits(response)
-        const rateLimits = asRecord(asRecord(response)?.rateLimits)
-        if (rateLimits && hosts.codex instanceof CodexHost) {
-          limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, hosts.codex.currentRuntime)
-        }
-      } })
+      return new CodexHost(hub, {
+        ...hostOptions,
+        // 替换记录在新版握手成功后写入，遇到写锁冲突时再判断。
+        recentUpgrade: () => {
+          const record = readReplaceRecord(paths.runDir)
+          return !!record?.from && replaceCooling(record, options.version, Date.now(), 45_000)
+        },
+        onRateLimits: (response) => {
+          schedule.observeCredits(response)
+          const rateLimits = asRecord(asRecord(response)?.rateLimits)
+          if (rateLimits && hosts.codex instanceof CodexHost) {
+            limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, hosts.codex.currentRuntime)
+          }
+        },
+      })
     }
     if (agent === 'pi') return createPiHost(hub, hostOptions)
     return options.createClaudeHost?.(hub)
@@ -996,7 +1005,13 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     node.dispose()
     schedule.stop()
     runner.stop()
-    for (const host of Object.values(hosts)) host.shutdown()
+    // ensure 通过 IPC 判断旧服务是否退出。释放监听前等 Codex 交还写锁，避免新旧进程并发恢复。
+    const codex = hosts.codex
+    const stoppingCodex = farewell && codex instanceof CodexHost
+      ? codex.shutdownForUpgrade().catch(() => logger.warn('升级时未能确认旧 Codex 进程退出')) // i18n-ignore: 仅进日志
+      : codex.shutdown()
+    hosts.claude.shutdown()
+    hosts.pi.shutdown()
     later.close()
     terminalManager().onThreadReturn = undefined
     clearInterval(dailyCleanup)
@@ -1004,7 +1019,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
     closeProcessScanner()
-    await runs.shutdown()
+    await Promise.all([runs.shutdown(), stoppingCodex])
     server.close()
     void direct.close()
     for (const session of clients.values()) session.conn.close()

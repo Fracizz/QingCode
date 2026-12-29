@@ -351,8 +351,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   detach(clientId: number): void {
-    this.ids.dropClient(clientId)
-    this.detachAgent(clientId)
+    this.detachAgent(clientId, this.ids.dropClient(clientId))
   }
 
   shutdown(): void {
@@ -556,7 +555,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected abstract openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen>
   protected abstract agentStatus(): RuntimeStatus
   protected abstract sendToAgent(msg: Record<string, unknown>): void
-  protected abstract detachAgent(clientId: number): void
+  protected abstract detachAgent(clientId: number, dropped: readonly ForwardedRequest[]): void
   protected abstract closeAgent(): void
   protected async stopAgentForRestart(): Promise<number[]> {
     const { pid } = this.agentStatus()

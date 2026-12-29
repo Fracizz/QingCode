@@ -23,6 +23,7 @@ import { CodexBackgroundTerminals, type BackgroundTerminalMethod } from './codex
 import { expandSkillCwds, threadCwdsOf, withExtraInstructions, withExtraSkillPrompts, withExtraWritableRoots } from './codexExtraDirs'
 import { CodexPromptSuggestions } from './codexPromptSuggestions'
 import { AgentStillRunningError, forceAgentProcess } from './forceAgentProcess'
+import type { ForwardedRequest } from './idMapper'
 import { redact } from './log'
 import { withCompanionNode } from './nodePath'
 import type { ProcSample } from './processTree'
@@ -91,6 +92,13 @@ const INIT_TIMEOUT_MS = 10_000
 const MANAGED_REQUEST_TIMEOUT_MS = 25_000
 const MAX_REPLAY_EVENT_BYTES = MAX_FRAME_BYTES - 512
 
+interface ResumeAttempt {
+  params: Record<string, unknown>
+  deadline: number
+  delay: number
+  timer?: NodeJS.Timeout
+}
+
 // 只保留官方账号展示字段的内存摘要。套餐变化不能说明换号，API key 之间也无法区分。
 export function codexAccountIdentity(response: unknown): string | undefined {
   const account = asRecord(asRecord(response)?.account)
@@ -113,7 +121,8 @@ export class CodexHost extends JsonRpcAgentHost {
   /** 上次强制结束后仍存活的子进程。此时外壳可能已退出，重试时须继续结束它们。 */
   private lingering: readonly ProcSample[] = []
   private initCounter = 0
-  private readonly loadingThreads = new Set<string>()
+  private readonly loadingThreads = new Map<string, ResumeAttempt | null>()
+  private readonly recentUpgrade?: () => boolean
   private readonly startingTurns = new Map<string, StartingTurn>()
   private readonly acknowledgedTurns = new Map<string, unknown>()
   private readonly pendingInterrupts = new Map<string, PendingInterrupt>()
@@ -223,11 +232,13 @@ export class CodexHost extends JsonRpcAgentHost {
   constructor(hub: AgentHostHub, options: {
     stateDir?: string
     extraDirs?: ProjectExtraDirs
+    recentUpgrade?: () => boolean
     /** 客户端读取额度得到的结果，daemon 自己的读取不通知。 */
     onRateLimits?: (response: unknown) => void
   } = {}) {
     super(hub, 'codex app-server', 'codex', options.stateDir)
     this.extraDirs = options.extraDirs
+    this.recentUpgrade = options.recentUpgrade
     this.onRateLimits = options.onRateLimits
   }
 
@@ -373,7 +384,52 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
-  protected detachAgent(_clientId: number): void {}
+  protected detachAgent(_clientId: number, dropped: readonly ForwardedRequest[]): void {
+    for (const { daemonId } of dropped) {
+      const attempt = this.loadingThreads.get(daemonId)
+      if (attempt?.timer) {
+        clearTimeout(attempt.timer)
+        this.loadingThreads.delete(daemonId)
+      } else if (attempt) {
+        // 仍在途的回包继续用于记录权限，但不再替已断开的客户端重试。
+        this.loadingThreads.set(daemonId, null)
+      }
+    }
+  }
+
+  /** 升级时先让 app-server 落盘。只关闭外壳，旧进程可能在新版接管后仍持有会话写锁。 */
+  async shutdownForUpgrade(): Promise<void> {
+    const child = this.child
+    this.child = null
+    this.shutdown()
+    if (!child?.pid) return
+    const exited = await new Promise<boolean>((resolve) => {
+      const onExit = () => {
+        clearTimeout(timer)
+        resolve(true)
+      }
+      const timer = setTimeout(() => {
+        child.removeListener('exit', onExit)
+        resolve(false)
+      }, 1_000)
+      child.once('exit', onExit)
+      child.stdin?.end()
+    })
+    if (exited) return
+    this.hub.log('升级时 Codex 未及时退出，正在结束旧进程树') // i18n-ignore: 仅进日志
+    // ensure 最多等旧 IPC 退出 5 秒，进程扫描或系统命令卡住时仍要为释放监听留出时间。
+    let timer: NodeJS.Timeout | undefined
+    try {
+      await Promise.race([
+        this.forceChild(child),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('Codex shutdown timeout')), 3_000)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
 
   reloadMcp(configuredHome: unknown): Promise<Record<string, never>> {
     const directory = parseAgentConfigDir(configuredHome, 'CODEX_HOME')
@@ -416,16 +472,20 @@ export class CodexHost extends JsonRpcAgentHost {
     if (!child && this.lingering.length === 0) return []
     const pids = child?.pid ? [child.pid] : this.lingering.map(({ pid }) => pid)
     try {
-      await forceAgentProcess(child, (onExit) => {
-        child?.once('exit', onExit)
-        return () => child?.removeListener('exit', onExit)
-      }, 'Codex', this.lingering)
+      await this.forceChild(child)
       this.lingering = []
       return pids
     } catch (error) {
       if (error instanceof AgentStillRunningError) this.lingering = error.remaining
       throw error
     }
+  }
+
+  private forceChild(child: ChildProcess | null): Promise<void> {
+    return forceAgentProcess(child, (onExit) => {
+      child?.once('exit', onExit)
+      return () => child?.removeListener('exit', onExit)
+    }, 'Codex', this.lingering)
   }
 
   private async replaceChild(child: ChildProcess): Promise<void> {
@@ -613,6 +673,8 @@ export class CodexHost extends JsonRpcAgentHost {
       // 只有 account/rateLimits/read 的结果带这个字段。
       if (isRecord(msg.result) && 'rateLimitResetCredits' in msg.result) this.onRateLimits?.(msg.result)
       this.rememberThreadCwds(msg.result)
+      const resume = this.loadingThreads.get(msg.id)
+      if (resume && this.retryResume(msg.id, resume, asRecord(msg.error))) return
       if (this.loadingThreads.delete(msg.id)) this.readThreadAccess(msg.result)
     }
     if ((msg.method === 'turn/started' || msg.method === 'turn/completed') &&
@@ -662,6 +724,24 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
+  /** 旧版 daemon 可能先于 Codex 退出。只重试明确未取得写锁的恢复请求。 */
+  private retryResume(id: string, attempt: ResumeAttempt, error: Record<string, unknown> | null): boolean {
+    if (error?.code !== -32600 || error.message !== `thread ${attempt.params.threadId} already has an active writer` ||
+      Date.now() + attempt.delay > attempt.deadline || !this.recentUpgrade?.()) return false
+    attempt.timer = setTimeout(() => {
+      if (this.loadingThreads.get(id) !== attempt) return
+      attempt.timer = undefined
+      if (Date.now() > attempt.deadline || this.replacingChild || this.shuttingDown || !this.child?.stdin?.writable) {
+        this.loadingThreads.delete(id)
+        this.emit({ id, error })
+        return
+      }
+      this.sendToAgent({ id, method: 'thread/resume', params: attempt.params })
+    }, attempt.delay)
+    attempt.delay = Math.min(attempt.delay * 2, 3_000)
+    return true
+  }
+
   private prepareRequest(msg: Record<string, unknown>): Record<string, unknown> | null {
     if (msg.method === 'config/mcpServer/reload' &&
       (typeof msg.id !== 'string' || !this.managedRequests.has(msg.id))) {
@@ -690,7 +770,13 @@ export class CodexHost extends JsonRpcAgentHost {
     }
     const requestId = msg.id
     if (msg.method === 'thread/start' || msg.method === 'thread/resume' || msg.method === 'thread/fork') {
-      this.loadingThreads.add(requestId)
+      if (!this.loadingThreads.has(requestId)) {
+        const params = asRecord(msg.params)
+        // 仅保留按 ID 打开会话的参数。给客户端 30 秒超时留出加载历史和传输的时间。
+        this.loadingThreads.set(requestId, msg.method === 'thread/resume' && typeof params?.threadId === 'string' &&
+          Object.keys(params).every(key => key === 'threadId' || key === 'excludeTurns')
+          ? { params, deadline: Date.now() + 20_000, delay: 500 } : null)
+      }
       msg = this.withExtraDirsInstructions(msg)
     }
     if (msg.method === 'skills/list' && isRecord(msg.params)) {
@@ -868,6 +954,7 @@ export class CodexHost extends JsonRpcAgentHost {
     this.terminals.clear()
     this.activeGoals.clear()
     this.ephemeralThreads.clear()
+    for (const attempt of this.loadingThreads.values()) clearTimeout(attempt?.timer)
     this.loadingThreads.clear()
     this.startingTurns.clear()
     this.acknowledgedTurns.clear()
