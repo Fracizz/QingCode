@@ -278,16 +278,19 @@ it('手机对话的沙箱图片文字链接打开看图页，与正文图片按�
         <Markdown text={text} streaming={false} />
       </SandboxImageLoaderContext.Provider>
     </FileActionsContext.Provider>))
-    expect(load.mock.calls).toEqual([[first], [second]])
+    expect(load.mock.calls).toEqual([[second, true]])
     const preview = host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:has(strong)')!
     expect(preview.textContent).toBe('浅色预览')
     await act(() => preview.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     await act(() => [...document.querySelectorAll<HTMLButtonElement>('dialog button')].find((btn) => btn.textContent === '下载')!.click())
     expect(downloadSandbox).toHaveBeenCalledExactlyOnceWith('/mnt/data/light.png')
+    expect(load.mock.calls).toEqual([[second, true]])
     await act(() => preview.click())
+    expect(load.mock.calls).toEqual([[second, true], [first]])
     expect(host.querySelector('dialog[data-placement="full"] img')?.getAttribute('src')).toBe(light)
     expect(openFile).not.toHaveBeenCalled()
     await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="下一张图片"]')!.click())
+    expect(load.mock.calls).toEqual([[second, true], [first], [second]])
     const darkPreview = host.querySelector<HTMLImageElement>('dialog[data-placement="full"] img')!
     expect(darkPreview.getAttribute('src')).toBe(dark)
     await act(() => darkPreview.dispatchEvent(new Event('load')))
@@ -911,6 +914,33 @@ it('手机工作摘要保留行内速度，无工作步骤时不提供展开入�
     expect(host.textContent).toContain('处理中')
     expect(host.textContent).not.toContain('首个 Token 等待')
     expect(host.textContent).not.toContain('不宜直接比较')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('屏外沙箱图片挂载时不请求，进入视口时只请求缩略图', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  let notify!: (entries: { isIntersecting: boolean }[]) => void
+  const disconnect = vi.fn()
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(cb: typeof notify) { notify = cb }
+    observe() {}
+    disconnect = disconnect
+  })
+  const root = createRoot(document.createElement('div'))
+  const load = vi.fn().mockResolvedValue('data:image/jpeg;base64,AA==')
+  const url = 'sandbox:/mnt/data/large.png'
+  try {
+    await act(() => root.render(<SandboxImageLoaderContext.Provider value={load}>
+      <Markdown text={`![图](${url})`} streaming={false} />
+    </SandboxImageLoaderContext.Provider>))
+    await act(() => notify([{ isIntersecting: false }]))
+    expect(load).not.toHaveBeenCalled()
+    await act(() => notify([{ isIntersecting: true }]))
+    expect(load).toHaveBeenCalledExactlyOnceWith(url, true)
+    expect(disconnect).toHaveBeenCalled()
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

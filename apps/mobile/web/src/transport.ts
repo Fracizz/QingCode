@@ -196,6 +196,7 @@ export class MobileCodexTransport implements CodexTransport {
   replayResult(): JsonRecord {
     const result = isRecord(this.completedReplayResult) ? this.completedReplayResult : {}
     return {
+      ...(typeof result.instance === 'string' ? { instance: result.instance, sinceSeq: result.sinceSeq } : {}),
       lastSeq: this.completedReplaySeq, truncated: result.truncated !== false, isolatedReplay: true,
       ...(result.accessModes === true ? { mobileAccessModes: true } : {}),
     }

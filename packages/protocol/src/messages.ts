@@ -101,6 +101,8 @@ export type BackgroundTaskSnapshot = {
 }
 export type AgentReplayCursor = { sinceSeq: number; throughSeq?: number; approvalsAfter?: number }
 export type AgentReplayPage = {
+  /** 同一事件缓冲区的标识，避免重启后把相同序号误当成连续回放。 */
+  instance?: string
   events: { seq: number; msg: unknown }[]
   lastSeq: number
   truncated: boolean

@@ -11,6 +11,7 @@ import { useMobilePreferences } from '../mobilePreferences'
 import type { ModelPrefs } from '../models'
 import { NativeRequestError } from '../native'
 import { clearCachedHistory } from '../offlineHistory'
+import { clearSandboxImages } from '../sandboxImages'
 import { useSkills } from '../skills'
 import { connectionRepairReason, errorCode, friendlyError, makeId, parseProjects, serializeConnections, type RepairReason, type SavedChat, type ThreadSummary } from '../state'
 import { EventStreamController, reconnectDelay } from '../transport'
@@ -245,6 +246,7 @@ export function createDesktopConnection({
         ...(active ? { eventsConnected: false, eventsError: message, cachedConversation: null } : {}),
       }
     })
+    clearSandboxImages()
     void clearCachedHistory(id)
     if (get().activeId === id) {
       invalidateEventStream()
@@ -653,7 +655,6 @@ export function createDesktopConnection({
       function recoverSessions(): void {
         const epoch = eventStreamEpoch
         const desktopId = get().activeId
-        for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
         const targetsReady = get().loadTargets()
         const task = Promise.all([
           // 仅链路中断的 Agent 需要等目标状态，已就绪的会话可先恢复。

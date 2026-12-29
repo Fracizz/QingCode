@@ -41,6 +41,7 @@ import { mobileHistoryScope } from './InputHistoryDialog'
 import { Composer } from './Composer'
 import { ContextUsage } from './ContextUsage'
 import { FileActionsContext, MessageItem, type FileActions } from './MessageItem'
+import { sandboxImageLoader } from '../sandboxImages'
 import { SandboxImageLoaderContext } from './MessageMarkdown'
 import { ModelPicker } from './ModelSheet'
 import { NewSessionButton } from './NewSessionButton'
@@ -477,7 +478,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
     diffHasSourceLines: selectedAgent === 'codex',
   }), [cwd, downloadSandbox, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
-    ? (url: string) => getGateway().rpc(connection, 'mobile.image.preview', { targetId: selectedTargetId, url })
+    ? sandboxImageLoader(getGateway(), connection, selectedTargetId)
     : null, [connection, selectedTargetId])
 
   const revisionCaps = AGENT_CAPABILITIES[selectedAgent]

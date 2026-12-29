@@ -603,6 +603,8 @@ export class MockNativePort implements NativePort {
         this.codexSend({ ...params, msg: { ...msg, params: { ...inner, ...turnAccessOverride(agent, params.accessMode) } } }, agent)
         return null
       }
+      case 'mobile.traffic':
+        return []
       case 'mobile.linkDrop':
         return { ok: true }
       case 'mobile.history.open':

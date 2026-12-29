@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { pipeline } from 'node:stream'
 import { createGzip } from 'node:zlib'
+import { countResponse } from './gatewayTraffic'
 
 export const MAX_REQUEST_BYTES = 1024 * 1024
 const MIN_GZIP_CHARS = 1024
@@ -57,7 +58,7 @@ export function acceptsGzip(value: string | undefined): boolean {
   return wildcard
 }
 
-export async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
+export async function readJsonBody(req: IncomingMessage, maxBytes: number, received?: (bytes: number) => void): Promise<unknown> {
   const declared = Array.isArray(req.headers['content-length'])
     ? req.headers['content-length'][0]
     : req.headers['content-length']
@@ -78,6 +79,7 @@ export async function readJsonBody(req: IncomingMessage, maxBytes: number): Prom
     chunks.push(buffer)
   }
   if (tooLarge) throw new HttpGatewayError(413, 'payload_too_large', '请求体超过 1 MiB')
+  received?.(size)
   if (size === 0) return {}
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown
@@ -121,6 +123,7 @@ export function sendJson(
   res.setHeader('X-Content-Type-Options', 'nosniff')
   for (const [key, value] of Object.entries(headers ?? {})) res.setHeader(key, value)
   if (text.length < MIN_GZIP_CHARS || !acceptsGzip(res.req.headers['accept-encoding'])) {
+    countResponse(res, Buffer.byteLength(text))
     res.end(text)
     return
   }
@@ -131,5 +134,6 @@ export function sendJson(
   const gzip = createGzip({ level: GZIP_LEVEL })
   // 客户端中途断开时由响应的 close 事件处理，这里只负责释放压缩流。
   pipeline(gzip, res, () => undefined)
+  gzip.on('data', (chunk: Buffer) => countResponse(res, chunk.length))
   gzip.end(text)
 }
