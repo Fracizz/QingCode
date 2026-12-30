@@ -59,6 +59,12 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
       })
       return {}
     }
+    if (method === 'codex.send' && msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '翻译重试' &&
+        !('qingcodeSkipTranslation' in msg.params)) {
+      state().handleGatewayEvent({ name: 'codex.recv', payload: { targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: msg.id, error: { code: -32000, message: '翻译失败，未发送。HTTP 402', data: { code: 'translation_failed' } } } } })
+      return {}
+    }
     if (sendUnavailable && method === 'codex.send' && msg?.method === 'turn/start') {
       throw Object.assign(new Error('目标未连接'), { code: 'not_connected' })
     }
@@ -138,6 +144,16 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(state().backgroundConnectionEnabled).toBe(true)
 
     await vi.advanceTimersByTimeAsync(1500)
+    await expect(advance(state().send('翻译前一轮'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('翻译重试'), 30)).resolves.toBe(true)
+    await vi.advanceTimersByTimeAsync(2000)
+    const failedTranslation = queue()[0]!
+    expect(failedTranslation.error).toContain('402')
+    await advance(state().retryQueuedSend(undefined, false, failedTranslation.id), 1800)
+    expect(sent('翻译重试')).toHaveLength(2)
+    expect(sent('翻译重试')[1]![2]).toMatchObject({ msg: { params: { qingcodeSkipTranslation: true, clientUserMessageId: failedTranslation.id } } })
+    expect(queue()).toEqual([])
+
     sendUnavailable = true
     await expect(advance(state().send('目标短暂失联'), 100)).resolves.toBe(true)
     expect(queue()[0]?.text).toBe('目标短暂失联')
@@ -270,7 +286,7 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     state().setDraftText('手动停止等待')
     const slow = state().send('手动停止等待')
     await vi.advanceTimersByTimeAsync(4100)
-    state().slowSends![JSON.stringify([conn.id, 'local', 'codex', 't-demo'])]!()
+    state().slowSends![JSON.stringify([conn.id, 'local', 'codex', 't-demo'])]!.stop()
     expect(await slow).toBe(false)
     expect(state().draftText).toBe('手动停止等待')
     expect(state().error).toContain('停止等待')

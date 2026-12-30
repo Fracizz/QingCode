@@ -2946,7 +2946,7 @@ describe('慢连接下的结构化发送', () => {
       const sending = store().sendSide('追问', 'queue')
       await vi.advanceTimersByTimeAsync(4100)
       expect(store().slowSends?.[pendingSendKey(parent)]).toBeUndefined()
-      store().slowSends![pendingSendKey(chat)]!()
+      store().slowSends![pendingSendKey(chat)]!.stop()
       expect(await sending).toBe(false)
       expect(store().sideChats[key]?.draft).toBe('追问')
       if (edit) store().setSideDraft('新草稿')

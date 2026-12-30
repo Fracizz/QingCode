@@ -224,7 +224,11 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
   switch (type) {
     case 'userMessage': {
       const clientId = userMessageClientId(item)
-      const text = userText(item.content) || scalarText(item.text)
+      const wire = userText(item.content) || scalarText(item.text)
+      const tr = asRecord(item.qingcodeTranslation)
+      const sent = scalarText(tr?.sent)
+      const translated = tr && sent && wire.includes(sent) && typeof tr.original === 'string'
+      const text = translated ? wire.replace(sent, () => scalarText(tr.original)) : wire
       const replies = parseAsyncQuestionReply(text)
       const inputExtras = arrayOf(item.content).filter((value) => {
         const type = asRecord(value)?.type
@@ -235,6 +239,7 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       return {
         kind: 'user', id: clientId || id, text: replies ? formatAsyncQuestionReplies(replies) : text, ...userExtras(item.content),
         ...(replies ? { answeredQuestions: replies } : {}),
+        ...(translated ? { translation: { text: sent, language: scalarText(tr.language), model: scalarText(tr.model) } } : {}),
         ...(clientId ? { clientId } : {}),
         ...(steering ? { steering } : {}),
         ...(inputExtras.length ? { inputExtras } : {}),
@@ -244,7 +249,9 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
     case 'agentMessage': {
       const completedAtMs = positive(item.completedAtMs) ?? completionTime
       const questions = Array.isArray(item.questions) ? parseAsyncQuestions(id, item.questions) : []
+      const replyTranslation = scalarText(item.qingcodeReplyTranslation)
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        ...(replyTranslation ? { replyTranslation } : {}),
         // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
         ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),
         ...(questions.length ? { asyncQuestions: questions } : {}),
@@ -401,6 +408,8 @@ function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
   if (existing.kind === 'user' && candidate.kind === 'user') {
     if (candidate.pending) return existing
     if (existing.pending) return candidate
+    if (candidate.translation) return { ...existing, ...candidate }
+    if (existing.translation) return { ...existing, ...candidate, text: existing.text }
     return {
       ...existing,
       ...candidate,

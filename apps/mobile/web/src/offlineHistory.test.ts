@@ -23,7 +23,7 @@ function thread(id = address.threadId): ThreadView {
     items: [
       { kind: 'user', id: 'user', text: '历史提问', images: ['data:image/png;base64,private'], files: ['secret-file'] },
       { kind: 'command', id: 'tool', command: 'tool-with-credential', status: 'inProgress', output: 'private tool output' },
-      { kind: 'agent', id: 'agent', text: '历史回答', streaming: true },
+      { kind: 'agent', id: 'agent', text: 'Previous answer', replyTranslation: '历史回答', streaming: true },
       { kind: 'user', id: 'local-queue', text: '未确认发送', pending: true },
     ],
     turns: [{ id: 'live', startedAtMs: null, durationMs: null, itemIds: ['user', 'tool', 'agent', 'local-queue'] }],
@@ -39,7 +39,7 @@ it('断网冷开可以读取已保存的对话和阅读位置，副本不含实�
   expect(await reader.read(desktop, address)).toEqual({
     thread: {
       id: address.threadId, status: 'running', activity: 'pending', activeTurnId: null, historyCursor: null, pendingApprovals: [],
-      items: [{ kind: 'user', id: 'user', text: '历史提问' }, { kind: 'agent', id: 'agent', text: '历史回答', streaming: false }],
+      items: [{ kind: 'user', id: 'user', text: '历史提问' }, { kind: 'agent', id: 'agent', text: 'Previous answer', replyTranslation: '历史回答', streaming: false }],
       turns: [{ id: 'live', startedAtMs: null, durationMs: null, itemIds: ['user', 'agent'] }],
     },
     syncedAt: 100, partial: true, position,

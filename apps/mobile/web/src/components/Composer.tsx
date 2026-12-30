@@ -77,6 +77,7 @@ export type ComposerProps = ({
   interrupting?: boolean
   running: boolean
   sending: boolean
+  submissionVisible?: boolean
   compacting?: boolean
   /** 有待审批请求时收成一行，把高度让给审批卡片；开始输入后恢复。 */
   compact?: boolean
@@ -140,7 +141,7 @@ function fitTextarea(input: HTMLTextAreaElement) {
 }
 
 export function Composer({
-  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, compacting, compact, resizeHint, disabled, imageUnavailable,
+  draftKey, text, images = NO_IMAGES, onChangeText, onSend, onInterrupt, continueAction, interrupting, running, sending, submissionVisible, compacting, compact, resizeHint, disabled, imageUnavailable,
   project, inputRef, annotations = [], onUpdateAnnotation, onRemoveAnnotation, quoteDraft, onConfirmQuote,
   onCancelQuote, placeholder = t('和 Codex 一起工作'), toolbar, trailing, canSteer, steerHint, commands, skills, onOpenSkill, agent = 'codex',
   nativeCommands, onCommandMenuOpen, planMode, promptSuggestion, piExtensionUi, queuedEdit, historyScope = null, historyDialog, terminal,
@@ -797,7 +798,7 @@ export function Composer({
               </Button>
             )}
             {!!showSend && (
-              <SendButton running={busy} actualMode={actualMode} sending={sending} continuing={continuing}
+              <SendButton running={busy} actualMode={actualMode} sending={sending && !submissionVisible} continuing={continuing}
                 disabled={continuing ? continueAction!.disabled : !canSend}
                 canSteer={canSteer && !compacting && !commandDraft} steerHint={steerHint} canInsert={terminal?.canInsert}
                 onPress={stopGuard.pointerDown}

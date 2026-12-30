@@ -27,6 +27,7 @@ export { threadIdFrom } from './conversationPayload'
 // 手机端与渲染进程不能引入 @qn/protocol 入口（含 Node 代码），从这里转出纯逻辑模块。
 export * from '../../protocol/src/i18n'
 export * from '../../protocol/src/agents'
+export { translationEnabledFor } from '../../protocol/src/translation'
 export * from '../../protocol/src/imageTitle'
 export * from '../../protocol/src/mobile'
 export * from '../../protocol/src/account'

@@ -1,6 +1,6 @@
 import {
   acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
-  isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
+  isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   continuationMessageId, requestSubagents, sessionStatus,
   sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
@@ -158,7 +158,11 @@ export function createCodexSending({ get, set }: CodexStore, {
     }
   }
 
-  async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
+  function markSending(chat: ChatAddress, id: number, bubbleId?: string) {
+    updatePending(chat, list => list.map(item => item.id === id ? { ...item, sending: true, bubbleId, error: undefined } : item))
+  }
+
+  async function flushPending(chat: ChatAddress, retry = false, originalId?: number): Promise<void> {
     const key = pendingSendKey(chat)
     const state = get()
     if (state.threadChanges.has(key)) return
@@ -175,17 +179,18 @@ export function createCodexSending({ get, set }: CodexStore, {
     const next = state.pendingSends[key]?.[0]
     if (!session?.opened || !view || !next || submitting.has(key) || holdingPending.has(next.id)) return
     if (session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) return
+    if (originalId !== undefined && (next.id !== originalId || !isQueuedTranslationFailure(next.error))) return
     // 因上一轮中断或失败暂停的队列，在之后有一轮正常完成（用户继续或会话恢复）时自动恢复。
     const resumed = next.error === t('上一轮未完成，队列已暂停') && view.status === 'idle' && view.activity === 'completed'
     if (view.status === 'running' || (!retry && !resumed && (view.status !== 'idle' || next.error))) return
 
     submitting.add(key)
-    updatePending(chat, (list) => list.map((item) => item.id === next.id ? { ...item, sending: true, error: undefined } : item))
     const pendingUser = next.compact ? null : userItemFromInput(globalThis.crypto.randomUUID(), next.input)
+    markSending(chat, next.id, pendingUser?.id)
     if (pendingUser) addPendingUser(session.key, chat.threadId, pendingUser)
     else setCompacting(key, true)
     try {
-      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser, undefined, lateQueue(chat, next))
+      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser, undefined, lateQueue(chat, next), originalId !== undefined)
       else await startQueuedCompaction(session, chat.threadId, next.compactInstructions)
       updatePending(chat, (list) => list.filter((item) => item.id !== next.id))
     } catch (err) {
@@ -194,7 +199,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     } finally {
       submitting.delete(key)
       if (!pendingUser) setCompacting(key, false)
-      updatePending(chat, (list) => list.map((item) => item.id === next.id ? { ...item, sending: false } : item))
+      updatePending(chat, (list) => list.map((item) => item.id === next.id ? { ...item, sending: false, bubbleId: undefined } : item))
     }
     if (!get().pendingSends[key]?.[0]?.error && get().sessions[session.key]?.state.threads[chat.threadId]?.status === 'idle') {
       void flushPending(chat)
@@ -546,9 +551,9 @@ export function createCodexSending({ get, set }: CodexStore, {
       void flushPending(chat)
     },
 
-    retryPendingSend: (chat) => {
+    retryPendingSend: (chat, originalId) => {
       void ensureOpen(chat.targetId, chat.agent).then((ok) => {
-        if (ok) void flushPending(chat, true)
+        if (ok) void flushPending(chat, true, originalId)
         else pausePending(chat, t('连接未就绪，请重新连接后继续'))
       })
     },
@@ -587,8 +592,8 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
       submitting.add(key)
-      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
       const pendingUser = pendingSteerItem(chat.agent, globalThis.crypto.randomUUID(), item.input)
+      markSending(chat, id, pendingUser.id)
       addPendingUser(session.key, chat.threadId, pendingUser)
       const record: SteerRecord = {
         chat, clientId: pendingUser.id, turnId: plan.turnId,
@@ -612,12 +617,12 @@ export function createCodexSending({ get, set }: CodexStore, {
           const activity = get().sessions[session.key]?.state.threads[chat.threadId]?.activity
           const stopped = activity === 'interrupted' || activity === 'failed'
           const error = stopped ? t('上一轮未完成，队列已暂停') : item.error
-          updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+          updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, bubbleId: undefined, error } : entry))
           set({ notice: t('当前无法引导，消息继续排队') })
           return false
         }
         const error = friendlyError(err, t('引导未成功，排队消息已保留'))
-        updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+        updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, bubbleId: undefined, error } : entry))
         return false
       } finally {
         submitting.delete(key)
@@ -643,8 +648,8 @@ export function createCodexSending({ get, set }: CodexStore, {
       submitting.add(key)
       // 这次中断是为了换上新消息，不能按“上一轮未完成”暂停队列。
       replacing.add(key)
-      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
       const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), item.input)
+      markSending(chat, id, pendingUser.id)
       let stopped = false
       try {
         await interruptAndWait(session, chat.threadId, turnId)
@@ -663,7 +668,7 @@ export function createCodexSending({ get, set }: CodexStore, {
         // 没送出的消息本来要优先发送：放到队首并暂停，等用户确认。
         updatePending(chat, (list) => {
           const failed = list.find((entry) => entry.id === id)
-          return failed ? [{ ...failed, sending: false, error }, ...list.filter((entry) => entry.id !== id)] : list
+          return failed ? [{ ...failed, sending: false, bubbleId: undefined, error }, ...list.filter((entry) => entry.id !== id)] : list
         })
         return false
       } finally {
@@ -701,7 +706,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       let forked: true | undefined
       let pendingUser: PendingUser | null = null
       submitting.add(key)
-      updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: true, error: undefined } : entry))
+      markSending(chat, id)
       if (sideKey) {
         const side = previousSide ?? newSideChat(chat, cwd)
         set((state) => ({ sideChats: { ...state.sideChats, [sideKey]: { ...side, busy: true } } }))
@@ -776,7 +781,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       } catch (err) {
         if (created && pendingUser) removePendingUser(session.key, [created], pendingUser.id)
         const error = friendlyError(err, created ? t('新对话已创建但消息未发送，排队消息已保留') : t('新对话发送失败，排队消息已保留'))
-        updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, error } : entry))
+        updatePending(chat, (list) => list.map((entry) => entry.id === id ? { ...entry, sending: false, bubbleId: undefined, error } : entry))
         if (created && sideKey) patchSide(sideKey, { error })
         else if (created && isMainChat(get(), { ...chat, threadId: created })) set({ error })
         return false

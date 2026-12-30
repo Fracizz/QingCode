@@ -638,3 +638,29 @@ it.each(['完整', '回放精简', '实例更换', '游标不符', '旧网关'] 
     await teardown()
   }
 })
+
+it.each(['codex', 'claude', 'pi'] as const)('%s applies a delayed title only to the matching thread', async agent => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; params?: { agent?: string } }
+    if (method === 'server.req' && request.method === 'codex.open' && request.params?.agent === 'pi') return { lastSeq: 0 }
+    return actualRpc(...args)
+  })
+  try {
+    const project = { id: 'p-local', targetId: 'local', path: '/project', name: '项目', lastOpenedAt: 0 }
+    const creating = state().newThread(agent, { project, projects: [project], threads: [] })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(creating).resolves.toBe(true)
+    const threadId = state().selectedThreadId!
+    const row = { agent, id: threadId, title: 'Login review', preview: '', updatedAt: 1, cwd: '/project' }
+    useApp.setState({ threads: [row, { ...row, agent: agent === 'pi' ? 'codex' : 'pi' }] })
+    state().handleGatewayEvent({ name: 'codex.recv', payload: { targetId: 'local', agent, seq: null,
+      msg: { method: 'thread/name/updated', params: { threadId, threadName: '登录检查' } } } })
+    expect(state().threads.map(thread => thread.title)).toEqual(['登录检查', 'Login review'])
+  } finally {
+    await teardown()
+  }
+})

@@ -71,8 +71,8 @@ export function createCodexTurns({ get, set }: CodexStore, {
       view: () => get().sessions[session.key]?.state.threads[threadId],
       slow: (stop?: () => void) => set(state => {
         const slowSends = { ...state.slowSends }
-        if (stop) slowSends[key] = stop
-        else delete slowSends[key]
+        if (stop) slowSends[key] = { clientId, stop }
+        else if (slowSends[key]?.clientId === clientId) delete slowSends[key]
         return { slowSends }
       }),
     }
@@ -80,7 +80,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
 
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
-    onSubmit?: () => void, late?: (message: string) => void,
+    onSubmit?: () => void, late?: (message: string) => void, skipTranslation = false,
   ) {
     const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
     if (quotaCheck) await quotaCheck
@@ -134,9 +134,9 @@ export function createCodexTurns({ get, set }: CodexStore, {
       }
       const { turn, turnId } = await sendWithReceipt({ ...receipt, recoverUnsent }, () => access
         ? session.rpc.request('turn/start', {
-          threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId,
+          threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId, ...(skipTranslation && { qingcodeSkipTranslation: true }),
         })
-        : sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId))
+        : sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId, skipTranslation))
       if (get().sessions[session.key]?.rpc !== session.rpc) return turnId
       if (confirmed) {
         patchSession(session.key, (value) => ({

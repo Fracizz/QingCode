@@ -12,19 +12,20 @@ export async function loadHubWeb(directory: string, device: HubDevice): Promise<
   if (host.endsWith('.qnhub.invalid') || !/^[a-f0-9]{32}$/.test(id) || !host.startsWith(id + '.') ||
       host.length > 251 || !/^[a-z0-9.-]+$/.test(host)) return
   const hostname = 'w-' + host
-  const origin = new URL('https://' + hostname + ':' + port).origin
+  const httpOrigin = new URL('http://' + hostname + ':' + port).origin
+  const proxyOrigin = 'https://' + hostname
   const certFile = join(directory, 'hub-web-cert.pem')
   const keyFile = join(directory, 'hub-web-key.pem')
-  const status = { origin, certFile, keyFile, ready: false }
+  const status = { origin: httpOrigin, httpOrigin, proxyOrigin }
   try {
     const [cert, key] = await Promise.all([readFile(certFile), readFile(keyFile)])
     const leaf = new X509Certificate(cert)
     if (leaf.checkHost(hostname, { wildcards: false, subject: 'never' }) !== hostname ||
         Date.parse(leaf.validFrom) > Date.now() || Date.parse(leaf.validTo) <= Date.now()) return { status }
     const context = createSecureContext({ cert, key, minVersion: 'TLSv1.2' })
-    return { status: { ...status, ready: true }, context }
+    return { status: { ...status, origin: new URL('https://' + hostname + ':' + port).origin }, context }
   } catch {
-    // 缺文件、证书过期或密钥不匹配时只关闭浏览器入口。
+    // Existing installations may still serve HTTPS directly.
     return { status }
   }
 }

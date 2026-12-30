@@ -1,6 +1,7 @@
 import type { JsonRpcId } from '@qn/protocol'
 
 interface ForwardOptions {
+  translation?: import('./translation/history').TranslationCall
   claimsThread?: boolean
   threadList?: boolean
   submissionKey?: string
@@ -36,6 +37,8 @@ export class IdMapper {
     this.byDaemonId.set(daemonId, { clientId, originalId, daemonId, ...options })
     return daemonId
   }
+
+  has(daemonId: string) { return this.byDaemonId.has(daemonId) }
 
   take(daemonId: unknown): ForwardedRequest | undefined {
     if (typeof daemonId !== 'string') return undefined

@@ -105,6 +105,7 @@ export type MobileOperationReceipt =
 /** 手机 server.req 白名单。fs.read 是兼容入口，由网关转成受限的项目预览。 */
 export const MOBILE_SERVER_METHODS = [
   'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
+  'translation.read', 'translation.toggle', 'translation.skip', 'translation.cancel',
   'thread.later.set', 'thread.search', 'thread.search.cancel', 'git.pr.status',
   'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'thread.attention.dismiss', 'fs.read',
   'schedule.continuation.get', 'schedule.continuation.enable', 'schedule.continuation.cancel',

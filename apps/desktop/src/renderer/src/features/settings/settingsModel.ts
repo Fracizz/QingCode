@@ -400,7 +400,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'translation' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
 
 // i18n-ignore: “连接”作动词时译为 Connect，分区名和侧栏入口单独用 Connections
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -409,7 +409,7 @@ export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 const AGENTS_LABEL = getLocale() === 'en' ? 'Agent' : '智能体'
 
 /** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
-const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage'])
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage', 'translation'])
 
 export const SETTINGS_SECTIONS: ReadonlyArray<{
   id: SettingsSectionId
@@ -421,6 +421,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'translation', label: t('消息翻译'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 订阅额度和历史用量'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
@@ -581,6 +582,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'agents',
     title: t('对话预设'),
     keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'translation',
+    section: 'translation',
+    title: t('配置节点翻译服务'),
+    keywords: ['翻译模型', '自动翻译', '消息翻译', '密钥', 'OpenCode', 'API Key', 'translation', 'translate'], // i18n-ignore: bilingual search
   },
   {
     id: 'agents',

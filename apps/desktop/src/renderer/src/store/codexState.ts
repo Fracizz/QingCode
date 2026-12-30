@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand'
 import type {
   AddedQueueAttachment, ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
-  MessageRevisionMode, SendMode, SessionStatus, TrackedSteer, TurnOverrides, UserInput,
+  MessageRevisionMode, SendMode, SessionStatus, SlowSend, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
 import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -24,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
+  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -57,6 +57,8 @@ export type PendingUser = Extract<ItemView, { kind: 'user' }>
 
 export type PendingSend = {
   id: number
+  /** Same-thread optimistic bubble for this dispatch attempt only. */
+  bubbleId?: string
   text: string
   input: UserInput[]
   overrides: TurnOverrides
@@ -310,7 +312,7 @@ export type CodexState = {
   threadLists: Record<string, ThreadListState>
   /** 主聊变更按 pendingSendKey 互斥，侧栏与发送、侧聊共用同一份状态。 */
   threadChanges: ReadonlyMap<string, ThreadChange>
-  slowSends?: Record<string, () => void>
+  slowSends?: Record<string, SlowSend>
   sending: boolean
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
   sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null
@@ -368,7 +370,7 @@ export type CodexState = {
   removePendingSend: (chat: ChatAddress, id: number) => void
   /** 把排队消息移到另一条之前或之后；正在发送的消息保持原位。 */
   movePendingSend: (chat: ChatAddress, id: number, anchorId: number, placement: 'before' | 'after') => void
-  retryPendingSend: (chat: ChatAddress) => void
+  retryPendingSend: (chat: ChatAddress, originalId?: number) => void
   /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
   holdPendingSend: (chat: ChatAddress, id: number) => ((resume?: boolean) => void) | null
   /** 修改排队消息正文、技能和图片；需先 holdPendingSend。 */

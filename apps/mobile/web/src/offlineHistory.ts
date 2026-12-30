@@ -78,7 +78,8 @@ function offlineItem(item: ItemView): ItemView | undefined {
   }
   if (item.kind === 'agent') {
     const { completedAtMs, review } = item
-    return { kind: 'agent', id, text: shorten(item.text), streaming: false, completedAtMs, review }
+    return { kind: 'agent', id, text: shorten(item.text), streaming: false, completedAtMs, review,
+      ...(item.replyTranslation && { replyTranslation: shorten(item.replyTranslation) }) }
   }
   if (item.kind === 'reasoning') return { kind: 'reasoning', id, summary: shorten(item.summary), streaming: false }
 }

@@ -6,6 +6,7 @@ import {
   FolderSync,
   HardDrive,
   Info,
+  Languages,
   Network,
   Palette,
   Plus,
@@ -28,6 +29,7 @@ import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
 import { StorageSection } from './StorageSection'
+import { TranslationSection } from './TranslationSection'
 import { TerminalSection } from './TerminalSection'
 import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
@@ -61,6 +63,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Palette size={15} />
     case 'agents':
       return <Bot size={15} />
+    case 'translation':
+      return <Languages size={15} />
     case 'terminal':
       return <SquareTerminal size={15} />
     case 'connections':
@@ -133,6 +137,8 @@ export function SettingsPage({
         return <AppearanceSection visible={visible} />
       case 'agents':
         return <AgentSection visible={visible} searching={searching} onCheckAgents={onCheckAgents} />
+      case 'translation':
+        return <TranslationSection onConnectTarget={onConnectTarget} />
       case 'terminal':
         return <TerminalSection visible={visible} />
       case 'connections':

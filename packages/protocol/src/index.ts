@@ -1,3 +1,4 @@
+export * from './translation'
 export { PROTOCOL_VERSION, MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, MAX_FRAME_BYTES } from './constants'
 export { acceptServerProtocol, describeServerProtocolIssue, isProtocolNumber, negotiateClientProtocol } from './protocolCompat'
 export type { ProtocolCompat, ProtocolIssue } from './protocolCompat'

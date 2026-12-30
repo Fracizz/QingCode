@@ -83,7 +83,7 @@ function TurnErrorDetails({ error, retrying = false, retry, interrupted, continu
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-qn-muted">
             {continueAction && <button type="button" {...continueAction}
-              className="qn-button-subtle gap-1">
+              className="qn-button-subtle inline-flex items-center gap-1 whitespace-nowrap">
               <Play size={12} aria-hidden />{t('继续')}
             </button>}
             {preview !== undefined && (

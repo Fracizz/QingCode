@@ -71,9 +71,14 @@ func (h *hub) serveShared(listener *routedListener, controlSlots chan struct{}) 
 }
 
 func (h *hub) routeShared(conn net.Conn, listener *routedListener, controlSlots chan struct{}) {
-	head := readTLSFirstByte(conn)
+	head := readFirstByte(conn)
 	if head == nil {
 		_ = conn.Close()
+		return
+	}
+	if head[0] != 0x16 {
+		d, prefix := h.readWebRoute(conn, head)
+		h.routePublic(conn, d, prefix)
 		return
 	}
 	name, prefix, parsed := readServerName(conn, head)
@@ -94,7 +99,10 @@ func (h *hub) routeShared(conn net.Conn, listener *routedListener, controlSlots 
 		}
 		return
 	}
-	d := h.deviceForSNI(name)
+	h.routePublic(conn, h.deviceForSNI(name), prefix)
+}
+
+func (h *hub) routePublic(conn net.Conn, d *deviceState, prefix []byte) {
 	if d == nil {
 		_ = conn.Close()
 		return

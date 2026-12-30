@@ -1,8 +1,10 @@
+import { TranslationError } from './translation/provider'
+import type { TranslationCall } from './translation/history'
 import path from 'node:path'
 import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
 import { randomUUID } from 'node:crypto'
 import type { NotificationSnapshot } from '@qn/protocol'
-import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, OUTGOING_TRANSLATION_METHOD, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -27,6 +29,7 @@ export class AgentStream {
 }
 
 export interface AgentHostHub {
+  translation?: import('./translation/service').TranslationService
   stream?: AgentStream
   namespace?: string
   claim?(threadId: string): void
@@ -316,7 +319,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'request') {
       const originalId = msg.id as JsonRpcId
       const method = msg.method as string
-      const outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
+      let outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
       if (!outgoing) {
         this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: DIRECT_AGENT_FORBIDDEN } })
         return
@@ -338,11 +341,19 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         })
         return
       }
+      let skipTranslation = false
+      // A retry can opt out for just this submission. Never pass QingCode control fields to the Agent.
+      if (method === 'turn/start' && isRecord(outgoing.params) && 'qingcodeSkipTranslation' in outgoing.params) {
+        const { qingcodeSkipTranslation, ...params } = outgoing.params
+        skipTranslation = qingcodeSkipTranslation === true
+        outgoing = { ...outgoing, params }
+      }
       const params = isRecord(outgoing.params) ? outgoing.params : undefined
       const threadId = params?.threadId
       // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
       const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
         (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      if (method === 'thread/name/set' && typeof threadId === 'string') this.hub.translation?.manualTitle(this.eventName, threadId)
       const userId = params?.clientUserMessageId
       const submissionKey = method === 'turn/start' && typeof threadId === 'string' && threadId.length <= 512 &&
         typeof userId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId)
@@ -353,7 +364,13 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         } } })
         return
       }
+      const translation: TranslationCall | undefined = this.hub.translation &&
+        (method.startsWith('thread/') || method === 'turn/start' || method === 'turn/steer')
+        ? { method, threadId: typeof threadId === 'string' ? threadId : '',
+          id: typeof userId === 'string' ? userId : undefined, ephemeral: params?.ephemeral === true,
+          lastTurnId: typeof params?.lastTurnId === 'string' ? params.lastTurnId : undefined } : undefined
       const daemonId = this.ids.allocate(clientId, originalId, {
+        translation,
         threadList: method === 'thread/list',
         claimsThread: method === 'thread/start' || method === 'thread/fork' || method === 'thread/resume',
         submissionKey,
@@ -369,7 +386,28 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         if (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value!)
       }
       if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
-      this.sendToAgent({ ...outgoing, id: daemonId })
+      const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
+        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation, startedAt => {
+          this.emit({ method: OUTGOING_TRANSLATION_METHOD, params: {
+            threadId: translation.threadId, clientUserMessageId: translation.id, startedAt,
+          } })
+        }) : undefined
+      if (prepared) {
+        const release = () => {
+          if (submissionKey && this.submissions.get(submissionKey)?.requestId === daemonId) this.submissions.delete(submissionKey)
+        }
+        void prepared.then(input => {
+          // A detached client has lost its submit intent. Do not start a new turn in the background.
+          if (this.closed || !this.ids.has(daemonId)) return release()
+          this.sendToAgent({ ...outgoing, params: input, id: daemonId })
+        }).catch(error => {
+          release()
+          if (this.closed || !this.ids.has(daemonId)) return
+          const detail = error instanceof TranslationError ? error.message : '请检查节点翻译配置和存储'
+          this.emit({ id: daemonId, error: { code: -32000,
+            message: `翻译失败，未发送。${detail}`, data: { code: 'translation_failed' } } })
+        })
+      } else this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
     if (this.closed) return
@@ -452,6 +490,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         this.threadUsage.history(this.turnTiming.history(this.markLostTurn(msg.result, forwarded.historyThreadId), forwarded.historyThreadId)),
         forwarded.historyThreadId,
       )
+      const call = forwarded.translation ?? (forwarded.historyThreadId
+        ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
+      if (call && !msg.error) {
+        try { this.hub.translation?.response(this.eventName, call, result, note => queueMicrotask(() => this.emit(note))) }
+        catch { this.hub.log('Translation history could not be loaded', 'warn') }
+      }
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
@@ -475,6 +519,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
 
     if (kind === 'notification') {
+      if (msg.method === 'item/started' || msg.method === 'item/completed' ||
+        msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' || msg.method === 'thread/deleted' ||
+        msg.method === 'thread/name/updated') {
+        try { this.hub.translation?.notification(this.eventName, msg, note => queueMicrotask(() => this.emit(note))) }
+        catch { this.hub.log('Translation history could not be updated', 'warn') }
+      }
       msg = this.turnTiming.notification(msg)
       this.threadUsage.notification(msg)
     } else if (kind === 'request' && isRecord(msg.params)) {

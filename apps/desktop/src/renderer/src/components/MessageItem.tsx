@@ -14,6 +14,7 @@ import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
+import { ReplyTranslation } from './ReplyTranslation'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
@@ -96,6 +97,7 @@ type MessageItemProps = {
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: EditMessage
   imageSupport?: ImageSupport
+  stopWaiting?: () => void
   revisionScope?: string
   continueAction?: ContinueAction
   retryAction?: ContinueAction
@@ -121,16 +123,18 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, stopWaiting, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
+        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} stopWaiting={stopWaiting} continueAction={continueAction}
         retryAction={retryAction} onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()
-        ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
-          completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />
+        ? <ReplyTranslation key={item.id} item={item}>
+          {text => <AgentMessage id={item.id} text={text} model={item.model} streaming={item.streaming === true}
+            completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />}
+        </ReplyTranslation>
         : null
     case 'reasoning':
       return (

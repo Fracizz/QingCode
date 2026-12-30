@@ -5,7 +5,7 @@ import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions }
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { submissionBubbleId, searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -20,7 +20,10 @@ import { currentDownload, startProjectDownload, trackDownload } from '../downloa
 import { sandboxDownloadLocation, projectRpc } from '../projectApi'
 import { basename } from '../fileLinks'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
-import { getGateway } from '../client'
+import { getGateway, serverRpc } from '../client'
+import { onServerEvt } from '../store'
+import { TranslationButton } from '../../../../desktop/src/renderer/src/components/Translation'
+import type { MobileServerRequest } from '@qn/codex-client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
@@ -177,7 +180,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const thread = useApp((s) => s.threads.find((item) => item.id === selectedThreadId && item.agent === selectedAgent))
   const preferences = useWorkspacePreferences()
   const sending = useApp((s) => s.sending)
-  const stopWaiting = useApp(state => {
+  const slowSend = useApp(state => {
     const address = selectedSendAddress(state)
     return address ? state.slowSends?.[sendKey(address)] : undefined
   })
@@ -300,15 +303,14 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const pendingUser = submitting || relayId ? items.findLast((item) =>
     (submitting || item.id === relayId) && item.kind === 'user' && item.pending && !item.pendingSteer && !item.sendError &&
     !(firstSendConfirmed && item.id === sendPreview?.id)) : undefined
-  const submittingId = running ? undefined : pendingUser?.id
+  const waitingId = slowSend && submissionBubbleId(items, slowSend.clientId)
+  const submittingId = waitingId ?? (running ? undefined : pendingUser?.id)
   const syncing = !!(selectedThreadId && (cached || session?.linkInterrupted))
   // 空闲发送也会先入库再交给电脑。正文回显可能早于代发回执，两个阶段都按同一消息 ID 去重。
   const queueBubbleId = useMemo(() => {
     if (!eventsConnected || syncing || !queueHead || queueHead.error) return
     if (preview?.id !== queueHead.id && !queueHead.sending && !queueHead.relayPending) return
-    const bubble = items.findLast((item) => item.kind === 'user' && !item.pendingSteer && !item.sendError &&
-      (item.id === queueHead.id || item.clientId === queueHead.id))
-    return bubble ? queueHead.id : undefined
+    return submissionBubbleId(items, queueHead.id) ? queueHead.id : undefined
   }, [eventsConnected, syncing, queueHead, preview?.id, items])
   const syncError = syncing && !versionIncompatible ? session?.recoveryError ?? session?.openError ??
     (cached && !openingCurrent && !session?.linkInterrupted ? t('对话同步未完成') : null) : null
@@ -765,7 +767,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               view={view} questionRecord={questions.record} requestRecord={questions.request} selectedAgent={selectedAgent} activeItemIds={activeItemIds} fileActions={fileActions}
               currentStopKey={currentStopKey} canContinue={canContinue} continueTurn={continueTurn}
               interrupted={interrupted} turnError={currentError} retry={retry}
-              submittingId={submittingId} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
+              submittingId={submittingId} stopWaiting={waitingId ? slowSend?.stop : undefined} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
                 ? () => void cancelLocalDraftSend() : undefined}
               onQuote={(text) => setQuote({ key: chatKey, text })}
               onReply={previewKey && !needsRepair && !terminalLink ? (text) => {
@@ -785,7 +787,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           !terminalLink && !terminalHibernated && selectedAgent !== 'pi' &&
           <LimitContinuation key={chatKey} connection={connection} targetId={selectedTargetId} agent={selectedAgent}
             threadId={selectedThreadId} cwd={!untrusted && project?.trusted !== false ? project?.path : undefined} />}
-        {stopWaiting && <Note message={t('消息确认较慢，仍在等待…')} actionLabel={t('停止等待')} onAction={stopWaiting} />}
+        {slowSend && !waitingId && <Note message={t('等待确认…')} actionLabel={t('停止等待')} onAction={slowSend.stop} />}
         {pendingDraft && (pendingDraft.error || !eventsConnected) && (
           <div className="border-t border-qn-divider bg-qn-panel px-3 py-2 empty:hidden">
             <Note key={chatKey} tone={pendingDraft.error ? 'warn' : undefined} message={pendingDraft.error ?? t('联网后发送')}
@@ -827,6 +829,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           interrupting={stopping}
           running={running}
           sending={sending}
+          submissionVisible={!!submittingId}
           compacting={compacting}
           compact={approvals.some((approval) => !approval.questions?.length)}
           disabled={!selectedTargetId || !!localDraft?.pending || !!needsRepair || !!terminalLink}
@@ -855,6 +858,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           } : undefined}
           toolbar={
             <>
+              {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
+                <TranslationButton mobile key={chatKey} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
+                  request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
+                  subscribe={load => onServerEvt((desktop, id, name) => {
+                    if (desktop === connection.id && id === selectedTargetId && name === 'translation.changed') load()
+                  })}
+                  dialog={(body, close) => <Dialog title={t('消息翻译')} onClose={close}>{body}</Dialog>} />}
               {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && (selectedThreadId || localDraft) && selectedAgent !== 'pi' && (
                 <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}

@@ -54,7 +54,7 @@ export function parseHubLoginCode(input: unknown): HubCredentials {
 }
 
 export function parseHubDevice(value: unknown): HubDevice {
-  const { user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
+  const { webHttp, user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
   if (typeof id !== 'string' || !id || id.length > 128 || typeof name !== 'string' || !name ||
       name.length > 255 || typeof host !== 'string' || host !== host.trim() || !isValidHost(host) ||
       typeof port !== 'number' || parsePort(port) === null || typeof fingerprint !== 'string' ||
@@ -65,6 +65,7 @@ export function parseHubDevice(value: unknown): HubDevice {
   }
   return {
     ...(typeof user === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(user) ? { user } : {}),
+    ...(webHttp === true ? { webHttp: true } : {}),
     id, name, host, port, fingerprint, online, lastSeenAt, bytes,
   }
 }

@@ -86,6 +86,7 @@ export type ItemView =
       kind: 'user'
       id: string
       clientId?: string
+      translation?: { text: string; language: string; model: string }
       steering?: 'currentTurn' | 'nextTurn'
       text: string
       answeredQuestions?: AnsweredQuestion[]
@@ -101,6 +102,8 @@ export type ItemView =
       sentAt?: number
       /** 本地先渲染的占位消息，收到服务端回显后替换。 */
       pending?: boolean
+      /** Start time of a translation request for this pending message. */
+      translatingSince?: number
       /** 发送出错时保留本地消息，迟到的同 ID 回显仍可确认送达。 */
       sendError?: 'failed' | 'unconfirmed'
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
@@ -108,7 +111,7 @@ export type ItemView =
       /** Agent 已受理提交，正文还没回显。引导要等当前步骤结束才会被读取。 */
       accepted?: true
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
@@ -185,7 +188,9 @@ export function failActiveThreads(state: ConversationState, error: string): Conv
 
 function endActiveThreads(state: ConversationState, error: string, activity: 'failed' | 'interrupted'): ConversationState {
   const active = (thread: ThreadView) => thread.status === 'running' || thread.pendingApprovals.length > 0
-  const affected = Object.values(state.threads).filter((thread) => active(thread) || thread.backgroundTasks?.length || thread.promptSuggestion)
+  const translating = (item: ItemView): item is Extract<ItemView, { kind: 'user' }> => item.kind === 'user' && item.translatingSince !== undefined
+  const affected = Object.values(state.threads).filter(thread => active(thread) || thread.backgroundTasks?.length ||
+    thread.promptSuggestion || thread.items.some(translating))
   if (!affected.length) return state
   const threads = { ...state.threads }
   for (const thread of affected) {
@@ -201,6 +206,7 @@ function endActiveThreads(state: ConversationState, error: string, activity: 'fa
     // 后台任务随 Agent 进程结束，进程没了就不会再发清空通知。
     delete next.backgroundTasks
     delete next.promptSuggestion
+    if (next.items.some(translating)) next.items = next.items.map(item => translating(item) ? { ...item, translatingSince: undefined } : item)
     threads[thread.id] = next
   }
   return { threads }
@@ -293,7 +299,7 @@ export function acceptOptimisticUser(s: ConversationState, threadId: string, ite
   const item = thread?.items[index]
   if (!thread || item?.kind !== 'user') return s
   const items = thread.items.slice()
-  items[index] = { ...item, accepted: true, sendError: undefined }
+  items[index] = { ...item, accepted: true, sendError: undefined, translatingSince: undefined }
   return withThread(s, threadId, (view) => ({ ...view, items }))
 }
 
@@ -306,7 +312,7 @@ export function markOptimisticUserFailed(
     const item = thread.items[index]
     if (item?.kind !== 'user') return thread
     const items = thread.items.slice()
-    items[index] = { ...item, pendingSteer: undefined, sendError }
+    items[index] = { ...item, pendingSteer: undefined, translatingSince: undefined, sendError }
     return { ...thread, items }
   })
 }

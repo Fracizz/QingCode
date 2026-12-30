@@ -48,12 +48,14 @@ func (h *hub) servePublic(listener net.Listener, port int) error {
 }
 
 func (h *hub) acceptPublic(conn net.Conn, d *deviceState) {
-	head := readTLSFirstByte(conn)
+	head := readFirstByte(conn)
 	if head == nil {
 		_ = conn.Close()
 		return
 	}
-	if h.cfg.domain != "" {
+	if head[0] != 0x16 {
+		d, head = h.readWebRoute(conn, head)
+	} else if h.cfg.domain != "" {
 		name, buffered, parsed := readServerName(conn, head)
 		if parsed {
 			d = h.deviceForSNI(name)
@@ -63,15 +65,38 @@ func (h *hub) acceptPublic(conn net.Conn, d *deviceState) {
 	h.queuePublic(conn, d, head)
 }
 
-func readTLSFirstByte(conn net.Conn) []byte {
+func readFirstByte(conn net.Conn) []byte {
 	if err := conn.SetReadDeadline(time.Now().Add(probeTimeout)); err != nil {
 		return nil
 	}
 	var prefix [1]byte
-	if _, err := io.ReadFull(conn, prefix[:]); err != nil || prefix[0] != 0x16 {
+	if _, err := io.ReadFull(conn, prefix[:]); err != nil {
 		return nil
 	}
 	return prefix[:]
+}
+
+func (c config) webHTTP() bool {
+	return c.domain != "" && !strings.HasSuffix(c.domain, ".qnhub.invalid")
+}
+
+// Inspect only the first request headers for routing. Replay all bytes, including
+// any body or WebSocket data already buffered, through the existing relay.
+func (h *hub) readWebRoute(conn net.Conn, first []byte) (*deviceState, []byte) {
+	if !h.cfg.webHTTP() || first[0] < 'A' || first[0] > 'Z' {
+		return nil, nil
+	}
+	var captured bytes.Buffer
+	input := io.LimitReader(io.MultiReader(bytes.NewReader(first), conn), 64*1024)
+	req, err := http.ReadRequest(bufio.NewReader(io.TeeReader(input, &captured)))
+	if err != nil || req.URL.IsAbs() || (req.URL.Path != "/web" && !strings.HasPrefix(req.URL.Path, "/web/")) {
+		return nil, nil
+	}
+	host, _, _ := strings.Cut(strings.ToLower(req.Host), ":")
+	if !strings.HasPrefix(host, "w-") {
+		return nil, nil
+	}
+	return h.deviceForSNI(host), captured.Bytes()
 }
 
 func (h *hub) deviceForSNI(name string) *deviceState {

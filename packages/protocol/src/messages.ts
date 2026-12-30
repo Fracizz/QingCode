@@ -1,3 +1,4 @@
+import type { TranslationRequest } from './translation'
 import type { PreviewMethods } from './preview'
 import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
@@ -124,7 +125,7 @@ export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 /** 目标机盘符或挂载点。容量按字节计，total 为已用加用户可用空间。 */
 export type DiskUsage = { path: string; used: number; total: number }
 
-export interface ServerMethods extends PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
+export interface ServerMethods extends TranslationRequest, PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
   ping: { params: void; result: {
     serverVersion: string
     protocol: number

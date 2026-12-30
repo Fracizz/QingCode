@@ -1,10 +1,12 @@
+import { TranslationDetail, TranslationProgress, translationLanguageLabel } from '../../../../desktop/src/renderer/src/components/Translation'
+import { copyWithFeedback } from '../clipboard'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { imageFile } from '../../../../desktop/src/renderer/src/features/composer/draftClipboard'
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
-import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Languages, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
@@ -59,7 +61,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   onOpenRewindMenu?: () => void
   resendNote?: MessageRevisionNote
   revisionScope?: string
-  submission?: { onCancel?: () => void }
+  submission?: { onCancel?: () => void; stopWaiting?: () => void }
   continueAction?: ContinueAction
   /** 发送失败（未写出回车）时原样重发。 */
   retryAction?: ContinueAction
@@ -69,6 +71,8 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
+  const [translationOpen, setTranslationOpen] = useState(false)
+  const translation = edit ? undefined : item.translation
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
@@ -169,7 +173,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
     <div className="qn-user-message">
       <div className="flex flex-col items-end">
       {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
-      {item.pendingSteer ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
+      {item.pendingSteer && !submission?.stopWaiting && item.translatingSince === undefined ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
         <LoadingIcon size={12} className="motion-reduce:animate-none" />{t('等待读取引导…')}
       </span> : item.steering && <span className="mb-1 text-xs text-qn-muted">
         {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
@@ -241,19 +245,28 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       )}
       </div>
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(submission || timestamp || body.trim() || startEdit || continueAction) && (
+      {(submission || item.translatingSince !== undefined || timestamp || body.trim() || translation || startEdit || continueAction) && (
         <div className="qn-user-actions">
-          {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
+          {submission?.stopWaiting ? <>
+            <span role="status" className="inline-flex items-center gap-1.5 text-xs text-qn-muted">
+              <LoadingIcon size={12} />{t('等待确认…')}
+            </span>
+            <Button variant="ghost" className="qn-user-action" onClick={submission.stopWaiting}>{t('停止等待')}</Button>
+          </> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {body.trim() && <MessageCopyButton text={body} label={t('复制消息')} className="qn-user-action" />}
+          {translation && <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('查看译文')}
+            aria-haspopup="dialog" aria-expanded={translationOpen} onClick={() => setTranslationOpen(true)}>
+            <Languages size={15} aria-hidden />
+          </Button>}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />
             </Button>
           )}
-          {submission?.onCancel && (
+          {submission?.onCancel && !submission.stopWaiting && (
             <Button variant="ghost" className="qn-user-action" onClick={submission.onCancel}>{t('取消发送')}</Button>
           )}
           {continueAction && (
@@ -263,6 +276,10 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           )}
         </div>
       )}
+      {translation && translationOpen && <Dialog title={t('译文 · {language}', { language: translationLanguageLabel(translation.language) })}
+        onClose={() => setTranslationOpen(false)}>
+        <TranslationDetail value={translation} copy={(text, from) => copyWithFeedback(text, { from })} />
+      </Dialog>}
       <MessageActions text={item.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>

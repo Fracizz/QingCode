@@ -13,6 +13,7 @@ export type PairFailureState = {
 }
 
 export type MobileDeviceRecord = {
+  browser?: true
   id: string
   name: string
   tokenHash: string
@@ -112,6 +113,7 @@ export function publicDevice(device: MobileDeviceRecord): MobileDevice {
     pairedAt: device.pairedAt,
     lastSeenAt: device.lastSeenAt,
     lastIp: device.lastIp,
+    ...(device.browser ? { browser: true as const } : {}),
     ...(device.workbench ? { workbench: true as const } : {}),
   }
 }
@@ -137,6 +139,7 @@ export function parseDeviceRecords(raw: unknown): MobileDeviceRecord[] {
       pairedAt,
       lastSeenAt,
       lastIp: typeof lastIp === 'string' ? lastIp : '',
+      ...(item.browser === true ? { browser: true as const } : {}),
       ...(workbench === true ? { workbench: true as const } : {}),
     })
   }
@@ -187,7 +190,7 @@ export class DeviceStore {
     )
   }
 
-  async add(input: { name: unknown; ip: string; now?: number; token?: string }): Promise<{
+  async add(input: { browser?: boolean; name: unknown; ip: string; now?: number; token?: string }): Promise<{
     token: string
     device: MobileDevice
   }> {
@@ -198,6 +201,7 @@ export class DeviceStore {
         now: input.now ?? this.now(),
         ...(input.token ? { token: input.token } : {}),
       })
+      if (input.browser) created.device.browser = true
       await this.commit([...devices, created.device])
       return { token: created.token, device: publicDevice(created.device) }
     })
@@ -219,7 +223,7 @@ export class DeviceStore {
    * 全表比较而不提前返回，避免令牌摘要的命中位置泄漏时间信息。
    * name 是手机本次上报的机型，旧配对记录据此更新名称，无需重新配对。
    */
-  async authenticate(token: string, ip: string, now = this.now(), name?: string): Promise<MobileDevice | null> {
+  async authenticate(token: string, ip: string, now = this.now(), name?: string, browser = false): Promise<MobileDevice | null> {
     const presented = hashToken(token.toLowerCase())
     return this.exclusive(async (devices) => {
       let matchIndex = -1
@@ -231,6 +235,7 @@ export class DeviceStore {
       const matched = matchIndex >= 0 ? devices[matchIndex] : undefined
       if (!matched) return null
       const updated: MobileDeviceRecord = {
+        ...(browser ? { browser: true } : {}),
         ...matched, lastSeenAt: now, lastIp: ip, ...(name ? { name: cleanDeviceName(name) } : {}),
       }
       const next = [...devices]

@@ -6,6 +6,7 @@ import {
   readAgentAuthStatus,
   mergeDraftInput,
   type AgentAuthReadings,
+  type SlowSend,
   piModelProvider,
   type AgentPreset,
   mergeTargetListStates,
@@ -13,6 +14,7 @@ import {
   applyBackgroundTaskList,
   applyEarlierPlan,
   applyNotification,
+  REPLY_TRANSLATION_METHOD,
   applyServerRequest,
   archiveThread,
   CodexRpc,
@@ -334,7 +336,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   draftText: string
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
-  slowSends?: Record<string, () => void>
+  slowSends?: Record<string, SlowSend>
   sending: boolean
   sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }> & { awaitingFirstEcho?: true }>
   compactingThreads: Record<string, true>
@@ -1479,6 +1481,10 @@ export const useApp = create<AppState>((set, get, api) => {
         state: resolved !== null ? resolveServerRequest(current.state, resolved) : applyNotification(current.state, notification),
       }), session)
       sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
+      if (method === REPLY_TRANSLATION_METHOD && params?.status === 'ready' && typeof params.threadId === 'string' &&
+        !agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted) {
+        saveConversationCache({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
+      }
       if (method === 'turn/completed' && typeof params?.threadId === 'string') {
         const address = { desktopId: conn.id, targetId, agent, threadId: params.threadId }
         sendQueue.scheduleSteerCheck(address)
@@ -1503,11 +1509,12 @@ export const useApp = create<AppState>((set, get, api) => {
             if (method === 'thread/deleted') void clearCachedThread(conn, { targetId, agent, threadId: params.threadId })
           }
         }
-        if (method === 'thread/name/updated' && typeof params?.threadName === 'string' && get().selectedTargetId === targetId) {
-          const { threadId, threadName } = params
-          if (typeof threadId === 'string') renameLocalThread(targetId, agent, threadId, threadName)
-          set(({ threads }) => ({ threads: threads.map((item) => item.agent === agent && item.id === threadId ? { ...item, title: threadName } : item) }))
-        }
+      }
+      if (method === 'thread/name/updated' && typeof params?.threadName === 'string' &&
+        typeof params.threadId === 'string' && get().selectedTargetId === targetId) {
+        const { threadId, threadName } = params
+        renameLocalThread(targetId, agent, threadId, threadName)
+        set(({ threads }) => ({ threads: threads.map(item => item.agent === agent && item.id === threadId ? { ...item, title: threadName } : item) }))
       }
       if (method === 'thread/reverted' && typeof params?.threadId === 'string') session.loadedThreads.delete(params.threadId)
       // Claude/pi 的 server 同样发出归档通知，电脑端归档后手机也要随之隐藏。

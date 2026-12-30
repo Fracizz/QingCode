@@ -475,3 +475,18 @@
   min-width: 40px;
   min-height: 44px;
 }
+
+.qn-composer-tools .qn-icon-button[aria-pressed="true"] {
+  color: var(--color-qn-accent);
+  background: var(--color-qn-control-active);
+}
+
+.qn-translation .qn-button-subtle {
+  min-height: 40px;
+  padding-inline: 8px;
+  border-radius: var(--qn-radius);
+}
+
+.qn-translation .qn-button-subtle:active {
+  background: var(--color-qn-control-active);
+}

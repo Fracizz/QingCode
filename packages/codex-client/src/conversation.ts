@@ -1,6 +1,7 @@
 import type { ServerNotification } from './codex-types'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
+import { OUTGOING_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
 import { resolveServerRequest } from './conversationApprovals'
@@ -22,6 +23,7 @@ import { subagentThreadMetadata } from './subagents'
 import { isThreadOutcome, threadActivityFromStatus } from './threadStatus'
 import { turnRetryLabel } from './turnDiagnostics'
 
+export { REPLY_TRANSLATION_METHOD }
 export { applyServerRequest, approvalResponse, resolveServerRequest, userAnswerResponse } from './conversationApprovals'
 export { loadThread, loadRecentThreadHistory, prependThreadHistory } from './conversationHistory'
 export { mergeSubagentHistory, userItemFromInput } from './conversationItems'
@@ -260,6 +262,39 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const threadId = threadIdFrom(params)
       const beforeTurnId = idValue(params.beforeTurnId)
       return beforeTurnId ? truncateThreadHistory(s, threadId, beforeTurnId, idValue(params.beforeItemId)) : s
+    }
+    case OUTGOING_TRANSLATION_METHOD: {
+      const id = threadIdFrom(params)
+      const clientId = idValue(params.clientUserMessageId)
+      const startedAt = positive(params.startedAt)
+      if (!id || !clientId || (startedAt === null && params.startedAt !== null)) return s
+      const translatingSince = startedAt ?? undefined
+      return withThread(s, id, thread => {
+        const index = thread.items.findIndex(item => item.kind === 'user' && (item.id === clientId || item.clientId === clientId))
+        const item = thread.items[index]
+        if (item?.kind !== 'user' || !item.pending || item.accepted || item.sendError || item.translatingSince === translatingSince) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, translatingSince }
+        return { ...thread, items }
+      })
+    }
+    case REPLY_TRANSLATION_METHOD: {
+      const id = threadIdFrom(params)
+      const itemId = itemIdFrom(params)
+      const turnId = turnIdFrom(params)
+      if (!id || !itemId || !turnId) return s
+      const translation = scalarText(params.translation)
+      const status = params.status
+      return withThread(s, id, thread => {
+        const index = thread.items.findIndex(item => item.id === itemId)
+        const item = thread.items[index]
+        if (item?.kind !== 'agent' || item.streaming || item.replyTranslation ||
+          !thread.turns?.some(turn => turn.id === turnId && turn.itemIds.includes(itemId))) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, translationStatus: status === 'pending' || status === 'failed' ? status : undefined,
+          replyTranslation: status === 'ready' && translation ? translation : undefined }
+        return { ...thread, items }
+      })
     }
     case TOKEN_SPEED_METHOD: {
       const id = threadIdFrom(params)

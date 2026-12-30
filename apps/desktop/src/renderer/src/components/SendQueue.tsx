@@ -1,7 +1,7 @@
-import type { UserInput } from '@qn/codex-client'
+import type { ItemView, UserInput } from '@qn/codex-client'
 import { CornerDownRight, FileText, GitBranch, Image as ImageIcon, ListStart, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Pencil, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, isChatCommandInput, isUnfinishedForkPoint, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, COMPACT_COMMAND, formatAsyncQuestionReplies, formatQueuedMessageText, submissionBubbleId, isChatCommandInput, isQueuedTranslationFailure, isUnfinishedForkPoint, parseAsyncQuestionReply, splitUserText, t, turnSteerBlock } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
 import { openFile } from '../features/workspace/openers'
@@ -92,11 +92,12 @@ const destinationText = {
 type DestinationMode = keyof typeof destinationText
 
 export function SendQueue({
-  targetId, agent, threadId, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default, editingId, onEdit, onSteer,
+  targetId, agent, threadId, items, running, resumeDisabled, compact, allowNewThread, contentWidthClassName = CHAT_CONTENT_WIDTH_CLASS.default, editingId, onEdit, onSteer,
 }: {
   targetId: string | null
   agent: AgentKind
   threadId: string | null
+  items?: readonly ItemView[]
   running: boolean
   resumeDisabled?: boolean
   compact?: boolean
@@ -129,6 +130,9 @@ export function SendQueue({
   const menuTriggers = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => () => release.current?.(), [])
   if (!chat || !pending?.length) return null
+  const visible = items ? pending.filter(item => !item.sending || item.error || !item.bubbleId ||
+    !submissionBubbleId(items, item.bubbleId)) : pending
+  if (!visible.length) return null
 
   const turnSteerHint = cannotSteer ? t('当前无法引导') : null
   const canContinue = canContinueQueued(agent)
@@ -171,12 +175,13 @@ export function SendQueue({
 
   return (
     <div className={`shrink-0 py-1.5 ${compact ? SIDE_CHAT_CONTENT_PADDING_CLASS : 'px-6'}`}>
-      <ChatQueueCard count={pending.length} widthClass={contentWidthClassName} sort={{
-        rows: pending.map((item) => ({ id: String(item.id), fixed: item.sending })),
+      <ChatQueueCard count={visible.length} widthClass={contentWidthClassName} sort={{
+        rows: visible.map((item) => ({ id: String(item.id), fixed: item.sending })),
         onMove: (id, anchorId, placement) => move(chat, Number(id), Number(anchorId), placement),
       }}>
-        {pending.map((item) => {
+        {visible.map((item) => {
           const editing = editingId === item.id
+          const translationFailed = item === pending[0] && isQueuedTranslationFailure(item.error)
           const replies = parseAsyncQuestionReply(item.text)
           const showItemSteer = showSteer && !editing && !item.sending && !item.compact
           const steerBlocked = showItemSteer && isChatCommandInput(agent, item.input)
@@ -184,7 +189,12 @@ export function SendQueue({
           return (
             <ChatQueueRow key={item.id} sortId={String(item.id)} editing={editing}
               footer={item.error && <FeedbackRow message={item.error} dismissible={false} className="pb-1 text-ui-xs text-qn-warn"
-                actions={isUnfinishedForkPoint(item.error) && <CopyErrorAction error={item.error} />} />}
+                actions={!editing && translationFailed
+                  ? <button type="button" className="qn-button-subtle qn-button-sm shrink-0"
+                    disabled={running || resumeDisabled || item.sending} onClick={() => retry(chat, item.id)}>
+                    {t('按原文发送')}
+                  </button>
+                  : isUnfinishedForkPoint(item.error) && <CopyErrorAction error={item.error} />} />}
               actions={<>
                   {editing && <Badge>{t('编辑中')}</Badge>}
                   {item.sending && (
@@ -199,7 +209,7 @@ export function SendQueue({
                       className={chatQueueActionClass}
                       onClick={() => retry(chat)}
                     >
-                      {t('继续发送')}
+                      {translationFailed ? t('重试翻译') : t('继续发送')}
                     </button>
                   )}
                   {showItemSteer && (

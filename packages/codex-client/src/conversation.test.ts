@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import { OUTGOING_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
@@ -49,6 +50,21 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   for (const n of notifications) s = applyNotification(s, n)
   return s
 }
+
+it('shows outgoing translation progress only on the matching pending message until the phase ends', () => {
+  const input: UserInput[] = [{ type: 'text', text: '待翻译', text_elements: [] }]
+  const initial = addOptimisticUser(emptyState(), 't1', userItemFromInput('local-id', input))
+  const update = (clientUserMessageId: string, startedAt: number | null) =>
+    note(OUTGOING_TRANSLATION_METHOD, { threadId: 't1', clientUserMessageId, startedAt })
+  expect(applyNotification(initial, update('other-id', 1000))).toBe(initial)
+  const state = applyNotification(initial, update('local-id', 1000))
+  expect(state.threads.t1).toMatchObject({ status: 'idle', items: [{ text: '待翻译', translatingSince: 1000 }] })
+  expect(applyNotification(state, update('local-id', null)).threads.t1?.items[0]).toMatchObject({ translatingSince: undefined })
+  expect(interruptOnServerRestart(state).threads.t1?.items[0]).toMatchObject({ translatingSince: undefined })
+  const failed = markOptimisticUserFailed(state, 't1', 'local-id')
+  expect(failed.threads.t1?.items[0]).toMatchObject({ sendError: 'failed', translatingSince: undefined })
+  expect(applyNotification(failed, update('local-id', 2000))).toBe(failed)
+})
 
 it('回退通知按指定消息截断，较早的实时轮次也包含该消息时保留前文', () => {
   const state = loadThread(emptyState(), { id: 't1', turns: [
