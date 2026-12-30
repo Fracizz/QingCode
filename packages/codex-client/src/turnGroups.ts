@@ -16,8 +16,14 @@ export function interruptedErrorTitle(error: string | undefined): string {
 
 type TurnErrorEntry = { kind: 'turnError'; key: string; error: string; interrupted: boolean }
 
+export function currentTurnError(thread: ThreadView | undefined): string | undefined {
+  if (thread?.activity !== 'interrupted') return thread?.error
+  if (thread.error === UNFINISHED_TURN_MESSAGE) return translateMessage(thread.error)
+}
+
 export function currentTurnErrorEntryKey(thread: ThreadView | undefined): string | undefined {
   const turn = thread?.turns?.at(-1)
+  if (thread?.activity === 'interrupted' && turn?.outcome === 'interrupted' && turn.error === UNFINISHED_TURN_MESSAGE) return `error-${turn.id}`
   if (turn?.outcome === 'failed' && turn.error && turn.error === thread?.error) return `error-${turn.id}`
 }
 

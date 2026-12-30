@@ -42,7 +42,7 @@ export function interruptedTurnUserId(view: ThreadView | undefined): string | un
   if (first?.kind === 'user' && first.steering !== 'currentTurn') return first.id
 }
 
-// 停止后的"继续"只为续跑上一轮，不占消息气泡。按中英文原文识别，切换语言后历史里的也能认出。
+// Follow a continuation chain for recovery only. Always render user messages.
 const CONTINUE_TEXTS = new Set(['继续', 'Continue']) // i18n-ignore: 识别历史消息原文
 
 function isContinuePrompt(item: ItemView): boolean {
@@ -58,7 +58,7 @@ function precedingInterruptedTurn(items: readonly ItemView[], index: number, own
   }
 }
 
-/** 连续中断时，继续入口沿隐藏的续跑消息回到原来的用户气泡。 */
+/** 连续中断时，继续入口沿续跑消息回到原来的用户气泡。 */
 export function interruptedContinueUserId(view: ThreadView | undefined): string | undefined {
   if (!view || view.status === 'running' || view.activity !== 'interrupted') return
   const { items, turns } = view
@@ -108,20 +108,6 @@ export function interruptedResend(agent: AgentKind, view: ThreadView | undefined
   if (!item.text.trim() && !attachments.length) return
   const input: UserInput[] = item.text.trim() ? [{ type: 'text', text: item.text, text_elements: [] }, ...attachments] : attachments
   return { text: item.text, attachments, input }
-}
-
-/**
- * 去掉紧接在被中断轮次之后的"继续"消息。往前找最近一条已归属轮次的条目，
- * 它所在的轮次被中断、且与这条消息不是同一轮时才隐藏；本地占位消息尚无轮次也适用。
- */
-export function withoutContinuePrompts<T extends ItemView>(items: readonly T[], turns: readonly TurnMeta[] | undefined): readonly T[] {
-  if (!turns?.some((turn) => turn.outcome === 'interrupted') || !items.some(isContinuePrompt)) return items
-  const owners = turnsByItem(turns)
-  const hidden = new Set<number>()
-  items.forEach((item, index) => {
-    if (isContinuePrompt(item) && precedingInterruptedTurn(items, index, owners)) hidden.add(index)
-  })
-  return hidden.size ? items.filter((_, index) => !hidden.has(index)) : items
 }
 
 export type BranchPoint =

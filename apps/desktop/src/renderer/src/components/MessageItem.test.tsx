@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { deleteCharBackward } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
-import type { ItemView } from '@qn/codex-client'
+import { groupTurns, UNFINISHED_TURN_MESSAGE, type ItemView } from '@qn/codex-client'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -43,6 +43,37 @@ vi.mock('./ui', () => ({
 const toggle = (summary: HTMLElement) => act(async () => {
   summary.click()
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
+})
+
+it('only the latest restart card can continue and the pending prompt stays visible', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const onClick = vi.fn()
+  const turns = ['old', 'latest'].map((id) => ({
+    id, outcome: 'interrupted' as const, itemIds: [id], error: UNFINISHED_TURN_MESSAGE, startedAtMs: null, durationMs: null,
+  }))
+  const items: ItemView[] = turns.map(({ id }) => ({ kind: 'user', id, text: id }))
+  const render = (disabled: boolean) => act(() => root.render(<TooltipProvider>
+    <ChatTranscript entries={groupTurns(items, turns, false)} messageKeyPrefix="test:" attentionErrorKey="error-latest"
+      continueAction={{ disabled, onClick }} />
+  </TooltipProvider>))
+  try {
+    await render(true)
+    const buttons = () => [...host.querySelectorAll('button')].filter((button) => button.textContent === '继续')
+    expect(buttons()).toHaveLength(1)
+    buttons()[0]!.click()
+    expect(onClick).not.toHaveBeenCalled()
+    await render(false)
+    buttons()[0]!.click()
+    expect(onClick).toHaveBeenCalledTimes(1)
+    items.push({ kind: 'user', id: 'manual', text: '继续', pending: true })
+    await render(true)
+    expect(host.querySelector('[data-chat-entry="manual"]')?.textContent).toContain('继续')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
 })
 
 it('已发送的消息区分引用原文、评论和后续正文，只引用时不显示评论标签', async () => {

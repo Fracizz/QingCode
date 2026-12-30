@@ -1,3 +1,4 @@
+import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import { t } from '../../protocol/src/i18n'
 import type { PiExtensionUi } from '../../protocol/src/agents'
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
@@ -174,7 +175,15 @@ export function emptyState(): ConversationState {
   return { threads: {} }
 }
 
+export function interruptOnServerRestart(state: ConversationState): ConversationState {
+  return endActiveThreads(state, UNFINISHED_TURN_MESSAGE, 'interrupted')
+}
+
 export function failActiveThreads(state: ConversationState, error: string): ConversationState {
+  return endActiveThreads(state, error, 'failed')
+}
+
+function endActiveThreads(state: ConversationState, error: string, activity: 'failed' | 'interrupted'): ConversationState {
   const active = (thread: ThreadView) => thread.status === 'running' || thread.pendingApprovals.length > 0
   const affected = Object.values(state.threads).filter((thread) => active(thread) || thread.backgroundTasks?.length || thread.promptSuggestion)
   if (!affected.length) return state
@@ -182,8 +191,13 @@ export function failActiveThreads(state: ConversationState, error: string): Conv
   for (const thread of affected) {
     const next: ThreadView = active(thread) ? {
       ...clearError(finalizeItems(thread)),
-      status: 'error', activity: 'failed', activeTurnId: null, pendingApprovals: [], error,
+      status: 'error', activity, activeTurnId: null, pendingApprovals: [], error,
     } : { ...thread }
+    const last = thread.turns?.at(-1)
+    if (activity === 'interrupted' && active(thread) && last && !last.outcome &&
+        (!thread.activeTurnId || last.id === thread.activeTurnId)) {
+      next.turns = [...thread.turns!.slice(0, -1), { ...last, outcome: 'interrupted', error }]
+    }
     // 后台任务随 Agent 进程结束，进程没了就不会再发清空通知。
     delete next.backgroundTasks
     delete next.promptSuggestion

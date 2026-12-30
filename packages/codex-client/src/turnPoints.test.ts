@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedResend, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
+import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedResend, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -88,20 +88,6 @@ describe('编辑重发规则（两端共用）', () => {
 
 describe('停止后的继续消息', () => {
   const stopped = (id: string, ...itemIds: string[]): TurnMeta => ({ ...turn(id, ...itemIds), outcome: 'interrupted' })
-  const ids = (list: readonly ItemView[]) => list.map((item) => item.id)
-
-  it('紧接中断轮次的继续消息不显示，含尚无轮次的本地占位', () => {
-    const list = [user('u1'), user('c1', { text: '继续' }), agent('a1'), user('c2', { text: ' Continue ', pending: true })]
-    expect(ids(withoutContinuePrompts(list, [stopped('one', 'u1'), stopped('two', 'c1', 'a1')]))).toEqual(['u1', 'a1'])
-  })
-
-  it('上一轮正常结束、带附件或发送失败时保留', () => {
-    const list = [user('u1'), agent('a1'), user('c1', { text: '继续' })]
-    expect(withoutContinuePrompts(list, [turn('one', 'u1', 'a1'), stopped('two', 'c1')])).toBe(list)
-    const after = [user('u1'), user('c1', { text: '继续', images: ['a.png'] }), user('c2', { text: '继续', sendError: 'failed' })]
-    expect(withoutContinuePrompts(after, [stopped('one', 'u1')])).toBe(after)
-  })
-
   it('连续续跑后中断仍在原消息下显示继续，编辑入口仍按实际轮次定位', () => {
     const turns = [stopped('one', 'u1', 'a1'), stopped('two', 'c1', 'a2'), stopped('three', 'c2')]
     const view: ThreadView = {

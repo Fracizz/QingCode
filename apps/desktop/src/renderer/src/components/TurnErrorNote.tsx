@@ -1,12 +1,13 @@
 import { useId, useMemo, useState } from 'react'
-import { Check, CircleAlert, Copy } from 'lucide-react'
+import { Check, CircleAlert, Copy, Play } from 'lucide-react'
 import { interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type TurnRetry } from '@qn/codex-client'
+import type { ContinueAction } from './UserMessage'
 import { FeedbackClose, useNoticeDismissal } from './FeedbackRow'
 import { WebLink } from '../features/files/LinkMenu'
 import { copyText } from '../lib/clipboard'
 import { describeTurnError, splitLinks } from '../lib/turnError'
 
-type TurnErrorProps = { error?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean }
+type TurnErrorProps = { error?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean; continueAction?: ContinueAction }
 
 export function TurnErrorNote({ attention, entryKey, ...props }: TurnErrorProps & { attention?: boolean; entryKey?: string }) {
   const { hidden, dismiss, reveal } = useNoticeDismissal((props.retrying ? 'retry:' : 'error:') + (props.error ?? ''))
@@ -21,12 +22,12 @@ export function TurnErrorNote({ attention, entryKey, ...props }: TurnErrorProps 
   )
 }
 
-function TurnErrorDetails({ error, retrying = false, retry, interrupted, onClose }: TurnErrorProps & { onClose: () => void }) {
+function TurnErrorDetails({ error, retrying = false, retry, interrupted, continueAction, onClose }: TurnErrorProps & { onClose: () => void }) {
   const view = useMemo(() => describeTurnError(error ?? ''), [error])
   const [copied, setCopied] = useState(false)
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
-  const title = retrying ? turnRetryLabel(retry) : interrupted ? interruptedErrorTitle(error) : view.title
+  const title = retrying ? turnRetryLabel(retry) : interrupted || continueAction ? interruptedErrorTitle(error) : view.title
   const preview = turnErrorPreview(view.raw)
   const expanded = expandedError === view.raw
   const collapsed = preview !== undefined && !expanded
@@ -81,6 +82,10 @@ function TurnErrorDetails({ error, retrying = false, retry, interrupted, onClose
             )}
           </div>
           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm text-qn-muted">
+            {continueAction && <button type="button" {...continueAction}
+              className="qn-button-subtle gap-1">
+              <Play size={12} aria-hidden />{t('继续')}
+            </button>}
             {preview !== undefined && (
               <button type="button" className="hover:text-qn-text" aria-expanded={expanded} aria-controls={contentId}
                 onClick={() => setExpandedError(expanded ? undefined : view.raw)}>

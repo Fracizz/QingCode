@@ -11,7 +11,7 @@ import {
   clearDraftThread,
   dropOptimisticUsers,
   emptyState,
-  failActiveThreads,
+  failActiveThreads, interruptOnServerRestart,
   interruptTurnIdOf,
   linkOptimisticUserToTurn,
   loadRecentThreadHistory,
@@ -28,8 +28,8 @@ import type { ConversationState, ItemView, LoadableThread } from './conversation
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { subagentProgressLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
-import { groupTurns, streamingReplyId } from './turnGroups'
-import { withoutContinuePrompts } from './turnPoints'
+import { currentTurnErrorEntryKey, groupTurns, streamingReplyId } from './turnGroups'
+import { canSendAfterInterruption } from './runningSend'
 
 type Params = Record<string, unknown>
 
@@ -660,6 +660,21 @@ describe('跨端会话状态', () => {
     const merged = loadRecentThreadHistory(answered, history, null, threadOf(asking))
     expect(threadOf(merged)).toMatchObject({ activeTurnId: 'turn1', activity: 'running', pendingApprovals: [] })
     expect(sessionStatus(threadOf(merged))).toBe('running')
+  })
+
+  it('offers continuation only for the current interrupted turn after a server restart', () => {
+    const turn = { id: 'restart', status: 'inProgress', items: [] }
+    const state = applyNotification(emptyState(), note('turn/started', { threadId: 't1', turn }))
+    const stopped = interruptOnServerRestart(state)
+    const view = threadOf(stopped)
+    expect(view).toMatchObject({ activity: 'interrupted', activeTurnId: null, pendingApprovals: [] })
+    expect(currentTurnErrorEntryKey(view)).toBe('error-restart')
+    expect(canSendAfterInterruption(view)).toBe(true)
+    expect(canSendAfterInterruption(view, { sending: true })).toBe(false)
+    expect(canSendAfterInterruption(view, { error: 'paused' })).toBe(true)
+    const next = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { ...turn, id: 'next' } }))
+    expect(currentTurnErrorEntryKey(threadOf(next))).toBeUndefined()
+    expect(canSendAfterInterruption(threadOf(next))).toBe(false)
   })
 
   it('进程退出时结束正在运行的会话并清除旧审批', () => {
@@ -1314,8 +1329,8 @@ describe('乐观用户消息', () => {
     const check = () => {
       const { items, turns } = threadOf(state)
       expect(items.map(({ id }) => id)).toEqual(['package', 'continue', 'progress', 'first', 'second', 'reply'])
-      expect(groupTurns(withoutContinuePrompts(items, turns), turns, true).map(({ key }) => key)).toEqual([
-        'package', 'stopped-initial', 'progress', 'stopped-resumed', 'first', 'stopped-previous', 'second', 'reply',
+      expect(groupTurns(items, turns, true).map(({ key }) => key)).toEqual([
+        'package', 'stopped-initial', 'continue', 'progress', 'stopped-resumed', 'first', 'stopped-previous', 'second', 'reply',
       ])
     }
     state = loadRecentThreadHistory(state, page(stopped, resumed, previous, active), null, threadOf(state))

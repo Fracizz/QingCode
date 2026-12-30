@@ -21,7 +21,7 @@ import {
   type NotificationGuard,
   createDeltaBuffer,
   emptyState,
-  failActiveThreads,
+  failActiveThreads, interruptOnServerRestart,
   forkThread,
   isActiveThread,
   interruptTurn,
@@ -3637,13 +3637,24 @@ export const useApp = create<AppState>((set, get, api) => {
             return
           }
           if (payload?.name === 'server.restarted' && targetId) {
+            const desktopId = get().activeId
             for (const agent of ['codex', 'claude', 'pi'] as const) quota.policy.reset(sessionKey(targetId, agent))
             quota.clearCodex(targetId)
             quota.clearClaude(targetId)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId === targetId) {
                 useSkills.getState().invalidate(session.rpc)
-                patchSession(session.key, (value) => ({ ...value, accessSupported: undefined }), session)
+                if (desktopId) {
+                  for (const thread of Object.values(session.state.threads)) {
+                    if (thread.status !== 'running' && !thread.pendingApprovals.length) continue
+                    const key = sendKey({ desktopId, targetId, agent: session.agent, threadId: thread.id })
+                    // i18n-ignore: persisted queue messages are translated when displayed
+                    sendQueue.pauseQueue(key, '上一轮未完成，队列已暂停')
+                  }
+                }
+                patchSession(session.key, (value) => ({
+                  ...value, accessSupported: undefined, state: interruptOnServerRestart(value.state),
+                }), session)
               }
             }
           }

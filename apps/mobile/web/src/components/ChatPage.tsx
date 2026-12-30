@@ -5,7 +5,7 @@ import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions }
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, withoutContinuePrompts, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -280,7 +280,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const approvalSubmitting = useApp((s) => s.approvalSubmitting)
   const running = view?.status === 'running'
   const interrupted = !running && view?.activity === 'interrupted'
-  const turnError = interrupted ? undefined : view?.error
+  const turnError = currentTurnError(view)
   const retry = running ? view.retry : undefined
   const waitDeadline = quietTurnDeadline(selectedAgent, view, !!(!cached && eventsConnected && targetReady && session?.opened && !session.linkInterrupted))
   const subscribeToWait = useCallback((notify: () => void) => subscribeToQuietTurn(waitDeadline, notify), [waitDeadline])
@@ -328,19 +328,17 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const canContinue = canSendAfterInterruption(view, queueHead) && !!activeId && eventsConnected && session?.opened === true
     && !session.linkInterrupted && !compacting && !submitting && approvals.length === 0
     && (!queueHead?.relayPending || !!queueHead.relaySession)
-  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
-  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
   const previousTimeline = useRef<{ items: readonly ItemView[]; turns: ThreadView['turns']; running: boolean; entries: ReturnType<typeof chatTimeline> }>(undefined)
   const timeline = useMemo(() => {
     const previous = previousTimeline.current
-    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(flowItems, previous.items) : undefined
+    const tail = running && previous?.running && previous.turns === view?.turns ? changedStreamingReply(items, previous.items) : undefined
     const last = previous?.entries.at(-1)
     const entries = tail && last?.kind === 'visible' && last.block.kind === 'item' && last.key === tail.id
       ? [...previous!.entries.slice(0, -1), { ...last, block: { kind: 'item' as const, item: tail } }]
-      : chatTimeline(withoutErrorEcho(flowItems, view?.error, running), view?.turns, running, activeItemIds)
-    previousTimeline.current = { items: flowItems, turns: view?.turns, running, entries }
+      : chatTimeline(withoutErrorEcho(items, view?.error, running), view?.turns, running, activeItemIds)
+    previousTimeline.current = { items, turns: view?.turns, running, entries }
     return entries
-  }, [flowItems, view?.error, view?.turns, running, activeItemIds])
+  }, [items, view?.error, view?.turns, running, activeItemIds])
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const currentError = errorEntryKey && timeline.some((entry) => entry.key === errorEntryKey) ? undefined : turnError
   const currentStopKey = interrupted ? latestStoppedEntryKey(timeline, view?.turns) : undefined

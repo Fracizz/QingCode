@@ -27,7 +27,7 @@ export { loadThread, loadRecentThreadHistory, prependThreadHistory } from './con
 export { mergeSubagentHistory, userItemFromInput } from './conversationItems'
 export {
   acceptOptimisticUser, addOptimisticUser, applyBackgroundTaskList, applyEarlierPlan, availablePromptSuggestion, backgroundTaskLabel,
-  clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptTurnIdOf, linkOptimisticUserToTurn,
+  clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptOnServerRestart, interruptTurnIdOf, linkOptimisticUserToTurn,
   markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig, turnStartMs,
   type ApprovalDecision, type ApprovalView, type ConversationState, type ItemView, type LoadableThread,
   type ThreadView, type TurnMeta, type TurnRetry,

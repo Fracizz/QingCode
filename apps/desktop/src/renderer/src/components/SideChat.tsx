@@ -7,7 +7,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Component
 import { GitBranch, Maximize2, MoreHorizontal, PanelRightClose, Plus, Target, X } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { ItemView } from '@qn/codex-client'
-import { AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, collectSubagents, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, t, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, messageRevisionModes, messageRevisionNote, quietTurnDeadline, resolveAccessMode, runningCommand, sessionAccessOptions, t, turnStartMs, turnSteerBlock } from '@qn/codex-client'
 import { branchAccessSelection, getAccessSelection } from '../features/access/accessModel'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { useSetting } from '../features/settings/settingsStore'
@@ -156,8 +156,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const subagents = useMemo(() => collectSubagents(items, sideThreadId ?? undefined), [items, sideThreadId])
   const approvals = useCodex(currentSideApprovals)
   const running = !side?.expired && view?.status === 'running'
-  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
-  const timeline = useChatTimeline(flowItems, view?.turns, running, true)
+  const timeline = useChatTimeline(items, view?.turns, running, true)
   const historyCursor = side?.expired ? undefined : view?.historyCursor
   const loadEarlierHistory = useCodex((state) => state.loadEarlierHistory)
   const loadSideHistory = useCallback((beforeApply: () => void) => loadEarlierHistory(beforeApply, ownerKey), [loadEarlierHistory, ownerKey])
@@ -166,7 +165,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   })
   const { scrollRef, visibleFlow, jumpToEntry, scrollToBottom } = history
   const interrupted = !side?.expired && !running && view?.activity === 'interrupted'
-  const turnError = interrupted ? undefined : view?.error
+  const turnError = currentTurnError(view)
   const agent = sideAgent ?? DEFAULT_AGENT
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !timeline.some((entry) => entry.key === errorEntryKey))
@@ -393,14 +392,15 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                 <MessageFileContext.Provider value={attachmentContext}>
                   <TurnStartContext.Provider value={turnStart}>
                     <ChatTranscript entries={visibleFlow} questionRecord={questions.record}
-                      messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers onReply={reply} messageOptions={messageOptions} />
+                      messageKeyPrefix={`${sideThreadId}:`} groupKeyPrefix={`${sideThreadId}:`} anchoredUsers onReply={reply} messageOptions={messageOptions}
+                      attentionErrorKey={errorEntryKey} continueAction={editing ? undefined : continueAction} />
                   </TurnStartContext.Provider>
                 </MessageFileContext.Provider>
               </SubagentAvatarsProvider>
             </SubagentRpcContext.Provider>
           </ChatHistoryWindow>
         )}
-        {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} retrying={running} retry={view?.retry} />}
+        {showCurrentError && <TurnErrorNote key={chatKey} error={turnError} continueAction={editing ? undefined : continueAction} retrying={running} retry={view?.retry} />}
       </ChatReadingArea>
       </ChatFind>
       <SlowSendNotice chatKey={chatKey} />

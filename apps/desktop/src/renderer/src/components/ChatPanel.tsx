@@ -8,8 +8,8 @@ import { lazy, memo, Suspense, useCallback, useLayoutEffect, useMemo, useRef, us
 import { useShallow } from 'zustand/react/shallow'
 import type { CodexRpcLike, ItemView, ThreadView, TurnEntry } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, collectSubagents, DRAFT_THREAD_ID,
-  currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
-  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock, withoutContinuePrompts } from '@qn/codex-client'
+  currentTurnError, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedResend, isMissingPiExecutable, latestStoppedEntryKey, quietTurnDeadline, runningCommand, sessionAccessOptions, t,
+  canSendAfterInterruption, messageRevisionModes, messageRevisionNote, preferredTerminalView, turnOpeningMessages, turnStartMs, turnSteerBlock } from '@qn/codex-client'
 import { useReply } from './ReplyDraft'
 import { sideChatExcerpt } from '../lib/annotations'
 import { stripAttachmentPlaceholders } from '../lib/attachments'
@@ -229,11 +229,9 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const compacting = compactionStarting || items.some((item) => item.kind === 'other' &&
     item.type === 'contextCompaction' && item.status === 'inProgress' && activeItems?.includes(item.id))
   const interrupted = !running && view?.activity === 'interrupted'
-  const turnError = interrupted ? undefined : view?.error
+  const turnError = currentTurnError(view)
   const subagentEntries = useMemo(() => collectSubagents(items, currentThreadId ?? undefined), [items, currentThreadId])
-  // 停止后补发的"继续"不显示气泡，续跑内容接在停止提示之后。
-  const flowItems = useMemo(() => withoutContinuePrompts(items, view?.turns), [items, view?.turns])
-  const flow = useChatTimeline(flowItems, view?.turns, running)
+  const flow = useChatTimeline(items, view?.turns, running)
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
@@ -470,13 +468,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
               <TurnStartContext.Provider value={turnStart}>
                 <ChatTranscript entries={visibleFlow} questionRecord={questions.record} enterSince={chatShownAt}
                   messageKeyPrefix={`${currentTargetId}:${currentAgent}:${currentThreadId}:`} anchoredUsers onReply={reply} onFork={forkFromMessage}
-                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey} />
+                  messageOptions={messageOptions} attentionErrorKey={errorEntryKey}
+                  continueAction={editing || terminalLock ? undefined : continueAction} />
               </TurnStartContext.Provider>
             </SubagentAvatarsProvider>
           </ChatHistoryWindow>
         )}
         {showCurrentError && (
-          <TurnErrorNote key={chatKey} attention error={turnError} retrying={running} retry={view?.retry} />
+          <TurnErrorNote key={chatKey} attention error={turnError} continueAction={editing || terminalLock ? undefined : continueAction} retrying={running} retry={view?.retry} />
         )}
       </ChatReadingArea>
       </ChatFind>
