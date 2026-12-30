@@ -286,7 +286,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const continueAction = useMemo(() => interrupted && messageChat ? {
     disabled: targetState !== 'ready' || !opened || !!openError || !!openingThread || sending || !canContinue || compacting || approvals.length > 0,
     onClick: () => void questions.guard(() => resend
-      ? sendAndFollow(resend.text, { ...messageChat, input: resend.input }) : sendAndFollow(t('继续'), messageChat)),
+      ? sendAndFollow(resend.text, { ...messageChat, input: resend.input }) : sendAndFollow(t('继续'), { ...messageChat, continuation: true })),
   } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow, questions.guard, resend])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 

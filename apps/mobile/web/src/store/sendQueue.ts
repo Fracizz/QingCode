@@ -5,7 +5,7 @@ import {
   messageRevisionModes, messageRevisionNote, moveQueuedMessage, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sendWithReceipt, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
-  userItemFromInput,
+  continuationMessageId, userItemFromInput,
   type AddedQueueAttachment, type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
@@ -34,7 +34,7 @@ export type SendActions = {
   sendRevision: (itemId: string, text: string, attachments: UserInput[], mode?: MessageRevisionMode) => Promise<boolean>
   /** replaced 是要由这条消息替换的排队消息 ID，和发送在同一次队列操作里完成。 */
   send: (text: string, attachments?: UserInput[], delegate?: boolean, mode?: SendMode,
-    options?: { keepDraft?: boolean; replaced?: readonly string[] }) => Promise<boolean>
+    options?: { continuation?: boolean; keepDraft?: boolean; replaced?: readonly string[] }) => Promise<boolean>
   removeQueuedSend: (id: string) => void
   /** 把排队消息移到另一条之前或之后，必要时先从电脑收回队列。 */
   moveQueuedSend: (id: string, anchorId: string, placement: 'before' | 'after') => Promise<boolean>
@@ -948,7 +948,7 @@ export function createSendQueue({
       }
     },
 
-    send: async (text, attachments = [], delegate = false, mode = 'queue', { keepDraft = false } = {}) => {
+    send: async (text, attachments = [], delegate = false, mode = 'queue', { keepDraft = false, continuation = false } = {}) => {
       const initial = get()
       const conn = activeConnection(initial)
       const { selectedTargetId: targetId, selectedAgent: agent } = initial
@@ -997,7 +997,8 @@ export function createSendQueue({
       }
       if (!validateInput(modelList?.models ?? [])) return false
 
-      const pendingUser = userItemFromInput(makeId(), input)
+      const messageId = makeId()
+      const pendingUser = userItemFromInput(continuation ? continuationMessageId(messageId) : messageId, input)
       let answerQueueId: string | undefined
       let previewKey = key
       let sentDraftKey = key

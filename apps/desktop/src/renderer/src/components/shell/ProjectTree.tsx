@@ -723,7 +723,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
       title: pendingAgentTerminalTitle(entry, list?.threads ?? [], prefs?.names) ?? newChatTitle,
     })), prefs, project.id),
   [later, threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
-  const suffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
+  const deleteTitleSuffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
   const pending = [
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
     ...launches.map((launch) => ({ launch })),
@@ -817,13 +817,13 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
         const key = orderKey(row)
         if ('entry' in row) return (
           <div key={terminalRowKey(row.entry.termId)} className="relative" data-sort-row={key}>
-            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd} title={row.title} suffix={suffixes.get(key)}
+            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd} title={row.title}
               current={active && row.entry.termId === termId} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} showPull={ready && project.trusted} suffix={suffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} showPull={ready && project.trusted} deleteTitleSuffix={deleteTitleSuffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}

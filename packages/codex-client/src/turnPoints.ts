@@ -42,11 +42,16 @@ export function interruptedTurnUserId(view: ThreadView | undefined): string | un
   if (first?.kind === 'user' && first.steering !== 'currentTurn') return first.id
 }
 
-// Follow a continuation chain for recovery only. Always render user messages.
+// UUIDv8 with the "QC" tag keeps the action distinct across optimistic, live and
+// history items, without changing the prompt or requiring extra Agent metadata.
+export function continuationMessageId(id: string): string {
+  return id.replace(/^([0-9a-f]{8})-[0-9a-f]{4}-4/i, '$1-5143-8')
+}
+
 const CONTINUE_TEXTS = new Set(['继续', 'Continue']) // i18n-ignore: 识别历史消息原文
 
-function isContinuePrompt(item: ItemView): boolean {
-  return item.kind === 'user' && CONTINUE_TEXTS.has(item.text.trim()) && !item.sendError && !item.steering && !item.pendingSteer &&
+export function isContinuePrompt(item: ItemView): boolean {
+  return item.kind === 'user' && /^[0-9a-f]{8}-5143-8/i.test(item.clientId ?? item.id) && CONTINUE_TEXTS.has(item.text.trim()) && !item.sendError && !item.steering && !item.pendingSteer &&
     !item.images?.length && !item.files?.length && !item.skills?.length && !item.inputExtras?.length
 }
 
@@ -64,7 +69,7 @@ export function interruptedContinueUserId(view: ThreadView | undefined): string 
   const { items, turns } = view
   if (!turns?.length) {
     // 旧历史没有轮次索引时，用最后一条可见的普通用户消息。
-    return items.findLast((item) => item.kind === 'user' && !item.sendError && !item.pendingSteer && item.steering !== 'currentTurn')?.id
+    return items.findLast((item) => item.kind === 'user' && !isContinuePrompt(item) && !item.sendError && !item.pendingSteer && item.steering !== 'currentTurn')?.id
   }
   let turn = turns.at(-1)
   if (turn?.outcome !== 'interrupted') return

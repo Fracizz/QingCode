@@ -1299,16 +1299,16 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或�
     // Claude 没有输出就中断时，原消息可能没有保存，继续会连同附件重发。
     expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
       ? ['第二轮', { targetId, agent, threadId: view.id, input: [{ type: 'text', text: '第二轮', text_elements: [] }, attachment] }]
-      : ['继续', { targetId, agent, threadId: view.id }]))
+      : ['继续', { targetId, agent, threadId: view.id, continuation: true }]))
     expect(input.value).toBe('未发送的草稿')
     await act(() => setView({ ...view,
-      items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }],
+      items: [...view.items, { kind: 'user', id: 'resume', text: '继续', clientId: '00000000-5143-8000-8000-000000000000' }],
       turns: [...view.turns!, { id: 'resumed', ...stopped, itemIds: ['resume'] }],
     }))
     expect(continueButtons()).toHaveLength(1)
     expect(continueButtons()[0]?.closest('[data-chat-item]')).toBe(stoppedMessage)
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).not.toBeNull()
-    expect(host.querySelector('[data-chat-item="resume"]')?.textContent).toContain('继续')
+    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
     expect(continueButtons()).toHaveLength(0)
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).toBeNull()
@@ -1343,7 +1343,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或�
     expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).toBeNull()
     await act(() => host.querySelector<HTMLElement>('[data-chat-attention="turn-error"]')!.focus())
     expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).not.toBeNull()
-    // The continuation remains visible after the turn completes.
+    // A manually typed continuation remains visible after the turn completes.
     await act(() => setView({ ...view, status: 'idle', activity: 'idle',
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }, { kind: 'agent', id: 'reply', text: '接着做完了', streaming: false }],
       turns: [...view.turns!, { id: 'resumed', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['resume', 'reply'] }] }))

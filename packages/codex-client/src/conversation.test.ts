@@ -1312,6 +1312,21 @@ describe('conversation reducer', () => {
 const textInput = (text: string): UserInput[] => [{ type: 'text', text, text_elements: [] }]
 
 describe('乐观用户消息', () => {
+  it('keeps only the manually typed continuation visible after a history reload', () => {
+    const history = { id: 't1', status: { type: 'idle' }, turns: [
+      { id: 'original', status: 'interrupted', items: [item('userMessage', 'ask', { content: textInput('Build') })] },
+      { id: 'button', status: 'interrupted', items: [
+        item('userMessage', 'echo', { clientId: '12345678-5143-8000-8000-123456789abc', content: textInput('继续') }),
+        item('agentMessage', 'progress', { text: 'Working' }),
+      ] },
+      { id: 'typed', status: 'completed', items: [item('userMessage', 'manual', { content: textInput('继续') })] },
+    ] } as unknown as Thread
+    const { items, turns } = threadOf(loadRecentThreadHistory(emptyState(), history, null, undefined))
+    expect(groupTurns(items, turns, false).map(entry => entry.key)).toEqual([
+      'ask', 'stopped-original', 'progress', 'stopped-button', 'manual',
+    ])
+  })
+
   it('keeps a stopped opener before later turns across full and short history refreshes', () => {
     const stopped = { id: 'initial', status: 'interrupted', durationMs: 1655, items: [] }
     const resumed = { id: 'resumed', status: 'interrupted', items: [

@@ -2,7 +2,7 @@ import {
   acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
   isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
-  requestSubagents, sessionStatus,
+  continuationMessageId, requestSubagents, sessionStatus,
   sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, withoutLeadingImages, type ServerNotification, type UserInput,
 } from '@qn/codex-client'
@@ -323,7 +323,8 @@ export function createCodexSending({ get, set }: CodexStore, {
         return false
       }
 
-      const pendingUser = userItemFromInput(globalThis.crypto.randomUUID(), input)
+      const messageId = globalThis.crypto.randomUUID()
+      const pendingUser = userItemFromInput(options?.continuation ? continuationMessageId(messageId) : messageId, input)
       const pendingSteer = plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : undefined
       // 准备连接或等待上一轮中断时，旧轮次的回显不能替换这条新消息。
       const preview = threadId ? pendingSteer ?? pendingUser : undefined

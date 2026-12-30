@@ -1523,7 +1523,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       continueButton()?.click()
       continueButton()?.click()
     })
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true })
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true, continuation: true })
     expect(continueButton()?.disabled).toBe(true)
     expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
     await act(() => useApp.setState({ queuedSends: {} }))
@@ -1531,12 +1531,12 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => {
       useApp.setState({ sending: false })
       setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
-        items: [...thread.items, { kind: 'user', id: 'resume', text: '继续' }],
+        items: [...thread.items, { kind: 'user', id: 'resume', text: '继续', clientId: '00000000-5143-8000-8000-000000000000' }],
         turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'resumed', ...stopped, itemIds: ['resume'] }],
       })
     })
     expect(continueButton()?.closest('[data-chat-entry="message"]')).not.toBeNull()
-    expect(host.querySelector('[data-chat-entry="resume"] .qn-user-message')?.textContent).toContain('继续')
+    expect(host.querySelector('[data-chat-entry="resume"]')).toBeNull()
 
     // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
     await act(() => {
@@ -1608,7 +1608,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     // Claude 没有输出就中断时，原消息可能没有保存，继续会连同图片重发。
     await act(() => useApp.setState({ sending: false }))
     await act(() => continueButton()?.click())
-    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true })
+    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true, continuation: false })
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())

@@ -1084,7 +1084,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     expect(updateEntry?.querySelector('[aria-hidden="true"].bg-qn-warn')).toBeTruthy()
     expect(updateEntry?.textContent).toBe('')
     expect(document.querySelector('[role="dialog"]')).toBeNull()
-    expect(remoteRow?.textContent).toContain('Server 待更新')
+    expect(remoteRow?.textContent).toContain('有可用更新')
 
     await act(() => useUi.setState({ sidebarCollapsed: true }))
     const update = findButton(remoteRow!, '强制更新 Server')!
@@ -1099,7 +1099,7 @@ it('可在设置连接页连接和断开远程主机，并确认 SSH Server 更�
     expect(forceUpdate).toHaveBeenCalledExactlyOnceWith(remote.id)
 
     await act(() => setRemoteVersion(true))
-    expect(remoteRow?.textContent).not.toContain('Server 待更新')
+    expect(remoteRow?.textContent).not.toContain('有可用更新')
     expect(update.disabled).toBe(true)
     await act(() => useUi.setState({ sidebarCollapsed: false }))
     expect(host.querySelector('[aria-label="连接 · Server 待更新"]')).toBeNull()

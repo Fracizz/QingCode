@@ -518,7 +518,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   async function continueTurn() {
     if (!canContinue || useApp.getState().sending) return
     const resend = interruptedResend(selectedAgent, view)
-    if (await questions.guard(() => send(resend?.text ?? t('继续'), resend?.attachments ?? [], false, 'queue', { keepDraft: true }))) jumpToLatest()
+    if (await questions.guard(() => send(resend?.text ?? t('继续'), resend?.attachments ?? [], false, 'queue', { keepDraft: true, continuation: !resend }))) jumpToLatest()
   }
 
   const changeDockSheet = useCallback((sheet: DockSheet | null) => setDockSheet(sheet ? { key: chatKey, sheet } : null), [chatKey])

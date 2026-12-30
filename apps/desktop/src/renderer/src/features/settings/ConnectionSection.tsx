@@ -10,7 +10,7 @@ import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
 import { SshNodeInstallNotice } from '../../components/SshNodeInstallNotice'
 import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
-import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
+import { serverUpdateSummary, canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
 import { hostComputerName } from '../../lib/webWorkbench'
 import { SettingRow, Switch } from './fields'
@@ -46,15 +46,7 @@ function ServerUpdateStatus({ targetId }: { targetId: string }) {
     void refresh()
     return () => { stopped = true; clearTimeout(timer) }
   }, [targetId])
-  const agents = info?.sessionAgents
-  return <span className="wrap-anywhere text-ui-xs text-qn-muted">
-    {info?.sessionVersion && Array.isArray(agents) && agents.length
-      ? t('新对话 {version}（{agents}） · 旧版 {old} 正在运行 {turns} 个轮次、{terminals} 个终端', {
-          version: info.sessionVersion, agents: agents.join(', '), old: info.serverVersion,
-          turns: info.previousTurns ?? 0, terminals: info.previousTerminals ?? 0,
-        })
-      : t('Server 待更新')}
-  </span>
+  return <span className="wrap-anywhere text-ui-xs text-qn-muted">{serverUpdateSummary(info)}</span>
 }
 
 function AutoConnectCheckbox({ target }: { target: SshTarget }) {

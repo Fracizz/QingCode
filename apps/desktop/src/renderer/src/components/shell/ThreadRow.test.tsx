@@ -690,9 +690,9 @@ it.each([false, true])('终端占位行只能关闭终端（工作中=%s 时先�
   const root = createRoot(host)
   const activate = vi.fn()
   try {
-    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} title="新对话" suffix="#test" targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} title="新对话" targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
     expect(host.querySelector('[aria-label="归档"]')).toBeNull()
-    expect(host.textContent).toContain('新对话#test')
+    expect(host.querySelector('button')?.textContent).toBe('新对话')
     if (busy) {
       await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
       const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -811,8 +811,9 @@ it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久
   const root = createRoot(host)
   try {
     await act(() => root.render(<TooltipProvider>
-      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} suffix="#abcd" />
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} deleteTitleSuffix="#abcd" />
     </TooltipProvider>))
+    expect(host.querySelector('button')?.textContent).toBe('终端对话')
     await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.startsWith('永久删除'))!
     expect(item.hasAttribute('data-disabled')).toBe(terminalView !== 'sdk')

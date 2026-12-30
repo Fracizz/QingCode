@@ -217,7 +217,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
     onClick: () => void questions.guard(() => {
       scrollToBottom()
       return resend ? send(resend.text, { ...chat, sideKey: ownerKey, input: resend.input })
-        : send(t('继续'), { ...chat, sideKey: ownerKey })
+        : send(t('继续'), { ...chat, sideKey: ownerKey, continuation: true })
     }),
   } : undefined, [interrupted, chat, offline, sendPending, side?.ending, canContinue, compacting, approvals.length, scrollToBottom, send, ownerKey, questions.guard, resend])
   const revisions = useMemo(() => messageRevisionModes(view, capabilities, !side?.forked), [view, capabilities, side?.forked])

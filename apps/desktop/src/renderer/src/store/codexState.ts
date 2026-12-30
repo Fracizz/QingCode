@@ -38,6 +38,7 @@ export type TargetSession = {
 export type PendingDraftThread = { targetId: string; cwd: string | null; agent: AgentKind; title: string }
 
 type SendOptions = {
+  continuation?: boolean
   agent?: AgentKind
   targetId?: string
   threadId?: string

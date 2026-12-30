@@ -2,6 +2,7 @@ import { t, translateMessage } from '../../protocol/src/i18n'
 import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { formatDuration, isTimedItem } from './stepTiming'
+import { isContinuePrompt } from './turnPoints'
 import { workTime, workTimeline, type WorkTime, type WorkTimeline } from './workTime'
 
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
@@ -273,6 +274,7 @@ export function groupTurns(
       flush(false)
       out.push(entry)
     } else if (includeSubagents || entry.item.kind !== 'subagent') {
+      if (isContinuePrompt(entry.item)) continue
       if (entry.item.kind === 'notice') {
         flushSegment()
         // 中断和接口错误会结束本轮，之后自动续跑的内容不沿用原提问时间。

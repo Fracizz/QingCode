@@ -233,10 +233,9 @@ export function PendingThreadRow({ title }: { title: string }) {
  * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名等操作届时才可用；
  * 此时只能关闭终端，不能承诺已归档或删除对话。
  */
-export function TerminalPendingThreadRow({ entry, title, suffix, targetId, projectCwd, current, onActivate, sortProps, showAgent = true }: {
+export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, current, onActivate, sortProps, showAgent = true }: {
   entry: AgentTerminalEntry
   title: string
-  suffix?: string
   targetId: string
   projectCwd: string
   current?: boolean
@@ -286,7 +285,6 @@ export function TerminalPendingThreadRow({ entry, title, suffix, targetId, proje
         onKeyDown={sortProps?.onKeyDown}
       >
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
         {sortProps && (
           <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block">
             <GripVertical size={14} aria-hidden />
@@ -342,10 +340,10 @@ export const ThreadRow = memo(function ThreadRow({
   showAgent = true,
   projectCwd,
   showPull,
-  suffix,
+  deleteTitleSuffix,
 }: {
   thread: ThreadSummary
-  suffix?: string
+  deleteTitleSuffix?: string
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
@@ -635,7 +633,6 @@ export const ThreadRow = memo(function ThreadRow({
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
-                {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
                   <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
@@ -839,7 +836,7 @@ export const ThreadRow = memo(function ThreadRow({
       {confirmDelete && (
         <Modal
           title={t('永久删除对话？')}
-          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: suffix ? `${thread.title} ${suffix}` : thread.title, agent: agentLabel(thread.agent) })}
+          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: deleteTitleSuffix ? `${thread.title} ${deleteTitleSuffix}` : thread.title, agent: agentLabel(thread.agent) })}
           onClose={() => { if (!deleting) setConfirmDelete(false) }}
           width="max-w-md"
           footer={
