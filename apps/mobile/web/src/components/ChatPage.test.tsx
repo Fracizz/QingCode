@@ -1536,7 +1536,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       })
     })
     expect(continueButton()?.closest('[data-chat-entry="message"]')).not.toBeNull()
-    expect(host.querySelector('[data-chat-entry="resume"]')).toBeNull()
+    expect(host.querySelector('[data-chat-entry="resume"] .qn-user-message')?.textContent).toContain('继续')
 
     // 接着停掉还没回复的一轮，它的消息没有留下：两次停止仍只提示一条。
     await act(() => {

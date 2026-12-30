@@ -1308,7 +1308,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或�
     expect(continueButtons()).toHaveLength(1)
     expect(continueButtons()[0]?.closest('[data-chat-item]')).toBe(stoppedMessage)
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).not.toBeNull()
-    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    expect(host.querySelector('[data-chat-item="resume"]')?.textContent).toContain('继续')
     await act(() => setView({ ...view, turns: [...view.turns!, { id: 'empty', ...stopped, itemIds: [] }] }))
     expect(continueButtons()).toHaveLength(0)
     expect(stoppedMessage.querySelector('[aria-label="编辑消息"]')).toBeNull()
@@ -1343,11 +1343,11 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或�
     expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).toBeNull()
     await act(() => host.querySelector<HTMLElement>('[data-chat-attention="turn-error"]')!.focus())
     expect(host.querySelector('[data-chat-attention="turn-error"] [role="status"]')).not.toBeNull()
-    // 续跑的"继续"消息不占气泡。
+    // The continuation remains visible after the turn completes.
     await act(() => setView({ ...view, status: 'idle', activity: 'idle',
       items: [...view.items, { kind: 'user', id: 'resume', text: '继续' }, { kind: 'agent', id: 'reply', text: '接着做完了', streaming: false }],
       turns: [...view.turns!, { id: 'resumed', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['resume', 'reply'] }] }))
-    expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
+    expect(host.querySelector('[data-chat-item="resume"]')?.textContent).toContain('继续')
     expect(host.querySelector('[data-chat-attention="turn-error"]')).toBeNull()
     expect(host.textContent).toContain('接着做完了')
     expect(host.querySelector('[data-chat-item="second"]')?.textContent).not.toContain('正在发送…')
