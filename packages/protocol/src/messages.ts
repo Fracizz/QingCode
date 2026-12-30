@@ -125,7 +125,16 @@ export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 export type DiskUsage = { path: string; used: number; total: number }
 
 export interface ServerMethods extends PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
-  ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
+  ping: { params: void; result: {
+    serverVersion: string
+    protocol: number
+    builtAt?: number
+    sessionAbi?: number
+    sessionVersion?: string
+    sessionAgents?: AgentKind[]
+    previousTurns?: number
+    previousTerminals?: number
+  } }
   'system.metrics': {
     params: void
     result: {

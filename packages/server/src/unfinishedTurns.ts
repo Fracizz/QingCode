@@ -54,10 +54,10 @@ export class UnfinishedTurns {
   }
 
   /** 进程意外退出后调用：把仍在进行的轮次转为未完成，返回新增的部分。不带 agent 时处理全部（daemon 启动）。 */
-  lose(agent?: AgentKind): UnfinishedTurn[] {
+  lose(agent?: AgentKind, threads?: ReadonlySet<string>): UnfinishedTurn[] {
     const lost: UnfinishedTurn[] = []
     for (const turn of this.turns.values()) {
-      if (turn.lost || (agent && turn.agent !== agent)) continue
+      if (turn.lost || (agent && turn.agent !== agent) || (threads && !threads.has(turn.threadId))) continue
       turn.lost = true
       lost.push(turn)
     }

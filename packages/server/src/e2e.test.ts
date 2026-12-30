@@ -698,6 +698,94 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
     { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
   ].filter(({ work }) => work === 'idle' || (work === 'run' ? process.platform !== 'win32' : hasPythonPty))
+  it('routes live and new conversations to separate server builds on one connection', async () => {
+    const dir = fs.mkdtempSync(path.join(root, 'rolling-'))
+    const state = path.join(dir, 'state')
+    const install = async (version: string) => {
+      const file = path.join(dir, version + '.cjs')
+      await build({
+        entryPoints: [mainEntry], outfile: file, bundle: true, platform: 'node', target: 'node18',
+        format: 'cjs', logLevel: 'silent', banner: { js: '/* qn-session-abi=1 */' },
+        define: { __QN_RELEASE_VERSION__: JSON.stringify(version) },
+      })
+      const result = spawnSync(process.execPath, [file, 'ensure', '--state-dir', state],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+      expect(result.status).toBe(0)
+      return JSON.parse(result.stdout) as { pid: number; token: string }
+    }
+    const old = await install('1.0.0')
+    const bridge = new Bridge(bundle, state)
+    const fake = path.join(dir, 'provider.cjs')
+    fs.writeFileSync(fake, `
+      const send = m => console.log(JSON.stringify(m))
+      const threadId = 't-' + process.pid
+      const turn = { id: 'turn-' + process.pid, status: 'inProgress' }
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { method, id, result, params } = JSON.parse(line)
+        if (method === 'thread/resume') {
+          send({ id, result: { thread: { id: params.threadId } } })
+        } else if (method === 'turn/start') {
+          send({ id, result: { pid: process.pid } })
+        } else if (method === 'thread/start') {
+          send({ id, result: { thread: { id: threadId } } })
+          send({ method: 'turn/started', params: { threadId, turn } })
+          send({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId, turnId: turn.id } })
+        } else if (id === 1 && result) {
+          send({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } })
+        } else if (id) send({ id, result: { pid: process.pid } })
+      })
+    `)
+    const start = async (id: string) => {
+      bridge.send({ t: 'codex.send', msg: { id, method: 'thread/start', params: { cwd: dir } } })
+      const approval = await bridge.take(f => recvMsg(f).method === 'item/commandExecution/requestApproval')
+      return recvMsg(approval)
+    }
+    try {
+      await bridge.hello(old.token, PROTOCOL_VERSION, 8000, '1.1.0')
+      await bridge.req('codex.open', { codexPath: JSON.stringify([process.execPath, fake]) })
+      await bridge.req('codex.attach', { sinceSeq: 0 })
+      const terminal = hasPythonPty ? await bridge.req('term.open', { cwd: dir, shell: '/bin/sh', backend: 'python' }) : null
+      const first = await start('a')
+      expect(first.id).toBe(1)
+      const oldPid = (await bridge.req('codex.status')).pid
+      expect((await install('1.1.0')).pid).toBe(old.pid)
+      await until(async () => ((await bridge.req('ping')).sessionAgents as string[] | undefined)?.includes('codex') === true)
+      const newPid = (await bridge.req('codex.status')).pid
+      expect(newPid).not.toBe(oldPid)
+      const second = await start('b')
+      expect(second.id).not.toEqual(first.id)
+      expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 2 })
+      const replay = await bridge.req('codex.replay', { sinceSeq: 0 })
+      expect(replay.pendingInteractionIds).toEqual([first.id, second.id])
+      expect(await bridge.req('ping')).toMatchObject({ previousTurns: 1, previousTerminals: terminal ? 1 : 0 })
+      if (terminal) {
+        const next = await bridge.req('term.open', { cwd: dir, shell: '/bin/sh', backend: 'python' })
+        expect(await bridge.req('term.attach', { termId: terminal.termId, sinceSeq: 0 })).toMatchObject({ alive: true })
+        expect(await bridge.req('ping')).toMatchObject({ previousTerminals: 1 })
+        await bridge.req('term.close', { termId: terminal.termId })
+        await bridge.req('term.close', { termId: next.termId })
+      }
+      for (const [approval, pid] of [[first, oldPid], [second, newPid]] as const) {
+        bridge.send({ t: 'codex.send', msg: { id: approval.id, result: { decision: 'decline' } } })
+        expect(recvMsg(await bridge.take(f => recvMsg(f).method === 'turn/completed')).params)
+          .toMatchObject({ threadId: 't-' + String(pid) })
+        if (pid === oldPid) {
+          await until(() => !alive(Number(oldPid)), 12_000)
+          expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 1 })
+          bridge.send({ t: 'codex.send', msg: { id: 'continued', method: 'turn/start',
+            params: { threadId: 't-' + String(oldPid), input: [] } } })
+          expect(recvMsg(await bridge.take(f => recvMsg(f).id === 'continued')).result).toMatchObject({ pid: newPid })
+        }
+      }
+      await bridge.req('server.awaitIdle')
+      expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 0 })
+    } finally {
+      await bridge.req('server.shutdown').catch(() => {})
+      bridge.close()
+      await until(() => !alive(old.pid)).catch(() => { if (alive(old.pid)) process.kill(old.pid) })
+    }
+  }, 60_000)
+
   it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')

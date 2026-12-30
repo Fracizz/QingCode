@@ -303,12 +303,12 @@ export class ClaudeBridge extends JsonRpcAgentHost {
   ) {
     super(hub, 'claude-bridge', 'claude')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
-    this.steerHistory = new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg))
-    this.archives = new ArchiveStore(options.stateDir, 'claude', (msg) => this.hub.log(msg))
-    this.historyCuts = new ClaudeHistoryCutStore(options.stateDir)
-    this.transcriptPaths = new ClaudeTranscriptPaths(options.stateDir)
-    this.contextWindows = new ContextWindowStore(options.stateDir, (msg) => this.hub.log(msg))
-    this.modelCache = new ModelCache(options.stateDir, 'claude', (msg) => this.hub.log(msg), MODEL_CACHE_FORMAT_VERSION)
+    this.steerHistory = this.sharedStore('steerHistory', () => new SteerHistoryStore(options.stateDir, 'claude', parseClaudeSteer, (msg) => this.hub.log(msg)))
+    this.archives = this.sharedStore('archives', () => new ArchiveStore(options.stateDir, 'claude', (msg) => this.hub.log(msg)))
+    this.historyCuts = this.sharedStore('historyCuts', () => new ClaudeHistoryCutStore(options.stateDir))
+    this.transcriptPaths = this.sharedStore('transcriptPaths', () => new ClaudeTranscriptPaths(options.stateDir))
+    this.contextWindows = this.sharedStore('contextWindows', () => new ContextWindowStore(options.stateDir, (msg) => this.hub.log(msg)))
+    this.modelCache = this.sharedStore('modelCache', () => new ModelCache(options.stateDir, 'claude', (msg) => this.hub.log(msg), MODEL_CACHE_FORMAT_VERSION))
   }
 
   get ephemeralForkAvailable(): boolean {
@@ -383,6 +383,35 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       for (const session of scope.sessions.values()) if (session.wakeups.size) return true
     }
     return false
+  }
+
+  get hasPrivateSessions() {
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) if (session.meta.ephemeral) return true
+    }
+    return false
+  }
+
+  get hasUnsavedSessions() {
+    for (const scope of this.scopes.values()) {
+      for (const session of scope.sessions.values()) {
+        if (!session.queryCreated || session.historyUnconfirmed || session.mcpChanging || session.queuedTurn) return true
+      }
+    }
+    return false
+  }
+
+  releaseThread(id: string) {
+    if (!this.canReleaseThread(id)) return false
+    const sessions = [...this.scopes.values()].flatMap(scope => scope.sessions.get(id) ?? [])
+    if (sessions.some(s => s.meta.ephemeral || !s.queryCreated || s.historyUnconfirmed || s.turnId || s.preparingTurn || s.rewinding ||
+      s.mcpChanging || s.queuedTurn || s.backgroundTasks.length || s.wakeups.size)) return false
+    for (const session of sessions) {
+      if (session.idleTimer) clearTimeout(session.idleTimer)
+      this.closeQuery(session)
+      session.scope.sessions.delete(id)
+    }
+    return true
   }
 
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
@@ -476,7 +505,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     if (!scope) {
       const created: ClaudeScope = {
         directory,
-        bindings: new ClaudeSessionBindings(this.options.stateDir, directory),
+        bindings: this.sharedStore('bindings:' + JSON.stringify(directory), () => new ClaudeSessionBindings(this.options.stateDir, directory)),
         sessions: new Map(),
         metas: new Map(),
         historyPages: new HistoryPageCache(),

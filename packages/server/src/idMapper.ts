@@ -1,6 +1,8 @@
 import type { JsonRpcId } from '@qn/protocol'
 
 interface ForwardOptions {
+  claimsThread?: boolean
+  threadList?: boolean
   submissionKey?: string
   historyThreadId?: string
   remoteMethod?: string

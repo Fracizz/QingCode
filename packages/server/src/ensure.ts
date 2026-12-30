@@ -12,6 +12,7 @@ import {
   type ServerPaths,
 } from './paths'
 import { BUILD_INFO, VERSION } from './version'
+import { SESSION_ABI, pinBundle, pinWindowsProgram } from './runtimeFiles'
 import { tryAcquireReplaceLock, type ReplaceLock } from './replaceLock'
 import { replaceDecision, serverNeedsReplace, type BuildInfo } from './versionOrder'
 import { readReplaceRecord, replaceCooling, writeReplaceRecord } from './replaceRecord'
@@ -50,6 +51,7 @@ export interface EnsureResult {
 }
 
 interface Probe {
+  sessionAbi?: number
   client: IpcClient
   serverVersion: string
   builtAt?: number
@@ -107,6 +109,14 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
       const stale = serverNeedsReplace(runningBuild(probe), BUILD_INFO)
       if (!(options.replace || options.forceReplace) || !stale || failed) {
         if (probe.serverVersion === VERSION) saveGoodServer(paths.runDir, self)
+        if (!failed && probe.sessionAbi === SESSION_ABI && replaceDecision(runningBuild(probe), BUILD_INFO) === 'upgrade') {
+          try {
+            const { sha256 } = pinBundle(paths.stateDir, self)
+            await probe.client.request('server.stage', { abi: SESSION_ABI, sha256 }, PROBE_TIMEOUT_MS)
+          } catch {
+            // The normal idle replacement remains available on staging failure.
+          }
+        }
         return finish(probe, paths, false, undefined, stale, stale ? failed?.reason : undefined)
       }
       lock = tryAcquireReplaceLock(paths.runDir)
@@ -148,6 +158,14 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
       }
     }
 
+    if (process.versions.electron && process.env.ELECTRON_RUN_AS_NODE === '1' && !options.spawnProgram) {
+      try {
+        self.script = pinBundle(paths.stateDir, self).script
+        if (process.platform === 'win32') self.program = pinWindowsProgram(paths.stateDir, self.program, process.versions.electron)
+      } catch {
+        // Keep the original launch path available if local storage is full.
+      }
+    }
     const timeoutMs = options.timeoutMs ?? START_TIMEOUT_MS
     const good = readGoodServer(paths.runDir)
     const fallback = good && good.version !== VERSION ? good : null
@@ -159,7 +177,13 @@ export async function ensure(options: EnsureOptions = {}): Promise<EnsureResult>
     const restoreState = fallback ? snapshotVersionedState(paths.stateDir) : undefined
     let started: StartedDaemon
     try {
-      started = await startDaemon(paths, self, timeoutMs, lock !== null || fallback !== null)
+      try {
+        started = await startDaemon(paths, self, timeoutMs, lock !== null || fallback !== null)
+      } catch (error) {
+        if (options.spawnProgram || self.program === process.execPath || !(error instanceof DaemonStartError) || error.existing) throw error
+        self.program = process.execPath
+        started = await startDaemon(paths, self, timeoutMs, true)
+      }
     } catch (err) {
       if (!fallback || !(err instanceof DaemonStartError) || err.existing) throw err
       const ready = await restorePrevious(paths, fallback, timeoutMs, restoreState)
@@ -315,12 +339,13 @@ async function probeDaemon(paths: ServerPaths, checkAuth = false): Promise<Probe
   try {
     client = await IpcClient.connect(paths, token, PROBE_TIMEOUT_MS)
     const ping = (await client.request('ping', undefined, PROBE_TIMEOUT_MS)) as {
+      sessionAbi?: number
       serverVersion?: unknown
       builtAt?: unknown
     } | null
     const serverVersion = typeof ping?.serverVersion === 'string' ? ping.serverVersion : VERSION
     const builtAt = typeof ping?.builtAt === 'number' ? ping.builtAt : undefined
-    return builtAt === undefined ? { client, serverVersion } : { client, serverVersion, builtAt }
+    return { client, serverVersion, builtAt, sessionAbi: ping?.sessionAbi }
   } catch (err) {
     client?.close()
     if (checkAuth && err instanceof IpcAuthError) throw err

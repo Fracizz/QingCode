@@ -1155,3 +1155,36 @@ describe('TargetManager 直连加速', () => {
     manager.shutdown()
   })
 })
+
+it('makes SSH chat available during upload and ignores a late prepare after disconnect', async () => {
+  const resourcesPath = await mkdtemp(join(tmpdir(), 'qn-live-deploy-'))
+  const target: SshTarget = { id: 'remote', kind: 'ssh', name: 'test', host: 'h', port: 22, username: 'u', auth: { kind: 'agent' } }
+  await mkdir(join(resourcesPath, 'server'))
+  await writeFile(join(resourcesPath, 'server/qn-server.json'), JSON.stringify({
+    version: '1.1.0', runtimeVersion: '1.1.0+abcdef012345', sha256: 'b'.repeat(64),
+  }))
+  let finish!: () => void
+  const retryUpgrade = vi.fn(async () => true)
+  const prepareUpgrade = vi.fn((signal: AbortSignal) => new Promise<{ retryUpgrade: typeof retryUpgrade }>(resolve => {
+    finish = () => resolve({ retryUpgrade })
+  }))
+  const link = Object.assign(new FakeLink(), { server: { version: '1.0.0', pid: 11 }, prepareUpgrade })
+  const { manager } = harness(() => link, { resourcesPath })
+  try {
+    await manager.connect(target, {})
+    expect(manager.getState(target.id)).toBe('ready')
+    expect(prepareUpgrade).toHaveBeenCalledOnce()
+    const message = { method: 'thread/start', id: 1, params: {} }
+    await manager.codexSend(target.id, message)
+    expect(link.sent).toEqual([message])
+    manager.disconnect(target.id)
+    expect(prepareUpgrade.mock.calls[0]![0].aborted).toBe(true)
+    finish()
+    await Promise.resolve()
+    expect(retryUpgrade).not.toHaveBeenCalled()
+    expect(manager.getState(target.id)).toBe('idle')
+  } finally {
+    manager.shutdown()
+    await rm(resourcesPath, { recursive: true, force: true })
+  }
+})

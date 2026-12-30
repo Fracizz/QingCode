@@ -181,3 +181,9 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 电脑版以现有 `term.snapshot` 接口上传当前屏幕和有限回滚历史，快照保存在目标 daemon 内存。缓冲截断时可用快照和连续增量接回，快照落后太多时会提示历史缺失。强制替换 daemon 会结束其终端。Windows 的 Electron 安装包交互和实际安装包升级仍需实机验证。
 
 同日在 10.87 用当前构建复测隔离 daemon。两个命名管道客户端从同一版本并发保存 UTF-16 LE 文件时，只有一个请求成功，另一个收到 `conflict`。重新读取时保留 BOM 和文本编码。系统 ConPTY 通过中文输入输出、92 × 29 缩放、客户端断开后接回、活动终端阻止 daemon 空闲关闭和退出码 7 检查。
+
+## 10. Live Server upgrade
+
+- [ ] Launch an installed T78-capable desktop. Verify the local daemon executable is the versioned `qn-node.exe` under the Server state directory. Start a turn awaiting approval and a ConPTY shell, then exit the desktop.
+- [ ] Install a newer compatible desktop over the existing installation. Confirm the original daemon PID and shell survive. Reopen the old conversation and approve it. While the old turn is still running, start a second conversation and terminal using the updated runtime.
+- [ ] Check the versions and remaining work in Settings → Connections. Close both shells and finish all turns. Confirm the daemon advances to the new build and both conversations can resume after reconnection.

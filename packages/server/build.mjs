@@ -80,6 +80,7 @@ export async function buildServerBundle(outDir, version) {
     },
     banner: {
       js: `/* qingcode-next server v${version} */
+/* qn-session-abi=1 */
 const __qn_import_meta_url = require('node:url').pathToFileURL(__filename).href;`,
     },
     // 原生 claude 二进制（每平台约 400MB）不打包；始终用目标机已安装的 claude。

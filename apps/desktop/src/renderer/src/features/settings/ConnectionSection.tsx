@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Pencil, RotateCw, Trash2, Unplug, Wifi, X } from 'lucide-react'
+import type { ServerResult } from '@qn/protocol'
+import { call } from '../../lib/backend'
 import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
@@ -25,6 +27,34 @@ function addressOf(target: Target): string {
   if (target.kind === 'local') return hostComputerName(t('本机进程'))
   if (target.kind === 'direct' && target.node) return t('自动选择局域网或 Hub')
   return `${target.host}:${target.port}`
+}
+
+function ServerUpdateStatus({ targetId }: { targetId: string }) {
+  const [info, setInfo] = useState<ServerResult<'ping'>>()
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      try {
+        const result = await call('server.req', { targetId, method: 'ping' }) as ServerResult<'ping'>
+        if (!stopped) setInfo(result)
+      } catch {
+        // Target state owns reconnects and will unmount this indicator on disconnect.
+      }
+      if (!stopped) timer = setTimeout(refresh, 5000)
+    }
+    void refresh()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [targetId])
+  const agents = info?.sessionAgents
+  return <span className="wrap-anywhere text-ui-xs text-qn-muted">
+    {info?.sessionVersion && Array.isArray(agents) && agents.length
+      ? t('新对话 {version}（{agents}） · 旧版 {old} 正在运行 {turns} 个轮次、{terminals} 个终端', {
+          version: info.sessionVersion, agents: agents.join(', '), old: info.serverVersion,
+          turns: info.previousTurns ?? 0, terminals: info.previousTerminals ?? 0,
+        })
+      : t('Server 待更新')}
+  </span>
 }
 
 function AutoConnectCheckbox({ target }: { target: SshTarget }) {
@@ -162,7 +192,7 @@ function SavedConnections({
                     {translateMessage(status?.detail || targetStateLabel[state])}
                   </span>
                 )}
-                {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
+                {isServerUpdatePending(status) && <ServerUpdateStatus targetId={target.id} />}
                 {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
               </div>
               {target.kind !== 'local' && target.note && (

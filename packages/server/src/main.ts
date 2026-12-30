@@ -90,7 +90,9 @@ async function main(): Promise<void> {
   }
 }
 
-main().catch((err: unknown) => {
+export { sessionRuntime } from './sessionRuntime'
+
+if (typeof require === 'undefined' || require.main === module) main().catch((err: unknown) => {
   const message = err instanceof CliError
     ? `${err.message}\n${USAGE}`
     : err instanceof Error

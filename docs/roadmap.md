@@ -61,6 +61,7 @@
 | [T75](tasks/T75-claude-recap.md) | Claude 终端聊天显示 CLI 自带的进度回顾 | 已实现，待双端实机验收 |
 | [T76](tasks/T76-one-off-schedule.md) | 单次定时发送，对话忙时等空闲后再发 | 已实现桌面入口，待 Windows 和 Linux SSH 验收 |
 | [T77](tasks/T77-target-keep-awake.md) | 目标机运行任务时由 daemon 阻止空闲休眠 | Windows 验收机未开启空闲休眠，待复现 |
+| [T78](tasks/T78-server-session-upgrade.md) | Keep chat available during Server updates | Implemented, pending installed Windows, SSH and mobile acceptance |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的 Gitee 镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

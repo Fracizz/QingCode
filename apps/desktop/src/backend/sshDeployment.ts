@@ -251,7 +251,7 @@ export async function deployServer(
 
   const script = serverInstallPath(probe.home, bundle.version, bundle.sha256)
   const dir = parentPosixPath(script)
-  let remoteSha = parseRemoteSha((await execChecked(client, commands.sha(script, dir))).stdout)
+  let remoteSha = parseRemoteSha((await execChecked(client, commands.sha(script, dir), undefined, signal)).stdout)
   if (remoteSha !== bundle.sha256) {
     const packed = await compress(await readFile(bundle.path), { params: {
       [constants.BROTLI_PARAM_QUALITY]: BUNDLE_QUALITY, [constants.BROTLI_PARAM_SIZE_HINT]: bundle.size,
@@ -268,10 +268,11 @@ export async function deployServer(
     } finally {
       await rm(local, { recursive: true, force: true }).catch(() => undefined)
     }
-    remoteSha = parseRemoteSha((await execChecked(client, commands.install(tmp, script))).stdout)
+    remoteSha = parseRemoteSha((await execChecked(client, commands.install(tmp, script), undefined, signal)).stdout)
     if (remoteSha !== bundle.sha256) throw new Error('远端 server 校验失败，已拒绝启动')
   }
 
+  signal?.throwIfAborted()
   onState(flag === '--force-replace' ? '正在强制更新 Server' : '启动 daemon')
   const ensured = await execChecked(client, commands.ensure(script, flag), ENSURE_TIMEOUT_MS)
   return {

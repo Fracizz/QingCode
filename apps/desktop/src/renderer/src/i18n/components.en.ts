@@ -502,6 +502,8 @@ export default {
   '这台电脑': 'This computer',
   '连接设置': 'Connection settings',
   '强制更新 Server': 'Force update Server',
+  '新对话 {version}（{agents}） · 旧版 {old} 正在运行 {turns} 个轮次、{terminals} 个终端':
+    'New chats {version} ({agents}) · {old} still running {turns} turns and {terminals} terminals',
   'Server 待更新': 'Server update pending',
   '强制更新 Server？': 'Force update Server?',
   '如果「{name}」仍在运行旧版 Server，更新会重启 Server、中断正在进行的任务并关闭该目标的终端。Claude 会话内的定时唤醒和循环将丢失。': 'If “{name}” is still running an older Server, updating restarts it, interrupts running tasks and closes this target’s terminals. Claude will lose session-only wakeups and loops.',

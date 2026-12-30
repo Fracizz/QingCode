@@ -283,9 +283,9 @@ export class ThreadAttention {
     return this.archived.has(key) || this.durable.get(key)?.archived === true
   }
 
-  exited(agent: AgentKind): void {
-    const changed = this.removeInteractions(agent, () => true)
-    if (AGENT_CAPABILITIES[agent].asyncQuestions) {
+  exited(agent: AgentKind, threads?: ReadonlySet<string>): void {
+    const changed = this.removeInteractions(agent, request => !threads || threads.has(request.threadId))
+    if (!threads && AGENT_CAPABILITIES[agent].asyncQuestions) {
       this.historyChecks.clear()
       this.submissions.clear()
       for (const key of this.accepted.keys()) changed.add((JSON.parse(key) as [AgentKind, string])[1])

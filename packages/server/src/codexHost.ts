@@ -46,7 +46,7 @@ type StartingTurn = {
 type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
 const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
-type ManagedMethod = 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
+type ManagedMethod = 'thread/unsubscribe' | 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
   | 'account/rateLimits/read' | 'account/rateLimitResetCredit/consume' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
 export interface CodexCommand {
@@ -198,6 +198,17 @@ export class CodexHost extends JsonRpcAgentHost {
     }
     if (this.accountChange?.identity !== identity) this.accountChange = { identity, confirmation: randomUUID() }
     return { state: 'changed', confirmation: this.accountChange.confirmation } as const
+  }
+
+  get hasPrivateSessions() { return this.ephemeralThreads.size > 0 }
+
+  async releaseThread(id: string) {
+    if (!this.canReleaseThread(id) || this.ephemeralThreads.has(id) || this.activeGoals.has(id) ||
+        [...this.startingTurns.values()].some(t => t.threadId === id) ||
+        [...this.acknowledgedTurns.values()].includes(id) ||
+        this.terminals.snapshot().params.threads.some(t => t.threadId === id)) return false
+    const reply = asRecord(await this.requestManaged('thread/unsubscribe', { threadId: id }, 3000))
+    return reply?.status === 'unsubscribed' || reply?.status === 'notLoaded'
   }
 
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {

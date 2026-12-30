@@ -836,6 +836,7 @@ export class TargetManager {
             gate: this.gate,
             signal,
             startup,
+            preferRunning: true,
             ...(forceReplace ? { forceReplace } : {}),
           }, this.createSsh, this.createDirect)
 
@@ -888,6 +889,7 @@ export class TargetManager {
       session.readyAt = Date.now()
       this.setState(session, 'ready', link.notice)
       this.resolveWaiters(session)
+      if (link.prepareUpgrade && this.serverNeedsReplace(link.server)) void this.prepareUpgrade(session, link)
       if (link.retryUpgrade) this.queueIdleUpgrade(session, link, link.retryUpgrade)
       if (!forceReplace && link.viaDirect && runningVersion && this.serverNeedsReplace(link.server)) {
         if (this.signedServer) void this.upgradeDirect(session, link)
@@ -927,6 +929,27 @@ export class TargetManager {
     } catch (error) {
       if (!(error instanceof ServerClientError) || error.code !== 'auth' || signal.aborted) throw error
       return create(await login())
+    }
+  }
+
+  private async prepareUpgrade(session: Session, link: TargetLink): Promise<void> {
+    const controller = new AbortController()
+    this.startupUpgrades.set(session.id, controller)
+    const current = () => session.link === link && !controller.signal.aborted
+    try {
+      const pending = await link.prepareUpgrade!(controller.signal)
+      if (!current()) return
+      if (pending.notice) this.setState(session, 'ready', pending.notice)
+      if (pending.retryUpgrade) this.queueIdleUpgrade(session, link, pending.retryUpgrade)
+    } catch (error) {
+      if (!current()) return
+      this.setState(session, 'ready', `远端 Server 更新未完成（${describe(error)}）`)
+      this.queueIdleUpgrade(session, link, async (signal) => {
+        const pending = await link.prepareUpgrade!(signal)
+        return pending.retryUpgrade ? pending.retryUpgrade(signal) : true
+      })
+    } finally {
+      if (this.startupUpgrades.get(session.id) === controller) this.startupUpgrades.delete(session.id)
     }
   }
 

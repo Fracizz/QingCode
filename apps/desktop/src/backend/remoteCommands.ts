@@ -456,3 +456,37 @@ export function formatSize(bytes: number): string {
 export function redactToken(text: string): string {
   return text.replace(/[0-9a-f]{64}/gi, '***').slice(0, 2048).trim()
 }
+
+// Read only the existing IPC endpoint. The authenticated welcome, not the pid file,
+// decides whether the process is usable. Never invoke ensure on the fast path.
+export function runningServerCommands(probe: RemoteProbe): { probe: string; bridge: string } {
+  const run = (source: string) => probe.os === 'Windows'
+    ? nodeEval(source, probe.nodePath)
+    : `${posixQuote(probe.nodePath)} -e ${posixQuote(nodeExpression(source))}`
+  const paths = [
+    "const fs = require('fs'), path = require('path'), home = require('os').homedir()",
+    "const win = process.platform === 'win32'",
+    "let root = win ? path.join(process.env.LOCALAPPDATA || path.join(home,'AppData','Local'),'qingcode-next','server') : path.join(home,'.qingcode-next','server')",
+    "const recovery = win && fs.existsSync(path.join(root,'.qn-recovery'))",
+    "if (recovery) root = path.join(root,'.qn-recovery')",
+    "const dir = path.join(root,'run')",
+    "const user = (process.env.USERNAME || process.env.USER || 'user').replace(/[^A-Za-z0-9._-]/g,'_')",
+    "const suffix = recovery ? '-' + require('crypto').createHash('sha256').update(root.toLowerCase()).digest('hex').slice(0,8) : ''",
+    "const endpoint = win ? " + JSON.stringify('\\\\.\\pipe\\qingcode-next-') + " + user + suffix : path.join(dir,'daemon.sock')",
+  ].join('\n')
+  return {
+    probe: run([paths,
+      "const {pid,version} = JSON.parse(fs.readFileSync(path.join(dir,'daemon.json'),'utf8'))",
+      "if (!Number.isSafeInteger(pid) || pid < 1) process.exit(1)",
+      'process.kill(pid,0)',
+      "const token = fs.readFileSync(path.join(dir,'token'),'utf8').trim()",
+      'console.log(JSON.stringify({pid,version,token,endpoint,started:false}))',
+    ].join('\n')),
+    bridge: run([paths,
+      "const socket = require('net').createConnection({path:endpoint})",
+      "socket.on('error',()=>process.exit(1)).on('close',()=>process.stdin.destroy())",
+      "process.stdout.on('error',()=>socket.destroy())",
+      'process.stdin.pipe(socket).pipe(process.stdout)',
+    ].join('\n')),
+  }
+}

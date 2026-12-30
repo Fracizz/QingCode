@@ -159,11 +159,31 @@ export class PiHost extends JsonRpcAgentHost {
   ) {
     super(hub, 'pi-rpc', 'pi')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
-    this.steerHistory = new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg))
-    this.archives = new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg))
+    this.steerHistory = this.sharedStore('steerHistory', () => new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg)))
+    this.archives = this.sharedStore('archives', () => new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg)))
     this.models = new PiModelCatalog(options.stateDir, (message) => this.hub.log(message), () => {
       if (this.opened) this.notify({ method: 'qingcode/models/updated', params: {} })
     }, options.createRpc)
+  }
+
+  get hasPrivateSessions() {
+    return [...this.sessions.values()].some(s => s.meta.ephemeral)
+  }
+
+  get hasUnsavedSessions() {
+    return [...this.sessions.values()].some(s => s.unsaved || s.starting || s.compacting || s.stopping)
+  }
+
+  releaseThread(id: string) {
+    if (!this.canReleaseThread(id)) return false
+    const session = this.sessions.get(id)
+    if (!session) return true
+    if (session.meta.ephemeral || session.unsaved || session.runActive || session.turnId || session.starting ||
+      session.preparingTurn || session.compacting || session.stopping || id.startsWith(PENDING_PREFIX)) return false
+    if (session.idleTimer) clearTimeout(session.idleTimer)
+    this.closeRpc(session)
+    this.sessions.delete(id)
+    return true
   }
 
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
