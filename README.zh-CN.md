@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="./branding/icon.svg" alt="QingCode" width="96" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./branding/icon-dark-512.png" />
+    <img src="./branding/icon-512.png" alt="QingCode" width="96" height="96" />
+  </picture>
 </p>
 
 <h1 align="center">QingCode</h1>
@@ -8,6 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/Fracizz/QingCode/releases/latest"><strong>下载</strong></a> ·
+  <a href="https://qingcode.pages.dev/">官网</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
   <a href="./帮助文档.md">帮助文档</a> ·
@@ -25,11 +29,23 @@
   <a href="./README.md">English</a> · <b>简体中文</b>
 </p>
 
+QingCode 把本机和远程服务器上的项目放在同一个窗口里。代码和 Agent 留在项目所在的机器上，换到手机也能继续原来的对话。
+
+**在电脑上排查重复下单。** 网慢时，连点两次「提交订单」会生成两笔订单。让 Claude Code 在 `dev-linux` 上复现问题，展开工作过程查看失败的测试，对照右侧的代码差异检查修复。
+
 <p align="center">
-  <a href="./docs/screenshots/windows-claude.zh-CN.png"><img src="./docs/screenshots/windows-claude.zh-CN.png" width="100%" alt="Claude 正在远程服务器的项目里运行测试，右侧列出本轮改动的文件和验证结果" /></a>
+  <a href="./docs/screenshots/windows-claude.zh-CN.png"><img src="./docs/screenshots/windows-claude.zh-CN.png" width="100%" alt="Claude Code 对话显示测试失败、每轮耗时和 tok/s，右侧为结算按钮和测试的代码差异" /></a>
+  <br /><sub>每轮对话显示耗时和输出速度（tok/s）。查看 4K 原图 · <a href="./docs/screenshots/windows-claude.zh-CN.png">Claude Code 浅色界面</a> · <a href="./docs/screenshots/windows-codex.zh-CN.png">Codex 深色界面</a></sub>
 </p>
 
-QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent。项目留在原来的电脑和服务器上，你在一个窗口里处理所有机器上的工作。比如，出门前让 Claude 在服务器上跑测试，路上用手机处理审批，回到电脑前继续同一个对话。
+**在手机顶部切换设备。** 把电脑和服务器加入[同一个 Hub 账户](./帮助文档.md#用一个账户连接所有设备)。打开 Android 的「我的设备」查看哪些机器在线，点 `dev-linux` 找到「修复重复下单」对话。要看另一台电脑的项目，点顶部的 `Win-PC` 即可切换。
+
+<p align="center">
+  <a href="./docs/screenshots/hub-devices.zh-CN.png"><img src="./docs/screenshots/hub-devices.zh-CN.png" width="32%" alt="我的设备显示五台机器的在线状态、直连和 Hub 线路" /></a>
+  <a href="./docs/screenshots/hub-sessions.zh-CN.png"><img src="./docs/screenshots/hub-sessions.zh-CN.png" width="32%" alt="对话页顶部选中 dev-linux，显示 Hub 线路和 shop-web 的对话" /></a>
+  <a href="./docs/screenshots/hub-projects.zh-CN.png"><img src="./docs/screenshots/hub-projects.zh-CN.png" width="32%" alt="项目页顶部切到 Win-PC，列出这台电脑上的六个项目" /></a>
+  <br /><sub>点击手机截图查看 2512 × 5520 原图。设备、项目、对话和速度读数均为演示数据。</sub>
+</p>
 
 ## 为什么用 QingCode
 
@@ -39,11 +55,6 @@ QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent�
 - **用你自己的 Agent 和账号。** QingCode 运行你安装并登录的官方程序，不内置模型，不代理模型请求，也不读取或保存 Agent 凭据。
 - **远程访问可以自建。** 手机可以直连电脑，也可以走你自己服务器上的 [QingCode Hub](./apps/hub/README.md)。
 - **开发要用的都在旁边。** 文件、差异、Git、终端、网页预览、运行配置和定时任务与对话在同一个窗口。
-
-<p align="center">
-  <a href="./docs/screenshots/mobile-overview.zh-CN.png"><img src="./docs/screenshots/mobile-overview.zh-CN.png" width="100%" alt="手机端的连接、对话、项目和用量四个页面" /></a>
-  <br /><sub>截图均为演示数据。</sub>
-</p>
 
 ## 快速开始
 
@@ -57,7 +68,7 @@ QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent�
 | macOS Apple 芯片 | `*-macos-arm64.dmg` |
 | macOS Intel | `*-macos-x64.dmg` |
 | Linux x64 | `*-linux-x64.tar.gz`，解压后运行 `qingcode` |
-| Android 8.0+ | `*-android.apk`，需配合运行中的桌面版使用 |
+| Android 8.0+ | `*-android.apk`，可连接配对电脑或同一账户下的在线设备 |
 
 通常选表中的标准版。如果电脑无法联网，且要连接没有 Node.js 的 Windows x64 或 Linux x64（glibc）SSH 主机，请在 GitHub 正式版中选文件名带 `-offline` 的集成版。两种版本都无需在电脑上另装 Node.js。Gatekeeper、Ubuntu 和文件校验见[安装说明](#安装说明)。
 
@@ -78,7 +89,7 @@ QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent�
 
 ### 4. 连接手机（可选）
 
-在「设置 → 远程访问」启用网关，用 Android 应用扫码配对。iPhone 可使用[手机网页版](./docs/web.md)。手机无法直接访问电脑时，可[通过自托管 Hub 连接](./帮助文档.md#通过自托管-hub-连接)。Hub 公网访问仍在验收中。
+在电脑的「设置 → 远程访问 → 我的设备」登录 Hub，点「添加手机」，用 Android 扫码。也可以在「直连访问」启用网关，单独配对电脑。iPhone 可使用[手机网页版](./docs/web.md)。手机无法直接访问电脑时，可[通过自托管 Hub 连接](./帮助文档.md#通过自托管-hub-连接)。Hub 公网访问仍在验收中。
 
 ## 功能
 
@@ -115,14 +126,16 @@ QingCode 是一个桌面工作台，用来驾驶你已经在用的编程 Agent�
 
 ```mermaid
 flowchart LR
-  phone["Android 应用或手机浏览器"] -->|"直连或自托管 Hub"| desktop["QingCode 桌面版"]
+  phone["Android 应用"] -->|"同一账户，直连或经 Hub"| remote["Linux 或 Windows 主机"]
+  phone -->|"配对"| desktop["QingCode 桌面版"]
+  web["手机浏览器"] --> desktop
   desktop --> local["本机"]
-  desktop -->|"SSH 或 TLS"| remote["Linux 或 Windows 主机"]
+  desktop -->|"SSH 或 TLS"| remote
   local --> a1["Codex · Claude Code · pi"]
   remote --> a2["Codex · Claude Code · pi"]
 ```
 
-每台目标机运行同一份轻量的 QingCode server，由它启动官方 Agent，并让对话和终端保持运行。手机通过已配对的桌面版访问这些机器，因此那台电脑需要保持开机。
+每台目标机运行同一份轻量的 QingCode server，由它启动官方 Agent，并让对话和终端保持运行。Android 可直接访问同一账户下的在线设备，创建账户的电脑可以关机。通过配对电脑中转时，需保持那台电脑和 QingCode 运行。
 
 审批由你决定，可以逐条处理，也可以通过访问模式预先设定。QingCode 只使用公开接口，日志不会输出 token、密码或私钥。具体条款见 [Agent 适配规范](./docs/agent-adapters.md)。
 
@@ -141,7 +154,7 @@ flowchart LR
 
 <br />
 
-Windows 和 Android 会在启动时和定期检查更新，合计每 24 小时最多一次。可在设置的「软件更新」中分别关闭或调整间隔。同一版本在 GitHub 和 Gitee 都有时，可以选择下载来源，下载中也能改选。更新经你确认后才会安装。
+Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。设置中可查看上次检查时间、结果及下次检查时间。可在设置的「软件更新」中分别关闭或调整间隔。同一版本在 GitHub 和 Gitee 都有时，可以选择下载来源，下载中也能改选。更新经你确认后才会安装。
 
 正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。Windows 应用内更新保留安装类型，集成版只从 GitHub 获取正式版更新。macOS 和 Linux 请从发布页下载新版。
 
@@ -188,6 +201,7 @@ pnpm check    # 类型检查和测试
 | `apps/desktop` | Electron 桌面版（React、TypeScript） |
 | `apps/mobile` | 手机网页版和 Android 外壳 |
 | `apps/hub` | 自托管 Hub，使用 Go 编写 |
+| [`apps/website`](./apps/website/) | QingCode 官网，使用静态 HTML、CSS 和 JavaScript |
 | `packages/server` | 运行在每台目标机上的 server |
 | `packages/codex-client` | 桌面与手机共用的对话逻辑 |
 | `packages/protocol` | 应用与 server 之间的消息类型 |

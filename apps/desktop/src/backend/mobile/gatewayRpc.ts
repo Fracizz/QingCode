@@ -8,7 +8,7 @@ import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
-import { HttpGatewayError, readJsonBody, sendError, sendJson } from './gatewayHttp'
+import { HttpGatewayError, isHubRequest, readJsonBody, sendError, sendJson } from './gatewayHttp'
 import { checkRpcWhitelist, forwardRpcParams, injectAgentPath, isMobileAgentEvent, isRecord, mobileAgentsFromSettings, mobileGlobalAccessModes, mobileTurnParams, type JsonRecord } from './gatewayPolicy'
 import { openMobileHistory } from './history'
 import { mobileOperationKey, operationId, type MobileOperationReceipts } from './operationReceipts'
@@ -143,6 +143,7 @@ export class MobileRpc {
     }
     const result = this.options.events.replay(deviceId, eventClient, targetId, agent, async (send, signal) => {
       let cursor: AgentReplayCursor | null = { sinceSeq: Math.floor(sinceSeq) }
+      let instance: string | undefined
       let lastSeq = 0
       let truncated = false
       let accessModes = false
@@ -167,6 +168,8 @@ export class MobileRpc {
           throw new RouterError('protocol', '事件回放响应无效')
         }
         const page = value as AgentReplayPage
+        if (request.throughSeq === undefined) instance = page.instance
+        else if (page.instance !== instance) throw new RouterError('disconnected', '事件回放期间目标已重启')
         lastSeq = page.lastSeq
         truncated ||= page.truncated
         // 缓冲已有缺口，手机必定补读历史，不必再补发正文。
@@ -200,7 +203,7 @@ export class MobileRpc {
           targetId, agent, seq: null, msg: backgroundTaskSnapshot, replay: true, backgroundTaskSeq: lastSeq,
         } })
       }
-      return { lastSeq, truncated, accessModes, isolatedReplay: true, pendingInteractionIds }
+      return { lastSeq, truncated, accessModes, isolatedReplay: true, pendingInteractionIds, instance, sinceSeq }
     }).then((value) => value ?? this.options.router.invoke('server.req', params))
       .finally(() => { if (this.replays.get(key)?.result === result) this.replays.delete(key) })
     this.replays.set(key, { sinceSeq, result, signal: stream })
@@ -208,18 +211,21 @@ export class MobileRpc {
   }
 
   revokeDevice(deviceId: string): void {
+    this.options.events.traffic.clear(deviceId)
     this.previews.clear(deviceId)
     this.queue.revokeDevice(deviceId)
   }
 
   clear(): void {
+    this.options.events.traffic.clear()
     this.previews.clear()
     this.queue.clear()
     this.approvals.clear()
   }
 
   async handle(req: IncomingMessage, res: ServerResponse, deviceId: string, browser = false): Promise<void> {
-    const body = await readJsonBody(req, this.options.maxBodyBytes)
+    let received = 0
+    const body = await readJsonBody(req, this.options.maxBodyBytes, (bytes) => { received = bytes })
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', 'RPC 请求格式不正确')
     const allowed = checkRpcWhitelist(body.method, body.params, body.agent)
     if (!allowed.ok) {
@@ -227,6 +233,10 @@ export class MobileRpc {
       return sendError(res, status, allowed.code, allowed.message)
     }
     const { method } = allowed
+    const traffic = this.options.events.traffic
+    if (method === 'mobile.traffic') return sendJson(res, 200, traffic.read(deviceId))
+    const thumbnail = method === 'mobile.image.preview' && isRecord(body.params) && body.params.thumbnail === true
+    traffic.track(deviceId, res, isHubRequest(req), thumbnail ? 'mobile.image.thumbnail' : method, received)
     let params = forwardRpcParams(body, method)
     const phase = method === 'mobile.history.open' || method === 'mobile.history.read' ? method
       : method === 'server.req' && isRecord(params) && (params.method === 'codex.open' || params.method === 'codex.attach') ? params.method

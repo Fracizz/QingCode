@@ -16,7 +16,7 @@ import { friendlyError, parseProjects } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
 import type { Project } from '../types'
-import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, viewKind, type DiffRow } from '../viewer'
+import { diffRows, formatBytes, numberLines, parentDir, parseFsRead, PROJECT_PREVIEW_MAX_BYTES, viewKind, type DiffRow } from '../viewer'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
 import { FileActionsContext, Markdown, type FileActions } from './MessageItem'
 import { Badge, Button, Dialog, Header, Loading, LoadingIcon, Note } from './ui'
@@ -201,10 +201,12 @@ function FileDownloadButton({ desktopId, project, path, name, size }: {
 }
 
 /** 可下载文件所属的项目。终端能从工作台直接打开，此时页面没有加载该目标的项目列表，需要单独查询。 */
-function useDownloadLocation(desktopId: string | null, targetId: string | undefined, path: string | undefined) {
+function useDownloadLocation(desktopId: string | null, targetId: string | undefined, path: string | undefined, project?: Project) {
   const projects = useApp((s) => s.projects)
   const [fetched, setFetched] = useState<{ desktopId: string; targetId: string; projects: Project[] } | null>(null)
-  const known = targetId && path ? projectFileLocation(projects, targetId, path) : null
+  const known = targetId && path
+    ? (project && projectFileLocation([project], targetId, path)) ?? projectFileLocation(projects, targetId, path)
+    : null
   const missing = Boolean(desktopId && targetId && path && !known)
 
   useEffect(() => {
@@ -233,6 +235,8 @@ export function FileViewer() {
   const openDiff = useApp((s) => s.openDiff)
   const setView = useApp((s) => s.setViewerView)
   const terminal = viewer?.terminal
+  const project = viewer?.project
+  const modal = Boolean(terminal || project)
   const markdownRef = useRef<HTMLDivElement>(null)
   const viewKey = viewer ? `${viewer.path}:${viewer.line ?? ''}` : ''
   const markdownActions = useMemo<FileActions | null>(() => viewer?.mode === 'file' ? {
@@ -247,16 +251,17 @@ export function FileViewer() {
       }), path)
       return image && !image.truncated && viewKind(image) === 'image' ? imageDataUrl(image.content, path) : null
     },
-    openFile: (location) => void openFile(location, terminal),
+    openFile: (location) => void openFile(location, project ? { project } : terminal),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }, terminal),
-  } : null, [desktopId, viewer?.mode, viewer?.path, viewer?.targetId, openFile, openDiff, terminal])
+  } : null, [desktopId, viewer?.mode, viewer?.path, viewer?.targetId, openFile, openDiff, terminal, project])
 
   const file = viewer?.file
-  const pdfRef = useMemo(() => file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file])
+  const overLimit = Boolean(project && file && file.size > PROJECT_PREVIEW_MAX_BYTES)
+  const pdfRef = useMemo(() => !overLimit && file && pdfFrameRef(file.path, file.content, file.encoding, file.truncated), [file, overLimit])
   const downloadable = Boolean(file && viewer?.mode === 'file' && (browserBuild || getWindowNativePort()))
-  const download = useDownloadLocation(desktopId, viewer?.targetId, downloadable ? viewer?.path : undefined)
+  const download = useDownloadLocation(desktopId, viewer?.targetId, downloadable ? viewer?.path : undefined, project)
   if (!viewer) return null
-  const kind = pdfRef ? 'pdf' : file ? viewKind(file) : null
+  const kind = pdfRef ? 'pdf' : file && !overLimit ? viewKind(file) : null
   const title = basename(viewer.path) || viewer.path
   const imageRequested = viewer.mode === 'file' && isImagePath(viewer.path)
   const markdown = viewer.mode === 'file' && kind === 'text' && isMarkdownPath(viewer.path)
@@ -269,7 +274,7 @@ export function FileViewer() {
   const label = t('查看 {name}', { name: title })
   const content = (
     <div className="qn-viewer" data-image={imageRequested || undefined}
-      role={terminal ? undefined : 'dialog'} aria-modal={terminal ? undefined : true} aria-label={terminal ? undefined : label}>
+      role={modal ? undefined : 'dialog'} aria-modal={modal ? undefined : true} aria-label={modal ? undefined : label}>
       <Header
         title={viewer.mode === 'diff' ? t('差异 · {name}', { name: title }) : title}
         subtitle={viewer.path}
@@ -298,7 +303,8 @@ export function FileViewer() {
             message={viewer.error}
             tone="error"
             actionLabel={t('重试')}
-            onAction={() => void (file ? loadMore() : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }, terminal))}
+            onAction={() => void (file && !project ? loadMore()
+              : openFile({ path: viewer.path, ...(viewer.line ? { line: viewer.line } : {}) }, project ? { project } : terminal))}
           />
         ))}
         {viewer.loading && <Loading text={imageRequested ? t('正在读取图片…') : t('正在读取文件…')} />}
@@ -324,7 +330,7 @@ export function FileViewer() {
             <div className="mb-2 flex flex-wrap items-center gap-2 text-[11px] text-qn-muted">
               <span>{formatBytes(file.size)}</span>
               {viewer.line && <span>{t('· 第 {line} 行', { line: viewer.line })}</span>}
-              {file.truncated && <Badge tone="warn">{t('已截断')}</Badge>}
+              {file.truncated && !overLimit && <Badge tone="warn">{t('已截断')}</Badge>}
               <div className="ml-auto flex shrink-0 items-center">
                 {kind === 'text' && (
                   <Button variant="ghost" className="shrink-0 px-3 text-xs" disabled={!file.content}
@@ -344,6 +350,7 @@ export function FileViewer() {
                 )}
               </div>
             </div>
+            {overLimit && <Note message={t('文件超过 2 MiB，可下载后查看。')} tone="warn" />}
             {kind === 'image' && (
               <ZoomableImage key={file.path} src={imageDataUrl(file.content, file.path)} alt={title}
                 downloadName={!download && !file.truncated ? title : undefined}
@@ -367,7 +374,7 @@ export function FileViewer() {
             {htmlPreview && <HtmlPreview content={file.content} title={title} desktopId={desktopId}
               targetId={viewer.targetId} path={viewer.path} />}
             {kind === 'text' && !preview && <TextView content={file.content} line={viewer.line} />}
-            {kind === 'text' && file.truncated && (
+            {kind === 'text' && file.truncated && !project && (
               <div className="mt-3 flex items-center gap-2">
                 <span className="min-w-0 flex-1 text-[11px] text-qn-muted">
                   {t('已显示 {shown} / {total}', { shown: formatBytes(file.offset + file.length), total: formatBytes(file.size) })}
@@ -382,8 +389,8 @@ export function FileViewer() {
       </div>
     </div>
   )
-  // 原生全屏终端位于浏览器顶层，普通页面的固定定位查看器会被它遮住。
-  return terminal
+  // 项目文件列表和全屏终端位于浏览器顶层，预览也用弹窗，返回时可回到原处。
+  return modal
     ? <Dialog title={label} placement="full" hideHeader onClose={close}>{content}</Dialog>
     : content
 }

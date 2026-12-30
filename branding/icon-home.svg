@@ -1,22 +1,33 @@
-<!-- 手机网页主屏图标由系统裁切，不加圆角或留白。圆环和光标略向左上移动，保持在半径 40% 的安全圆内。
-     颜色与 icon-desktop.svg、Android 自适应图标一致。改动后运行 pnpm icons。 -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+<!-- Android 浅色与 Web 主屏共用满版纯白底，圆角由启动器裁切。 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">
-      <stop offset="0" stop-color="#21D3A1"/>
-      <stop offset="0.5" stop-color="#42E4B4"/>
-      <stop offset="1" stop-color="#89F9D8"/>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="128" y1="88" x2="331" y2="401">
+      <stop offset="0" stop-color="#0ada9d"/>
+      <stop offset=".22" stop-color="#00c595"/>
+      <stop offset=".5" stop-color="#00a697"/>
+      <stop offset=".73" stop-color="#007c81"/>
+      <stop offset="1" stop-color="#004750"/>
     </linearGradient>
-    <radialGradient id="halo" gradientUnits="userSpaceOnUse" cx="246" cy="250" r="281">
-      <stop offset="0" stop-color="#0E181A"/>
-      <stop offset="0.5" stop-color="#0D2523"/>
-      <stop offset="1" stop-color="#0A1012"/>
-    </radialGradient>
+    <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="243" y1="355.6" x2="436" y2="386.8">
+      <stop offset="0" stop-color="#009d8a"/>
+      <stop offset=".48" stop-color="#00caa0"/>
+      <stop offset="1" stop-color="#0ce2a5"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
+      <stop stop-color="#002e36" stop-opacity="0"/>
+      <stop offset="1" stop-color="#002e36" stop-opacity=".63137255"/>
+    </linearGradient>
+    <clipPath id="bend">
+      <rect x="140" y="338" width="201" height="96"/>
+    </clipPath>
+    <filter id="s" x="-50%" y="-50%" width="200%" height="220%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#008f77" flood-opacity=".17"/>
+    </filter>
   </defs>
-  <rect width="512" height="512" fill="#0A1012"/>
-  <g transform="translate(256 256) scale(0.9504) translate(-278 -258)">
-    <circle cx="243.9" cy="246.4" r="360" fill="url(#halo)"/>
-    <path fill="url(#ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z"/>
-    <rect x="278" y="336.6" width="165" height="57.2" rx="12" fill="#F6FCFA"/>
+  <rect width="512" height="512" fill="#ffffff"/>
+  <g filter="url(#s)" transform="translate(256 256) scale(1.006679594914889) translate(-256 -256)">
+    <path fill="url(#ring)" d="M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z"/>
+    <path fill="url(#fold)" d="M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z" clip-path="url(#bend)"/>
+    <path fill="url(#tail)" d="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z"/>
   </g>
 </svg>

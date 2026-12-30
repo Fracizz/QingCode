@@ -50,7 +50,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 创建终端分支时持久化名称 | ✓ | — | ✓ | Claude 2.1.76 起、pi 0.78.0 起使用 CLI `--name`（`terminalForkNameSince`）。Codex 的交互式 `fork` 没有对应启动参数 |
 | 分支（fork） | ◐ | ✓ | ✓ | Claude 支持终端分支。CLI 启动期间，终端聊天即可只读翻阅分支创建时已保存的来源历史，CLI 确认新会话后开放输入，随后切到 CLI 写出的分支记录。从较早的回复分支（`terminalForkFromReply`）时，只继承到该回复为止的历史。pi 通过公开会话头识别分支来源，并向两端同步。 |
 | 电脑版侧聊 | ◐ | ✓ 临时分支 | ✓ 持久分支 | pi 使用官方 RPC `fork` 或 `clone`，临时侧聊可附带摘录。 |
-| 编辑重发 | ◐ | ✓ | ✓ | Codex 使用 `thread/revert`，pi 使用扩展的 `ctx.navigateTree`。Claude SDK 通过 `resumeSessionAt` 保留到所选轮次之前的消息。刚发出就中断且确认未保存的消息可直接替换。目标声明 `claudeFirstTurnReset` 时，已保存的首轮可以在原 QingCode 对话内换用空白的 Claude 原生会话，旧记录保留在 Claude 存储中。旧目标无法回退时保留编辑稿，不追加消息。 |
+| 编辑重发 | ◐ | ✓ | ✓ | 三种 Agent 仅允许从已确认的轮次开场消息重发。Codex 的 `thread/revert` 只能回退整轮，轮内引导不提供重发入口。pi 使用扩展的 `ctx.navigateTree`。Claude SDK 通过 `resumeSessionAt` 保留到所选轮次之前的消息。刚发出就中断且确认未保存的消息可直接替换。目标声明 `claudeFirstTurnReset` 时，已保存的首轮可以在原 QingCode 对话内换用空白的 Claude 原生会话，旧记录保留在 Claude 存储中。旧目标无法回退时保留编辑稿，不追加消息。 |
 | 文件快照和回滚（仅桌面） | ◐ | ✓ | ✓ | Git 工作区由目标服务独立保存快照。须有明确的轮次映射。Claude SDK 优先使用 rewindFiles，终端聊天仅支持可核对的文本提交。 |
 | 等待唤醒 | ◐ | — | — | Claude SDK 和终端 Hook 识别已成功设置的唤醒，延后空闲回收和自动升级。Codex 的活跃目标单独参与忙闲判断。 |
 | 搜索对话正文 | ✓ | ✓ | ✓ | 新版 daemon 只读扫描已信任项目的会话文件，包含已归档对话。 |

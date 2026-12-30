@@ -202,10 +202,13 @@ export function messageRevisionModes(
   const first = caps.revertFirstTurn ? undefined : view.items.find((item) => openers.has(item.id) || stoppedOpener(item.id))?.id
   const silent = caps.revert && !ephemeral ? interruptedWithoutOutput(view)?.id : undefined
   const firstPoint = first ? branchPoint(view, first) : undefined
+  // 按条目翻页时，最早可见的用户消息可能是轮内引导。等加载到该轮开头再允许回退。
+  const partialTurnId = view.historyCursor && 'items' in view.historyCursor ? view.historyCursor.turn.id : undefined
   for (const item of view.items) {
     const stopped = stoppedOpener(item.id)
     if (item.kind !== 'user' || item.sendError || item.pendingSteer || (item.pending && !stopped)) continue
-    const hasBoundary = owners.has(item.id) && !ephemeral &&
+    const owner = owners.get(item.id)
+    const hasBoundary = owner && owner.id !== partialTurnId && !ephemeral &&
       (item.id !== first || (firstPoint !== null && firstPoint?.kind !== 'start'))
     if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
       modes.set(item.id, 'revert')

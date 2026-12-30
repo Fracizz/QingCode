@@ -3,43 +3,16 @@ import { RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAccount } from '../accountState'
 import { callDevice } from '../client'
-import { formatConnectionAddress, normalizeFingerprint, parsePairingLink } from '../link'
-import { connectionName } from '../names'
+import { groupHubDevices, type HubDevice, type HubRoute, type HubRow } from '../hubDevices'
+import { formatConnectionAddress, parsePairingLink } from '../link'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
-import type { Connection } from '../types'
 import { formatBytes } from '../viewer'
 import { AccountRequest } from './AccountRequest'
 import { Badge, Button, Dialog, Field, Loading, Note } from './ui'
 
 type HubStatus = { endpoint?: string }
-type HubDevice = {
-  id: string
-  name: string
-  host: string
-  port: number
-  fingerprint: string
-  online: boolean
-  lastSeenAt: number
-  bytes: number
-  user?: string
-}
-
-function pairedConnection(device: HubDevice, connections: Connection[]): Connection | undefined {
-  const fingerprint = normalizeFingerprint(device.fingerprint)
-  if (!fingerprint) return undefined
-  const matches = connections.filter((connection) => normalizeFingerprint(connection.fp) === fingerprint)
-  return matches.find(({ host, port }) => host === device.host && port === device.port) ?? matches[0]
-}
-
-type HubRow = { device: HubDevice; connection?: Connection; active?: Connection; viaHub: boolean; reachable: boolean }
-
-/** 能用的排前面：正在使用、在线、离线，离线的按最近在线排序。 */
-function sortRows(rows: HubRow[]): HubRow[] {
-  const rank = (row: HubRow) => row.active ? 0 : row.reachable ? 1 : 2
-  return [...rows].sort((a, b) => rank(a) - rank(b) || (rank(a) === 2 ? b.device.lastSeenAt - a.device.lastSeenAt : 0))
-}
 
 /** 今年内省去年份，窄屏上状态和传输量仍能排在一行。 */
 function lastSeenLabel(at: number): string {
@@ -63,6 +36,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   const [refreshId, setRefreshId] = useState(0)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
+  const [expanded, setExpanded] = useState<string | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState<string | null>(null)
   const joined = useAccount((s) => s.accountId !== null && !s.removed)
   /** 刚输入过登录码，直接申请加入账户 */
@@ -91,6 +65,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
 
   function refresh() {
     setError(null)
+    setConfirmRevoke(null)
     setLoading(true)
     setRefreshId((id) => id + 1)
   }
@@ -129,6 +104,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   function logout() {
     void perform(async () => {
       setStatus(await callDevice<HubStatus>('hub.logout', {}))
+      setExpanded(null)
       setDevices(null)
       setConfirmRevoke(null)
     }, t('退出登录失败'))
@@ -142,20 +118,76 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
     }, t('撤销 Hub 共享失败。'))
   }
 
-  const rows = sortRows((devices ?? []).map((device) => {
-    const active = gatewayConnected ? pairedConnection(device, connections.filter(({ id }) => id === activeId)) : undefined
-    return {
-      device, active, connection: pairedConnection(device, connections),
-      viaHub: active?.host === device.host && active.port === device.port,
-      // 配对事件流已建立时以它为准，Hub 列表里的在线状态可能还没刷新。
-      reachable: Boolean(active) || device.online,
-    }
-  }))
-  // 通常都属于同一个 Hub 用户，只在顶部显示一次。
-  const sharedUser = rows[0]?.device.user && rows.every(({ device }) => device.user === rows[0]!.device.user) ? rows[0].device.user : undefined
-  const online = rows.filter((row) => row.reachable).length
+  const rows = groupHubDevices(devices ?? [], connections, gatewayConnected ? activeId : null)
+  const user = rows[0]?.primary.device.user
+  const sharedUser = user && rows.every(({ primary }) => primary.device.user === user) ? user : undefined
+  const online = rows.filter(({ primary }) => primary.active || primary.device.online).length
   const summary = [sharedUser && `@${sharedUser}`, rows.length > 0 && t('共 {count} 台设备', { count: rows.length }),
     online > 0 && t('{count} 台在线', { count: online })].filter(Boolean).join(' · ')
+
+  function renderRoute({ device, connection, active, viaHub }: HubRoute, name: string, row?: HubRow) {
+    const detail = !row
+    const group = row && row.routes.length > 1 ? row : undefined
+    const open = expanded === group?.key
+    const bytes = row?.bytes ?? device.bytes
+    const reachable = active || device.online
+    const address = formatConnectionAddress(device.host, device.port)
+    return (
+      <>
+        <div className="qn-hub-row">
+          <div className="min-w-0 flex-1">
+            {detail ? <p className="text-sm">{name}</p> : <h3 className="qn-list-primary qn-clamp-2">{name}</h3>}
+            <p className="qn-connection-status text-[11px] text-qn-muted">
+              <Badge tone={reachable ? 'ok' : 'muted'}>{active ? t('已连接') : device.online ? t('在线') : t('离线')}</Badge>
+              {!detail && !sharedUser && device.user && <span>@{device.user}</span>}
+              {!reachable && device.lastSeenAt > 0
+                ? <span>{t('最近在线 {time}', {
+                  time: lastSeenLabel(device.lastSeenAt),
+                })}</span>
+                : null}
+              {bytes > 0 && <span>{t('已传输 {size}', { size: formatBytes(bytes) })}</span>}
+            </p>
+            {/* 纯 IP 模式下电脑与 Hub 同址，上方已显示过，不再重复。 */}
+            {address !== status?.endpoint && <p className="qn-mono break-all text-[11px] text-qn-muted">{address}</p>}
+            {active && !viaHub && <p className="text-xs text-qn-muted">{t('当前使用 {address}，未经过 Hub。', {
+              address: formatConnectionAddress(active.host, active.port),
+            })}</p>}
+          </div>
+          {(!group || !open) && (!connection || viaHub || device.online) && <Button className="qn-pill-action" data-accent={connection && !active ? true : undefined} disabled={pending}
+            aria-label={!connection ? t('配对 {name}', { name }) : active ? undefined : t('连接 {name}', { name })} onClick={() => {
+            if (!connection) {
+              onClose()
+              openAddForm()
+              return
+            }
+            // 局域网配对的连接也可改走 Hub：令牌两条通道通用，原私网地址保留为候选线路。
+            void perform(async () => {
+              await routeViaHub(connection.id, device.host, device.port)
+              onClose()
+            }, t('保存连接失败'))
+          }}>{!connection ? t('配对') : viaHub ? t('查看主机') : active ? t('改用 Hub') : t('连接')}</Button>}
+          {group ? (
+            <Button variant="ghost" className="qn-pill-action" disabled={pending} aria-expanded={open} onClick={() => {
+              setConfirmRevoke(null)
+              setExpanded(open ? null : group.key)
+            }}>{t('{count} 条共享', { count: group.routes.length })}</Button>
+          ) : <Button variant="ghost" className="qn-pill-action qn-hub-revoke" disabled={pending} aria-expanded={confirmRevoke === device.id}
+            aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(confirmRevoke === device.id ? null : device.id)}>
+            {t('撤销共享')}
+          </Button>}
+        </div>
+        {!group && confirmRevoke === device.id && (
+          <div className="space-y-2 px-3 pb-3">
+            <p className="text-sm text-qn-muted">{detail ? t('只撤销这条共享，使用它的连接会断开。') : t('撤销后会断开通过 Hub 访问这台电脑的连接。')}</p>
+            <div className="flex gap-2">
+              <Button className="flex-1" disabled={pending} onClick={() => setConfirmRevoke(null)}>{t('取消')}</Button>
+              <Button className="flex-1" variant="danger" disabled={pending} onClick={() => revoke(device.id)}>{t('确认撤销')}</Button>
+            </div>
+          </div>
+        )}
+      </>
+    )
+  }
 
   return (
     <Dialog title={t('管理 Hub 设备')} onClose={onClose}>
@@ -193,66 +225,23 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
               {loading && !devices && <Loading text={t('正在读取 Hub 设备…')} />}
               {devices?.length === 0 && <p className="text-sm text-qn-muted">{t('此 Hub 账号还没有注册电脑。')}</p>}
               {rows.length > 0 && <ul className="qn-hub-list">
-                {rows.map(({ device, connection, active, viaHub, reachable }) => {
-                  const name = connectionName(connection?.name.trim() || device.name)
-                  const address = formatConnectionAddress(device.host, device.port)
-                  // 同一台电脑可能既单独配对、又以账户节点注册，名称相同时标出来。
-                  const twin = connection && !connection.accountNode &&
-                    rows.some((row) => row.connection?.accountNode && connectionName(row.connection.name.trim() || row.device.name) === name)
+                {rows.map((row) => {
+                  const { key, name, primary, routes } = row
                   return (
-                    <li key={device.id}>
-                      <div className="qn-hub-row">
-                        <div className="min-w-0 flex-1">
-                          <h3 className="qn-list-primary qn-clamp-2">{twin ? t('{name}（配对）', { name }) : name}</h3>
-                          <p className="qn-connection-status text-[11px] text-qn-muted">
-                            <Badge tone={reachable ? 'ok' : 'muted'}>{active ? t('已连接') : device.online ? t('在线') : t('离线')}</Badge>
-                            {!sharedUser && device.user && <span>@{device.user}</span>}
-                            {!reachable && device.lastSeenAt > 0
-                              ? <span>{t('最近在线 {time}', {
-                                time: lastSeenLabel(device.lastSeenAt),
-                              })}</span>
-                              : null}
-                            {device.bytes > 0 && <span>{t('已传输 {size}', { size: formatBytes(device.bytes) })}</span>}
-                          </p>
-                          {/* 纯 IP 模式下电脑与 Hub 同址，上方已显示过，不再重复。 */}
-                          {address !== status.endpoint && <p className="qn-mono break-all text-[11px] text-qn-muted">{address}</p>}
-                          {active && !viaHub && <p className="text-xs text-qn-muted">{t('当前使用 {address}，未经过 Hub。', {
-                            address: formatConnectionAddress(active.host, active.port),
-                          })}</p>}
-                        </div>
-                        {(!connection || viaHub || device.online) && <Button className="qn-pill-action" data-accent={connection && !active ? true : undefined} disabled={pending}
-                          aria-label={!connection ? t('配对 {name}', { name }) : active ? undefined : t('连接 {name}', { name })} onClick={() => {
-                          if (!connection) {
-                            onClose()
-                            openAddForm()
-                            return
-                          }
-                          // 局域网配对的连接也可改走 Hub：令牌两条通道通用，原私网地址保留为候选线路。
-                          void perform(async () => {
-                            await routeViaHub(connection.id, device.host, device.port)
-                            onClose()
-                          }, t('保存连接失败'))
-                        }}>{!connection ? t('配对') : viaHub ? t('查看主机') : active ? t('改用 Hub') : t('连接')}</Button>}
-                        <Button variant="ghost" className="qn-pill-action qn-hub-revoke" disabled={pending} aria-expanded={confirmRevoke === device.id}
-                          aria-label={t('撤销 {name} 的 Hub 共享', { name })} onClick={() => setConfirmRevoke(confirmRevoke === device.id ? null : device.id)}>
-                          {t('撤销共享')}
-                        </Button>
-                      </div>
-                      {confirmRevoke === device.id && (
-                        <div className="space-y-2 px-3 pb-3">
-                          <p className="text-sm text-qn-muted">{t('撤销后会断开通过 Hub 访问这台电脑的连接。')}</p>
-                          <div className="flex gap-2">
-                            <Button className="flex-1" disabled={pending} onClick={() => setConfirmRevoke(null)}>{t('取消')}</Button>
-                            <Button className="flex-1" variant="danger" disabled={pending} onClick={() => revoke(device.id)}>{t('确认撤销')}</Button>
-                          </div>
-                        </div>
-                      )}
+                    <li key={key}>
+                      {renderRoute(primary, name, row)}
+                      {routes.length > 1 && expanded === key && <div className="pl-3">
+                        {routes.map((route) => {
+                          const kind = route.connection?.accountNode ? t('账户连接') : route.connection ? t('配对连接') : t('未配对')
+                          return <div key={route.device.id}>{renderRoute(route, kind + ' · ' + route.device.id.slice(0, 8))}</div>
+                        })}
+                      </div>}
                     </li>
                   )
                 })}
               </ul>}
-              {rows.some((row) => !row.connection) && <p className="px-1 text-xs text-qn-muted">{t('配对前，先在那台电脑的「设置 → 远程访问 → 我的设备」点「添加手机」，再用手机扫码。')}</p>}
-              {rows.some((row) => row.connection && !row.reachable) && <p className="px-1 text-xs text-qn-muted">{t('离线的电脑重新连上 Hub 后，刷新即可连接。')}</p>}
+              {rows.some(({ primary }) => !primary.connection) && <p className="px-1 text-xs text-qn-muted">{t('配对前，先在那台电脑的「设置 → 远程访问 → 我的设备」点「添加手机」，再用手机扫码。')}</p>}
+              {rows.some(({ primary }) => primary.connection && !primary.active && !primary.device.online) && <p className="px-1 text-xs text-qn-muted">{t('离线的电脑重新连上 Hub 后，刷新即可连接。')}</p>}
             </section>
           </>
         )}

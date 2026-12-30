@@ -30,7 +30,7 @@ export type FileActions = {
 
 export const FileActionsContext = createContext<FileActions | null>(null)
 
-type SandboxImageLoader = (url: string) => Promise<unknown>
+type SandboxImageLoader = (url: string, thumbnail?: boolean) => Promise<string | null>
 export const SandboxImageLoaderContext = createContext<SandboxImageLoader | null>(null)
 
 const LinkedContentContext = createContext(false)
@@ -58,27 +58,42 @@ function SandboxMarkdownImage({ url, alt, children, fallback }: {
   const actions = useContext(FileActionsContext)
   const linked = useContext(LinkedContentContext)
   const valid = sandboxImagePath(url) !== null
-  const [result, setResult] = useState<{ load: SandboxImageLoader; src: string | null }>()
+  const placeholder = useRef<HTMLSpanElement>(null)
+  const [result, setResult] = useState<{ load: SandboxImageLoader; url: string; src: string | null; unavailable?: boolean }>()
   useEffect(() => {
-    if (!load || !valid || streaming) return
+    if (!load || !valid || streaming || children != null) return
     let active = true
-    void load(url).then((src) => {
-      if (active) setResult({ load, src: typeof src === 'string' && RASTER_IMAGE_URL.test(src) ? src : null })
-    }, () => { if (active) setResult({ load, src: null }) })
-    return () => { active = false }
-  }, [load, url, valid, streaming])
+    const read = () => {
+      void load(url, true).then((src) => {
+        if (active) setResult({ load, url, src: src && RASTER_IMAGE_URL.test(src) ? src : null, unavailable: src === null })
+      }, () => { if (active) setResult({ load, url, src: null }) })
+    }
+    // img 的 lazy 只控制浏览器加载，沙箱原先早在挂载时就由 RPC 取回了整张图片。
+    const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+      if (active && entries.some((entry) => entry.isIntersecting)) {
+        observer?.disconnect()
+        read()
+      }
+    })
+    if (observer && placeholder.current) observer.observe(placeholder.current)
+    else read()
+    return () => { active = false; observer?.disconnect() }
+  }, [load, url, valid, streaming, children])
 
-  // 项目文件查看器仍按原方式打开其中的图片链接。
   if (!load) return fallback ?? <MessageImage src={url} alt={alt} />
-  const src = result?.load === load ? result?.src : undefined
-  if (!valid || src === null) return <span className="text-qn-muted">{children ?? alt} · {t('无法加载图片')}</span>
-  if (streaming || !src) return <span>{children ?? alt}</span>
-  const location = !linked && valid && actions?.downloadSandbox ? parseFileHref(url, actions.cwd) : null
+  if (!valid) return <span className="text-qn-muted">{children ?? alt} · {t('无法加载图片')}</span>
+  if (streaming) return <span>{children ?? alt}</span>
+  const src = result?.load === load && result.url === url ? result.src : undefined
+  const location = !linked && actions?.downloadSandbox ? parseFileHref(url, actions.cwd) : null
   const sandbox = location ? { path: location.path, download: () => actions?.downloadSandbox?.(location.path) } : undefined
-  if (children != null) return <ImageThumbnail src={src} alt={alt} sandbox={sandbox}>{children}</ImageThumbnail>
-  if (sandbox) return <ImageThumbnail src={src} alt={alt} sandbox={sandbox} className={MESSAGE_IMAGE_CLASS} loading="lazy"
-    onImageError={() => setResult({ load, src: null })} />
-  return <MessageImage src={src} alt={alt} onImageError={() => setResult({ load, src: null })} />
+  const onImageError = () => setResult({ load, url, src: null })
+  // 未进入视口的图片也登记到同一消息的看图组，用户可直接滑到下一张原图。
+  const content = children ?? (src === undefined
+    ? <span ref={placeholder} className="inline-block min-h-5 min-w-5">{alt}</span>
+    : !src ? <span>{alt} · {result?.unavailable && !linked ? t('点按查看原图') : t('无法加载图片')}</span> : undefined)
+  if (linked) return content ?? <img src={src ?? undefined} alt={alt} className={MESSAGE_IMAGE_CLASS} onError={onImageError} />
+  return <ImageThumbnail src={src ?? ''} original={() => load(url)} alt={alt} sandbox={sandbox}
+    className={MESSAGE_IMAGE_CLASS} onImageError={onImageError}>{content}</ImageThumbnail>
 }
 
 export function MessageImage({ src, alt, buttonRef, onImageError }: {

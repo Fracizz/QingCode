@@ -188,7 +188,10 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (!visible || !scroll || !content || typeof ResizeObserver === 'undefined') return
     // 图片、折叠工具组和输入框都能改变视口，只有正在跟随最新消息时才自动贴底。
     const observer = new ResizeObserver(() => {
-      if (following.current && !pauseAutoScroll(scroll)) scroll.scrollTop = bottomOf(scroll)
+      if (following.current && !pauseAutoScroll(scroll)) {
+        scroll.scrollTop = bottomOf(scroll)
+        previousTop.current = scroll.scrollTop
+      }
     })
     observer.observe(scroll)
     observer.observe(content)
@@ -337,6 +340,9 @@ export function useChatHistory({ flow, chatKey, readingKey, active = true, visib
     if (!visible) return
     const node = event.currentTarget
     const atLatest = !hasNewer && isAtBottom(node.scrollTop, node.scrollHeight, node.clientHeight)
+    // 贴底触发的 scroll 可能晚于图片或 Markdown 排版，此时高度已变，滚动位置却没动。
+    // 留给 ResizeObserver 继续贴底，避免把这次事件误记成用户上翻。
+    if (following.current && !atLatest && node.scrollTop === previousTop.current) return
     if (readingKey && positioned.current === readingKey && flow.length) {
       rememberReadingPosition(readingKey, atLatest ? undefined : visibleAnchor(node, contentRef.current))
     }

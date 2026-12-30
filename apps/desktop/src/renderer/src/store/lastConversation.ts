@@ -161,7 +161,7 @@ export async function restoreLastConversation({ targetId, cwd, thread, terminal 
   failedRevision = undefined
   try {
     showProject(targetId, cwd)
-    const opening = thread && useCodex.getState().openThread(thread.threadId, thread.agent)
+    const opening = thread && useCodex.getState().openThread(thread.threadId, thread.agent, { restoreReadingPosition: true })
     const { composerDraftRevision } = useCodex.getState()
     restoringRevision = composerDraftRevision
     const { view } = useDock.getState()

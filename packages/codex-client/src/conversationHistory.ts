@@ -38,6 +38,29 @@ function withRecordedChanges(item: ItemView, seen: ItemView | undefined): ItemVi
 }
 
 export function loadThread(s: ConversationState, thread: LoadableThread): ConversationState {
+  return readHistory(s, thread)
+}
+
+// An accepted send can be interrupted before its first echo. Only turn/start
+// links a local opener to a turn. Steers still follow the Agent's actual echo.
+function pendingOpeners(view: ThreadView | undefined) {
+  const pending = new Map<string, ItemView>()
+  for (const item of view?.items ?? []) {
+    if (item.kind === 'user' && item.pending && item.accepted && !item.pendingSteer) pending.set(item.id, item)
+  }
+  const byTurn = new Map<string, ItemView>()
+  if (pending.size) {
+    for (const turn of view?.turns ?? []) {
+      for (const id of turn.itemIds) {
+        const opener = pending.get(id)
+        if (opener) byTurn.set(turn.id, opener)
+      }
+    }
+  }
+  return byTurn
+}
+
+function readHistory(s: ConversationState, thread: LoadableThread, openers?: Map<string, ItemView>): ConversationState {
   const wrapper = asRecord(thread as unknown)
   const raw = (wrapper && asRecord(wrapper.thread)) ?? wrapper
   if (!raw) return s
@@ -51,6 +74,7 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
   // 历史一次性构建索引，避免每条条目都扫描并复制已加载的消息。
   const items = new Map<string, ItemView>()
   const replyTimes = new Map<string, number>()
+  openers ??= pendingOpeners(previous)
   // Claude 和 pi 的历史不带步骤计时和真实补丁，沿用本次打开期间收到的。
   const recorded = new Map<string, ItemView>()
   for (const item of previous?.items ?? []) {
@@ -99,6 +123,9 @@ export function loadThread(s: ConversationState, thread: LoadableThread): Conver
     const turnId = idValue(turn.id)
     lastTurnId = turnId
     historyPlan = parsePlan(turn.plan, turnId) ?? historyPlan
+    // Reserve the original slot. A matching history echo replaces it in place.
+    const opener = openers.get(turnId)
+    if (opener && !items.has(opener.id)) items.set(opener.id, opener)
     const itemIds = appendItems(arrayOf(turn.items), turnStreaming, optionalNumber(turn.startedAt))
     if (turnId) {
       const meta = turnMeta(turns.get(turnId), turnId, { record: turn, itemIds })
@@ -188,14 +215,16 @@ export function loadRecentThreadHistory(
   before: ThreadView | undefined,
   { preserveEarlier = false }: { preserveEarlier?: boolean } = {},
 ): ConversationState {
-  const loaded = loadThread(s, thread)
   const live = ownThread(s, thread.id)
+  const openers = pendingOpeners(live)
+  const loaded = readHistory(s, thread, openers)
   const recent = loaded.threads[thread.id]!
   const next = { ...recent, historyCursor: earlier }
   // 近期页不完整时，找出它在已显示内容里的起点。完全对不上说明离开期间的新内容超过一页，两段之间有缺口。
   const shown = new Map(earlier ? before?.items.map((item, index) => [item.id, index]) : undefined)
   const overlap = recent.items.find((item) => shown.has(item.id))
   const gap = shown.size > 0 && recent.items.length > 0 && !overlap
+  const prefixLength = preserveEarlier && recent.items.length ? shown.get(recent.items[0]!.id) ?? 0 : 0
   const leading = new Set(before?.items.slice(0, gap ? undefined : overlap ? shown.get(overlap.id) : 0).map(({ id }) => id))
   if (live) {
     const activeItems = live.activeTurnId && live.activeTurnId === recent.activeTurnId
@@ -204,17 +233,21 @@ export function loadRecentThreadHistory(
     const available = new Set(recent.items.map((item) => item.id))
     const changed = live.items.filter((item) => (item.kind === 'user' && item.pending) || oldItems.get(item.id) !== item ||
       (activeItems?.has(item.id) && !available.has(item.id)))
-    // 早于近期页的条目不能接到末尾。相接时由下方的旧前缀或上翻补回，有缺口时只留仍在输出的条目。
-    const older = changed.filter((item) => leading.has(item.id) && !available.has(item.id) && !(item.kind === 'user' && item.pending))
+    // Keep linked openers outside the short page in the earlier prefix.
+    const linked = new Set(openers.values())
+    const older = changed.filter((item) => leading.has(item.id) && !available.has(item.id) &&
+      (item.kind !== 'user' || !item.pending || linked.has(item)))
     const dropped = new Set(older)
     const latest = older.length ? changed.filter((item) => !dropped.has(item)) : changed
     if (latest.length) next.items = mergeSubagentHistory(recent.items, latest, before?.items ?? [])
+    if (older.length && !prefixLength) {
+      const retained = older.filter((item) => linked.has(item) || (gap && isUnfinished(item)))
+      if (retained.length) next.items = [...retained, ...next.items]
+    }
     if (gap) {
-      const unfinished = older.filter(isUnfinished)
-      if (unfinished.length) next.items = [...unfinished, ...next.items]
       // 缺口两侧的轮次不连续，上翻时再按顺序接回更早的轮次。
       const known = new Set(before?.turns?.map(({ id }) => id))
-      const included = new Set([...(thread.turns ?? []).map(({ id }) => id), next.activeTurnId])
+      const included = new Set([...(thread.turns ?? []).map(({ id }) => id), next.activeTurnId, ...openers.keys()])
       next.turns = next.turns?.filter(({ id }) => included.has(id) || !known.has(id))
     }
     // 读历史期间收到的清单比历史新。
@@ -245,18 +278,15 @@ export function loadRecentThreadHistory(
   if (next.promptSuggestion && (next.status !== 'idle' || next.items.some((item) => item.kind === 'user' && item.pending && !item.sendError))) {
     delete next.promptSuggestion
   }
-  if (preserveEarlier && earlier && live && before && recent.items.length) {
+  if (prefixLength && live && before) {
     // 近期快照覆盖最新页。只有最早条目与旧页相接时，才保留已读的连续前缀。
-    const first = shown.get(recent.items[0]!.id) ?? -1
-    if (first > 0) {
-      const included = new Set(next.items.map(({ id }) => id))
-      const current = new Map(live.items.map((item) => [item.id, item]))
-      const older = before.items.slice(0, first).filter(({ id }) => !included.has(id)).map((item) => current.get(item.id) ?? item)
-      if (older.length) {
-        next.items = [...older, ...next.items]
-        // null 表示已读到开头，不能换成短页的游标，导致反复读取已显示的轮次。
-        if (before.historyCursor !== undefined) next.historyCursor = before.historyCursor
-      }
+    const included = new Set(next.items.map(({ id }) => id))
+    const current = new Map(live.items.map((item) => [item.id, item]))
+    const older = before.items.slice(0, prefixLength).filter(({ id }) => !included.has(id)).map((item) => current.get(item.id) ?? item)
+    if (older.length) {
+      next.items = [...older, ...next.items]
+      // null 表示已读到开头，不能换成短页的游标，导致反复读取已显示的轮次。
+      if (before.historyCursor !== undefined) next.historyCursor = before.historyCursor
     }
   }
   return { threads: { ...loaded.threads, [thread.id]: next } }
@@ -265,8 +295,12 @@ export function loadRecentThreadHistory(
 export function prependThreadHistory(s: ConversationState, id: string, page: ThreadHistoryPage): ConversationState {
   const current = ownThread(s, id)
   if (!current) return s
-  const older = loadThread(emptyState(), { id, turns: page.turns }).threads[id]!
-  const currentItems = new Set(current.items.map((item) => item.id))
+  const openers = pendingOpeners(current)
+  const older = readHistory(emptyState(), { id, turns: page.turns }, openers).threads[id]!
+  // When paging back to the original turn, move the local copy into that page.
+  const moved = new Set(page.turns.map((turn) => openers.get(turn.id)).filter(Boolean))
+  const remaining = moved.size ? current.items.filter((item) => !moved.has(item)) : current.items
+  const currentItems = new Set(remaining.map((item) => item.id))
   const turns = new Map(older.turns?.map((turn) => [turn.id, turn]))
   for (const turn of current.turns ?? []) {
     const previous = turns.get(turn.id)
@@ -283,7 +317,7 @@ export function prependThreadHistory(s: ConversationState, id: string, page: Thr
   return withThread(s, id, () => ({
     ...current,
     ...(plan ? { plan } : {}),
-    items: [...older.items.filter((item) => !currentItems.has(item.id)), ...current.items],
+    items: [...older.items.filter((item) => !currentItems.has(item.id)), ...remaining],
     turns: [...turns.values()],
     historyCursor: page.earlier,
   }))

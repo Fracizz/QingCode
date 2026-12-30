@@ -152,8 +152,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const hasText = Boolean(revision?.text.trim())
   const canSave = Boolean(!editNote?.blocked && onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
-  // 发出后、记录确认前在时间旁显示发送中，与主聊一致。
-  const pendingSteerLabel = item.pendingSteer ? t('等待读取引导…') : item.pending ? t('正在发送…') : undefined
+  // 中断可能早于正文回显，已受理的普通消息仍保留占位供合并。引导要等实际读取。
+  const pendingLabel = item.pendingSteer ? t('等待读取引导…')
+    : item.pending && !item.accepted && !item.sendError ? t('正在发送…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
@@ -388,15 +389,15 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           )}
         </span>
       )}
-      {edit === null && (pendingSteerLabel || timestamp || copyable.trim() || visible.length > 0 || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
+      {edit === null && (pendingLabel || timestamp || copyable.trim() || visible.length > 0 || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
         // 与回复一致：发送时间和操作平时隐藏，悬停消息时显出；等待引导或可继续时常驻。
-        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !pendingSteerLabel && !continueAction && !copied &&
+        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !pendingLabel && !continueAction && !copied &&
           'opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100')}>
-          {pendingSteerLabel && (
-            <Tip label={pendingSteerLabel}>
+          {pendingLabel && (
+            <Tip label={pendingLabel}>
               <span role="status" tabIndex={0} className="inline-flex size-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
                 <LoadingIcon size={14} />
-                <span className="sr-only">{pendingSteerLabel}</span>
+                <span className="sr-only">{pendingLabel}</span>
               </span>
             </Tip>
           )}

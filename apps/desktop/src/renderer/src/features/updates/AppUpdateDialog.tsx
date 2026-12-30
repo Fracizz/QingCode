@@ -18,9 +18,6 @@ type Phase = { kind: 'checking' }
   | { kind: 'installing'; stage: AppUpdateInstallStage }
 
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
-  const trigger = requestState?.trigger
-  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloaded, setDownloaded] = useState<string>()
@@ -34,44 +31,37 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const [currentVersion, setCurrentVersion] = useState<string>()
   const installerReady = Boolean(update && downloaded === update.version)
 
-  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+  const requestCheck = useEffectEvent(async (trigger: UpdateTrigger, signal: AbortSignal) => {
+    const manual = trigger === 'manual'
     // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
-    if (trigger !== 'manual' && (open || phase || activeOperation.current || installerReady)) return
-    setRequest({ trigger })
-  })
-
-  useEffect(() => {
-    if (!ready || !window.qn?.updates || window.qn.platform !== 'win32') return
-    return scheduleUpdateChecks(window, requestCheck)
-  }, [ready])
-
-  useEffect(() => {
-    const bridge = window.qn?.updates
-    if (!ready || !trigger || !bridge) return
-    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
-    let active = true
+    if (!manual && (open || phase || activeOperation.current || installerReady)) return
     if (manual) {
       setOpen(true)
-      // 从后台下载回来时直接接回进度或已校验的安装包。
       if (activeOperation.current || installerReady) return
       setError(undefined)
       setUpdate(null)
       setPhase({ kind: 'checking' })
     }
     const preference = readBetaPreference()
-    void bridge.check(preference).then((latest) => {
-      if (!active || (!manual && preference !== readBetaPreference())) return
-      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
+    try {
+      const latest = await window.qn!.updates!.check(preference)
+      if (signal.aborted || (!manual && (preference !== readBetaPreference() || !readUpdateChecks()[trigger]))) return
       setError(undefined)
       setUpdate(latest)
       if (latest) setOpen(true)
-    }).catch(() => {
-      if (active && manual) setError(t('检查更新失败，请稍后重试。'))
-    }).finally(() => {
-      if (active && manual) setPhase(undefined)
-    })
-    return () => { active = false }
-  }, [requestState, ready])
+      return latest
+    } catch (error) {
+      if (!signal.aborted && manual) setError(t('检查更新失败，请稍后重试。'))
+      throw error
+    } finally {
+      if (!signal.aborted && manual) setPhase(undefined)
+    }
+  })
+
+  useEffect(() => {
+    if (!ready || !window.qn?.updates || window.qn.platform !== 'win32') return
+    return scheduleUpdateChecks(window, requestCheck)
+  }, [ready])
 
   useEffect(() => {
     if (!open) return
@@ -157,15 +147,19 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const selected = sources.find((asset) => asset.source === chosenSource) ?? sources[0]
   const alternatives = !cancelling && progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
+  const details = [
+    currentVersion && t('当前版本 {version}', { version: currentVersion }),
+    selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),
+  ].filter(Boolean).join(' · ')
 
   return (
     <Modal
-      icon={<Logo size={40} />}
+      icon={<Logo size={40} className="qn-update-logo" />}
       title={update ? t('QingCode {version} 可更新', { version: update.version }) : t('软件更新')}
-      description={[
-        currentVersion && t('当前版本 {version}', { version: currentVersion }),
-        selected?.size && t('安装包 {size}', { size: formatBytes(selected.size) }),
-      ].filter(Boolean).join(' · ') || undefined}
+      description={update ? <>
+        {details}
+        <span className="block text-qn-text">{t('更新不会中断你的对话或正在运行的终端任务。')}</span>
+      </> : details}
       className="max-h-[min(560px,calc(100vh-80px))]"
       onClose={installing ? undefined : () => setOpen(false)}
       footer={(update || error) && (

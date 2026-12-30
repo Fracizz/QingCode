@@ -35,7 +35,7 @@ export function HostKeyDialog({
           <ShieldAlert size={16} className={changed ? 'text-qn-danger' : 'text-qn-warn'} />
           <span className={changed ? 'text-qn-danger' : 'text-qn-text'}>
             {changed
-              ? t('该主机的密钥与已保存的指纹不一致，可能存在中间人攻击。除非你确认主机已重装或更换密钥，否则请取消。')
+              ? t('这个地址可能已指向另一台机器，也可能是原主机重装或更换了密钥。为防范中间人攻击，未核实新指纹前请取消连接。')
               : t('首次连接该主机，请核对指纹后再信任。')}
           </span>
         </div>
@@ -58,6 +58,11 @@ export function HostKeyDialog({
             </code>
           </div>
         </div>
+        {changed && (
+          <p className="text-ui-sm leading-5 text-qn-muted">
+            {t('继续连接会保留原有项目和信任。如果已换机，请在「工作区 → ⋯ → 项目管理」中按主机筛选，手动删除旧项目。磁盘文件会保留。')}
+          </p>
+        )}
       </div>
     </Modal>
   )

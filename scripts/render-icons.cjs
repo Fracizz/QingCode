@@ -1,5 +1,4 @@
-// 用 Electron 离屏渲染图标母版：branding/icon-desktop.svg 生成安装包用的 ICO / PNG 和网页图标，
-// branding/icon-home.svg 生成手机主屏图标，branding/icon.svg（扁平版）生成 16px 托盘图标。
+// 用 Electron 按实际尺寸渲染纯白桌面图标、墨黑主题图标和 Android / Web 主屏图标。
 // 同时生成更新安装窗口（build/update-window.nsh）顶部的图标位图。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
@@ -7,16 +6,19 @@ const fs = require('fs')
 const path = require('path')
 
 const root = path.resolve(__dirname, '..')
-const flatSvg = fs.readFileSync(path.join(root, 'branding/icon.svg'), 'utf8')
-const desktopSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
+const darkSvg = fs.readFileSync(path.join(root, 'branding/icon-desktop.svg'), 'utf8')
+const windowsSvg = fs.readFileSync(path.join(root, 'branding/icon-windows.svg'), 'utf8')
 const homeSvg = fs.readFileSync(path.join(root, 'branding/icon-home.svg'), 'utf8')
-// 60、72、84、96 对应桌面 48 图标在 125%～200% 缩放下的实际像素；缺了会由 Windows 从大图缩小，圆环边缘会发虚。
-const ICO_SIZES = [16, 20, 24, 32, 40, 48, 60, 64, 72, 84, 96, 128, 256]
+// 覆盖 16、24、32、48 逻辑像素从 100% 到 200% 的常用缩放档位，避免 175% 下的 42px、56px 图标二次缩放。
+const ICO_SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 60, 64, 72, 84, 96, 128, 256]
 const PNG_OUT = [
-  ['apps/desktop/build/icon.png', 1024, desktopSvg],
-  ['branding/icon-512.png', 512, desktopSvg],
+  ['apps/desktop/build/icon.png', 1024, windowsSvg],
+  ['branding/icon-512.png', 512, windowsSvg],
+  ['branding/icon-dark-512.png', 512, darkSvg],
   ['branding/icon-home-512.png', 512, homeSvg],
-  ['apps/desktop/src/renderer/public/icon.png', 256, flatSvg],
+  ['apps/mobile/android/res/mipmap-xxxhdpi/ic_launcher.png', 192, homeSvg],
+  ['apps/desktop/src/renderer/public/icon.png', 256, windowsSvg],
+  ['apps/desktop/src/renderer/public/tray.png', 16, windowsSvg],
 ]
 
 // 更新安装窗口的图标区：96px 逻辑宽高内居中放 72px 图标，底色与窗口底色相同。各缩放比例单独出图，避免系统缩放发虚。
@@ -45,36 +47,21 @@ function buildIco(images) {
   return Buffer.concat([header, dir, ...images.map((x) => x.png)])
 }
 
-// 桌面母版四周有留白（viewBox 从负坐标开始）。留白取整数物理像素，底块边缘才落在像素边界上，小图标不发虚。
-// 扁平版和主屏版 viewBox 从 0 开始，保持原样。
 function svgForSize(svg, size) {
-  return svg
-    .replace('<svg ', `<svg width="${size}" height="${size}" `)
-    .replace(/viewBox="-(\d+) -\1 (\d+) \2"/, (_, pad, box) => {
-      const margin = Math.round(size * pad / box)
-      const tile = box - 2 * pad
-      const unit = tile / (size - 2 * margin)
-      return `viewBox="${-margin * unit} ${-margin * unit} ${size * unit} ${size * unit}"`
-    })
+  return svg.replace('<svg ', `<svg width="${size}" height="${size}" `)
 }
-
-// 小尺寸保留桌面底块和留白，圆环使用扁平版的纯色。
-const DETAILED_MIN_SIZE = 32
-const HALO_LAYER = '<use href="#tile" fill="url(#halo)"/>'
-const flatRing = flatSvg.match(/<path fill="(#[0-9A-Fa-f]{6})"/)?.[1]
-if (!flatRing || !desktopSvg.includes(HALO_LAYER) || !desktopSvg.includes('url(#ring)')) {
-  throw new Error('图标母版的圆环或光晕已变更，请同步小尺寸图标生成逻辑')
-}
-const smallDesktopSvg = desktopSvg.replace(HALO_LAYER, '').replace('url(#ring)', flatRing)
 
 async function render(win, svg, size) {
-  const source = svg === desktopSvg && size < DETAILED_MIN_SIZE ? smallDesktopSvg : svg
-  const html = `<html><body style="margin:0;background:transparent">${svgForSize(source, size)}</body></html>`
+  const html = `<html><body style="margin:0;background:transparent">${svgForSize(svg, size)}</body></html>`
+  return (await captureIcon(win, html, size)).toPNG()
+}
+
+async function captureIcon(win, html, size) {
   await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
   win.setContentSize(size, size)
   await new Promise((r) => setTimeout(r, 150))
   const img = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
-  return img.resize({ width: size, height: size, quality: 'best' }).toPNG()
+  return img.resize({ width: size, height: size, quality: 'best' })
 }
 
 // NSIS 的 STATIC 控件只认 BMP。写 24 位、自下而上的位图，行宽按 4 字节对齐。
@@ -104,12 +91,8 @@ async function renderUpdateArt(win, scale) {
   const px = (value) => Math.round(value * scale / 100)
   const size = px(UPDATE_ART.box)
   const html = `<html><body style="margin:0;display:grid;place-items:center;width:${size}px;height:${size}px;background:${UPDATE_ART.background}">`
-    + `${svgForSize(desktopSvg, px(UPDATE_ART.icon))}</body></html>`
-  await win.loadURL('data:text/html;base64,' + Buffer.from(html).toString('base64'))
-  win.setContentSize(size, size)
-  await new Promise((r) => setTimeout(r, 150))
-  const image = await win.webContents.capturePage({ x: 0, y: 0, width: size, height: size })
-  return toBmp(image.resize({ width: size, height: size, quality: 'best' }))
+    + `${svgForSize(windowsSvg, px(UPDATE_ART.icon))}</body></html>`
+  return toBmp(await captureIcon(win, html, size))
 }
 
 app.disableHardwareAcceleration()
@@ -120,13 +103,17 @@ app.whenReady().then(async () => {
   })
   win.webContents.setZoomFactor(1)
   const images = []
-  for (const size of ICO_SIZES) images.push({ size, png: await render(win, desktopSvg, size) })
+  for (const size of ICO_SIZES) images.push({ size, png: await render(win, windowsSvg, size) })
   fs.writeFileSync(path.join(root, 'apps/desktop/build/icon.ico'), buildIco(images))
   for (const [file, size, svg] of PNG_OUT) {
     const out = path.join(root, file)
     fs.mkdirSync(path.dirname(out), { recursive: true })
     fs.writeFileSync(out, await render(win, svg, size))
   }
+  // README 和官网都使用独立的静态资源，避免手动同步时遗漏。
+  fs.writeFileSync(path.join(root, 'branding/icon.svg'), windowsSvg)
+  fs.writeFileSync(path.join(root, 'apps/website/public/assets/icon.svg'), windowsSvg)
+  fs.copyFileSync(path.join(root, 'branding/icon-512.png'), path.join(root, 'apps/website/public/assets/icon-512.png'))
   const artDir = path.join(root, 'apps/desktop/build/update-window')
   fs.mkdirSync(artDir, { recursive: true })
   for (const scale of UPDATE_ART.scales) fs.writeFileSync(path.join(artDir, `logo-${scale}.bmp`), await renderUpdateArt(win, scale))

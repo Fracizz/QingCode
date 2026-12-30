@@ -1,3 +1,7 @@
 <resources>
-    <color name="qn_background">#FF0E1110</color>
+    <color name="qn_light">#FFFFFFFF</color>
+    <color name="qn_dark">#FF0E1110</color>
+    <color name="qn_gray">#FF28292C</color>
+    <color name="qn_background">@color/qn_light</color>
+    <bool name="qn_light_theme">true</bool>
 </resources>

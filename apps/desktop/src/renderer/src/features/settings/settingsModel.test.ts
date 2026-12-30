@@ -228,7 +228,8 @@ describe('filterSettings', () => {
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
     expect(filterSettings('外观 终端').itemIds).toEqual(['showTurnDelivery', 'terminalFontSize'])
     expect(filterSettings('遥测').itemIds).toEqual(['startup', 'periodic', 'intervalDays'])
-    expect(filterSettings('telemetry 24').itemIds).toEqual(['startup'])
+    expect(filterSettings('telemetry 15').itemIds).toEqual(['periodic'])
+    expect(filterSettings('上次检查').itemIds).toEqual(['softwareUpdate'])
     expect(filterSettings('遥测 每周').itemIds).toEqual(['intervalDays'])
     expect(filterSettings('手动检查').sections).toEqual([{ id: 'about', itemIds: ['softwareUpdate'] }])
     expect(filterSettings('beta').itemIds).toContain('allowBeta')

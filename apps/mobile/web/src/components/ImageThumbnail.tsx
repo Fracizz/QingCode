@@ -1,19 +1,41 @@
 import { t } from '@qn/codex-client'
 import { createImagePreviewGroup, stepImagePreview, type ImagePreviewSelection } from '@qn/codex-client/browser/image-preview'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Button, Dialog } from './ui'
 import { MessageLink } from './MessageLink'
 import { ZoomableImage } from './ZoomableImage'
 
 type PreviewImage = {
   src: string
+  original?: () => Promise<string | null>
   alt: string
   downloadName?: string
   externalHref?: string
 }
 
 const PreviewGroup = createContext<ReturnType<typeof createImagePreviewGroup<PreviewImage>> | null>(null)
+
+function OriginalImage({ image, close, swipe }: {
+  image: PreviewImage; close: () => void; swipe?: (direction: -1 | 1) => void
+}) {
+  const [src, setSrc] = useState<string | null | undefined>(image.original ? undefined : image.src)
+  useEffect(() => {
+    if (!image.original) return
+    let active = true
+    void image.original().then((url) => { if (active) setSrc(url) }, () => { if (active) setSrc(null) })
+    return () => { active = false }
+  }, [image])
+  const error = (
+    <div className="text-center text-sm text-qn-muted" role="status">
+      <p>{t('无法加载图片')}</p>
+      {image.externalHref && <a className="qn-button qn-button-ghost mt-2 text-qn-accent underline" href={image.externalHref} target="_blank" rel="noreferrer">{t('在浏览器中打开图片')}</a>}
+    </div>
+  )
+  if (src === undefined) return <p role="status" className="text-center text-sm text-qn-muted">{t('正在加载图片…')}</p>
+  return src ? <ZoomableImage src={src} alt={image.alt} onBlankClick={close}
+    downloadName={image.downloadName ?? image.alt} onSwipe={swipe} error={error} /> : error
+}
 
 export function ImagePreviewGroup({ children }: { children: ReactNode }) {
   const [preview, setPreview] = useState<ImagePreviewSelection<PreviewImage> | null>(null)
@@ -37,21 +59,14 @@ export function ImagePreviewGroup({ children }: { children: ReactNode }) {
               disabled={preview.index === preview.images.length - 1} onClick={() => step(1)}><ChevronRight size={20} aria-hidden /></Button>
           </div>
         )}>
-          <ZoomableImage key={preview.index} src={image.src} alt={image.alt} onBlankClick={close}
-            downloadName={image.downloadName ?? image.alt}
-            onSwipe={navigation ? step : undefined} error={(
-            <div className="text-center text-sm text-qn-muted" role="status">
-              <p>{t('无法加载图片')}</p>
-              {image.externalHref && <a className="qn-button qn-button-ghost mt-2 text-qn-accent underline" href={image.externalHref} target="_blank" rel="noreferrer">{t('在浏览器中打开图片')}</a>}
-            </div>
-          )} />
+          <OriginalImage key={preview.index} image={image} close={close} swipe={navigation ? step : undefined} />
         </Dialog>
       )}
     </PreviewGroup.Provider>
   )
 }
 
-export function ImageThumbnail({ src, alt, width, className, loading, externalHref, buttonRef, onImageError, children, sandbox, downloadName }: PreviewImage & {
+export function ImageThumbnail({ src, original, alt, width, className, loading, externalHref, buttonRef, onImageError, children, sandbox, downloadName }: PreviewImage & {
   className?: string
   width?: number
   loading?: 'lazy'
@@ -63,7 +78,7 @@ export function ImageThumbnail({ src, alt, width, className, loading, externalHr
   const button = useRef<HTMLButtonElement | null>(null)
   const group = useContext(PreviewGroup)
   if (!group) throw new Error('ImageThumbnail requires an ImagePreviewGroup')
-  const ref = group.register({ src, alt, externalHref, downloadName: sandbox?.path ?? downloadName }, (node) => {
+  const ref = group.register({ src, original, alt, externalHref, downloadName: sandbox?.path ?? downloadName }, (node) => {
     button.current = node
     buttonRef?.(node)
   })

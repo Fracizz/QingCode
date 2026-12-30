@@ -245,7 +245,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       ? this.buffer.range(sinceSeq, lastSeq, budget)
       : { messages: [], bytes: 0, more: false, truncated: false }
     if (page.more) return {
-      events: page.messages, lastSeq, truncated: page.truncated,
+      instance: this.instance, events: page.messages, lastSeq, truncated: page.truncated,
       next: { sinceSeq: page.messages.at(-1)!.seq, throughSeq: lastSeq },
     }
     const included = new Set(page.messages.map(({ seq }) => seq))
@@ -255,14 +255,14 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       if (seq <= after || seq > lastSeq || included.has(seq)) continue
       const size = Buffer.byteLength(JSON.stringify(msg)) + 64
       if (page.messages.length && bytes + size > budget) return {
-        events: page.messages, lastSeq, truncated: page.truncated,
+        instance: this.instance, events: page.messages, lastSeq, truncated: page.truncated,
         next: { sinceSeq, throughSeq: lastSeq, approvalsAfter: after },
       }
       page.messages.push({ seq, msg })
       bytes += size
       after = seq
     }
-    return { events: page.messages, lastSeq, truncated: page.truncated, next: null }
+    return { instance: this.instance, events: page.messages, lastSeq, truncated: page.truncated, next: null }
   }
 
   handleClientMessage(clientId: number, msg: unknown, direct = false, historyPageSize?: number, historyPageBytes?: number): void {
@@ -351,8 +351,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   detach(clientId: number): void {
-    this.ids.dropClient(clientId)
-    this.detachAgent(clientId)
+    this.detachAgent(clientId, this.ids.dropClient(clientId))
   }
 
   shutdown(): void {
@@ -556,7 +555,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   protected abstract openAgent(options: AgentOpenOptions): Promise<AgentRuntimeOpen>
   protected abstract agentStatus(): RuntimeStatus
   protected abstract sendToAgent(msg: Record<string, unknown>): void
-  protected abstract detachAgent(clientId: number): void
+  protected abstract detachAgent(clientId: number, dropped: readonly ForwardedRequest[]): void
   protected abstract closeAgent(): void
   protected async stopAgentForRestart(): Promise<number[]> {
     const { pid } = this.agentStatus()

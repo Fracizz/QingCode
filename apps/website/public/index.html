@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QingCode · 你的编程 Agent 工作台</title>
+  <meta name="description" content="用 QingCode 在本机和远程服务器上运行 Claude Code、Codex 和 pi。离开电脑，用手机继续同一个对话。">
+  <meta name="theme-color" content="#f8f9fa">
+  <meta property="og:title" content="QingCode · 你的编程 Agent 工作台">
+  <meta property="og:description" content="在电脑上排查重复下单，到手机上继续同一个对话。用 Hub 连接多台设备，在顶部切换电脑和服务器。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://qingcode.pages.dev/assets/windows-claude.webp">
+  <link rel="canonical" href="https://qingcode.pages.dev/">
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg?v=jade-q">
+  <link rel="apple-touch-icon" href="assets/icon-512.png?v=jade-q">
+  <link rel="stylesheet" href="styles.css?v=18">
+  <script src="app.js?v=17" defer></script>
+</head>
+<body id="top">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="symbols">
+    <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.42c.58.1.79-.25.79-.56v-2.17c-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.69 1.25 3.35.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.1-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.84 1.19 3.1 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5Z"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3 6.5 7 1-5 5 1.2 7-6.2-3.4-6.2 3.4 1.2-7-5-5 7-1Z"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="m6 18 12-12M6 6h12v12"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="cloud" viewBox="0 0 24 24"><path d="M7 19a5 5 0 0 1-1-9.9 6.5 6.5 0 0 1 12.8 1.6A4.2 4.2 0 0 1 18 19Z"/></symbol>
+    <symbol id="phone" viewBox="0 0 24 24"><rect x="5.5" y="2" width="13" height="20" rx="3"/><path d="M11 18.5h2"/></symbol>
+    <symbol id="desktop" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-4 0h8"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><circle cx="6" cy="18" r="3"/><circle cx="17" cy="6" r="3"/><path d="M6 15V3m0 12c0-6 11-1 11-6"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.5 10.5 4.4v7.1H3V5.5Zm8.5-1.2L21 3v8.5h-9.5V4.3ZM3 12.5h7.5v7.1L3 18.5v-6Zm8.5 0H21V21l-9.5-1.3v-7.2Z"/></symbol>
+    <symbol id="apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.5 12.7c0-2 1.6-3 1.7-3.1-1-1.4-2.4-1.6-2.9-1.6-1.2-.1-2.4.7-3 .7-.6 0-1.6-.7-2.6-.7-1.4 0-2.6.8-3.3 2-1.4 2.5-.4 6.1 1 8.1.7 1 1.5 2.1 2.5 2 1-.1 1.4-.7 2.7-.7s1.6.7 2.7.7c1.1 0 1.8-1 2.5-2 .8-1.1 1.1-2.2 1.1-2.3-.1 0-2.4-.9-2.4-3.1ZM14.5 6.6c.6-.7 1-1.7.9-2.6-.9 0-1.9.6-2.5 1.3-.5.6-1 1.6-.9 2.5 1 .1 2-.5 2.5-1.2Z"/></symbol>
+    <symbol id="linux" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2c2.2 0 3.7 1.8 3.6 4.4-.1 1.7-.5 2.7.3 4.2.7 1.3 2.2 2.6 2.6 4.5.4 1.8-.3 3.1-1.8 3.2-1 .1-1.7-.5-2.3-1-.6.5-1.4 1-2.4 1s-1.8-.5-2.4-1c-.6.5-1.3 1.1-2.3 1-1.5-.1-2.2-1.4-1.8-3.2.4-1.9 1.9-3.2 2.6-4.5.8-1.5.4-2.5.3-4.2C8.3 3.8 9.8 2 12 2Zm-1.7 4.1c-.5.4-.8 1-.8 1.6 0 .3.2.5.5.5s.5-.2.5-.5c0-.3.1-.5.3-.7.2-.2.5-.3.8-.3.3 0 .5-.2.5-.5s-.2-.5-.5-.5c-.5 0-.9.1-1.3.4Z"/></symbol>
+    <symbol id="android" viewBox="0 0 24 24"><path fill="currentColor" d="M6 9h12a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2h-1v2h-2v-2h-4v2H8v-2H7a2 2 0 0 1-2-2v-8a1 1 0 0 1 1-1Zm-2.5.2a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-2.4 0V10.4a1.2 1.2 0 0 1 1.2-1.2Zm17 0a1.2 1.2 0 0 1 1.2 1.2v4.6a1.2 1.2 0 0 1-2.4 0V10.4a1.2 1.2 0 0 1 1.2-1.2ZM7.3 8.2 6.2 6.3a.5.5 0 0 1 .9-.5l1.1 1.9A7 7 0 0 1 12 7c1.3 0 2.6.3 3.8.7l1.1-1.9a.5.5 0 0 1 .9.5l-1.1 1.9A5.7 5.7 0 0 1 18 9H6a5.7 5.7 0 0 1 1.3-.8ZM9 11.2a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6Zm6 0a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6Z"/></symbol>
+  </svg>
+
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="#top"><img src="assets/icon.svg?v=jade-q" alt="" width="36" height="36">QingCode</a>
+      <button type="button" class="menu" aria-expanded="false" aria-controls="links" aria-label="打开菜单"><span></span><span></span></button>
+      <nav id="links" aria-label="主导航">
+        <a href="#showcase">使用场景</a>
+        <a href="#features">常见问题</a>
+        <a href="#workflow">快速开始</a>
+        <a href="https://github.com/Fracizz/QingCode/blob/master/帮助文档.md">使用文档 <svg><use href="#out"/></svg></a>
+        <a href="https://github.com/Fracizz/QingCode/releases">版本发布 <svg><use href="#out"/></svg></a>
+      </nav>
+      <div class="actions">
+        <a class="git" href="https://github.com/Fracizz/QingCode" aria-label="在 GitHub 查看 QingCode 源码与 Star 数">
+          <svg class="solid"><use href="#github"/></svg>
+          <span><svg><use href="#star"/></svg><span id="starCount">232</span></span>
+        </a>
+        <a class="button small" href="#download">下载</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="daily wrap" aria-labelledby="title">
+      <div class="lead">
+        <div class="intro">
+          <h1 id="title">电脑上改代码，<wbr>手机上接着聊</h1>
+          <p>用 Claude Code、Codex 或 pi 写代码。通过 Hub 在手机上切换电脑和服务器。</p>
+        </div>
+        <div class="get-app">
+          <div class="cta">
+            <a class="button" id="primary" href="#download"><svg><use href="#down"/></svg><span>下载 QingCode</span></a>
+            <a class="button pale" href="#workflow">快速开始 <svg><use href="#right"/></svg></a>
+          </div>
+          <div class="platforms"><a href="https://github.com/Fracizz/QingCode/releases/latest" data-version>v0.0.14</a><i>·</i><a href="https://github.com/Fracizz/QingCode">查看源码</a><i>·</i><a href="#download">其他平台下载</a></div>
+        </div>
+      </div>
+      <div class="story" id="showcase">
+        <figure>
+          <figcaption><svg><use href="#desktop"/></svg>电脑上排查重复下单，核对改动</figcaption>
+          <a href="assets/windows-claude.webp">
+            <img src="assets/windows-claude.webp" width="3840" height="2160" fetchpriority="high" alt="Claude Code 复现重复下单，展示每轮耗时、输出速度（tok/s）和代码差异">
+          </a>
+        </figure>
+        <figure>
+          <figcaption><svg><use href="#phone"/></svg>手机上继续对话</figcaption>
+          <a href="assets/hub-sessions.webp">
+            <img src="assets/hub-sessions.webp" width="2512" height="5520" alt="Android 顶部选中 dev-linux，经过 Hub 打开 shop-web 的「修复重复下单」对话列表">
+          </a>
+        </figure>
+        <figure>
+          <figcaption><svg><use href="#phone"/></svg>切到另一台电脑</figcaption>
+          <a href="assets/hub-projects.webp">
+            <img src="assets/hub-projects.webp" width="2512" height="5520" alt="顶部切换到 Win-PC，通过 Hub 查看这台电脑上的六个项目">
+          </a>
+        </figure>
+      </div>
+      <p class="gallery-note">点手机顶部的设备名，从 dev-linux 切到 Win-PC。截图使用演示数据，点击可放大。</p>
+    </section>
+
+    <section class="wrap gallery" id="gallery" aria-label="更多界面">
+      <figure aria-label="工作台截图，使用演示数据">
+        <figcaption>
+          <h2>更多界面</h2>
+          <div class="switcher" role="group" aria-label="选择界面">
+            <button type="button" aria-pressed="false" data-view="claude"><svg><use href="#desktop"/></svg>Claude Code</button>
+            <button type="button" aria-pressed="true" data-view="codex"><svg><use href="#terminal"/></svg>Codex</button>
+            <button type="button" aria-pressed="false" data-view="mobile"><svg><use href="#phone"/></svg>手机端</button>
+          </div>
+          <a class="zoom" href="assets/windows-codex.webp" aria-label="查看大图"><svg><use href="#expand"/></svg></a>
+        </figcaption>
+        <div class="stage">
+          <a class="screen" id="preview" href="assets/windows-codex.webp" aria-label="放大查看工作台截图">
+            <img src="assets/windows-codex.webp" width="3840" height="2160" alt="Codex 为商品搜索增加防抖，对话中显示 tok/s，右侧查看代码差异" loading="lazy">
+          </a>
+        </div>
+        <div class="phones" hidden>
+          <a href="assets/hub-devices.webp">
+            <img src="assets/hub-devices.webp" width="2512" height="5520" alt="手机查看直连和 Hub 设备的在线状态" loading="lazy">
+            设备连接
+          </a>
+          <a href="assets/hub-sessions.webp">
+            <img src="assets/hub-sessions.webp" width="2512" height="5520" alt="顶部选中 dev-linux，通过 Hub 按项目查看对话" loading="lazy">
+            对话列表
+          </a>
+          <a href="assets/hub-switch.webp">
+            <img src="assets/hub-switch.webp" width="2512" height="5520" alt="展开顶部设备栏，在五台设备中选择另一台电脑或服务器" loading="lazy">
+            切换设备
+          </a>
+          <a href="assets/hub-projects.webp">
+            <img src="assets/hub-projects.webp" width="2512" height="5520" alt="顶部选中 Win-PC，管理这台电脑上的项目" loading="lazy">
+            项目管理
+          </a>
+        </div>
+        <p class="gallery-note">电脑截图为 4K，手机截图为 2512 × 5520。点击放大，再点一次查看原始尺寸。对话和 tok/s 数值均为演示数据。</p>
+      </figure>
+    </section>
+
+    <section class="wrap section features" id="features">
+      <div>
+        <h2>常见问题</h2>
+        <p>需要排查连接或安装问题？在<a href="https://github.com/Fracizz/QingCode/blob/master/帮助文档.md">帮助文档</a>里可以找到配置步骤和故障排查方法。</p>
+        <a class="text-link" href="https://github.com/Fracizz/QingCode/blob/master/docs/client-capabilities.md">对比桌面和手机端功能 <svg><use href="#out"/></svg></a>
+      </div>
+      <div class="topics">
+        <details open>
+          <summary><svg><use href="#desktop"/></svg>如何连接远程项目？</summary>
+          <p>在「设置 → 连接」中添加主机，通过 SSH 或 TLS 连接 Windows 和 Linux。项目可以固定在标题栏，每个项目都有自己的对话和终端。断线重连后，还能接回正在运行的命令。</p>
+        </details>
+        <details>
+          <summary><svg><use href="#branch"/></svg>怎样把代码和报错发给 Agent？</summary>
+          <p>在对话旁查看 Git 差异，直接给改动行加批注。需要复现问题时，选中终端输出或标注网页预览里的元素，发给 Agent。</p>
+        </details>
+        <details>
+          <summary><svg><use href="#phone"/></svg>手机怎样切换多台电脑和服务器？</summary>
+          <p>在电脑的「设置 → 远程访问 → 我的设备」中登录 <a href="https://github.com/Fracizz/QingCode/tree/master/apps/hub">Hub</a>，把电脑和服务器加入同一账户。点「添加手机」，用 Android 扫码。打开手机上的对话或项目页，点顶部设备名切换。项目所在的设备要在线。也可以单独配对一台电脑，或在 iPhone 上使用<a href="https://github.com/Fracizz/QingCode/blob/master/docs/web.md">手机网页版</a>。</p>
+        </details>
+        <details id="hub">
+          <summary><svg><use href="#cloud"/></svg>没有公网 IP，如何用 Cloudflare 连接 Hub？</summary>
+          <p>有一台常开的 Linux 主机，就能用 Android 手机从外网连接电脑，无需公网 IP 或域名。把下面的提示词交给能操作本机 Chrome 和 Linux 主机的 AI 助手。</p>
+          <div class="hub-prompt">
+            <textarea readonly aria-label="Cloudflare 配置提示词" rows="5">请使用本机已登录 Cloudflare 的 Chrome 浏览器，帮我完成 QingCode Hub
+免费远程访问配置，让 Android 手机在外网也能连接电脑。
+
+项目仓库 https://github.com/Fracizz/QingCode
+先读 Hub 部署说明 https://github.com/Fracizz/QingCode/blob/master/apps/hub/README.md
+安装包下载 https://github.com/Fracizz/QingCode/releases/latest
+Cloudflare 私网路由指南 https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/
+
+1. 检查常开的 Linux 主机，复用已有 Hub。若尚未安装，从 QingCode
+   官方 Releases 下载对应版本，用固定内网 IPv4 和 TCP 16003 部署。
+2. 在 Chrome 中打开 dash.cloudflare.com，使用 Zero Trust 免费版。
+   在 Hub 主机上运行 cloudflared，为 Hub 的内网 IP 添加 /32 私网路由。
+3. 允许我的邮箱注册设备，为手机配置 Traffic and DNS 模式，
+   在 Split Tunnels 的 Include 列表中加入同一个 /32 地址。
+4. 检查 Hub 和隧道是否在线。告诉我团队名，给我一条在私有终端生成
+   普通用户登录码的命令，再指导我用 Cloudflare One Agent 登录，
+   在 QingCode 扫码配对，关闭 Wi-Fi 验证连接。
+
+如果无法确定目标主机或 Cloudflare 账号，先问我。
+不要开通付费服务、开放公网端口或覆盖现有配置。
+不要在对话中输出密码、令牌或登录码。</textarea>
+            <div>
+              <button type="button" id="copy-hub" aria-live="polite" hidden>复制提示词</button>
+              <a class="text-link" href="https://github.com/Fracizz/QingCode/blob/test/apps/hub/cloudflare.md">在 GitHub 查看 <svg><use href="#out"/></svg></a>
+            </div>
+          </div>
+        </details>
+        <details>
+          <summary><svg><use href="#clock"/></svg>如何启动服务或定时运行任务？</summary>
+          <p>用 <code>.qingcode/run.json</code> 配置项目服务，一起启动或停止。也可以把重复的工作写成提示词，设为每天、工作日或每周在指定机器上运行。</p>
+        </details>
+      </div>
+    </section>
+
+    <section id="workflow" class="wrap section guide">
+      <div>
+        <h2>快速开始</h2>
+        <p>安装桌面版后，在项目所在的电脑或服务器上登录常用的 Agent。QingCode 不代理模型请求，也不保存 Agent 凭据。</p>
+        <a class="text-link" href="https://github.com/Fracizz/QingCode/blob/master/docs/agent-capabilities.md">查看各 Agent 支持的功能 <svg><use href="#out"/></svg></a>
+      </div>
+      <ol>
+        <li id="agents">
+          <h3>选择一个 Agent 登录</h3>
+          <dl>
+            <dt><a href="https://code.claude.com/docs/en/overview">Claude Code <svg><use href="#out"/></svg></a></dt><dd>运行 <code>claude</code>，输入 <code>/login</code></dd>
+            <dt><a href="https://github.com/openai/codex">Codex <svg><use href="#out"/></svg></a></dt><dd>运行 <code>codex login</code></dd>
+            <dt><a href="https://github.com/earendil-works/pi">pi <svg><use href="#out"/></svg></a></dt><dd>在 pi 中配置模型提供方</dd>
+          </dl>
+        </li>
+        <li><h3>添加项目目录</h3><p>点击侧栏「工作区」旁的加号，选择主机和目录。远程主机可以在「设置 → 连接」中添加。</p></li>
+        <li><h3>开始第一次对话</h3><p>点击「新对话」，选好 Agent、模型和访问模式，发送第一条消息。</p></li>
+      </ol>
+    </section>
+
+    <section id="download">
+      <div class="wrap section">
+        <div>
+          <h2>下载 QingCode</h2>
+          <p><a class="text-link version" href="https://github.com/Fracizz/QingCode/releases/latest"><span id="version">v0.0.14</span> · 更新日志 <svg><use href="#out"/></svg></a></p>
+          <p>Android 版可连接已配对的电脑或同一账户下的在线设备。<br><a href="#hub">没有公网 IP？用 Cloudflare 免费连接 Hub</a><br>离线安装包和校验文件可在 <a href="https://github.com/Fracizz/QingCode/releases">GitHub Releases</a> 获取。</p>
+        </div>
+        <div class="downloads">
+          <a data-download="win-x64" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#windows"/></svg><b>Windows</b><span>x64</span><small>.exe</small><svg><use href="#down"/></svg></a>
+          <a data-download="mac-arm64" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#apple"/></svg><b>macOS</b><span>Apple 芯片</span><small>.dmg</small><svg><use href="#down"/></svg></a>
+          <a data-download="mac-x64" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#apple"/></svg><b>macOS</b><span>Intel</span><small>.dmg</small><svg><use href="#down"/></svg></a>
+          <a data-download="linux-x64" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#linux"/></svg><b>Linux</b><span>x64</span><small>.tar.gz</small><svg><use href="#down"/></svg></a>
+          <a data-download="android" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#android"/></svg><b>Android</b><span>8.0+</span><small>.apk</small><svg><use href="#down"/></svg></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <a class="brand" href="#top"><img src="assets/icon.svg?v=jade-q" width="28" height="28" alt="">QingCode</a>
+      <a href="https://github.com/Fracizz/QingCode">GitHub</a>
+      <a href="https://github.com/Fracizz/QingCode/issues">问题反馈</a>
+      <a href="https://github.com/Fracizz/QingCode/releases">历史版本</a>
+    </div>
+  </footer>
+  <dialog aria-label="界面大图">
+    <form method="dialog">
+      <a target="_blank" rel="noopener">查看原图</a>
+      <button aria-label="关闭大图" autofocus><svg><use href="#cross"/></svg></button>
+    </form>
+    <div class="large"><img alt=""></div>
+  </dialog>
+</body>
+</html>

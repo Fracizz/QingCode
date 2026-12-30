@@ -84,7 +84,7 @@ it('划词引用与正文分开保存，分支建好前连续引用合并保留'
   })
 })
 
-it('「侧边栏继续」每次另开一个侧聊，切换和关闭只影响选中的那个', async () => {
+it('「侧边栏继续」每次另开一个侧聊，关闭当前或后台标签只结束指定终端', async () => {
   const request = { targetId: 'local', cwd: '/p', parent: 'main', send: true as const, add: true as const }
   const store = useTerminalSideChats.getState
   await store().open('owner', { ...request, draft: '第一条' })
@@ -108,6 +108,12 @@ it('「侧边栏继续」每次另开一个侧聊，切换和关闭只影响选�
   expect(currentTerminalSideKey(store(), 'owner')).toBe(keys[2])
   expect(store().chats[keys[2]!]!.open).toBe(true)
   expect(store().chats[keys[0]!]!.open).toBe(false)
+
+  const backgroundTerm = store().chats[keys[0]!]!.info!.termId
+  await store().end(keys[0]!)
+  expect(calls.at(-1)).toMatchObject({ method: 'term.close', params: { termId: backgroundTerm } })
+  expect(currentTerminalSideKey(store(), 'owner')).toBe(keys[2])
+  expect(store().chats[keys[2]!]!.open).toBe(true)
 })
 
 it('另开的侧聊创建失败时沿用同一个重试，不留下失败的标签', async () => {

@@ -6,7 +6,12 @@ import { appendImageNote } from '@qn/codex-client'
 import { restoreQueues, serializeQueues, type QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
+import * as browserImages from '../browserImages'
 import { QueuedMessages } from './QueuedMessages'
+
+vi.mock('../browserGateway', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../browserGateway')>(), browserBuild: true,
+}))
 
 it.each(['claude', 'codex', 'pi'] as const)('%s 切换线路后恢复原队列，不显示设备或手动继续提示', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -241,7 +246,30 @@ it('行内只留引导、更多、移除，新会话入口在更多面板中且�
     await act(() => button('移除 shot.png').click())
     expect(host.querySelector('textarea')?.value).toBe('看')
     await act(() => button('保存').click())
-    expect(save).toHaveBeenCalledExactlyOnceWith('with-image', '看', undefined, [0])
+    expect(save).toHaveBeenCalledExactlyOnceWith('with-image', '看', undefined, [0], [])
+
+    await act(() => imageMenu.click())
+    await act(() => button('重新编辑').click())
+    const added = { name: 'shot.png', mime: 'image/png', dataUrl: 'data:image/png;base64,AQ==' }
+    const prepare = vi.spyOn(browserImages, 'prepareBrowserImages').mockResolvedValue({
+      images: [added], skipped: 0, overLimit: 0, heifUnsupported: 0,
+    })
+    try {
+      const field = host.querySelector('textarea')!
+      await act(() => {
+        field.setSelectionRange(field.value.length, field.value.length)
+        const paste = new Event('paste', { bubbles: true, cancelable: true })
+        const files = [new File(['p'], 'shot.png', { type: 'image/png' })]
+        Object.defineProperty(paste, 'clipboardData', { value: { files, getData: () => '' } })
+        field.dispatchEvent(paste)
+        expect(paste.defaultPrevented).toBe(true)
+      })
+      expect(field.value).toBe('看 [shot.png] [shot-2.png]')
+      await act(() => button('保存').click())
+      expect(save).toHaveBeenLastCalledWith('with-image', field.value, undefined, [], [{ ...added, name: 'shot-2.png' }])
+    } finally {
+      prepare.mockRestore()
+    }
 
     expect(button('立即发送')).toBeUndefined()
     await act(() => root.render(<QueuedMessages running={false} canSteer={false} />))

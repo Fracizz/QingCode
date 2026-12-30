@@ -26,15 +26,25 @@ func createMember(dir, user string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := publishMember(dir, user, key); err != nil {
+		return "", err
+	}
+	return key, nil
+}
+
+func publishMember(dir, user, key string) error {
+	if !userName.MatchString(user) || !isToken(key) {
+		return errors.New("invalid Hub member")
+	}
 	digest := sha256.Sum256([]byte(key))
 	path := memberFile(dir, user)
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return "", err
+		return err
 	}
 	// 仅显示一次登录码，不保存用户明文密钥，也不覆盖已存在的授权。
 	file, err := os.CreateTemp(filepath.Dir(path), ".member-")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
@@ -42,26 +52,26 @@ func createMember(dir, user string) (string, error) {
 		err = file.Sync()
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := file.Close(); err != nil {
-		return "", err
+		return err
 	}
 	// link 仅在目标不存在时原子发布完整摘要，避免并发创建覆盖授权。
 	if err := os.Link(file.Name(), path); err != nil {
-		return "", err
+		return err
 	}
-	return key, nil
+	return nil
 }
 
-func (h *hub) reloadMembers() error {
-	dir := filepath.Join(h.cfg.data, "users")
+func readMembers(dataDir string) (map[string]string, error) {
+	dir := filepath.Join(dataDir, "users")
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		entries, err = nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	users := make(map[string]string)
 	for _, entry := range entries {
@@ -69,16 +79,24 @@ func (h *hub) reloadMembers() error {
 		if !ok || !userName.MatchString(user) {
 			continue
 		}
-		data, err := readPrivate(memberFile(h.cfg.data, user))
+		data, err := readPrivate(memberFile(dataDir, user))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if _, ok := decodeHex(string(data), 32); ok {
 			users[string(data)] = user
 		}
+	}
+	return users, nil
+}
+
+func (h *hub) reloadMembers() error {
+	users, err := readMembers(h.cfg.data)
+	if err != nil {
+		return err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

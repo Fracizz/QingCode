@@ -1,6 +1,6 @@
 import { readBetaPreference, saveBetaPreference } from '../updates/betaUpdates'
-import { useEffect, useState } from 'react'
-import { readUpdateChecks, saveUpdateCheck, t, updateIntervalOptions } from '@qn/codex-client'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import { readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, t, updateIntervalOptions } from '@qn/codex-client'
 import { ErrorNote } from '../../components/ui'
 import { checkForAppUpdates } from '../updates/AppUpdateDialog'
 import { isWebWorkbench } from '../../lib/webWorkbench'
@@ -16,6 +16,7 @@ export function UpdateSettings({ visible }: { visible: (id: string) => boolean }
       if (value !== null) setBeta(readBetaPreference() ?? value)
     }).catch(() => setError(t('检查更新失败，请稍后重试。')))
   }, [])
+  const status = useSyncExternalStore(subscribeUpdateStatus, updateStatusText)
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState<string | null>(null)
   const change = (...args: Parameters<typeof saveUpdateCheck>) => {
@@ -35,7 +36,11 @@ export function UpdateSettings({ visible }: { visible: (id: string) => boolean }
   return (
     <>
       {visible('softwareUpdate') && (
-        <SettingRow {...settingText('softwareUpdate')} controlClassName="sm:w-auto">
+        <SettingRow title={settingText('softwareUpdate').title} controlClassName="sm:w-auto"
+          description={<>
+            {settingText('softwareUpdate').description}
+            <span className="mt-1 block whitespace-pre-line" aria-live="polite">{status}</span>
+          </>}>
           {window.qn.updates && (
             <button type="button" className="qn-button-subtle" onClick={checkForAppUpdates}>{t('检查更新')}</button>
           )}

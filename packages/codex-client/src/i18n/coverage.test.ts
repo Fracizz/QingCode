@@ -99,11 +99,18 @@ describe('中英文覆盖', () => {
     expect(found.filter((item) => item.ui && !item.translated).map(describeItem)).toEqual([])
   })
 
-  it('入口只静态导入 i18n，界面动态导入，语言才会先于公共分包确定', () => {
+  it('入口先确定语言和启动主题，主界面动态导入，启动主题不引入公共分包', () => {
     for (const entry of ['apps/desktop/src/renderer/src/main.tsx', 'apps/mobile/web/src/main.tsx']) {
       const content = readFileSync(join(root, entry), 'utf8')
       const { importedFiles } = ts.preProcessFile(content)
-      expect(importedFiles.map(({ fileName }) => fileName)).toEqual(['./i18n', './bootstrap'])
+      const mobile = entry.startsWith('apps/mobile/')
+      expect(importedFiles.map(({ fileName }) => fileName)).toEqual(
+        mobile ? ['./i18n', './initialTheme', './bootstrap'] : ['./i18n', './bootstrap'],
+      )
+      if (mobile) {
+        const theme = readFileSync(join(root, 'apps/mobile/web/src/initialTheme.ts'), 'utf8')
+        expect(ts.preProcessFile(theme).importedFiles).toEqual([])
+      }
       expect(content).toMatch(/import\('\.\/bootstrap'\)/)
     }
   })

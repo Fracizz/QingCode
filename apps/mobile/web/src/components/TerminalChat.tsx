@@ -27,7 +27,7 @@ import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
 import { parseFsRead, viewKind } from '../viewer'
 import { AccessModePicker } from './AccessModePicker'
-import { mobileTerminalQueueControls, QueueImageLoader } from './ChatQueueActions'
+import { mobileTerminalQueueControls, QueueAttachments, type QueueUploadTarget } from './ChatQueueActions'
 import { ChatReadingArea } from './ChatReadingArea'
 import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
@@ -85,9 +85,9 @@ export function TerminalChat({
   queueNewChat?: TerminalQueueNewChat
   onStartupSettled?: () => void
   uploading: boolean
-  pickImages?: () => void
+  pickImages?: (edit?: QueueUploadTarget) => void
   /** 浏览器里粘贴或拖入输入框的文件 */
-  onFiles?: (files: File[]) => void
+  onFiles?: (files: File[], edit?: QueueUploadTarget) => void
   /** 编辑重发历史消息时上传原图，返回目标机路径。 */
   uploadImages?: (files: File[]) => Promise<string[]>
 }) {
@@ -536,13 +536,14 @@ export function TerminalChat({
           onTerminal: () => { setTasksOpen(false); onTerminal() },
         }} />}
       </>}
-      queue={<QueueImageLoader value={loadQueueImage}><TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
+      queue={<QueueAttachments value={{ load: loadQueueImage, pickImages, onFiles, uploading, available: canInput, skills: state?.skills }}>
+        <TerminalQueue state={state} controller={controller} draft={message} mobileControls={mobileTerminalQueueControls} newChat={queueNewChat}
           hasAttachments={!!draft.images.length} editor={queueEdit}
           disabled={queueDisabled}
           setDraft={(text) => {
             setDraft((current) => ({ ...current, text: [current.text, text].filter(Boolean).join('\n\n') }))
             input.current?.focus()
-          }} /></QueueImageLoader>}
+          }} /></QueueAttachments>}
       notices={<>
         {state?.permissionTarget && <Loading text={t('正在切换到「{mode}」…', { mode: terminalPermissionLabel(state.permissionTarget) })} />}
         {state?.slowSend && <Note message={terminalSendWaitMessage(state)} actionLabel={t('停止等待')} onAction={() => controller.current?.stopWaiting?.()} />}
@@ -596,7 +597,7 @@ export function TerminalChat({
                 ...current, text: removePlaceholder(current.text, image.name), images: current.images.filter((item) => item !== image),
               })),
             })),
-            pickImages, onFiles, uploading,
+            pickImages: pickImages && (() => pickImages()), onFiles, uploading,
             commandNotice: unsupportedCommand && rejectedCommand === message && !state?.skillsLoading && !blocked && !state?.notice &&
               <Note message={t('请在终端中输入命令。')} actionLabel={t('转到终端')} onAction={onTerminal} />,
           }}

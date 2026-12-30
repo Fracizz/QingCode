@@ -26,6 +26,7 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
   const cancellations = [];
   const terminalStops = [];
   const interrupts = [];
+  const writes = [];
   let terminals = [];
   let held;
   readline.createInterface({ input: process.stdin }).on('line', (line) => {
@@ -87,6 +88,14 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       code: -32600, message: 'Invalid request: unknown variant plugin/installed',
     } });
     if (method === 'config/mcpServer/reload') return send({ id, result: {} });
+    if (method === 'test/writes') return send({ id, result: writes });
+    if (params?.threadId === 'locked' && (method === 'thread/resume' || method === 'turn/start')) {
+      writes.push(method);
+      if (writes.length === 1 || method === 'turn/start') return send({ id, error: {
+        code: -32600, message: 'thread locked already has an active writer',
+      } });
+      return send({ id, result: { thread: { id: params.threadId }, excludeTurns: params.excludeTurns } });
+    }
     if (method === 'thread/resume' && params.historySize) {
       const history = (params.ascii ? 'a' : '历史😀').repeat(params.historySize);
       const bytes = Buffer.from(JSON.stringify({ id, result: { thread: { id: params.threadId, history } } }) + '\\n');
@@ -259,7 +268,7 @@ it('发送前等待 Git 快照，按明确的 turn/start 回执绑定轮次', as
   let accept!: () => void
   const prepared = new Promise<void>((resolve) => { accept = resolve })
   const prepare = vi.fn(async () => { await prepared; return { bind } })
-  const { host, request, broadcasts } = harness(undefined, undefined, { prepare })
+  const { host, request, broadcasts } = harness({ checkpoints: { prepare } })
   try {
     await host.open({ codexPath: fakeCodex })
     await request('1', 'thread/start', { cwd: '/work' })
@@ -274,7 +283,12 @@ it('发送前等待 Git 快照，按明确的 turn/start 回执绑定轮次', as
   }
 })
 
-function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown) => void, checkpoints?: import('./agentHost').AgentHostHub['checkpoints']) {
+function harness({ checkpoints, ...options }: {
+  checkpoints?: import('./agentHost').AgentHostHub['checkpoints']
+  extraDirs?: ProjectExtraDirs
+  onRateLimits?: (response: unknown) => void
+  recentUpgrade?: () => boolean
+} = {}) {
   const messages: ServerMessage[] = []
   const broadcasts: Record<string, unknown>[] = []
   const logs: string[] = []
@@ -287,7 +301,7 @@ function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown
     broadcastRecv: (_seq, message) => { broadcasts.push(message) },
     broadcastEvt: () => {},
     log: (message) => { logs.push(message) },
-  }, { extraDirs, onRateLimits })
+  }, options)
   async function request(id: string, method: string, params: Record<string, unknown> = {}) {
     host.handleClientMessage(1, { id, method, params })
     return vi.waitFor(() => {
@@ -299,9 +313,64 @@ function harness(extraDirs?: ProjectExtraDirs, onRateLimits?: (response: unknown
   return { host, request, messages, broadcasts, logs }
 }
 
+describe('升级后等待旧 Codex 释放对话', () => {
+  const params = { threadId: 'locked', excludeTurns: true }
+  const conflict = { error: { code: -32600, message: 'thread locked already has an active writer' } }
+
+  it('只重试按 ID 恢复，原始回包只交付一次，不重发用户输入', async () => {
+    const { host, request, messages } = harness({ recentUpgrade: () => true })
+    try {
+      await host.open({ codexPath: fakeCodex })
+      await expect(request('resume', 'thread/resume', params)).resolves.toEqual({
+        id: 'resume', result: { thread: { id: 'locked' }, excludeTurns: true },
+      })
+      await expect(request('send', 'turn/start', { threadId: 'locked', input: [] })).resolves.toMatchObject(conflict)
+      await expect(request('count', 'test/writes')).resolves.toMatchObject({
+        result: ['thread/resume', 'thread/resume', 'turn/start'],
+      })
+      expect(messages).toHaveLength(3)
+    } finally {
+      host.shutdown()
+    }
+  })
+
+  it('平时直接返回占用错误', async () => {
+    const { host, request } = harness()
+    try {
+      await host.open({ codexPath: fakeCodex })
+      await expect(request('resume', 'thread/resume', params)).resolves.toMatchObject(conflict)
+    } finally {
+      host.shutdown()
+    }
+  })
+
+  it.each(['超时', '断开'])('等待时%s，不再恢复旧会话', async (outcome) => {
+    const recentUpgrade = vi.fn(() => true)
+    const { host, request, messages } = harness({ recentUpgrade })
+    try {
+      await host.open({ codexPath: fakeCodex })
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+      host.handleClientMessage(1, { id: 'resume', method: 'thread/resume', params })
+      // 同一管道的下一条回复到达时，恢复请求已经进入退避等待。
+      await request('barrier', 'test/writes')
+      expect(recentUpgrade).toHaveBeenCalled()
+      if (outcome === '断开') host.detach(1)
+      else vi.setSystemTime(Date.now() + 21_000)
+      await vi.advanceTimersByTimeAsync(500)
+      vi.useRealTimers()
+      if (outcome === '断开') expect(messages).toHaveLength(1)
+      else expect(messages[1]).toMatchObject({ msg: { id: 'resume', ...conflict } })
+      await expect(request('count', 'test/writes')).resolves.toMatchObject({ result: ['thread/resume'] })
+    } finally {
+      vi.useRealTimers()
+      host.shutdown()
+    }
+  })
+})
+
 it('客户端读取额度的结果会通知 daemon，daemon 自己的读取和其他响应不通知', async () => {
   const onRateLimits = vi.fn()
-  const { host, request } = harness(undefined, onRateLimits)
+  const { host, request } = harness({ onRateLimits })
   const limits = { rateLimitResetCredits: { availableCount: 0, credits: [] } }
   try {
     await host.open({ codexPath: fakeCodex })
@@ -535,7 +604,7 @@ describe('Codex 项目附加目录', () => {
     mkdirSync(path.dirname(skill), { recursive: true })
     const extraDirs = new ProjectExtraDirs()
     extraDirs.set([{ cwd: project, dirs: [extra, path.join(root, 'missing')] }])
-    const { host, request } = harness(extraDirs)
+    const { host, request } = harness({ extraDirs })
     try {
       await host.open({ codexPath: fakeCodex })
       await request('thread', 'thread/start', { cwd: project })

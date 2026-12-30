@@ -2039,10 +2039,10 @@ describe('手机网关 HTTPS 集成', () => {
       cursors.push(params.sinceSeq as number)
       if (params.sinceSeq === 2) {
         router.emit('codex.recv', { targetId, agent, seq: 5, msg: finished })
-        return { events: [{ seq: 3, msg: recent }], lastSeq: 4, truncated: false,
+        return { instance: 'host-a', events: [{ seq: 3, msg: recent }], lastSeq: 4, truncated: false,
           next: { sinceSeq: 3, throughSeq: 4 }, accessModes: true, backgroundTaskSnapshot, pendingInteractionIds: [19, 20] }
       }
-      return { events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }, { seq: 3, msg: recent }],
+      return { instance: 'host-a', events: [{ seq: 4, msg: delta }, { seq: 1, msg: request }, { seq: 3, msg: recent }],
         lastSeq: 4, truncated: false, next: null, accessModes: true }
     }
     try {
@@ -2050,7 +2050,7 @@ describe('手机网关 HTTPS 集成', () => {
       const attached = await requestJson('/rpc', 'POST', { method: 'server.req', params: {
         targetId, method: 'codex.attach', params: { sinceSeq: 2, agent },
       } }, a.token)
-      expect(attached.json()).toMatchObject({ lastSeq: 4, truncated: false, isolatedReplay: true, mobileAccessModes: true })
+      expect(attached.json()).toMatchObject({ instance: 'host-a', sinceSeq: 2, lastSeq: 4, truncated: false, isolatedReplay: true, mobileAccessModes: true })
       router.emit('target.state', { id: targetId, state: 'ready' })
       await Promise.all([first.event, second.event])
       expect(cursors).toEqual([2, 3])
@@ -2060,7 +2060,7 @@ describe('手机网关 HTTPS 集成', () => {
         { payload: { seq: 1, replay: true, msg: request } },
         { payload: { seq: null, replay: true, msg: backgroundTaskSnapshot, backgroundTaskSeq: 4 } },
         { payload: { agent, seq: 5, msg: finished } },
-        { name: 'mobile.replay.complete', payload: { pendingInteractionIds: [19, 20] } },
+        { name: 'mobile.replay.complete', payload: { instance: 'host-a', sinceSeq: 2, pendingInteractionIds: [19, 20] } },
       ])
       expect(other).toMatchObject([{ payload: { agent, seq: 5, msg: finished } }])
     } finally {
@@ -2107,6 +2107,11 @@ describe('手机网关 HTTPS 集成', () => {
         { name: 'mobile.replay.complete', payload: { lastSeq: 5, truncated: true, accessModes: true } },
       ])
       expect(keepalive).toEqual([])
+      const stats = await requestJson('/rpc', 'POST', { method: 'mobile.traffic' }, phone.token)
+      expect(stats.json()).toEqual(expect.arrayContaining([
+        expect.objectContaining({ method: 'events', requests: 2, up: 0, down: expect.any(Number) }),
+      ]))
+      expect((stats.json() as { method: string; down: number }[]).find((row) => row.method === 'events')?.down).toBeGreaterThan(0)
     } finally {
       handleAgentReplay = undefined
       page.close()
@@ -2133,18 +2138,27 @@ describe('手机网关 HTTPS 集成', () => {
           : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] } } }
       router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...reply } })
     }
+    let compressedBytes = 0
+    const request = { method: 'mobile.history.read', params: address }
     const read = async () => {
       calls.length = 0
-      const response = await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: address }, token, { 'Accept-Encoding': 'gzip' })
+      const response = await requestJson('/rpc', 'POST', request, token, { 'Accept-Encoding': 'gzip' })
       expect(response.status).toBe(200)
       expect(response.headers['content-encoding']).toBe('gzip')
       const text = gunzipSync(response.bytes).toString('utf8')
+      compressedBytes = response.bytes.length
       expect(response.bytes.length).toBeLessThan(text.length / 5)
       return JSON.parse(text) as { thread: { turns: { id: string; items: { id: string }[] }[] }; earlier: unknown }
     }
     try {
       turns = Array.from({ length: 10 }, (_, index) => ({ id: `turn-${10 - index}`, items: [row(`item-${10 - index}`, 200)] }))
       const recent = await read()
+      const stats = { method: 'mobile.traffic' }
+      expect((await requestJson('/rpc', 'POST', stats, token)).json()).toEqual([{
+        route: 'lan', method: request.method, requests: 1, up: Buffer.byteLength(JSON.stringify(request)), down: compressedBytes,
+      }])
+      const other = await deviceStore.add({ name: '另一台手机', ip: '127.0.0.1', now })
+      expect((await requestJson('/rpc', 'POST', stats, other.token)).json()).toEqual([])
       expect(recent.thread.turns.map(({ id }) => id)).toEqual(['turn-9', 'turn-10'])
       expect(recent.earlier).toEqual({ turns: 'after-2' })
       expect(calls.map(({ limit }) => limit)).toEqual([32, 2])

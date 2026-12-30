@@ -6,7 +6,7 @@ import {
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sendWithReceipt, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
   userItemFromInput,
-  type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
+  type AddedQueueAttachment, type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { sessionKey } from '../agents'
@@ -39,7 +39,7 @@ export type SendActions = {
   /** 把排队消息移到另一条之前或之后，必要时先从电脑收回队列。 */
   moveQueuedSend: (id: string, anchorId: string, placement: 'before' | 'after') => Promise<boolean>
   beginQueuedEdit: (id: string) => QueueEditRelease | null | Promise<QueueEditRelease | null>
-  editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[]) => Promise<boolean>
+  editQueuedSend: (id: string, text: string, availableSkills?: readonly QueuedMessageSkill[], removedImages?: readonly number[], added?: readonly AddedQueueAttachment[]) => Promise<boolean>
   steerQueuedSend: (id: string) => Promise<boolean>
   /** 插入：打断当前一轮后立即发送这条排队消息，其余消息继续排队。 */
   interruptQueuedSend: (id: string) => Promise<boolean>
@@ -394,7 +394,7 @@ export function createSendQueue({
     if (!isCurrent()) return
     session.resumedCodexThreads.add(threadId)
     patchSession(session.key, (value) => ({
-      ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before),
+      ...value, state: loadRecentThreadHistory(value.state, thread, earlier, before, { preserveEarlier: true }),
     }), session)
   }
 
@@ -833,10 +833,9 @@ export function createSendQueue({
         reverted = true
         session.loadedThreads.delete(threadId)
         if (!isSessionCurrent()) throw switched()
-        const beforeItemId = turn.itemIds.find((id) => latest.items.some((item) => item.id === id))
         patchSession(session.key, (value) => ({
           ...value,
-          state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+          state: truncateThreadHistory(value.state, threadId, turn.id, itemId),
         }), session)
         // 首条消息前没有可显示的历史。分支侧聊若重读，会把继承的主聊内容带进侧栏。
         if (mode === 'revert') {
@@ -844,7 +843,7 @@ export function createSendQueue({
           const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
           if (!isSessionCurrent()) throw switched()
           patchSession(session.key, (value) => ({
-            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+            ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before, { preserveEarlier: true }),
           }), session)
         }
         if (!isCurrent()) throw switched()
@@ -1318,13 +1317,13 @@ export function createSendQueue({
       }
     },
 
-    editQueuedSend: async (id, draft, availableSkills, removedImages) => {
+    editQueuedSend: async (id, draft, availableSkills, removedImages, added) => {
       const address = selectedSendAddress(get())
       if (!address || !editingQueue.has(id) || savingQueue.has(id)) return false
       const key = sendKey(address)
       const item = get().queuedSends[key]?.find((entry) => entry.id === id)
       if (!item || item.sending) return false
-      const { text, input: attachments } = editQueuedMessage(item.text, draft, item.attachments, availableSkills, removedImages)
+      const { text, input: attachments } = editQueuedMessage(item.text, draft, item.attachments, availableSkills, removedImages, added)
       const edited = { ...item, text, attachments }
       const input = queuedInput(address.agent, edited)
       if ((!formatQuotedMessage(item.annotations, text).trim() && !attachments.length)

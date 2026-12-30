@@ -283,9 +283,9 @@ function showWindow(): void {
 
 function createTray(): void {
   // 开发时渲染进程走 dev server，图标取源码 public；打包后 public 已复制到 out/renderer。
-  const iconPath = isDev ? join(appRoot, 'src', 'renderer', 'public', 'icon.png') : join(appRoot, 'out', 'renderer', 'icon.png')
-  const icon = nativeImage.createFromPath(iconPath)
-  tray = new Tray(icon.isEmpty() ? icon : icon.resize({ width: 16, height: 16 }))
+  // 直接用按 16 px 绘制的托盘图，避免缩放大图时合并折带和圆环。
+  const dir = isDev ? join(appRoot, 'src', 'renderer', 'public') : join(appRoot, 'out', 'renderer')
+  tray = new Tray(nativeImage.createFromPath(join(dir, 'tray.png')))
   tray.setToolTip('QingCode')
   updateTrayMenu()
   tray.on('click', showWindow)

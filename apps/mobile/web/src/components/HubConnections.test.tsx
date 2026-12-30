@@ -258,3 +258,82 @@ it('正在用的和在线的排在前面，Hub 用户只显示一次，同名的
   expect(dialog.textContent!.match(/@team/g)).toHaveLength(1)
   expect(dialog.textContent).toContain('共 3 台设备 · 2 台在线')
 })
+
+it('同一电脑的账户和配对登记只计一次，保留当前线路，可单独撤销另一条共享', async () => {
+  const node = { ...laptop, name: 'COM-XF', online: true, bytes: 2048 }
+  const paired: Connection = {
+    id: 'paired', name: '公司电脑', desktopName: node.name, linkedNode: 'work',
+    fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,
+  }
+  const account: Connection = {
+    id: 'node', name: node.name, desktopName: node.name, accountNode: 'work',
+    fp: node.fingerprint, host: node.host, port: node.port, createdAt: 1,
+  }
+  const native = vi.spyOn(client, 'callDevice').mockImplementation(async (method) =>
+    method === 'hub.status' ? { endpoint } : { devices: [desktop, node] })
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  useApp.setState({ connections: [paired, account], activeId: account.id, eventsConnected: true, needsRepair: {}, routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.textContent).toContain('共 1 台设备 · 1 台在线')
+  expect(dialog.querySelectorAll('li')).toHaveLength(1)
+  expect(dialog.querySelector('h3')?.textContent).toBe('公司电脑')
+  expect(dialog.textContent).toContain('已传输 3 KiB')
+  await act(() => button('查看主机', dialog).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith(account.id, node.host, node.port)
+
+  await act(() => button('管理 Hub 设备').click())
+  const reopened = host.querySelector('dialog[open]')!
+  await act(() => button('2 条共享', reopened).click())
+  expect(reopened.textContent).toContain('账户连接')
+  expect(reopened.textContent).toContain('配对连接')
+  await act(() => button('撤销 配对连接 · aaaaaaaa 的 Hub 共享', reopened).click())
+  expect(native).not.toHaveBeenCalledWith('hub.revoke', expect.anything())
+  await act(() => button('确认撤销', reopened).click())
+  expect(native).toHaveBeenCalledWith('hub.revoke', { id: desktop.id })
+  expect(reopened.textContent).toContain('共 1 台设备 · 1 台在线')
+  expect(reopened.textContent).toContain('已传输 2 KiB')
+  expect(reopened.textContent).not.toContain('2 条共享')
+})
+
+it('同一用户重复登记同一证书时合计流量、取最近在线时间，刷新后连接在线的地址', async () => {
+  const old = { ...desktop, name: 'MINI-PC', online: false, lastSeenAt: new Date(2026, 11, 27, 14, 19).getTime() }
+  const latest = { ...laptop, name: old.name, fingerprint: old.fingerprint.toUpperCase(), bytes: 1024,
+    lastSeenAt: new Date(2026, 11, 28, 21, 20).getTime() }
+  vi.spyOn(client, 'callDevice').mockImplementation(async (method) =>
+    method === 'hub.status' ? { endpoint } : { devices: [{ ...old }, latest] })
+  const routeViaHub = vi.fn().mockResolvedValue(undefined)
+  const saved: Connection = {
+    id: 'pc', name: old.name, desktopName: old.name, fp: old.fingerprint, host: old.host, port: old.port, createdAt: 1,
+  }
+  useApp.setState({ connections: [saved], routeViaHub })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.querySelectorAll('li')).toHaveLength(1)
+  expect(dialog.textContent).toContain('已传输 2 KiB')
+  expect(dialog.textContent).toContain('21:20')
+  expect(dialog.textContent).not.toContain('14:19')
+  old.online = true
+  await act(() => button('刷新 Hub 设备', dialog).click())
+  expect(dialog.textContent).toContain('共 1 台设备 · 1 台在线')
+  await act(() => button('连接 MINI-PC', dialog).click())
+  expect(routeViaHub).toHaveBeenCalledExactlyOnceWith(saved.id, old.host, old.port)
+})
+
+it('不同 Hub 用户的相同证书、同名但指纹不同的设备和无效指纹各自保留', async () => {
+  const devices = [desktop, { ...desktop, id: 'other', user: 'another' }, { ...laptop, name: desktop.name },
+    { ...desktop, id: 'invalid1', fingerprint: '' }, { ...desktop, id: 'invalid2', fingerprint: '' }]
+  vi.spyOn(client, 'callDevice').mockImplementation(async (method) =>
+    method === 'hub.status' ? { endpoint } : { devices })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  expect(dialog.querySelectorAll('li')).toHaveLength(5)
+  expect(dialog.textContent).toContain('@another')
+  const names = [...dialog.querySelectorAll('h3')].map((item) => item.textContent)
+  expect(names).toContain('Work PC · aaaaaaaa')
+  expect(names).toContain('Work PC · cccccccc')
+  expect(names).toContain('Work PC')
+})

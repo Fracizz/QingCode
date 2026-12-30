@@ -593,3 +593,48 @@ it('松手打开同一个对话时复用触摸期间的只读历史，不再恢�
     await teardown()
   }
 })
+
+it.each(['完整', '回放精简', '实例更换', '游标不符', '旧网关'] as const)('运行中的对话重连仅在连续回放时免补读（%s）', async (scenario) => {
+  const { gateway, useApp, teardown } = await setup()
+  const state = useApp.getState
+  const actualRpc = gateway.rpc.bind(gateway)
+  const reads = vi.fn()
+  let restoring = false
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, params] = args
+    const request = params as { method?: string; params?: { sinceSeq: number }; msg?: { method: string } }
+    if (method === 'server.req' && request.method === 'codex.attach') {
+      const sinceSeq = request.params!.sinceSeq
+      const base = { targetId: 'local', agent: 'codex' }
+      const lastSeq = sinceSeq + 1
+      const instance = restoring && scenario === '实例更换' ? 'new' : 'current'
+      const meta = { ...base, lastSeq, instance, sinceSeq, truncated: restoring && scenario === '回放精简' }
+      if (restoring && scenario === '旧网关') return { lastSeq: sinceSeq, truncated: false }
+      if (restoring && scenario === '游标不符') meta.sinceSeq++
+      state().handleGatewayEvent({ name: 'mobile.replay.complete', payload: meta })
+      return { ...meta, isolatedReplay: true }
+    }
+    if (restoring && (method === 'mobile.history.read' || (method === 'codex.send' && request.msg?.method === 'thread/read'))) reads()
+    return actualRpc(...args)
+  })
+  try {
+    const opening = state().openThread('t-demo', 'codex', undefined, { targetId: 'local' })
+    await vi.advanceTimersByTimeAsync(500)
+    await expect(opening).resolves.toBe(true)
+    const session = state().sessions['codex:local']!
+    expect(session.loadedThreads.has('t-demo')).toBe(true)
+    const view = session.state.threads['t-demo']!
+    useApp.setState({ sessions: { ...state().sessions, [session.key]: {
+      ...session, state: { ...session.state, threads: { ...session.state.threads, 't-demo': { ...view, status: 'running' } } },
+    } } })
+    restoring = true
+    window.__qnNetworkLost?.()
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(reads).toHaveBeenCalledTimes(scenario === '完整' ? 0 : 1)
+    expect(session.loadedThreads.has('t-demo')).toBe(true)
+    expect(state().sessions[session.key]).toMatchObject({ opened: true, linkInterrupted: false })
+  } finally {
+    await teardown()
+  }
+})

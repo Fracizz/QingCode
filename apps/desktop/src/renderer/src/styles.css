@@ -2055,7 +2055,7 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   container-type: inline-size;
   --qn-map-tint: var(--color-qn-brand);
   display: grid;
-  grid-template-columns: minmax(0, 0.92fr) minmax(72px, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 1fr) minmax(72px, 0.75fr) minmax(0, 1fr);
 }
 .qn-graph > ul {
   display: flex;
@@ -2132,4 +2132,18 @@ html[data-qn-vt="settings-close"]::view-transition-old(qn-settings) {
   .qn-graph-node { --qn-device-icon-size: 26px; }
   .qn-graph-node .text-ui { font-size: 13px; }
   .qn-graph-node .text-ui-sm, .qn-graph-activity { font-size: 11px; }
+}
+
+/* 内联品牌资源，浏览器工作台也能使用，小尺寸由 SVG 自身的视口决定。 */
+.qn-app-logo {
+  display: inline-block;
+  background: center / contain no-repeat url('../../../../../branding/icon-desktop.svg?inline');
+}
+html[data-theme="light"] .qn-app-logo {
+  background-image: url('../../../../../branding/icon-windows.svg?inline');
+}
+html[data-theme="light"] .qn-update-logo {
+  border-radius: 24%;
+  box-shadow: 0 0 0 1px var(--color-qn-border),
+    0 2px 4px color-mix(in srgb, var(--color-qn-fg) 10%, transparent);
 }

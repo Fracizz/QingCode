@@ -99,15 +99,25 @@ export function truncateThreadHistory(s: ConversationState, threadId: string, be
   if (!ownThread(s, threadId)) return s
   return withThread(s, threadId, (thread) => {
     const turns = thread.turns ?? []
-    const turn = turns.find((value) => value.id === beforeTurnId || (beforeItemId && value.itemIds.includes(beforeItemId)))
-    const index = thread.items.findIndex((item) => turn?.itemIds.includes(item.id) || item.id === beforeItemId)
+    // 实时轮次和重读的历史可能都包含这条消息。优先按消息本身截断，避免误取较早轮次的开头。
+    let index = beforeItemId ? thread.items.findIndex((item) => item.id === beforeItemId) : -1
+    if (index < 0) {
+      const turn = turns.find((value) => value.id === beforeTurnId)
+      if (!turn) return thread
+      const ids = new Set(turn.itemIds)
+      index = thread.items.findIndex((item) => ids.has(item.id))
+    }
     if (index < 0) return thread
     const items = thread.items.slice(0, index)
     const kept = new Set(items.map((item) => item.id))
     return {
       ...clearError(thread),
       items,
-      turns: turns.filter((value) => value.itemIds.some((id) => kept.has(id))),
+      turns: turns.flatMap((turn) => {
+        const itemIds = turn.itemIds.filter((id) => kept.has(id))
+        if (!itemIds.length) return []
+        return itemIds.length === turn.itemIds.length ? turn : { ...turn, itemIds }
+      }),
       status: 'idle', activeTurnId: null, activity: undefined, pendingApprovals: [],
       plan: undefined, tokenUsage: undefined, sessionUsage: undefined, promptSuggestion: undefined,
     }

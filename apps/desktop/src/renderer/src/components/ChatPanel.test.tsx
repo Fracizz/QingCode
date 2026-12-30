@@ -737,7 +737,7 @@ it.each([
     { type: 'text', text: '补充要求', text_elements: [] },
     { type: 'mention', name: 'note.txt', path: '/tmp/note.txt' },
   ]
-  const pending = pendingSteerItem(agent, 'steer', input)
+  const pending = { ...pendingSteerItem(agent, 'steer', input), accepted: true as const }
   const view: ThreadView = { id: threadId, status: 'running', activeTurnId: 'turn', items: [pending], pendingApprovals: [] }
   const session = {
     key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } }, threadsAwaitingResume: new Set<string>(),
@@ -869,6 +869,8 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
   const initial = useCodex.getState()
   const targetId = 'local'
   const agent = 'codex'
+  const readImage = vi.spyOn(attachmentIo, 'readImage')
+  const upload = vi.spyOn(attachmentIo, 'uploadToTarget').mockResolvedValue('/uploads/report.txt')
   const owner = { targetId, agent, threadId: 'main-edit' } as const
   const sideThreadId = 'side-edit'
   const chat = panel === '主对话' ? owner : { ...owner, threadId: sideThreadId }
@@ -960,8 +962,46 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
     expect(send).not.toHaveBeenCalled()
     expect(sendSide).not.toHaveBeenCalled()
 
+    const paste = (files: File[]) => act(() => {
+      area.setSelectionRange(area.value.length, area.value.length)
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', { value: { files, types: ['Files'], getData: () => '' } })
+      area.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+    })
     await openEdit()
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="移除 image.png"]')!.click())
+    upload.mockRejectedValueOnce(new Error('上传失败'))
+    await paste([new File(['f'], 'failed.txt')])
+    await press('Enter')
+    expect(queued().text).toBe(saved)
+    expect(area.value).toContain('[failed.txt]')
+    await press('Escape')
+    const screenshot = new File(['a'], 'image.png', { type: 'image/png' })
+    let finish!: (result: { dataUrl: string; size: number }) => void
+    readImage.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    await openEdit()
+    await paste([screenshot])
+    await press('Enter')
+    expect(queued().text).toBe(saved)
+    await press('Escape')
+    await openEdit()
+    const added = { dataUrl: 'data:image/png;base64,AQ==', size: 1 }
+    readImage.mockResolvedValueOnce(added)
+    await paste([screenshot, new File(['r'], 'report.txt')])
+    await act(() => finish({ dataUrl: 'data:image/png;base64,Ag==', size: 1 }))
+    const updated = changed + ' [image-2.png] [report.txt]'
+    expect(area.value).toBe(updated)
+    expect(host.querySelector('button[aria-label="查看图片 image-2.png"] img')?.getAttribute('src')).toBe(added.dataUrl)
+    await press('Enter')
+    expect(queued()).toMatchObject({ text: updated, input: [
+      { type: 'text', text: updated }, image, { type: 'image', url: added.dataUrl },
+      { type: 'mention', name: 'report.txt', path: '/uploads/report.txt' },
+    ] })
+    expect(area.value).toBe('原来的草稿')
+    await openEdit()
+    for (const name of ['report.txt', 'image-2.png', 'image.png']) {
+      await act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="移除 ${name}"]`)!.click())
+    }
     await press('Enter', { ctrlKey: true })
     const withoutImage = '新正文\n第二行'
     expect(queued()).toMatchObject({ text: withoutImage, input: [{ type: 'text', text: withoutImage }] })
@@ -984,6 +1024,8 @@ it.each(['主对话', '侧边对话'])('%s可直接移除排队消息，结束�
     expect(release).toBeTypeOf('function')
     release?.(false)
   } finally {
+    readImage.mockRestore()
+    upload.mockRestore()
     await act(() => root.unmount())
     host.remove()
     useCodex.setState(initial, true)
@@ -1150,7 +1192,7 @@ it('会话菜单收起后，在顶栏显示复制进度、成功和失败', asyn
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 主聊从中断消息继续或编辑时保留输入框草稿', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -1166,7 +1208,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
   const view: ThreadView = {
     id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
     items: [...(agent === 'codex' ? [{ kind: 'user' as const, id: 'first', text: '第一轮' }] : []),
-      { kind: 'user', id: 'second', text: '第二轮', pending: true, inputExtras: [attachment] }],
+      { kind: 'user', id: 'second', text: '第二轮', pending: true, accepted: true, inputExtras: [attachment] }],
     turns: [...(agent === 'codex' ? [{ id: 'old', ...stopped, itemIds: ['first'] }] : []),
       { id: 'latest', ...stopped, itemIds: ['second'] }],
   }
@@ -1197,6 +1239,7 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(composerButton()?.getAttribute('aria-label')).toBe('继续')
     expect(composerButton()?.disabled).toBe(false)
     let stoppedMessage = host.querySelector('[data-chat-item="second"]')!
+    expect(stoppedMessage.textContent).not.toContain('正在发送…')
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     expect(continueButtons()[0]?.parentElement).toBe(edit.parentElement)
     expect(edit.parentElement?.querySelector('[aria-label="复制消息"]')).not.toBeNull()
@@ -1307,6 +1350,14 @@ it.each(['codex', 'claude'] as const)('%s 主聊从中断消息继续或编辑�
     expect(host.querySelector('[data-chat-item="resume"]')).toBeNull()
     expect(host.querySelector('[data-chat-attention="turn-error"]')).toBeNull()
     expect(host.textContent).toContain('接着做完了')
+    expect(host.querySelector('[data-chat-item="second"]')?.textContent).not.toContain('正在发送…')
+    // 历史记录中的引导可能没有 steering 标记，仍不能单独回退。
+    await act(() => setView({ ...view, status: 'idle', activity: 'completed',
+      items: [...view.items, { kind: 'user', id: 'ask', text: '新问题' }, { kind: 'user', id: 'extra', text: '补充说明' }],
+      turns: [...view.turns!, { id: 'new', outcome: 'completed', startedAtMs: null, durationMs: null, itemIds: ['ask', 'extra'] }] }))
+    expect(host.querySelector('[data-chat-item="ask"] [aria-label="编辑消息"]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-item="extra"] [aria-label="复制消息"]')).not.toBeNull()
+    expect(host.querySelector('[data-chat-item="extra"] [aria-label="编辑消息"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -1367,6 +1418,73 @@ it('提问提交期间禁用表单，发送失败后保留答案以便重试', a
   } finally {
     await act(() => root.unmount())
     host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(initial, true)
+    useTargets.setState(initialTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['主对话', '侧边对话'])('%s运行中跳过并发送图片，保留原队列顺序，不等回显就关闭提问', async (panel) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useCodex.getState()
+  const initialTargets = useTargets.getState()
+  const targetId = 'local'
+  const agent = 'codex'
+  const key = sessionKey(targetId, agent)
+  const parentThreadId = 'main-skip'
+  const side = panel === '侧边对话'
+  const threadId = side ? 'side-skip' : parentThreadId
+  const chat = { targetId, agent, threadId } as const
+  const queueKey = pendingSendKey(chat)
+  const transport = new BackendCodexTransport(targetId, agent, { send: vi.fn().mockResolvedValue(undefined), onRecv: () => () => {} })
+  const rpc = new CodexRpc(transport)
+  const questions = parseAsyncQuestions('ask', [{ title: '选择入口？' }])
+  const view: ThreadView = { id: threadId, status: 'running', activeTurnId: 'turn', pendingApprovals: [],
+    items: [{ kind: 'agent', id: 'ask', text: '选择入口？', streaming: false, asyncQuestions: questions }] }
+  const first = { id: 99, text: '', input: [{ type: 'image', url: 'data:image/png;base64,AA==' } satisfies UserInput], overrides: {} }
+  const dataUrl = 'data:image/png;base64,cG5n'
+  const readImage = vi.spyOn(attachmentIo, 'readImage').mockResolvedValue({ dataUrl, size: 3 })
+  const call = vi.spyOn(backend, 'call').mockResolvedValue({})
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    useCodex.setState({ currentTargetId: targetId, currentAgent: agent, currentThreadId: parentThreadId, currentCwd: null,
+      sessions: { [key]: { key, targetId, agent, rpc, transport, state: { threads: { [threadId]: view } },
+        threadsAwaitingResume: new Set(), opened: true, openedConfig: { directory: undefined, accessModes: true },
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null } },
+      sideChats: {}, pendingSends: { [queueKey]: [first] } })
+    if (side) useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
+      ...chat, parentThreadId, cwd: null, open: true, busy: false, expired: false, error: null,
+      draft: '', draftId: Symbol(), firstMessage: '', annotations: [],
+    } } })
+    await act(() => root.render(<TooltipProvider>{side ? <SideChat /> : <ChatPanel onConnect={vi.fn()} onAddTarget={vi.fn()} />}</TooltipProvider>))
+    const area = host.querySelector('textarea')!
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    const file = new File(['png'], 'image.png', { type: 'image/png' })
+    Object.defineProperty(paste, 'clipboardData', { value: { files: [file], types: ['Files'], getData: () => '' } })
+    await act(() => area.dispatchEvent(paste))
+    expect(area.value).toContain('[image.png]')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="排队"]')!.click())
+    expect(host.querySelector('dialog')?.textContent).toContain('排队等待本轮结束')
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([first])
+    await act(() => [...host.querySelectorAll<HTMLButtonElement>('dialog button')].find((button) => button.textContent === '跳过并发送')!.click())
+    expect(useCodex.getState().pendingSends[queueKey]).toEqual([first, expect.objectContaining({
+      input: expect.arrayContaining([{ type: 'image', url: dataUrl }]),
+    })])
+    expect(area.value).toBe('')
+    expect(host.querySelector('[data-question-panel]')).toBeNull()
+    expect(host.querySelector('[data-chat-entry="question"]')).toBeNull()
+    expect(call).toHaveBeenCalledWith('server.req', { targetId, method: 'thread.attention.dismiss',
+      params: { agent, threadId, questionIds: [questions[0]!.id] } })
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    call.mockRestore()
+    readImage.mockRestore()
     rpc.dispose()
     transport.dispose()
     useCodex.setState(initial, true)

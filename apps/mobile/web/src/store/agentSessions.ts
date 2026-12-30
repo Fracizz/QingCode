@@ -57,7 +57,7 @@ export type AgentSessionActions = {
   attachOpened: (targetId?: string, targetsReady?: Promise<void>, agent?: AgentKind) => Promise<void>
 }
 
-type RecoveryOptions = { targetsReady?: Promise<void>; attempt?: number; reconnectTarget?: boolean }
+type RecoveryOptions = { incrementalThread?: string; targetsReady?: Promise<void>; attempt?: number; reconnectTarget?: boolean }
 type OpenedHistory = Awaited<ReturnType<typeof openThreadHistory>> & { resumed: boolean }
 
 type AgentSessionsContext = Pick<StoreApi<AppState>, 'getState' | 'setState'> & {
@@ -434,7 +434,11 @@ export function createAgentSessions({
         (session.opened || (!session.opening && showsConversation(session))),
       )
       const selected = sessions.find(showsConversation)
-      const restoreSelected = selected && recoverAttached(conn, selected, { targetsReady })
+      const id = get().selectedThreadId
+      const incrementalThread = targetsReady && id && selected?.loadedThreads.has(id) ? id : undefined
+      // 先记下断线前确实加载过的当前对话，其它对话仍在打开时重新核对。
+      if (targetsReady) for (const session of Object.values(get().sessions)) session.loadedThreads.clear()
+      const restoreSelected = selected && recoverAttached(conn, selected, { targetsReady, incrementalThread })
       const background = sessions.filter((session) => session !== selected)
       // 当前对话先登记，其他通道分批回放，避免把页面的共享事件流占满。
       const restoreBackground = async () => {
@@ -500,7 +504,7 @@ export function createAgentSessions({
   }
 
   async function recoverSession(conn: Connection, session: AgentSession, isCurrent: () => boolean, finishReplay: (attached: boolean) => void,
-    { targetsReady, attempt = 0, reconnectTarget = false }: RecoveryOptions) {
+    { targetsReady, incrementalThread, attempt = 0, reconnectTarget = false }: RecoveryOptions) {
     if (!isCurrent() || (!session.opened && !showsConversation(session))) return
     const canReconnectTarget = () => reconnectTarget || showsConversation(session)
     const targetState = () => get().targetStates[session.targetId]?.state
@@ -516,7 +520,9 @@ export function createAgentSessions({
       .filter((address) => address.targetId === session.targetId && address.agent === session.agent)
     for (const { threadId } of queued()) session.queueHistoryPending.add(threadId)
     try {
-      let cursor = session.transport.getLastSeq()
+      const previousInstance = session.transport.replayResult().instance
+      const previousCursor = session.transport.getLastSeq()
+      let cursor = previousCursor
       let accessSupported = session.accessSupported
       let backgroundTasksSupported = session.backgroundTasksSupported
       const claudeSdk = sdkSelected(session.targetId, session.agent)
@@ -545,7 +551,9 @@ export function createAgentSessions({
       }
       if (!isCurrent()) return
       let info = attachResult(attached)
-      const restarted = cursor !== null && info.lastSeq !== null && info.lastSeq < cursor
+      const replay = session.transport.replayResult()
+      const changedInstance = previousInstance && replay.instance && previousInstance !== replay.instance
+      const restarted = !!changedInstance || (cursor !== null && info.lastSeq !== null && info.lastSeq < cursor)
       if (restarted) {
         session.transport.resetSequence()
         session.resumedCodexThreads.clear()
@@ -590,9 +598,17 @@ export function createAgentSessions({
       const replayBehind = info.lastSeq !== null && info.lastSeq > (session.transport.getLastSeq() ?? 0)
       const selectedView = selected ? get().sessions[session.key]?.state.threads[selected] : undefined
       const overflow = session.transport.consumeReplayOverflow()
-      if (selectedAddress && (!session.opened || session.linkInterrupted || restarted || info.truncated || overflow || replayBehind ||
-          isCachedAddress(get(), selectedAddress) ||
-          !selectedView || selectedView.status === 'running' || (!selectedView.items.length && !selectedView.historyCursor))) threadIds.add(selectedAddress.threadId)
+      if (selectedAddress) {
+        // HTTP 接入和同一事件流的结束标记必须都覆盖这次游标。旧网关、离线缓存及排队消息仍走补读。
+        const continuous = previousInstance && previousInstance === replay.instance && previousCursor !== null &&
+          replay.sinceSeq === previousCursor && replay.truncated === false && info.lastSeq !== null &&
+          isRecord(attached) && attached.isolatedReplay === true && attached.instance === previousInstance &&
+          attached.sinceSeq === previousCursor && replay.lastSeq === info.lastSeq && incrementalThread === selected
+        const needsHistory = !session.opened || session.linkInterrupted || restarted || info.truncated || overflow || replayBehind ||
+          isCachedAddress(get(), selectedAddress) || !selectedView || (!selectedView.items.length && !selectedView.historyCursor)
+        if (needsHistory || (!continuous && selectedView?.status === 'running')) threadIds.add(selectedAddress.threadId)
+        else if (continuous && !threadIds.has(selectedAddress.threadId)) session.loadedThreads.add(selectedAddress.threadId)
+      }
       if (!selected || !threadIds.has(selected)) {
         patchSession(session.key, (value) => ({ ...value, linkInterrupted: false, recoveryError: undefined }), session)
       }

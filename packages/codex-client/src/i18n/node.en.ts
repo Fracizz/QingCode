@@ -109,6 +109,7 @@ export default {
   '请求已取消': 'Request cancelled',
   '已有该 Agent 的事件回放': 'An event replay for this agent is already in progress',
   '缺少目标、Agent 或事件游标': 'Missing target, agent or event cursor',
+  '事件回放期间目标已重启': 'The target restarted during event replay',
   '事件回放响应无效': 'Invalid replay response',
   '事件回放游标未前进': 'The replay cursor did not advance',
   '事件连接已断开': 'The event connection was closed',

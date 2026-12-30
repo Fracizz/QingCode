@@ -111,10 +111,9 @@ export function createCodexRevision({ get, set }: CodexStore, {
       if (result?.thread?.id !== threadId) throw new Error(t('返回的对话与所选对话不一致，请重试'))
       reverted = true
       if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
-      const beforeItemId = turn.itemIds.find((id) => view.items.some((item) => item.id === id))
       patchSession(session.key, (value) => ({
         ...value,
-        state: truncateThreadHistory(value.state, threadId, turn.id, beforeItemId),
+        state: truncateThreadHistory(value.state, threadId, turn.id, itemId),
       }))
       // 首条消息前没有可显示的历史。分支侧聊若重读，会把继承的主聊内容带进侧栏。
       if (mode === 'revert') {
@@ -122,7 +121,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
         const history = await openThreadHistory(session.rpc, threadId, 'read', isSessionCurrent)
         if (!isSessionCurrent()) throw new Error(t('连接或配置目录已切换，请重新打开对话'))
         patchSession(session.key, (value) => ({
-          ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before),
+          ...value, state: loadRecentThreadHistory(value.state, history.thread, history.earlier, before, { preserveEarlier: true }),
         }))
         cwd = history.thread.cwd || cwd
       }

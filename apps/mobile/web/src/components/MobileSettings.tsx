@@ -1,6 +1,6 @@
 import {
   CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
-  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, updateIntervalOptions,
+  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
   ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
@@ -16,12 +16,16 @@ import {
 } from '../browserCapabilities'
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
-import { callDevice } from '../client'
+import type { MobileTrafficRow } from '@qn/protocol'
+import { callDevice, getGateway } from '../client'
+import { activeConnection } from '../store/chatState'
+import { formatBytes } from '../viewer'
 import { copyWithFeedback } from '../clipboard'
 import { clearLinkJournal, linkJournalEntries, subscribeLinkJournal } from '../linkJournal'
 import { SESSION_PREVIEW_COUNTS, useMobilePreferences, type MobileTheme } from '../mobilePreferences'
 import { getWindowNativePort, NativeRequestError, setNativeLocale } from '../native'
 import type { TerminalGpuAcceleration } from '../terminalGpu'
+import { clearSandboxImages } from '../sandboxImages'
 import { clearCachedHistory } from '../offlineHistory'
 import { friendlyError } from '../state'
 import { releaseEventStream, useApp } from '../store'
@@ -288,6 +292,7 @@ function NotificationSettings({ background, savingBackground, reportSave }: { ba
 }
 
 function TelemetrySettings() {
+  const status = useSyncExternalStore(subscribeUpdateStatus, updateStatusText)
   const [checks, setChecks] = useState(readUpdateChecks)
   const [error, setError] = useState(false)
   const change = (...args: Parameters<typeof saveUpdateCheck>) => {
@@ -299,11 +304,15 @@ function TelemetrySettings() {
   return (
     <SettingGroup title={t('软件更新')}
       footnote={t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
+      <div className="qn-setting-row" aria-live="polite">
+        <RowIcon icon={Info} />
+        <RowText title={t('检查记录')} hint={<span className="whitespace-pre-line">{status}</span>} />
+      </div>
       <SwitchRow icon={Power} title={t('启动时检查更新')}
-        hint={t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。')}
+        hint={t('每次重新启动应用时检查更新。')}
         checked={checks.startup} onChange={(value) => change('startup', value)} />
       <SwitchRow icon={Clock} title={t('定期检查更新')}
-        hint={t('从上次自动检查起计时。如果错过检查，下次启动或恢复运行时会补查一次。')}
+        hint={t('默认每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。')}
         checked={checks.periodic} onChange={(value) => change('periodic', value)} />
       <ChoiceRow icon={CalendarDays} title={t('检查频率')} value={checks.intervalDays} options={updateIntervalOptions()}
         disabled={!checks.periodic} onChange={(value) => change('intervalDays', value)} />
@@ -463,6 +472,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   async function clearHistory() {
     setLocalError(null)
     setClearingHistory(true)
+    clearSandboxImages()
     const results = await Promise.all(useApp.getState().connections.map(({ id }) => clearCachedHistory(id)))
     setClearingHistory(false)
     if (results.every(Boolean)) toast(t('离线对话缓存已清除'))
@@ -637,6 +647,45 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   )
 }
 
+function TrafficSummary() {
+  const conn = useApp(activeConnection)
+  const online = useApp((s) => s.eventsConnected)
+  const [version, refresh] = useState(0)
+  const [result, setResult] = useState<{ conn: typeof conn; rows: MobileTrafficRow[] }>()
+  useEffect(() => {
+    if (!conn || !online) return
+    let current = true
+    void getGateway().rpc<MobileTrafficRow[]>(conn, 'mobile.traffic').then((rows) => {
+      if (current && Array.isArray(rows)) setResult({ conn, rows })
+    }).catch(() => { /* 旧网关没有流量统计，连接日志仍可使用。 */ })
+    return () => { current = false }
+  }, [conn, online, version])
+  if (!conn || result?.conn !== conn || !result.rows.length) return null
+  const labels: Partial<Record<MobileTrafficRow['method'], string>> = {
+    'mobile.image.preview': t('图片预览'),
+    'mobile.image.thumbnail': t('缩略图请求'),
+    'mobile.history.read': t('补读对话'),
+    'mobile.history.open': t('打开对话'),
+    events: t('事件流'),
+  }
+  const rows = [...result.rows].sort((a, b) => b.down + b.up - a.down - a.up)
+  return (
+    <details className="group mb-3 rounded-xl border border-qn-border px-3 py-2 text-sm">
+      <summary className="flex min-h-11 list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+        <ChevronRight size={16} aria-hidden className="group-open:rotate-90" />
+        {t('本机流量')} · {formatBytes(rows.reduce((n, row) => n + row.up + row.down, 0))}</summary>
+      <p className="my-2 text-xs text-qn-muted">{t('当前网关启动以来，本设备的请求和事件正文大小，按压缩后统计，不含网络重传。')}</p>
+      <Button disabled={!online} onClick={() => refresh((v) => v + 1)}>{t('刷新')}</Button>
+      {rows.map((row) => (
+        <div key={row.route + row.method} className="mt-2 break-all tabular-nums">
+          {row.route === 'hub' ? 'Hub' : t('局域网')} · {labels[row.method] ?? row.method} × {row.requests}
+          <div className="text-xs text-qn-muted">{t('上行 {up} · 下行 {down}', { up: formatBytes(row.up), down: formatBytes(row.down) })}</div>
+        </div>
+      ))}
+    </details>
+  )
+}
+
 function LinkJournal({ onClose }: { onClose: () => void }) {
   const entries = useSyncExternalStore(subscribeLinkJournal, linkJournalEntries, linkJournalEntries)
   const phases = { connecting: t('建立连接'), connected: t('连接成功'), reconnecting: t('尝试重连'),
@@ -652,6 +701,7 @@ function LinkJournal({ onClose }: { onClose: () => void }) {
         ).join('\n'), { from: event.currentTarget })}>{t('复制')}</Button>
         <Button disabled={!entries.length} onClick={clearLinkJournal}>{t('清空')}</Button>
       </div>
+      <TrafficSummary />
       {!entries.length && <Note message={t('暂无连接日志')} />}
       <ul className="qn-list-group">
         {[...entries].reverse().map((entry, index) => (

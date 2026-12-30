@@ -1,0 +1,4 @@
+<resources>
+    <color name="qn_background">@color/qn_dark</color>
+    <bool name="qn_light_theme">false</bool>
+</resources>

@@ -40,6 +40,8 @@
   --qn-motion-long: 220ms;
   --qn-motion-page: 300ms;
   --qn-motion-splash: 750ms;
+  --qn-splash-fold-opacity: .55;
+  --qn-splash-shadow-opacity: .31;
   --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
@@ -86,6 +88,25 @@
 
 :root[data-theme="light"] {
   color-scheme: light;
+  --color-qn-splash-face-0: #ffffff;
+  --color-qn-splash-face-1: #ffffff;
+  --color-qn-splash-face-2: #ffffff;
+  --color-qn-splash-edge-0: #ffffff;
+  --color-qn-splash-edge-1: #ffffff;
+  --color-qn-splash-edge-2: #ffffff;
+  --color-qn-splash-ring-0: #0ada9d;
+  --color-qn-splash-ring-1: #00c595;
+  --color-qn-splash-ring-2: #00a697;
+  --color-qn-splash-ring-3: #007c81;
+  --color-qn-splash-ring-4: #004750;
+  --color-qn-splash-tail-0: #009d8a;
+  --color-qn-splash-tail-1: #00caa0;
+  --color-qn-splash-tail-2: #0ce2a5;
+  --color-qn-splash-fold-0: #002e36;
+  --color-qn-splash-fold-1: #002e36;
+  --color-qn-splash-shadow: #008f77;
+  --qn-splash-fold-opacity: .63;
+  --qn-splash-shadow-opacity: .17;
   --color-qn-bg: #ffffff;
   --color-qn-panel: #f8faf9;
   --color-qn-card: #f1f4f3;
@@ -206,6 +227,10 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash[data-leaving] { opacity: 0; transform: scale(1.03); pointer-events: none; }
 
+/* 主题未就绪时透出原生窗口底色，整段进场动画从主题就绪后才开始。 */
+:root:not([data-theme]) { background: transparent; color-scheme: normal; }
+:root:not([data-theme]) body { display: none; }
+
 .qn-splash-logo {
   width: clamp(92px, 29vw, 128px);
   overflow: visible;
@@ -213,20 +238,15 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-logo * { transform-box: fill-box; }
 
-.qn-splash-ring-start { stop-color: var(--color-qn-splash-ring-start); }
-.qn-splash-ring-mid { stop-color: var(--color-qn-splash-ring-mid); }
-.qn-splash-ring-end { stop-color: var(--color-qn-splash-ring-end); }
-.qn-splash-halo-center { stop-color: var(--color-qn-splash-halo-center); }
-.qn-splash-halo-mid { stop-color: var(--color-qn-splash-halo-mid); }
-.qn-splash-halo-end { stop-color: var(--color-qn-splash-tile); }
-
 .qn-splash-tile {
-  fill: var(--color-qn-splash-tile);
   transform-origin: center;
   animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
 }
 
-.qn-splash-halo { animation: qn-splash-halo 520ms 320ms ease-out both; }
+/* 浅色圆环向内加粗，深色沿用 SVG 的原始轮廓。 */
+:root[data-theme="light"] .qn-splash-ring path {
+  d: path("M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z");
+}
 
 .qn-splash-ring {
   transform-origin: center;
@@ -234,7 +254,6 @@ html { touch-action: pan-x pan-y; }
 }
 
 .qn-splash-cursor {
-  fill: var(--color-qn-splash-cursor);
   transform-origin: left center;
   animation: qn-splash-cursor 420ms 400ms var(--qn-ease-emphasized) both;
 }
@@ -280,7 +299,6 @@ html { touch-action: pan-x pan-y; }
 }
 
 @keyframes qn-splash-tile { from { opacity: 0; transform: scale(0.72) rotate(-6deg); } }
-@keyframes qn-splash-halo { from { opacity: 0; } }
 @keyframes qn-splash-ring { from { opacity: 0; transform: scale(0.6) rotate(-90deg); } }
 @keyframes qn-splash-cursor { from { opacity: 0; transform: scaleX(0); } }
 @keyframes qn-splash-rise { from { opacity: 0; transform: translateY(8px); } }

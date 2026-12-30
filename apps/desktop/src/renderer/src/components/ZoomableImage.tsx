@@ -91,14 +91,14 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
       applyZoom(zoomRef.current * Math.exp(-delta * WHEEL_ZOOM_SPEED), anchor)
     }
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey || event.deltaY === 0) return
+      if (event.deltaY === 0) return
       event.preventDefault()
       // 同一帧内的多个滚轮事件合并为一次布局，触控板高频事件也不会掉帧。
       pendingDelta += wheelDeltaPixels(event)
       anchor = { x: event.clientX, y: event.clientY }
       if (!frame) frame = requestAnimationFrame(flush)
     }
-    // 用非被动监听拦截 Ctrl 滚轮的默认页面缩放，普通滚轮继续滚动画布。
+    // 只在图片查看区域拦截纵向滚轮，避免缩放时画布同时滚动。
     viewport.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       viewport.removeEventListener('wheel', onWheel)
@@ -178,12 +178,12 @@ export function ZoomableImage({ src, alt, className, viewportClassName, imageRef
       {/* 只有图片区域参与滚动，缩放与翻页始终可用。 */}
       <div className="flex shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-1 border-t border-qn-border bg-qn-panel px-2 py-1.5">
         <div role="group" aria-label={t('图片缩放')} className="flex flex-wrap items-center justify-center gap-0.5 rounded-lg bg-qn-segment-track p-0.5">
-          <IconButton label={t('缩小')} tooltip={false} data-qn-tip={t('缩小（Ctrl + 滚轮向下）')} disabled={zoom <= MIN_ZOOM}
+          <IconButton label={t('缩小')} tooltip={false} data-qn-tip={t('缩小（滚轮向下）')} disabled={zoom <= MIN_ZOOM}
             size="sm" className="hover:bg-qn-segment-thumb" onClick={() => applyZoom(nextZoomLevel(zoomRef.current, -1))}>
             <Minus size={14} aria-hidden />
           </IconButton>
           <output className="min-w-9 text-center text-ui-xs font-medium text-qn-muted tabular-nums">{Math.round(zoom * 100)}%</output>
-          <IconButton label={t('放大')} tooltip={false} data-qn-tip={t('放大（Ctrl + 滚轮向上）')} disabled={zoom >= MAX_ZOOM}
+          <IconButton label={t('放大')} tooltip={false} data-qn-tip={t('放大（滚轮向上）')} disabled={zoom >= MAX_ZOOM}
             size="sm" className="hover:bg-qn-segment-thumb" onClick={() => applyZoom(nextZoomLevel(zoomRef.current, 1))}>
             <Plus size={14} aria-hidden />
           </IconButton>

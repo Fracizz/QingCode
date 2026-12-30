@@ -13,6 +13,7 @@ import {
   emptyState,
   failActiveThreads,
   interruptTurnIdOf,
+  linkOptimisticUserToTurn,
   loadRecentThreadHistory,
   loadThread,
   markOptimisticUserFailed,
@@ -28,6 +29,7 @@ import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { subagentProgressLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
 import { groupTurns, streamingReplyId } from './turnGroups'
+import { withoutContinuePrompts } from './turnPoints'
 
 type Params = Record<string, unknown>
 
@@ -47,6 +49,17 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   for (const n of notifications) s = applyNotification(s, n)
   return s
 }
+
+it('回退通知按指定消息截断，较早的实时轮次也包含该消息时保留前文', () => {
+  const state = loadThread(emptyState(), { id: 't1', turns: [
+    { id: 'live', items: [item('userMessage', 'first'), item('agentMessage', 'reply'), item('userMessage', 'edit')] },
+    { id: 'saved', items: [item('userMessage', 'edit'), item('agentMessage', 'removed')] },
+  ] } as unknown as LoadableThread)
+  const reverted = note('thread/reverted', { threadId: 't1', beforeTurnId: 'saved', beforeItemId: 'edit' })
+  const next = reduce(state, [reverted, reverted])
+  expect(next.threads.t1?.items.map(({ id }) => id)).toEqual(['first', 'reply'])
+  expect(next.threads.t1?.turns).toMatchObject([{ id: 'live', itemIds: ['first', 'reply'] }])
+})
 
 it('重新打开对话时恢复历史累计用量，后续单次读数保留累计值', () => {
   const sessionUsage = { totalTokens: 80, estimatedCostUsd: 0.2 }
@@ -1284,6 +1297,63 @@ describe('conversation reducer', () => {
 const textInput = (text: string): UserInput[] => [{ type: 'text', text, text_elements: [] }]
 
 describe('乐观用户消息', () => {
+  it('keeps a stopped opener before later turns across full and short history refreshes', () => {
+    const stopped = { id: 'initial', status: 'interrupted', durationMs: 1655, items: [] }
+    const resumed = { id: 'resumed', status: 'interrupted', items: [
+      item('userMessage', 'continue', { content: textInput('Continue') }),
+      item('agentMessage', 'progress', { text: 'Working' }),
+    ] }
+    const prompt = (id: string) => item('userMessage', id, { clientId: id, content: textInput('Update cards') })
+    const previous = { id: 'previous', status: 'interrupted', durationMs: 187878, items: [prompt('first')] }
+    const active = { id: 'active', status: 'inProgress', items: [prompt('second'), item('agentMessage', 'reply', { text: 'Checking' })] }
+    const page = (...turns: Params[]) => ({ id: 't1', status: { type: 'active' }, turns }) as unknown as Thread
+    let state = addOptimisticUser(emptyState(), 't1', userItemFromInput('package', textInput('Build installer')))
+    state = applyNotification(state, note('turn/started', { threadId: 't1', turn: { id: stopped.id, status: 'inProgress', items: [] } }))
+    state = linkOptimisticUserToTurn(state, 't1', stopped.id, 'package')
+    state = applyNotification(state, note('turn/completed', { threadId: 't1', turn: stopped }))
+    const check = () => {
+      const { items, turns } = threadOf(state)
+      expect(items.map(({ id }) => id)).toEqual(['package', 'continue', 'progress', 'first', 'second', 'reply'])
+      expect(groupTurns(withoutContinuePrompts(items, turns), turns, true).map(({ key }) => key)).toEqual([
+        'package', 'stopped-initial', 'progress', 'stopped-resumed', 'first', 'stopped-previous', 'second', 'reply',
+      ])
+    }
+    state = loadRecentThreadHistory(state, page(stopped, resumed, previous, active), null, threadOf(state))
+    check()
+    state = loadRecentThreadHistory(state, page(previous, active), { turns: 'older' }, threadOf(state), { preserveEarlier: true })
+    check()
+    expect(itemOf(state, 'package')).toMatchObject({ pending: true, accepted: true })
+    const echo = item('userMessage', 'remote', { clientId: 'package', content: textInput('Build installer') })
+    state = applyNotification(state, note('item/completed', { threadId: 't1', turnId: stopped.id, item: echo }))
+    check()
+    expect(itemOf(state, 'package')).not.toHaveProperty('pending')
+  })
+
+  it('keeps interrupted openers across a history gap and reconciles an echo on the older page', () => {
+    const stopped = { id: 'initial', status: 'interrupted', items: [] }
+    const input = textInput('Build installer')
+    let state = addOptimisticUser(emptyState(), 't1', userItemFromInput('local', input))
+    state = applyNotification(state, note('turn/completed', { threadId: 't1', turn: stopped }))
+    state = linkOptimisticUserToTurn(state, 't1', stopped.id, 'local')
+    const latest = { id: 't1', turns: [{ id: 'active', status: 'inProgress', items: [
+      item('userMessage', 'new', { clientId: 'new', content: input }),
+    ] }] } as unknown as Thread
+    state = loadRecentThreadHistory(state, latest, { turns: 'older' }, threadOf(state), { preserveEarlier: true })
+    expect(threadOf(state).items.map(({ id }) => id)).toEqual(['local', 'new'])
+    expect(threadOf(state).turns?.[0]).toMatchObject({ id: 'initial', itemIds: ['local'], outcome: 'interrupted' })
+    const echo = item('userMessage', 'remote', { clientId: 'local', content: input })
+    for (const items of [[], [echo]]) {
+      const turns = [
+        { ...stopped, items },
+        { id: 'middle', status: 'completed', items: [item('agentMessage', 'progress', { text: 'Working' })] },
+      ] as unknown as Turn[]
+      const filled = prependThreadHistory(state, 't1', { turns, earlier: null })
+      expect(threadOf(filled).items.map(({ id }) => id)).toEqual(['local', 'progress', 'new'])
+      const opener = itemOf(filled, 'local')
+      expect(opener.kind === 'user' && !!opener.pending).toBe(!items.length)
+    }
+  })
+
   it('发送内容先转成占位气泡（含技能、图片、附件）', () => {
     const input: UserInput[] = [
       { type: 'skill', name: 'review', path: '/s/review' },

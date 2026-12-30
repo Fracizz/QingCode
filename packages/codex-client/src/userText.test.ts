@@ -69,6 +69,28 @@ it('恢复排队图片的文件名和短标签，移除图片时更新编号并�
   })
 })
 
+it('排队编辑补图时按最终引用更新编号，保留技能、旧图和资源引用', () => {
+  const skill = { type: 'skill', name: 'review', path: '/skills/review' } as const
+  const resource = { type: 'mention', name: 'docs', path: 'app://docs' } as const
+  const file = { type: 'mention', name: 'old.txt', path: '/work/old.txt' } as const
+  const name = 'a-long-filename-for-a-screenshot.png'
+  const dataUrl = secondImage.url
+  const result = editQueuedMessage('看 [old.png] [old.txt]', `/review 看 ${imagePlaceholder(name)} [old.png]`,
+    [skill, firstImage, resource, file], [], [2, 3], [{ name, dataUrl }])
+  expect(result).toEqual({
+    text: appendImageNote(`/review 看 [${name}] [old.png]`, ['old.png', name]),
+    input: [skill, firstImage, resource, secondImage],
+  })
+})
+
+it('排队编辑替换成纯附件消息时只提交图片和文件，移除原图且不发送标签正文', () => {
+  const file = { name: 'notes.txt', path: '/work/notes.txt' }
+  expect(editQueuedMessage('看 [old.png]', '[new.png] [notes.txt]', [firstImage], [], [0],
+    [{ name: 'new.png', dataUrl: secondImage.url }, file])).toEqual({
+    text: '', input: [secondImage, { type: 'mention', ...file }],
+  })
+})
+
 it('没有文件名的旧纯图片消息可预览和移除，保留的图片仍可单独发送', () => {
   const input = [firstImage, secondImage]
   const draft = queuedMessageDraft('', input)

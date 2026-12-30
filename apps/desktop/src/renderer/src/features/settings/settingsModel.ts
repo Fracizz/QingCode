@@ -697,7 +697,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'about',
     title: t('软件更新'),
     description: t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
-    keywords: ['检查更新', '手动检查', 'check for updates'], // i18n-ignore: 双语搜索关键词
+    keywords: ['检查更新', '手动检查', '上次检查', '下次检查', '检查结果', 'check for updates'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'allowBeta',
@@ -710,21 +710,21 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'startup',
     section: 'about',
     title: t('启动时检查更新'),
-    description: t('启动应用时检查更新。启动和定期检查合计每 24 小时最多一次。'),
+    description: t('每次重新启动应用时检查更新。'),
     keywords: ['遥测', 'telemetry', '启动时检查更新', '自动检查更新', 'check for updates on startup'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'periodic',
     section: 'about',
     title: t('定期检查更新'),
-    description: t('从上次自动检查起计时。如果错过检查，下次启动或恢复运行时会补查一次。'),
+    description: t('默认每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。'),
     keywords: ['遥测', 'telemetry', '定时检查更新', '自动检查更新', '定期检查更新', 'periodic updates'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'intervalDays',
     section: 'about',
     title: t('检查频率'),
-    keywords: ['遥测', 'telemetry', '检查更新', '检查频率', '每天', '每三天', '每周', 'daily', 'every three days', 'weekly', 'update frequency'], // i18n-ignore: 双语搜索关键词
+    keywords: ['遥测', 'telemetry', '检查更新', '检查频率', '每 6 小时', '每天', '每三天', '每周', 'daily', 'every three days', 'weekly', 'update frequency'], // i18n-ignore: 双语搜索关键词
   },
   {
     id: 'about',

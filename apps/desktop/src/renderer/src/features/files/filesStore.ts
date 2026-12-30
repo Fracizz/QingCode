@@ -1,9 +1,10 @@
 import { create } from 'zustand'
+import { call } from '../../lib/backend'
 import { transitionLayout } from '../../lib/viewTransition'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { useDock } from '../../store/dock'
 import type { FsReadParams, FsWriteParams, WorkspaceMethods } from '@qn/protocol'
-import { completeHtmlRead, isHtmlPath, isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
+import { completeHtmlRead, expandHomePath, isHomePath, isHtmlPath, isPdfPath, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t } from '@qn/codex-client'
 import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { subscribeOpen, type OpenRequest, type ReviewFile } from '../workspace/openers'
 import { dirname, fileKind } from './fileLinks'
@@ -150,7 +151,7 @@ export const useFiles = create<FilesState>((set, get) => ({
         if (previewFile) runPreviewedHtml(tab.id)
         return
       }
-      if (tab.kind === 'file') startRead(tab.id, false, previewFile ? () => runPreviewedHtml(tab.id) : undefined)
+      if (tab.kind === 'file') startRead(tab.id, false, previewFile)
       else if (tab.status === 'loading') startDiff(tab.id)
     }
     const { view } = useDock.getState()
@@ -218,25 +219,22 @@ function runPreviewedHtml(id: string): void {
   if (runScriptedHtml(tab)) setView(id, 'source')
 }
 
-/** 对话里的相对路径按会话目录解析，文件可能实际在同仓库的另一个工作区。返回是否已改为读取那个文件。 */
-async function openFromWorktree(id: string, revision: number, onReady?: () => void): Promise<boolean> {
-  const active = () => useFiles.getState().tabs.find((item) => item.id === id && item.revision === revision)
-  const tab = active()
-  if (!tab?.searchWorktrees) return false
-  // 旧版 server 没有这个方法，继续显示原来的读取错误。
-  const located = await serverCall(tab.targetId, 'git.worktree.locate', { path: tab.path }).catch(() => null)
-  if (!located?.path || !active()) return false
+/** 等待路径解析时用户可能已经关闭或切换了标签。 */
+function readAtPath(id: string, revision: number, path: string, preview: boolean): void {
   const { tabs, activeId } = useFiles.getState()
-  const result = relocateTab(tabs, id, located.path)
-  if (!result) return false
+  const tab = tabs.find((item) => item.id === id && item.revision === revision)
+  if (!tab) return
+  const previewExisting = preview && isHomePath(tab.path)
+  const result = relocateTab(tabs, id, path, previewExisting)
+  if (!result) return
   useFiles.setState({ tabs: result.tabs, activeId: activeId === id ? result.id : activeId })
   if (result.id !== id) forgetEditorState(id)
-  if (result.created || result.retry) startRead(result.id, false, result.created ? onReady : undefined)
-  return true
+  if (result.created || result.retry) startRead(result.id, false, result.created ? preview : previewExisting)
+  else if (previewExisting) runPreviewedHtml(result.id)
 }
 
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */
-function startRead(id: string, append: boolean, onReady?: () => void): void {
+function startRead(id: string, append: boolean, preview = false): void {
   const tab = useFiles.getState().tabs.find((item) => item.id === id)
   if (!tab || tab.kind !== 'file' || tab.busy) return
   const revision = tab.revision + 1
@@ -249,6 +247,12 @@ function startRead(id: string, append: boolean, onReady?: () => void): void {
 
   void (async () => {
     try {
+      if (isHomePath(tab.path)) {
+        const home = await call('server.req', { targetId: tab.targetId, method: 'fs.home', params: {} })
+        const path = expandHomePath(tab.path, home)
+        if (!path) throw new Error(t('无法获取目标机 home 目录'))
+        return readAtPath(id, revision, path, preview)
+      }
       const relative = sandboxRelativePath(tab.path)
       const read = (request: FsReadParams) => relative
         ? serverCall(tab.targetId, 'fs.project.preview', { ...request, root: SANDBOX_IMAGE_ROOT, path: relative })
@@ -263,11 +267,16 @@ function startRead(id: string, append: boolean, onReady?: () => void): void {
       useFiles.setState({
         tabs: useFiles.getState().tabs.map((item) => (item.id === id ? mergeRead(item, result, append) : item)),
       })
-      onReady?.()
+      if (preview) runPreviewedHtml(id)
     } catch (err) {
-      if (!append && errorCodeOf(err) === 'not_found' && await openFromWorktree(id, revision, onReady)) return
       const current = useFiles.getState().tabs.find((item) => item.id === id)
       if (!current || current.revision !== revision) return
+      if (!append && tab.searchWorktrees && !isHomePath(tab.path) && errorCodeOf(err) === 'not_found') {
+        // 旧版 server 没有这个方法，继续显示原来的读取错误。
+        const located = await serverCall(tab.targetId, 'git.worktree.locate', { path: tab.path }).catch(() => null)
+        if (located?.path) return readAtPath(id, revision, located.path, preview)
+        if (!useFiles.getState().tabs.some((item) => item.id === id && item.revision === revision)) return
+      }
       useFiles.setState({
         tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, t('读取文件失败')) : item)),
       })

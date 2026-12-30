@@ -1384,7 +1384,7 @@ it.each([
       root.render(<StrictMode><App /></StrictMode>)
       await new Promise((resolve) => setTimeout(resolve, 80))
     })
-    expect(openThread).toHaveBeenCalledExactlyOnceWith('running', 'codex')
+    expect(openThread).toHaveBeenCalledExactlyOnceWith('running', 'codex', { restoreReadingPosition: true })
     expect(useTargets.getState().selectedId).toBe(targetId)
     expect(useProjects.getState().selectedId).toBe('task')
     expect(useCodex.getState()).toMatchObject({ currentTargetId: targetId, currentCwd: '/task', currentThreadId: 'running' })

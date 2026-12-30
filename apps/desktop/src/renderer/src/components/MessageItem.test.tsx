@@ -450,14 +450,22 @@ it('发送失败的气泡可点「重新发送」，未确认送达不提供', a
   const host = document.createElement('div')
   const root = createRoot(host)
   const retry = vi.fn()
-  const item = { kind: 'user', id: 'failed', text: '重发这条' } as const
+  const item = { kind: 'user', id: 'failed', text: '重发这条', pending: true } as const
+  const render = (sendError?: 'failed' | 'unconfirmed') => act(() => root.render(
+    <TooltipProvider><MessageItem item={{ ...item, sendError }}
+      retryAction={sendError === 'failed' ? { disabled: false, onClick: retry } : undefined} /></TooltipProvider>,
+  ))
   try {
-    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'failed' }} retryAction={{ disabled: false, onClick: retry }} />))
+    await render()
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在发送…')
+    await render('failed')
+    expect(host.textContent).not.toContain('正在发送…')
     const button = Array.from(host.querySelectorAll('button')).find((node) => node.textContent === '重新发送')
     await act(() => button!.click())
     expect(retry).toHaveBeenCalledOnce()
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
-    await act(() => root.render(<MessageItem item={{ ...item, sendError: 'unconfirmed' }} />))
+    await render('unconfirmed')
+    expect(host.textContent).not.toContain('正在发送…')
     expect(Array.from(host.querySelectorAll('button')).some((node) => node.textContent === '重新发送')).toBe(false)
   } finally {
     await act(() => root.unmount())
@@ -645,7 +653,7 @@ it('编辑重发在参数原位展示重复技能，删除最后一个标签后�
   }
 })
 
-it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放，方向键只在同一条消息内切换', async () => {
+it('对话图片可拖动调整预览大小、最大化和用滚轮连续缩放，方向键只在同一条消息内切换', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -720,16 +728,20 @@ it('对话图片可拖动调整预览大小、最大化和用 Ctrl 滚轮缩放�
     expect(dialog.open).toBe(true)
     const zoom = () => dialog.querySelector('[aria-label="图片缩放"] output')?.textContent
     const click = (label: string) => act(() => dialog.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click())
-    const scroll = async (deltaY: number, ctrlKey: boolean) => {
+    const scroll = async (deltaY: number, ctrlKey = false) => {
       const event = new WheelEvent('wheel', { deltaY, ctrlKey, bubbles: true, cancelable: true })
-      // Ctrl 滚轮缩放按动画帧合并，等一帧让缩放生效。
+      // 滚轮缩放按动画帧合并，等一帧让缩放生效。
       await act(async () => {
         second.dispatchEvent(event)
         await new Promise((resolve) => requestAnimationFrame(resolve))
       })
       return event.defaultPrevented
     }
-    expect(await scroll(-100, false)).toBe(false)
+    expect(await scroll(-10)).toBe(true)
+    expect(zoom()).toBe('102%')
+    expect(await scroll(-90)).toBe(true)
+    expect(zoom()).toBe('122%')
+    expect(await scroll(100)).toBe(true)
     expect(zoom()).toBe('100%')
     expect(await scroll(-100, true)).toBe(true)
     expect(zoom()).toBe('122%')

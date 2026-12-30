@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { saveBetaPreference } from './betaUpdates'
-import { saveUpdateCheck } from '@qn/codex-client'
+import { saveUpdateCheck, updateStatusText } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -47,6 +47,9 @@ it('重新打开弹窗可接回下载，安装失败可用同一安装包重试'
     saveBetaPreference(true)
     await act(() => root.render(<AppUpdateDialog ready />))
     expect(updates.check).toHaveBeenCalledWith(true)
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('更新不会中断你的对话或正在运行的终端任务。')
+    expect(document.querySelector('.qn-scroll')?.textContent).toContain('升级说明')
+    expect(document.querySelector('.qn-scroll')?.textContent).not.toContain('更新不会中断')
     await click('下载更新')
     await act(() => reportDownload({ stage: 'downloading', received: 512, total: 1024 }))
     expect(document.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50')
@@ -97,6 +100,7 @@ it('关闭两项后启动与定时均不检查，手动检查仍可用', async (
     await act(() => checkForAppUpdates())
     expect(check).toHaveBeenCalledExactlyOnceWith(false)
     expect(document.body.textContent).toContain('当前已是最新版本。')
+    expect(document.body.textContent).not.toContain('更新不会中断')
   } finally {
     await act(() => root.unmount())
     vi.useRealTimers()
@@ -159,5 +163,31 @@ it('下载中可改从另一来源下载，旧下载的结果和进度不再覆�
     await act(() => root.unmount())
     host.remove()
     vi.unstubAllGlobals()
+  }
+})
+
+it('启动检查失败静默重试一次，成功时刷新结果并恢复正常周期', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const check = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(null)
+  vi.stubGlobal('qn', { platform: 'win32', updates: { check } })
+  const root = createRoot(document.createElement('div'))
+  try {
+    localStorage.clear()
+    sessionStorage.clear()
+    await act(() => root.render(<AppUpdateDialog ready />))
+    expect(updateStatusText()).toContain('下次重试')
+    expect(document.body.textContent).not.toContain('检查更新失败')
+    await act(() => { vi.advanceTimersByTime(15 * 60_000) })
+    expect(updateStatusText()).toContain('当前已是最新版本')
+    expect(updateStatusText()).toContain('下次定期检查')
+    await act(() => { vi.advanceTimersByTime(15 * 60_000) })
+    expect(check).toHaveBeenCalledTimes(2)
+  } finally {
+    await act(() => root.unmount())
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+    sessionStorage.clear()
   }
 })

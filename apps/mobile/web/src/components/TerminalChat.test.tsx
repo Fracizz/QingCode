@@ -1733,8 +1733,16 @@ it('重新编辑带图排队消息时显示短标签和缩略图，读不到的�
       field.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(button('移除图片 shot-2.png')).toBeUndefined()
+    await act(async () => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(paste, 'clipboardData', { value: { files: [new File(['x'], 'log.txt')], getData: () => '' } })
+      field.dispatchEvent(paste)
+      expect(paste.defaultPrevented).toBe(true)
+      await vi.waitFor(() => expect(request.mock.calls.some(([, method]) => method === 'mobile.term.upload')).toBe(true))
+    })
     await act(() => button('保存').click())
-    expect(finishQueueEdit).toHaveBeenCalledWith([{ text: `改看 [${long}]`, images: [images[2]] }], 'v1')
+    expect(finishQueueEdit).toHaveBeenCalledWith([{ text: `改看 [${long}]
+@"/work/pasted files/log.txt"`, images: [images[2]] }], 'v1')
   } finally {
     read.mockRestore()
   }

@@ -14,7 +14,8 @@ function appDepth(state: AppState): number | null {
     projects: state.projectsReturnPage,
     targets: state.targetsReturnPage,
   }
-  let depth = state.viewer ? 1 : 0
+  // 从项目列表打开的预览是全屏弹层，已由返回栈计数。
+  let depth = state.viewer && !state.viewer.project ? 1 : 0
   let page = state.page
   while (page !== 'workspace' && page !== 'connections') {
     depth++

@@ -3,33 +3,59 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <title>QingCode</title>
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body spellcheck="false">
     <div id="qn-splash" class="qn-splash" role="status" aria-label="QingCode 正在启动">
-      <!-- 与桌面进场页使用同一个品牌标志，底块、圆环和光标分别入场。 -->
-      <svg class="qn-splash-logo" viewBox="0 0 512 512" aria-hidden="true">
+      <!-- 翡翠折带分层入场，配色跟随当前主题。 -->
+      <svg class="qn-splash-logo" aria-hidden="true" viewBox="0 0 512 512">
         <defs>
-          <linearGradient id="qn-splash-ring" gradientUnits="userSpaceOnUse" x1="133" y1="114" x2="365" y2="403">
-            <stop offset="0" class="qn-splash-ring-start" />
-            <stop offset="0.5" class="qn-splash-ring-mid" />
-            <stop offset="1" class="qn-splash-ring-end" />
+          <path id="qn-splash-tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
+          <linearGradient id="qn-splash-face" x1=".34" y1="0" x2=".57" y2="1">
+            <stop offset="0" stop-color="var(--color-qn-splash-face-0)"/>
+            <stop offset=".45" stop-color="var(--color-qn-splash-face-1)"/>
+            <stop offset="1" stop-color="var(--color-qn-splash-face-2)"/>
           </linearGradient>
-          <radialGradient id="qn-splash-halo" gradientUnits="userSpaceOnUse" cx="246" cy="250" r="281">
-            <stop offset="0" class="qn-splash-halo-center" />
-            <stop offset="0.5" class="qn-splash-halo-mid" />
-            <stop offset="1" class="qn-splash-halo-end" />
-          </radialGradient>
+          <linearGradient id="qn-splash-edge" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="var(--color-qn-splash-edge-0)"/>
+            <stop offset="0.5" stop-color="var(--color-qn-splash-edge-1)"/>
+            <stop offset="1" stop-color="var(--color-qn-splash-edge-2)"/>
+          </linearGradient>
+          <linearGradient id="qn-splash-ring" x1=".15" y1="0" x2=".76" y2=".95">
+            <stop offset="0" stop-color="var(--color-qn-splash-ring-0)"/>
+            <stop offset=".22" stop-color="var(--color-qn-splash-ring-1)"/>
+            <stop offset=".51" stop-color="var(--color-qn-splash-ring-2)"/>
+            <stop offset=".74" stop-color="var(--color-qn-splash-ring-3)"/>
+            <stop offset="1" stop-color="var(--color-qn-splash-ring-4)"/>
+          </linearGradient>
+          <linearGradient id="qn-splash-tail" x1="0" y1=".2" x2="1" y2=".6">
+            <stop offset="0" stop-color="var(--color-qn-splash-tail-0)"/>
+            <stop offset=".45" stop-color="var(--color-qn-splash-tail-1)"/>
+            <stop offset="1" stop-color="var(--color-qn-splash-tail-2)"/>
+          </linearGradient>
+          <linearGradient id="qn-splash-fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
+            <stop stop-color="var(--color-qn-splash-fold-0)" stop-opacity="0"/>
+            <stop offset="1" stop-color="var(--color-qn-splash-fold-1)" stop-opacity="var(--qn-splash-fold-opacity)"/>
+          </linearGradient>
+          <clipPath id="qn-splash-bend">
+            <rect x="140" y="338" width="201" height="96"/>
+          </clipPath>
+          <filter id="qn-splash-s" x="-50%" y="-50%" width="200%" height="220%" color-interpolation-filters="sRGB">
+            <feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="var(--color-qn-splash-shadow)" flood-opacity="var(--qn-splash-shadow-opacity)"/>
+          </filter>
         </defs>
-        <path class="qn-splash-tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z" />
-        <path class="qn-splash-halo" fill="url(#qn-splash-halo)" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z" />
-        <g transform="translate(256 256) scale(1.08) translate(-256 -256)">
+        <g class="qn-splash-tile">
+          <use href="#qn-splash-tile" fill="url(#qn-splash-edge)"/>
+          <use href="#qn-splash-tile" fill="url(#qn-splash-face)" transform="translate(2 2) scale(.99219 .98828)"/>
+        </g>
+        <g filter="url(#qn-splash-s)">
           <g class="qn-splash-ring">
-            <path fill="url(#qn-splash-ring)" d="M256 405.44A159.5 159.5 0 1 1 388.08 314.6H315.66A99 99 0 1 0 256 344.66Z" />
+            <path fill="url(#qn-splash-ring)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z"/>
+            <path fill="url(#qn-splash-fold)" d="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z" clip-path="url(#qn-splash-bend)"/>
           </g>
-          <rect class="qn-splash-cursor" x="278" y="336.6" width="165" height="57.2" rx="12" />
+          <path class="qn-splash-cursor" fill="url(#qn-splash-tail)" d="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z"/>
         </g>
       </svg>
       <div class="qn-splash-title">QingCode</div>

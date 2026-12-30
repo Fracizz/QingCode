@@ -3,7 +3,7 @@ import type { TerminalQueueNewChat } from '../../../../desktop/src/renderer/src/
 import { useTerminalRewindClose } from '../../../../desktop/src/renderer/src/features/terminal/useTerminalRewindClose'
 import { ArrowDownToLine, ArrowUp, ArrowUpToLine, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Copy, CornerDownLeft, Ellipsis, FileText, GitBranch, History, ImagePlus, Keyboard, Minus, Paperclip, Pencil, Plus, Search, SquareTerminal, TextCursorInput, Type, X } from 'lucide-react'
 import type { TermExitInfo, TerminalChatReadResult, TermInfo } from '@qn/protocol'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type SetStateAction } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
 import { callDevice } from '../client'
@@ -47,6 +47,7 @@ const TERMINAL_MAX_IMAGES = 4
 type UploadItem = { name: string; data: string; image: boolean; preview?: string }
 
 type ChatView = {
+  editInput?: RefObject<HTMLTextAreaElement | null>
   sessionId: string
   visible: boolean
   draft?: TerminalChatDraft
@@ -217,7 +218,7 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
     } finally {
       if (destination && (paths.length || images.length)) {
         // 上传期间可能切到别的会话，那时输入框已不是这份草稿的，标签加在末尾。
-        const input = chatSession.current === destination.sessionId ? chatInput.current : null
+        const input = chatSession.current === destination.sessionId ? (destination.editInput ?? chatInput).current : null
         const selection = input ? { value: input.value, start: input.selectionStart, end: input.selectionEnd } : undefined
         let caret = 0
         destination.setDraft((current) => {
@@ -655,8 +656,8 @@ export function TerminalScreen({ desktopId, project, info, menu, onCloseMenu, on
           onTerminal={chat.onTerminal} onUnsupported={chat.onUnsupported} onHistoryReady={setForkableSession} uploading={uploading}
           onContinueInNewChat={chat.onContinueInNewChat} queueNewChat={chat.queueNewChat}
           onStartupSettled={onStartupSettled}
-          pickImages={canUpload ? () => pickImages(chat) : undefined}
-          onFiles={canUpload ? (files) => uploadTransferred(files, chat) : undefined}
+          pickImages={canUpload ? (edit) => pickImages(edit ? { ...chat, ...edit } : chat) : undefined}
+          onFiles={canUpload ? (files, edit) => uploadTransferred(files, edit ? { ...chat, ...edit } : chat) : undefined}
           uploadImages={canUpload ? uploadHistoryImages : undefined} />}
       </div>
     </>

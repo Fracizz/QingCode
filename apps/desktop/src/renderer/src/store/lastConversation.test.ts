@@ -81,7 +81,7 @@ it('记录终端里的 Agent 对话，普通 Shell 不算', () => {
 
 it('重启后切到原项目并打开原对话', async () => {
   await restoreLastConversation({ targetId, cwd, thread: { agent: 'pi', threadId: 'thread' } })
-  expect(openThread).toHaveBeenCalledExactlyOnceWith('thread', 'pi')
+  expect(openThread).toHaveBeenCalledExactlyOnceWith('thread', 'pi', { restoreReadingPosition: true })
   expect(useCodex.getState()).toMatchObject({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: 'thread' })
 })
 

@@ -44,6 +44,45 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 go build .
 ```
 
+## 用 hubctl 管理多个 Hub
+
+新版 Hub 二进制内置管理命令。部署包解压后运行 `./hub ctl --help`，也可以把二进制复制为 `hubctl` 来直接执行以下命令。单独使用 CLI 不需要升级远端 Hub。使用 Windows 版时在 PowerShell 中把 `hubctl` 换为 `.\hubctl.exe`。从源码构建可在 `apps/hub` 运行 `CGO_ENABLED=0 go build -o hubctl .`。
+
+### 添加和切换
+
+在自己的电脑上，将每个账户的完整登录码分别存成 UTF-8 文本文件。名称只在本机有效，同一台服务器的不同账户也可以分开保存。名称可包含中文、字母、数字、点、下划线和连字符，首字符须为字母或数字，最长 64 个字符，区分大小写。
+
+```sh
+hubctl hub add GSS --login-file ./QingCode-Hub-GSS.txt
+hubctl hub add 办公室 --login-file ./office.txt
+hubctl hub list
+hubctl hub use GSS
+hubctl status --all
+hubctl devices list --hub 办公室 --json
+hubctl devices list
+```
+
+- 添加时先核对 TLS 证书指纹并查询设备列表，成功后保存登录码。第一项自动选中，星号标出当前选择。再次运行时继续使用该配置，无需原始文件。重名时拒绝覆盖。
+- `--hub NAME` 只对当前命令生效。临时查询可用 `hubctl status --login-file ./office.txt`，不会保存登录码。普通账户只能看到自己的设备。管理员登录码可以查看和撤销所有账户的设备。
+- `hubctl status --all` 列出所有配置的设备总数和在线数量。部分连接失败时保留其他结果，退出码为非零。命令末尾加 `--json` 可用于脚本，错误信息写入标准错误。
+- `hubctl devices revoke DEVICE_ID --hub GSS --yes` 撤销该设备的中继授权。先从 `devices list` 复制完整 ID。持有有效登录码的人可以重新登记。
+- `hubctl hub remove GSS --yes` 只删除本地配置，服务器账户和设备不受影响。移除当前配置后需重新选择。更新登录码时可先用另一个名称添加并验证，再移除旧配置。
+
+### 本地存储
+
+配置保存到 Linux 的 `$XDG_CONFIG_HOME/qingcode/hubctl/config.json`（默认 `~/.config/qingcode/hubctl/config.json`）或 Windows 的 `%LOCALAPPDATA%\qingcode\hubctl\config.json`。可设置 `QN_HUB_HOME` 指定独立的私有目录。**文件含明文登录码**，Linux 新目录权限为 0700，文件为 0600，Windows 继承用户目录权限。请勿放在共享目录、提交到仓库或发给他人。CLI 不会删除导入源文件。
+
+### 在服务器上管理普通用户
+
+以下命令仅供能访问 Hub 数据目录的管理员在 Linux 服务器本机运行。请使用 Hub 服务的系统用户，确保新增摘要的属主正确。按实例指定数据目录和客户端可访问的管理地址。示例假定当前目录中有可写的私有子目录 `private`。
+
+```sh
+hubctl users list --data /var/lib/qingcode-hub
+hubctl users create alice --data /var/lib/qingcode-hub --host 203.0.113.10 --port 16003 --out ./private/alice.txt
+```
+
+登录码只写到新文件，已有文件或同名账户均不会被覆盖。账户变更通常在 5 秒内生效。要停用用户并撤销其全部设备，执行 `hubctl users disable alice --data /var/lib/qingcode-hub --yes`。停用后重建同名用户无法恢复原有授权。服务器账户操作不读取本机选中的 Hub，不提供公网用户管理接口。
+
 ## IP 直连部署
 
 将示例地址替换为服务器公网 IPv4。管理、反向隧道和全部电脑默认共用 TCP 16003，服务器只需开放这一个端口。

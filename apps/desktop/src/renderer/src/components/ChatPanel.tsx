@@ -298,7 +298,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   })
   const draftEmpty = !draft && !annotations.length && !skills.length && !attach.attachments.length && !attach.blockedReason
   useAutoAgentFallback(visible, draftEmpty)
-  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, skillList?.items)
+  const queueEdit = useQueuedMessageEdit(visible ? chatKey : null, targets, attach.imageSupport, skillList?.items)
   const editing = queueEdit.active
   const [scheduleAction, setScheduleAction] = useState<ScheduleSendAction>()
   const composerInput = useRef<HTMLTextAreaElement>(null)
@@ -546,7 +546,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         promptSuggestion={editing ? undefined : availablePromptSuggestion(view, !!opened && !openError, queued, approvals.length > 0)}
         suggestionBoundaryRef={scrollRef}
         contentWidthClassName={contentWidthClassName}
-        onSend={(text, mode) => questions.guard(() => submit(text, mode))}
+        onSend={(text, mode) => questions.guard(() => submit(text, mode), running && mode === 'queue')}
         onInterrupt={interrupt}
         continueAction={editing || terminalLock ? undefined : continueAction}
         running={running}
@@ -558,7 +558,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         placeholder={terminalLock ? t('终端对话只读') : undefined}
         error={editing ? editing.error : error}
         onClearError={editing ? queueEdit.clearError : clearError}
-        value={editing?.value ?? draft}
+        value={editing?.text ?? draft}
         onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
         inputRef={composerInput}

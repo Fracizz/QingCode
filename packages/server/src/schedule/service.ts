@@ -14,6 +14,7 @@ import { nextCreditExpiry, REDEEM_LEAD, RedeemUnconfirmedError, type CreditCheck
 import { runtimeConfig, runtimePath, sameScheduleRuntime, type ScheduleRunner } from './runner'
 
 const MAX_TASKS = 100
+const MAX_PROJECT_PATH_LENGTH = 4096
 const KEEP_RUNS = 50
 const MAX_SLEEP = 60_000
 const LATE_GRACE = 90_000
@@ -73,8 +74,8 @@ type ContinuationOptions = {
 const asRecord = (value: unknown): Json =>
   value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {}
 
-const samePath = (a: string, b: string): boolean => process.platform === 'win32'
-  ? normalizePathForCompare(a) === normalizePathForCompare(b)
+const samePath = (a: string, b: string, platform = process.platform): boolean => platform === 'win32'
+  ? normalizePathForCompare(a, platform) === normalizePathForCompare(b, platform)
   : a === b
 
 const unfinished = (run: ScheduleRun): boolean => run.status === 'running' || run.status === 'waiting'
@@ -136,12 +137,15 @@ export class ScheduleService {
     if (method.startsWith('schedule.continuation.')) return this.continuationRequest(method, params)
     // 集中管理页一次取目标上的全部任务，其余方法仍按项目定位任务。
     if (method === 'schedule.list' && params.cwd === undefined) return this.data.tasks.map((task) => this.summary(task))
-    const cwd = projectPath(params.cwd)
-    const tasks = this.data.tasks.filter((task) => samePath(task.cwd, cwd))
+    // 移除项目或撤销信任只需匹配已存记录。POSIX 目标上也可能留有 Windows 项目，不能用它启动任务。
+    const platform = method === 'schedule.pauseProject' && isForeignWindowsPath(params.cwd) ? 'win32' : process.platform
+    const cwd = projectPath(params.cwd, platform)
+    const tasks = this.data.tasks.filter((task) => samePath(task.cwd, cwd, platform))
     if (method === 'schedule.list') return tasks.map((task) => this.summary(task))
     if (method === 'schedule.pauseProject') {
-      const inProject = (record: Continuation) => !!record.cwd && samePath(record.cwd, cwd)
+      const inProject = (record: Continuation) => !!record.cwd && samePath(record.cwd, cwd, platform)
       const continuations = (this.data.continuations ?? []).filter(inProject)
+      if (!tasks.length && !continuations.length) return { paused: 0 }
       this.cancelContinuations(inProject)
       const enabled = tasks.filter((task) => task.enabled)
       if (enabled.length) {
@@ -917,16 +921,23 @@ function windowReadyAt(task: Task): number {
   return window?.resetsAt ? window.resetsAt * 1000 + WINDOW_RESET_LAG : 0
 }
 
-function projectPath(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw || raw.includes('\0') || raw.length > 4096) {
+function isForeignWindowsPath(raw: unknown): boolean {
+  // 只接受带盘符的绝对路径或完整 UNC 根，保留本机绝对路径的语义。
+  return typeof raw === 'string' && raw.length <= MAX_PROJECT_PATH_LENGTH && !path.isAbsolute(raw) &&
+    path.win32.isAbsolute(raw) && path.win32.parse(raw).root.length > 1
+}
+
+function projectPath(raw: unknown, platform = process.platform): string {
+  if (typeof raw !== 'string' || !raw || raw.includes('\0') || raw.length > MAX_PROJECT_PATH_LENGTH) {
     throw new WorkspaceError('params', '项目路径无效')
   }
-  const native = nativeAgentCwd(raw)
-  const full = process.platform === 'win32' && /^[a-z]:$/i.test(native) ? `${native}\\` : native
-  if (!path.isAbsolute(full)) throw new WorkspaceError('params', '定时任务需要绝对项目路径')
-  const normalized = path.normalize(full)
-  const root = path.parse(normalized).root
-  return normalized === root ? root : normalized.replace(process.platform === 'win32' ? /[\\/]+$/ : /\/+$/, '')
+  const paths = platform === 'win32' ? path.win32 : path.posix
+  const native = nativeAgentCwd(raw, platform)
+  const full = platform === 'win32' && /^[a-z]:$/i.test(native) ? `${native}\\` : native
+  if (!paths.isAbsolute(full)) throw new WorkspaceError('params', '定时任务需要绝对项目路径')
+  const normalized = paths.normalize(full)
+  const root = paths.parse(normalized).root
+  return normalized === root ? root : normalized.replace(platform === 'win32' ? /[\\/]+$/ : /\/+$/, '')
 }
 
 function resolveProject(cwd: string): string {

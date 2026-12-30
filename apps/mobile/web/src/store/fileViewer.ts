@@ -1,16 +1,19 @@
-import { isPdfPath, isHtmlPath, completeHtmlRead, HTML_READ_CHUNK_BYTES, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
+import { expandHomePath, isHomePath, isPdfPath, isHtmlPath, completeHtmlRead, completeTextRead, HTML_READ_CHUNK_BYTES, projectPathKey, t, type MobileServerCall } from '@qn/codex-client'
 import type { StoreApi } from 'zustand'
 import { isImagePath, type FileLocation } from '../fileLinks'
 import type { AppState } from '../store'
-import { appendRead, nextOffset, parseFsRead, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
+import type { Project } from '../types'
+import { appendRead, nextOffset, parseFsRead, PROJECT_PREVIEW_MAX_BYTES, READ_CHUNK_BYTES, viewerError, type FsReadView } from '../viewer'
 
 /** 终端可以从工作台直接打开，后台对话选中的目标不一定是当前终端的目标。 */
 type TerminalSource = { targetId: string; cwd: string }
+type FileSource = TerminalSource | { project: Project }
 
 /** 只读查看页：文件（fs.read）或改动卡片自带的差异。手机版不提供 Git 差异。 */
 export type ViewerState = {
   mode: 'file' | 'diff'
   terminal?: TerminalSource
+  project?: Project
   targetId: string
   path: string
   cwd: string
@@ -29,7 +32,7 @@ export type ViewerState = {
 export type DiffRequest = { path: string; diff?: string | null }
 
 export type FileViewerActions = {
-  openFile: (location: FileLocation, terminal?: TerminalSource) => Promise<void>
+  openFile: (location: FileLocation, source?: FileSource) => Promise<void>
   loadMoreFile: () => Promise<void>
   openDiff: (request: DiffRequest, terminal?: TerminalSource) => Promise<void>
   setViewerView: (view: 'preview' | 'source') => void
@@ -48,8 +51,10 @@ export function createFileViewer(
   }
 
   const actions: FileViewerActions = {
-    openFile: async (location, terminal) => {
-      const targetId = terminal?.targetId ?? get().selectedTargetId
+    openFile: async (location, source) => {
+      const terminal = source && 'targetId' in source ? source : undefined
+      const project = source && 'project' in source ? source.project : undefined
+      const targetId = project?.targetId ?? terminal?.targetId ?? get().selectedTargetId
       if (!targetId || !location.path) return
       const token = ++viewerToken
       set({
@@ -58,7 +63,8 @@ export function createFileViewer(
           targetId,
           path: location.path,
           terminal,
-          cwd: terminal?.cwd ?? currentCwd(get()),
+          project,
+          cwd: project?.path ?? terminal?.cwd ?? currentCwd(get()),
           line: location.line ?? null,
           loading: true,
           loadingMore: false,
@@ -71,25 +77,35 @@ export function createFileViewer(
         },
       })
       try {
-        // 手机按 1 MiB 拉取 HTML，为网关响应的 JSON 转义留出余量。
-        const params = isImagePath(location.path) || isPdfPath(location.path)
-          ? { path: location.path, encoding: 'base64' as const, ...(isPdfPath(location.path) ? { length: 5 * 1024 * 1024 } : {}) }
-          : { path: location.path, length: isHtmlPath(location.path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
         let path = location.path
+        if (isHomePath(path)) {
+          const home = await serverReq(targetId, { method: 'fs.home', params: {} })
+          if (token !== viewerToken) return
+          const absolute = expandHomePath(path, home)
+          if (!absolute) throw new Error(t('读取主目录失败'))
+          path = absolute
+          patchViewer(token, { path })
+        }
+        // 整份预览分段拉取，为网关响应的 JSON 转义留出余量。
+        const pdf = isPdfPath(path)
+        const params = isImagePath(path) || pdf
+          ? { path, encoding: 'base64' as const, ...(project ? { length: PROJECT_PREVIEW_MAX_BYTES } : pdf ? { length: 5 * 1024 * 1024 } : {}) }
+          : { path, length: !project && isHtmlPath(path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
         const read = async (offset?: number) => {
-          const request = offset === undefined ? { ...params, searchWorktrees: true } : { ...params, path, offset }
+          const request = offset === undefined ? { ...params, ...(project ? {} : { searchWorktrees: true }) } : { ...params, path, offset }
           const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), path)
           if (!file) throw new Error(t('电脑返回的文件内容格式不正确'))
           return file
         }
         const first = await read()
         path = first.path
-        const result = isHtmlPath(location.path)
-          ? await completeHtmlRead(first, read, () => token === viewerToken)
-          : first
-        const moved = projectPathKey(path) !== projectPathKey(location.path)
+        const current = () => token === viewerToken
+        const result = project ? await completeTextRead(first, read, current, PROJECT_PREVIEW_MAX_BYTES)
+          : isHtmlPath(path) ? await completeHtmlRead(first, read, current) : first
+        const moved = projectPathKey(path) !== projectPathKey(params.path)
         patchViewer(token, {
-          loading: false, file: result,
+          loading: false,
+          file: project && result.size > PROJECT_PREVIEW_MAX_BYTES ? { ...result, content: '' } : result,
           // 续读、复制路径和下载都要使用实际打开的文件。
           ...(moved ? { path, notice: t('会话目录中没有该文件，已打开同一仓库另一个工作区中的文件') } : {}),
         })
@@ -101,7 +117,7 @@ export function createFileViewer(
     loadMoreFile: async () => {
       const viewer = get().viewer
       const file = viewer?.file
-      if (!viewer || viewer.mode !== 'file' || !file || !file.truncated || viewer.loadingMore) return
+      if (!viewer || viewer.mode !== 'file' || viewer.project || !file || !file.truncated || viewer.loadingMore) return
       const token = viewerToken
       patchViewer(token, { loadingMore: true, error: null })
       try {

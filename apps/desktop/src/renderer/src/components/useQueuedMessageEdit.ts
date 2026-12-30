@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { queuedMessageDraft, removePlaceholder, retainDraftAttachments, t, type QueuedMessageImage, type QueuedMessageSkill } from '@qn/codex-client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { attachmentDraftText, queuedMessageDraft, queuedMessageFiles, t, type AddedQueueAttachment, type QueuedMessageSkill } from '@qn/codex-client'
+import type { Target } from '../../../shared/backendApi'
+import type { Attachment } from '../lib/attachments'
+import type { ImageSupport } from '../features/composer'
+import { useDraftAttachments } from './useChatDraft'
 import { dataUrlBytes } from '../lib/attachmentIo'
 import { pendingSendKey, useCodex } from '../store/codex'
 import type { ChatAddress, PendingSend } from '../store/codexState'
@@ -9,21 +13,27 @@ type Edit = {
   chat: ChatAddress
   id: number
   initial: string
-  value: string
-  initialImages: QueuedMessageImage[]
-  images: QueuedMessageImage[]
+  text: string
+  session: symbol
+  initialAttachments: Attachment[]
+  attachments: Attachment[]
   error: string | null
 }
 
-export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: readonly QueuedMessageSkill[]) {
+export function useQueuedMessageEdit(chatKey: string | null, targets: readonly Target[], imageSupport: ImageSupport, availableSkills?: readonly QueuedMessageSkill[]) {
   const [edit, setEdit] = useState<Edit | null>(null)
   const release = useRef<(() => void) | null>(null)
   const exists = useCodex((state) => !!edit && state.pendingSends[edit.key]?.some((item) => item.id === edit.id))
   const active = edit && edit.key === chatKey && exists ? edit : null
-  const images = active?.images
-  const attachments = useMemo(() => images?.map(({ index, name, dataUrl }) => ({
-    id: String(index), kind: 'image' as const, name, dataUrl, size: dataUrlBytes(dataUrl),
-  })) ?? [], [images])
+  const session = active?.session
+  const resume = release.current
+  const { setDraft: change, attach } = useDraftAttachments<Edit>({
+    draft: active?.text ?? '', attachments: active?.attachments ?? [], attachmentKey: session ?? '',
+    currentTargetId: active?.chat.targetId ?? null, targets, imageSupport,
+    isCurrentDraft: () => !!session && release.current === resume,
+    updateDraft: (update) => setEdit((current) => current && current.session === session
+      ? { ...update(current), error: null } : current),
+  })
 
   const cancel = useCallback(() => {
     const resume = release.current
@@ -44,15 +54,28 @@ export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: r
     if (!resume) return false
     release.current = resume
     const draft = queuedMessageDraft(item.text, item.input)
-    setEdit({ key, chat, id: item.id, initial: draft.text, value: draft.text, initialImages: draft.images, images: draft.images, error: null })
+    const files = queuedMessageFiles(item.input)
+    const text = attachmentDraftText(draft.text, files)
+    const attachments: Attachment[] = [
+      ...draft.images.map(({ index, name, dataUrl }) => ({
+        id: String(index), kind: 'image' as const, name, dataUrl, size: dataUrlBytes(dataUrl),
+      })),
+      ...files.map(({ index, name, path }) => ({
+        id: String(index), kind: 'file' as const, name, localPath: '', targetPath: path, status: 'ready' as const,
+      })),
+    ]
+    setEdit({ key, chat, id: item.id, session: Symbol(), initial: text, text, initialAttachments: attachments, attachments, error: null })
     return true
   }
 
-  const canSave = !!active && (active.value !== active.initial || active.images !== active.initialImages)
+  const removed = active?.initialAttachments.filter((item) => !active.attachments.includes(item)).map(({ id }) => Number(id)) ?? []
+  const added = active?.attachments.filter((item) => !active.initialAttachments.includes(item)) ?? []
+  const canSave = !!active && !attach.blockedReason && (active.text !== active.initial || !!removed.length || !!added.length)
   const save = () => {
     if (!active || !canSave) return
-    const removedImages = active.initialImages.filter((image) => !active.images.includes(image)).map(({ index }) => index)
-    if (useCodex.getState().editPendingSend(active.chat, active.id, active.value, availableSkills, removedImages)) cancel()
+    const additions = added.map((item): AddedQueueAttachment => item.kind === 'image'
+      ? { name: item.name, dataUrl: item.dataUrl } : { name: item.name, path: item.targetPath! })
+    if (useCodex.getState().editPendingSend(active.chat, active.id, active.text, availableSkills, removed, additions)) cancel()
     else setEdit({ ...active, error: t('无法保存：消息为空或超过大小上限。') })
   }
   const remove = () => {
@@ -61,16 +84,7 @@ export function useQueuedMessageEdit(chatKey: string | null, availableSkills?: r
     cancel()
   }
 
-  const change = (value: string) => setEdit((current) => current
-    ? { ...current, value, images: retainDraftAttachments(current.value, value, current.images), error: null } : current)
-  const onRemoveAttachment = (id: string) => setEdit((current) => {
-    const image = current?.images.find(({ index }) => String(index) === id)
-    return current && image ? {
-      ...current, value: removePlaceholder(current.value, image.name), images: current.images.filter((item) => item !== image), error: null,
-    } : current
-  })
   const clearError = () => setEdit((current) => current?.error ? { ...current, error: null } : current)
 
-  const attach = { attachments, imageSupport: { allowed: true, reason: null }, onRemoveAttachment }
   return { active, begin, change, clearError, attach, actions: active ? { id: active.id, canSave, save, cancel, remove } : undefined }
 }

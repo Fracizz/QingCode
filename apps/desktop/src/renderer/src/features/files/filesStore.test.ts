@@ -1,9 +1,16 @@
 import { beforeEach, expect, it, vi } from 'vitest'
+import { call } from '../../lib/backend'
 import { useDock } from '../../store/dock'
 import { openDiff, openFile } from '../workspace/openers'
 import { serverCall } from '../workspace/serverCall'
 import { loadDiffSides } from './diffSides'
-import { useFiles } from './filesStore'
+import { parseFileHref } from './fileLinks'
+import { getFileWatchPaths, useFiles } from './filesStore'
+
+vi.mock('../../lib/backend', async (original) => ({
+  ...await original<typeof import('../../lib/backend')>(),
+  call: vi.fn(),
+}))
 
 vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(),
@@ -18,6 +25,42 @@ beforeEach(() => {
     path: '/repo/README.md', content: 'abc', length: 3, size: 3, offset: 0,
     mtimeMs: 1, encoding: 'utf8', binary: false, truncated: false,
   })
+})
+
+it('聊天里的 ~/ 文件按目标主目录读取和监听，重开复用绝对路径标签和草稿', async () => {
+  const targetId = 'ssh'
+  const path = '/home/alice/.claude/CLAUDE.md'
+  const link = parseFileHref('~/.claude/CLAUDE.md:8:3', '/repo')!
+  vi.mocked(call).mockResolvedValue({ path: '/home/alice' })
+  const rpc = vi.mocked(serverCall).mockClear()
+  openFile({ targetId, ...link, searchWorktrees: true })
+  expect(getFileWatchPaths(targetId)).toEqual([])
+  expect(call).toHaveBeenCalledWith('server.req', { targetId, method: 'fs.home', params: {} })
+  await vi.waitFor(() => expect(useFiles.getState().tabs[0]?.status).toBe('ready'))
+  const tab = useFiles.getState().tabs[0]!
+  expect(tab).toMatchObject({ path, cwd: '/home/alice/.claude', line: 8, column: 3, view: 'preview' })
+  expect(tab.notice).toBeUndefined()
+  expect(getFileWatchPaths(targetId)).toEqual([path])
+  expect(rpc).toHaveBeenCalledWith(targetId, 'fs.read', { path })
+  useFiles.getState().edit(tab.id, 'draft')
+  openFile({ targetId, path })
+  openFile({ targetId, ...link, line: 9 })
+  await vi.waitFor(() => expect(useFiles.getState().tabs).toHaveLength(1))
+  expect(useFiles.getState().tabs[0]).toMatchObject({ id: tab.id, line: 9, content: 'draft', dirty: true })
+  expect(rpc).toHaveBeenCalledTimes(1)
+})
+
+it('主目录读取失败可以重试，关闭标签后忽略迟到的主目录', async () => {
+  const rpc = vi.mocked(serverCall).mockClear()
+  vi.mocked(call).mockResolvedValueOnce({ path: 'relative' }).mockResolvedValueOnce({ path: '/root' })
+  openFile({ targetId: 'ssh', path: '~/.codex/AGENTS.md' })
+  await vi.waitFor(() => expect(useFiles.getState().tabs[0]?.status).toBe('error'))
+  const id = useFiles.getState().tabs[0]!.id
+  useFiles.getState().refresh(id)
+  useFiles.getState().close(id)
+  await Promise.resolve()
+  expect(useFiles.getState().tabs).toEqual([])
+  expect(rpc).not.toHaveBeenCalled()
 })
 
 it('未暂存与 HEAD 对比使用不同标签，批注和并排视图按相同基线读取', async () => {

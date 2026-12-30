@@ -121,6 +121,37 @@ describe('目标机定时任务', () => {
     expect(service.keepAlive).toBe(false)
   })
 
+  it.skipIf(process.platform === 'win32')('移除遗留 Windows 项目不影响 POSIX 任务，创建和运行仍要求本机绝对路径', () => {
+    const task = create()
+    for (const legacy of ['d:/code/qingcode-next', 'D:\\code\\EcoPaste', '\\\\host\\share\\repo']) {
+      expect(service.request('schedule.pauseProject', { cwd: legacy })).toEqual({ paused: 0 })
+      expect(() => create({ cwd: legacy })).toThrow('定时任务需要绝对项目路径')
+      expect(() => service.request('schedule.runNow', { cwd: legacy, id: task.id })).toThrow('定时任务需要绝对项目路径')
+    }
+    expect(list()).toEqual([task])
+    expect(start).not.toHaveBeenCalled()
+    expect(stop).not.toHaveBeenCalled()
+    expect(() => service.request('schedule.pauseProject', { cwd: '\\\\host' })).toThrow('定时任务需要绝对项目路径')
+  })
+
+  it.skipIf(process.platform === 'win32')('移除项目时也暂停随旧存储迁入的同路径 Windows 任务', () => {
+    const task = create()
+    service.stop()
+    const file = path.join(cwd, 'schedules.json')
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8'))
+    stored.tasks[0].cwd = stored.tasks[0].realCwd = 'D:\\code\\EcoPaste'
+    fs.writeFileSync(file, JSON.stringify(stored))
+    service = new ScheduleService(cwd, runner, vi.fn(), vi.fn())
+    expect(service.request('schedule.pauseProject', { cwd: 'd:/code/ecopaste' })).toEqual({ paused: 1 })
+    expect(service.request('schedule.list', {})).toMatchObject([{ id: task.id, enabled: false }])
+  })
+
+  it('暂停项目仍拒绝相对路径和无效参数', () => {
+    for (const invalid of ['relative', 'D:relative', '', null, 'D:/bad\0path', 'D:/' + 'a'.repeat(4096)]) {
+      expect(() => service.request('schedule.pauseProject', { cwd: invalid })).toThrow(/项目路径/)
+    }
+  })
+
   it('按任务权限档位启动会话，完全访问需要确认', async () => {
     expect(create().access).toBe('default')
     expect(() => create({ name: 'Full', access: 'fullAccess' } as ScheduleInput)).toThrow()

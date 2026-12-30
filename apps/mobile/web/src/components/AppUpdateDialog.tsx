@@ -1,4 +1,4 @@
-import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
+import { checkForAppUpdates, getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
   findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress, type UpdateSource,
@@ -36,9 +36,6 @@ async function checkUpdates() {
 }
 
 export function AppUpdateDialog({ ready }: { ready: boolean }) {
-  const [requestState, setRequest] = useState<{ trigger: UpdateTrigger }>()
-  const trigger = requestState?.trigger
-  const manual = trigger === 'manual'
   const [open, setOpen] = useState(false)
   const [update, setUpdate] = useState<AppUpdate | null>(null)
   const [downloadStatus, setDownloadStatus] = useState<DownloadStatus | null>(null)
@@ -51,50 +48,41 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const downloading = phase === 'starting' || downloadStatus?.state === 'running'
   const staged = downloadStatus?.state === 'ready' ? downloadStatus : null
 
-  const requestCheck = useEffectEvent((trigger: UpdateTrigger) => {
+  const requestCheck = useEffectEvent(async (trigger: UpdateTrigger, signal: AbortSignal) => {
+    const manual = trigger === 'manual'
     // 后台检查不能覆盖正在展示的版本、下载进度或已校验的安装包。
-    if (trigger !== 'manual' && (open || phase || activeOperation.current || downloading || staged)) return
-    setRequest({ trigger })
+    if (!manual && (open || phase || activeOperation.current || downloading || staged)) return
+    if (manual) {
+      setOpen(true)
+      if (activeOperation.current) return
+      setError(undefined)
+      const status = await callDevice<DownloadStatus | null>('updates.progress', {}, 2_000).catch(() => undefined)
+      if (signal.aborted) return
+      if (status !== undefined) setDownloadStatus(status)
+      const existing = status === undefined ? downloadStatus : status
+      // 已下载的 APK 可以在弱网下直接安装，无须等待发布源响应。
+      if (existing?.state === 'running' || existing?.state === 'ready') return
+      setPhase('checking')
+    }
+    try {
+      const latest = await checkUpdates()
+      if (signal.aborted || (!manual && !readUpdateChecks()[trigger])) return
+      setError(undefined)
+      setUpdate(latest)
+      if (latest && !manual) setOpen(true)
+      return latest
+    } catch (error) {
+      if (!signal.aborted && manual) setError(t('检查更新失败，请稍后重试。'))
+      throw error
+    } finally {
+      if (!signal.aborted && manual) setPhase((current) => current === 'checking' ? undefined : current)
+    }
   })
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return
     return scheduleUpdateChecks(window, requestCheck)
   }, [ready])
-
-  useEffect(() => {
-    if (!ready || !trigger || !getWindowNativePort()) return
-    if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
-    let active = true
-    if (manual) {
-      setOpen(true)
-      if (activeOperation.current) return
-      setError(undefined)
-    }
-    const request = manual
-      ? callDevice<DownloadStatus | null>('updates.progress', {}, 2_000).catch(() => undefined).then((status) => {
-        if (!active) return
-        if (status !== undefined) setDownloadStatus(status)
-        const existing = status === undefined ? downloadStatus : status
-        // 已下载的 APK 可以在弱网下直接安装，无须等待发布源响应。
-        if (existing?.state === 'running' || existing?.state === 'ready') return
-        setPhase('checking')
-        return checkUpdates()
-      })
-      : checkUpdates()
-    void request.then((latest) => {
-      if (!active || latest === undefined) return
-      if (trigger !== 'manual' && !readUpdateChecks()[trigger]) return
-      setError(undefined)
-      setUpdate(latest)
-      if (latest && !manual) setOpen(true)
-    }).catch(() => {
-      if (active && manual) setError(t('检查更新失败，请稍后重试。'))
-    }).finally(() => {
-      if (active && manual) setPhase((current) => current === 'checking' ? undefined : current)
-    })
-    return () => { active = false }
-  }, [requestState, ready])
 
   useEffect(() => {
     if (!ready || !getWindowNativePort()) return
@@ -137,7 +125,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
       const status = await stopDownload(t('取消下载失败'))
       setDownloadStatus(status)
       // 页面重建后可能只接回了原生进度，取消后重新获取下载入口。
-      if (!status && !update) setRequest({ trigger: 'manual' })
+      if (!status && !update) queueMicrotask(checkForAppUpdates)
     } catch (err) {
       setError(friendlyError(err, t('取消下载失败')))
     } finally {
@@ -205,6 +193,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   return (
     <Dialog title={version ? t('QingCode {version} 可更新', { version }) : t('软件更新')}
       className="qn-app-update" onClose={() => setOpen(false)}>
+      {version && <p className="mb-3 shrink-0 text-sm text-qn-text">{t('更新不会中断你的对话或正在运行的终端任务。')}</p>}
       <div className="qn-app-update-body qn-scroll space-y-3">
         {offer && offer.version === version && <>
           {offer.notes.zh && offer.notes.en && (

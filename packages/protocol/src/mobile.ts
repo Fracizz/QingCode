@@ -60,8 +60,16 @@ export const MOBILE_RPC_METHODS = [
   'usageReports.list', 'plugins.installCcusage', 'plugins.cancelInstall',
   'server.req', 'codex.send', 'mobile.turn.start', 'mobile.agents', 'mobile.agentAuth', 'mobile.history.open', 'mobile.history.read', 'mobile.history.cancel',
   'mobile.queue.put', 'mobile.queue.status', 'mobile.queue.take', 'mobile.queue.ack', 'mobile.operation.get',
-  'mobile.account.enroll', 'mobile.preview', 'mobile.image.preview', 'mobile.linkDrop', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
+  'mobile.account.enroll', 'mobile.preview', 'mobile.image.preview', 'mobile.linkDrop', 'mobile.traffic', ...MOBILE_FILE_METHODS, ...MOBILE_TERMINAL_METHODS,
 ] as const
+
+export type MobileTrafficRow = {
+  route: 'hub' | 'lan'
+  method: MobileRpcMethod | 'events' | 'mobile.image.thumbnail'
+  requests: number
+  up: number
+  down: number
+}
 
 export type MobileProjectAdd = { targetId: string; path: string; trusted: boolean }
 export type MobileProjectAction = 'hide' | 'remove' | 'trust'

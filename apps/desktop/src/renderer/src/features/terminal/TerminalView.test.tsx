@@ -1856,9 +1856,17 @@ it('桌面终端聊天发送键排队并保留停止按钮，回到原会话才�
     expect(input().value).toBe('排队文本')
     expect(input().closest('[data-chat-input-area]')).toBe(host.querySelector('[aria-label="发送队列"]')?.closest('[data-chat-input-area]'))
     await type('修改排队文本')
+    chat.upload.mockResolvedValueOnce({ paths: ['/work/shot.png', '/work/log.txt'], skipped: [], sourceIndices: [0, 1] })
+    await act(() => {
+      const paste = new Event('paste', { bubbles: true, cancelable: true })
+      const files = [new File(['p'], 'shot.png', { type: 'image/png' }), new File(['x'], 'log.txt')]
+      Object.defineProperty(paste, 'clipboardData', { value: { files, getData: () => '' } })
+      input().dispatchEvent(paste)
+    })
+    expect(input().value).toBe('修改排队文本 [shot.png] [log.txt]')
     const save = [...host.querySelectorAll('button')].find((item) => item.textContent === '保存')!
     await act(() => save.click())
-    expect(finishQueueEdit).toHaveBeenCalledExactlyOnceWith([{ text: '修改排队文本', images: [] }, queueItems[1]], 'queued-v2')
+    expect(finishQueueEdit).toHaveBeenCalledExactlyOnceWith([{ text: '修改排队文本 [shot.png] @/work/log.txt', images: ['/work/shot.png'] }, queueItems[1]], 'queued-v2')
     expect(input().value).toBe('保留输入框草稿')
   } finally {
     await act(() => root.unmount())

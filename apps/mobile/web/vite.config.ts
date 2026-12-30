@@ -33,15 +33,20 @@ const stripCrossOrigin = (): Plugin => ({
 
 const webAppMetadata = (): Plugin => ({
   name: 'qn-web-app-metadata',
-  transformIndexHtml(html) {
-    return {
-      html: html.replace(', maximum-scale=1, user-scalable=no', ''),
-      tags: [
-        { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '512x512', href: '/web/icon.png' } },
-        { tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.webmanifest' } },
-        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon-home.png' } },
-      ],
-    }
+  transformIndexHtml: {
+    // 暗色标签图标走 Vite 内容哈希，避免网关对 assets 的长期缓存保留旧图。
+    order: 'pre',
+    handler(html) {
+      return {
+        html: html.replace(', maximum-scale=1, user-scalable=no', ''),
+        tags: [
+          { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '512x512', href: '/web/icon.png' } },
+          { tag: 'link', attrs: { rel: 'icon', type: 'image/png', sizes: '512x512', href: '../../../branding/icon-dark-512.png', media: '(prefers-color-scheme: dark)' } },
+          { tag: 'link', attrs: { rel: 'manifest', href: '/web/manifest.webmanifest' } },
+          { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/web/icon-home.png' } },
+        ],
+      }
+    },
   },
   generateBundle: { order: 'post', handler(_, bundle) {
     for (const asset of Object.values(bundle)) {

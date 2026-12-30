@@ -68,14 +68,24 @@
   --color-qn-ink-2: #4fc4ae;
   --color-qn-ink-3: #5cc08f;
   --color-qn-ink-4: #3fb6c4;
-  /* 进场页标志与桌面共用薄荷青渐变和暗底柔光。 */
-  --color-qn-splash-ring-start: #21d3a1;
-  --color-qn-splash-ring-mid: #42e4b4;
-  --color-qn-splash-ring-end: #89f9d8;
-  --color-qn-splash-halo-center: #0e181a;
-  --color-qn-splash-halo-mid: #0d2523;
-  --color-qn-splash-tile: #0a1012;
-  --color-qn-splash-cursor: #f6fcfa;
+  /* 翡翠折带的渐变色与墨黑母版保持一致。 */
+  --color-qn-splash-face-0: #2c3234;
+  --color-qn-splash-face-1: #161a1e;
+  --color-qn-splash-face-2: #090b0f;
+  --color-qn-splash-edge-0: #454e50;
+  --color-qn-splash-edge-1: #262a2d;
+  --color-qn-splash-edge-2: #191a1d;
+  --color-qn-splash-ring-0: #9dffd2;
+  --color-qn-splash-ring-1: #5bf9be;
+  --color-qn-splash-ring-2: #25e4b5;
+  --color-qn-splash-ring-3: #06c2b6;
+  --color-qn-splash-ring-4: #018b90;
+  --color-qn-splash-tail-0: #0ac0aa;
+  --color-qn-splash-tail-1: #37f3bc;
+  --color-qn-splash-tail-2: #91ffd4;
+  --color-qn-splash-fold-0: #002e36;
+  --color-qn-splash-fold-1: #002e36;
+  --color-qn-splash-shadow: #000000;
   /* 设置里主题选项的色块：固定展示各主题的页面底色，不随当前主题变化。 */
   --color-qn-swatch-dark: #0e1110;
   --color-qn-swatch-gray: #4a4b4f;

@@ -89,3 +89,26 @@ it('应用内返回或关闭弹层后，浏览器返回继续走上一级', asyn
   await back()
   expect(app().page).toBe('workspace')
 })
+
+it('项目文件预览只占一层浏览器历史，返回后仍在文件列表', async () => {
+  openSheet()
+  const project = { id: 'repo', targetId: 'local', name: 'repo', path: '/repo', lastOpenedAt: 0 }
+  useApp.setState({
+    viewer: {
+      mode: 'file', project, targetId: project.targetId, cwd: project.path, path: '/repo/README.md',
+      line: null, loading: false, loadingMore: false, error: null, file: null, diff: null,
+      diffSource: null, diffTruncated: false, notice: null,
+    },
+  })
+  const closePreview = registerBackHandler(() => { closePreview(); app().closeViewer() })
+  removeHandlers.push(closePreview)
+  await Promise.resolve()
+  expect(window.history.state?.qnMobileBackDepth).toBe(2)
+
+  await back()
+  expect(app().viewer).toBeNull()
+  expect(window.history.state?.qnMobileBackDepth).toBe(1)
+  await back()
+  expect(app().page).toBe('workspace')
+  expect(window.history.state?.qnMobileBackDepth).toBeUndefined()
+})

@@ -1,0 +1,15 @@
+<resources>
+    <color name="qn_icon_plate_0">#2C3234</color>
+    <color name="qn_icon_plate_1">#161A1E</color>
+    <color name="qn_icon_plate_2">#090B0F</color>
+    <color name="qn_icon_loop_0">#9DFFD2</color>
+    <color name="qn_icon_loop_1">#5BF9BE</color>
+    <color name="qn_icon_loop_2">#25E4B5</color>
+    <color name="qn_icon_loop_3">#06C2B6</color>
+    <color name="qn_icon_loop_4">#018B90</color>
+    <color name="qn_icon_fold_0">#00002E36</color>
+    <color name="qn_icon_fold_1">#8C002E36</color>
+    <color name="qn_icon_tail_0">#0AC0AA</color>
+    <color name="qn_icon_tail_1">#37F3BC</color>
+    <color name="qn_icon_tail_2">#91FFD4</color>
+</resources>

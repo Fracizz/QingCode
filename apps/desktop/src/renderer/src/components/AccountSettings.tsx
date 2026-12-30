@@ -380,7 +380,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   </>
 
   return (
-    <div className="space-y-4">
+    <div className="@container space-y-4">
       {error && <ErrorNote message={error} onClose={() => setError(null)} />}
       {refreshError && <ErrorNote message={refreshError} onRetry={() => setRefreshId((value) => value + 1)} />}
       {hub.error && <ErrorNote message={hub.error} onRetry={() => setRefreshId((value) => value + 1)} />}
@@ -395,200 +395,204 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       )}
       {showGuide && <PhoneGuide steps={guideSteps} paired={pairNotice === 'paired'} />}
 
-      {hub.status && !endpoint && status && (joined
-        // 已经能打开其他设备了，不催用户登录。
-        ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('Hub 登录码'), t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
-        : loginForm(t('Hub 登录码或加入链接'), t('粘贴 Hub 登录码。第一台电脑会自动创建账户并开启开机自启，之后的电脑在原来的电脑上点允许即可加入。没有登录码时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
-      {endpoint && hub.status && <HubBar status={hub.status} devices={hub.devices} busy={busy}
-        onEnabled={(enabled) => void perform(async () => hub.setStatus(await call('mobile.hubSetEnabled', { enabled })))}
-        onLogout={() => void perform(async () => {
-          hub.setStatus(await call('mobile.hubLogout'))
-          hub.setDevices([])
-          setPairNotice(null)
-          setAccountNotice(null)
-          setPanel(null)
-        })} />}
+      <div className="grid grid-cols-1 items-start gap-x-6 gap-y-4 @min-[64rem]:has-[.qn-graph]:grid-cols-2">
+        <div className="min-w-0 space-y-4 empty:hidden only:col-span-full">
+          {hub.status && !endpoint && status && (joined
+            // 已经能打开其他设备了，不催用户登录。
+            ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('Hub 登录码'), t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
+            : loginForm(t('Hub 登录码或加入链接'), t('粘贴 Hub 登录码。第一台电脑会自动创建账户并开启开机自启，之后的电脑在原来的电脑上点允许即可加入。没有登录码时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
+          {endpoint && hub.status && <HubBar status={hub.status} devices={hub.devices} busy={busy}
+            onEnabled={(enabled) => void perform(async () => hub.setStatus(await call('mobile.hubSetEnabled', { enabled })))}
+            onLogout={() => void perform(async () => {
+              hub.setStatus(await call('mobile.hubLogout'))
+              hub.setDevices([])
+              setPairNotice(null)
+              setAccountNotice(null)
+              setPanel(null)
+            })} />}
 
-      {endpoint && status?.state === 'none' && (
-        <section className="space-y-3" aria-label={t('账户')}>
-          <p role="status" className="text-ui-sm text-qn-warn">
-            {accountNotice === 'exists' ? t('这个 Hub 上已有账户。在原来的电脑上核对数字并允许，这台电脑就会加入。')
-              : accountNotice === 'unverified' ? t('有电脑离线，无法确认这个 Hub 上是否已有账户。确定没有时再创建。')
-                : accountNotice && typeof accountNotice === 'object' ? t('未能自动创建账户：{message}', { message: accountNotice.error })
-                  : t('另一台电脑上已有账户时请加入它。重复创建会让两边的设备互不相通。')}
-          </p>
-          {accountNotice === 'exists'
-            ? <>
-                <JoinAccount onJoined={joinedByRequest} />
-                <Disclosure title={t('用其他方式加入')}>{otherWays}</Disclosure>
-              </>
-            : <>
-                <button className="qn-button" type="button" disabled={busy} onClick={() => setAccountNotice('exists')}>{t('申请加入已有账户')}</button>
-                {otherWays}
-              </>}
-        </section>
-      )}
-
-      {status && status.pendingSync > 0 && <p role="status" className="text-ui-sm text-qn-muted">
-        {t('{count} 台设备尚未收到最新名单，联系上后自动更新。', { count: status.pendingSync })}
-      </p>}
-      {joined && status.machines.length > 0 && <AccountGraph clients={status.clients} machines={status.machines} />}
-
-      {status && hub.status && (
-        <section className="space-y-2" aria-label={t('我的设备')}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-ui font-medium text-qn-text">{t('我的设备')}</h3>
-            <div className="flex flex-wrap gap-1.5">
-              <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy} aria-expanded={panel === 'phone'}
-                onClick={() => { if (panel === 'phone') setPanel(null); else if (endpoint) generatePairing(); else setPanel('phone') }}>
-                <Smartphone size={14} aria-hidden /> {t('添加手机')}
-              </button>
-              {ready && <>
-                <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy || !endpoint} aria-expanded={panel === 'computer'}
-                  onClick={() => panel === 'computer' ? setPanel(null) : createInvite()}>
-                  <Laptop size={14} aria-hidden /> {t('添加电脑')}
-                </button>
-                <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy}
-                  onClick={() => openSettings('connections')}>
-                  <Server size={14} aria-hidden /> {t('添加服务器')}
-                </button>
-              </>}
-            </div>
-          </div>
-          {joinedMachine && <JoinedNotice machine={joinedMachine} />}
-          {status.state === 'pending' && <>
-            <p role="status" className="text-ui-sm text-qn-warn">
-              {t('这台电脑是用旧版加入的，还不能添加和移除设备。请更新并打开账户里另一台电脑上的 QingCode，之后会自动开通。')}
-            </p>
-            <Disclosure title={t('其他电脑都不能用了？')}>
-              <CodeForm key="recovery" label={t('恢复码')} hint={t('粘贴之前保存的恢复码，立即开通。')} placeholder="qnacct1-…"
-                submit={t('开通')} busy={busy} onSubmit={(code) => update(() => call('account.join', { code }))} />
-            </Disclosure>
-          </>}
-          {pairNotice && !(showGuide && pairNotice === 'paired') && <p role="status" className={`text-ui-sm ${pairNotice === 'paired' ? 'text-qn-ok' : 'text-qn-warn'}`}>
-            {pairNotice === 'paired' ? t('手机连上了，现在可以在手机上继续对话') : t('配对信息已过期，请重新生成。')}
-          </p>}
-          {inviteNotice && <p role="status" className={`text-ui-sm ${inviteNotice === 'joined' ? 'text-qn-ok' : 'text-qn-warn'}`}>
-            {inviteNotice === 'joined' ? t('新设备已加入账户') : t('加入链接已过期，请重新生成。')}
-          </p>}
-
-          {panel === 'phone' && (
-            <div className="space-y-2 rounded-lg bg-qn-inset p-3">
-              {endpoint
-                ? <PhonePairing status={hub.status} pairing={pairing} busy={busy} onRegenerate={generatePairing}
-                    note={ready ? t('手机会自动加入账户，可直接打开所有设备上的项目。')
-                      : joined ? t('在这里配对的手机暂时只能连接这台电脑，开通后会自动加入账户。') : undefined} />
-                : <p className="text-ui-sm text-qn-text">{t('先在上方登录 Hub，手机在任何网络都能连接。')}</p>}
-              <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
-                <span>{t('没有 Hub，但手机和电脑在同一 Wi-Fi？')}</span>
-                <button type="button" className="qn-button-subtle qn-button-sm" onClick={onOpenDirect}>{t('改用直连')}</button>
-              </div>
-            </div>
-          )}
-          {panel === 'computer' && (
-            <div className="space-y-2 rounded-lg bg-qn-inset p-3">
-              {invite && <>
-                <p className="text-ui-sm text-qn-text">{t('在另一台电脑（例如家里的）上打开「设置 → 远程访问 → 我的设备」，粘贴这个链接，就能选择要在那边使用哪些项目。不用登录 Hub，也不用配置 SSH。')}</p>
-                <p className="text-ui-sm text-qn-muted">{t('{time} 前有效，只能用一次。粘贴时这台电脑要开着 QingCode。加入的电脑可以使用和管理账户里的全部设备，请勿发给他人。', {
-                  time: new Date(invite.expiresAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-                })}</p>
-              </>}
-              <div className="flex flex-wrap gap-2">
-                {invite && <button className="qn-button flex items-center gap-1.5" type="button" onClick={(event) => void copy('invite', invite.link, event)}>
-                  <Copy size={14} aria-hidden /> {copied === 'invite' ? t('已复制加入链接') : t('复制加入链接')}
-                </button>}
-                <button className="qn-button-subtle" type="button" disabled={busy} onClick={() => createInvite(true)}>{invite ? t('重新生成') : t('生成加入链接')}</button>
-              </div>
-            </div>
+          {endpoint && status?.state === 'none' && (
+            <section className="space-y-3" aria-label={t('账户')}>
+              <p role="status" className="text-ui-sm text-qn-warn">
+                {accountNotice === 'exists' ? t('这个 Hub 上已有账户。在原来的电脑上核对数字并允许，这台电脑就会加入。')
+                  : accountNotice === 'unverified' ? t('有电脑离线，无法确认这个 Hub 上是否已有账户。确定没有时再创建。')
+                    : accountNotice && typeof accountNotice === 'object' ? t('未能自动创建账户：{message}', { message: accountNotice.error })
+                      : t('另一台电脑上已有账户时请加入它。重复创建会让两边的设备互不相通。')}
+              </p>
+              {accountNotice === 'exists'
+                ? <>
+                    <JoinAccount onJoined={joinedByRequest} />
+                    <Disclosure title={t('用其他方式加入')}>{otherWays}</Disclosure>
+                  </>
+                : <>
+                    <button className="qn-button" type="button" disabled={busy} onClick={() => setAccountNotice('exists')}>{t('申请加入已有账户')}</button>
+                    {otherWays}
+                  </>}
+            </section>
           )}
 
-          {!status.machines.length && !computers.length && !phones.length && <EmptyState>{t('还没有设备。')}</EmptyState>}
-          <ul className="space-y-1.5">
-            {[...status.machines].sort((a, b) => Number(b.local) - Number(a.local)).map((machine) => (
-              <DeviceRow key={machine.memberId} icon={machine.local || machine.desktopId ? ComputerIcon : ServerIcon}
-                name={machine.local ? t('{name}（本机）', { name: machine.name }) : machine.name}
-                badge={<Badge tone={machine.online ? 'ok' : 'muted'}>{machine.online ? t('在线') : t('离线')}</Badge>}
-                detail={<>{machineDetail(machine)}{machine.error && <span className="block text-qn-warn">{translateMessage(machine.error)}</span>}</>}
-                editor={renameEditor(machine)}
-                menu={(ready || canSetAutostart(machine) || (!machine.local && machine.targetId)) && <>
-                  {!machine.local && machine.targetId && <MenuItem icon={<FolderPlus size={14} />}
-                    onSelect={() => useUi.getState().requestTargetOpen(machine.targetId!, true)}>{t('添加项目')}</MenuItem>}
-                  {ready && renameItem(machine)}
-                  {canSetAutostart(machine) && <MenuItem icon={<Power size={14} />} disabled={busy}
-                    onSelect={() => update(() => call('account.setAutostart', { targetId: machine.targetId!, enabled: !machine.autostart }))}>
-                    {machine.autostart ? t('关闭自启') : t('开启自启')}
-                  </MenuItem>}
-                  {ready && !machine.local && <><MenuSeparator />{removeItem(machine.memberId)}</>}
-                </>}
-                confirm={isConfirming(machine.memberId, 'remove') && <ConfirmBar danger busy={busy} label={t('确认移除')} onCancel={cancelConfirm}
-                  text={machine.desktopId
-                    ? t('移除后，它和账户里的其他设备不能再互相访问，项目和对话不受影响。电脑丢失时，还需退出并新建账户，才能彻底收回访问。')
-                    : t('移除后，账户里的手机和电脑不能再直接连接它。设备上的项目和对话不受影响。')}
-                  onConfirm={() => update(() => call('account.removeMember', { memberId: machine.memberId }))} />}
-                footer={!machine.local && machine.targetId && <DeviceProjects machine={machine} busy={busy} onChoose={chooseProjects(machine)} />}>
-                {!machine.local && machine.targetId && <>
-                  <button type="button" className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1" disabled={busy}
-                    aria-label={t('同步 {name} 的全部项目', { name: machine.name })}
-                    onClick={() => chooseProjects(machine)({ syncAll: true })}>
-                    <RefreshCw size={14} aria-hidden />
-                    <span aria-live="polite">{projectSync?.memberId === machine.memberId
-                      ? projectSync.done ? t('项目已同步') : t('正在同步项目…')
-                      : t('同步全部项目')}</span>
+          {status && status.pendingSync > 0 && <p role="status" className="text-ui-sm text-qn-muted">
+            {t('{count} 台设备尚未收到最新名单，联系上后自动更新。', { count: status.pendingSync })}
+          </p>}
+          {joined && status.machines.length > 0 && <AccountGraph clients={status.clients} machines={status.machines} />}
+        </div>
+
+        {status && hub.status && (
+          <section className="min-w-0 space-y-2" aria-label={t('我的设备')}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-ui font-medium text-qn-text">{t('我的设备')}</h3>
+              <div className="flex flex-wrap gap-1.5">
+                <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy} aria-expanded={panel === 'phone'}
+                  onClick={() => { if (panel === 'phone') setPanel(null); else if (endpoint) generatePairing(); else setPanel('phone') }}>
+                  <Smartphone size={14} aria-hidden /> {t('添加手机')}
+                </button>
+                {ready && <>
+                  <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy || !endpoint} aria-expanded={panel === 'computer'}
+                    onClick={() => panel === 'computer' ? setPanel(null) : createInvite()}>
+                    <Laptop size={14} aria-hidden /> {t('添加电脑')}
                   </button>
-                  <button className="qn-button-subtle qn-button-sm shrink-0" type="button"
-                    aria-label={t('打开 {name}', { name: machine.name })}
-                    onClick={() => useUi.getState().requestTargetOpen(machine.targetId!)}>{t('打开')}</button>
+                  <button className="qn-button-subtle qn-button-sm flex items-center gap-1.5" type="button" disabled={busy}
+                    onClick={() => openSettings('connections')}>
+                    <Server size={14} aria-hidden /> {t('添加服务器')}
+                  </button>
                 </>}
-              </DeviceRow>
-            ))}
-            {computers.map((client) => (
-              <DeviceRow key={client.memberId} icon={ComputerIcon} name={client.self ? t('{name}（本机）', { name: client.name }) : client.name}
-                detail={t('加入于 {time}', { time: new Date(client.addedAt).toLocaleDateString() })} editor={renameEditor(client)}
-                menu={ready && <>{renameItem(client)}{!client.self && removeItem(client.memberId)}</>}
-                confirm={isConfirming(client.memberId, 'remove') && <ConfirmBar danger busy={busy} label={t('确认移除')} onCancel={cancelConfirm}
-                  text={t('移除后，这台电脑不能再访问账户里的设备。')}
-                  onConfirm={() => update(() => call('account.removeMember', { memberId: client.memberId }))} />} />
-            ))}
-            {phones.map(({ id, name, online, client, paired }) => {
-              const removable = client && ready
-              return (
-                <DeviceRow key={id} icon={PhoneIcon} name={name}
-                  badge={<>
-                    <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
-                    {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
+              </div>
+            </div>
+            {joinedMachine && <JoinedNotice machine={joinedMachine} />}
+            {status.state === 'pending' && <>
+              <p role="status" className="text-ui-sm text-qn-warn">
+                {t('这台电脑是用旧版加入的，还不能添加和移除设备。请更新并打开账户里另一台电脑上的 QingCode，之后会自动开通。')}
+              </p>
+              <Disclosure title={t('其他电脑都不能用了？')}>
+                <CodeForm key="recovery" label={t('恢复码')} hint={t('粘贴之前保存的恢复码，立即开通。')} placeholder="qnacct1-…"
+                  submit={t('开通')} busy={busy} onSubmit={(code) => update(() => call('account.join', { code }))} />
+              </Disclosure>
+            </>}
+            {pairNotice && !(showGuide && pairNotice === 'paired') && <p role="status" className={`text-ui-sm ${pairNotice === 'paired' ? 'text-qn-ok' : 'text-qn-warn'}`}>
+              {pairNotice === 'paired' ? t('手机连上了，现在可以在手机上继续对话') : t('配对信息已过期，请重新生成。')}
+            </p>}
+            {inviteNotice && <p role="status" className={`text-ui-sm ${inviteNotice === 'joined' ? 'text-qn-ok' : 'text-qn-warn'}`}>
+              {inviteNotice === 'joined' ? t('新设备已加入账户') : t('加入链接已过期，请重新生成。')}
+            </p>}
+
+            {panel === 'phone' && (
+              <div className="space-y-2 rounded-lg bg-qn-inset p-3">
+                {endpoint
+                  ? <PhonePairing status={hub.status} pairing={pairing} busy={busy} onRegenerate={generatePairing}
+                      note={ready ? t('手机会自动加入账户，可直接打开所有设备上的项目。')
+                        : joined ? t('在这里配对的手机暂时只能连接这台电脑，开通后会自动加入账户。') : undefined} />
+                  : <p className="text-ui-sm text-qn-text">{t('先在上方登录 Hub，手机在任何网络都能连接。')}</p>}
+                <div className="flex flex-wrap items-center gap-2 text-ui-sm text-qn-muted">
+                  <span>{t('没有 Hub，但手机和电脑在同一 Wi-Fi？')}</span>
+                  <button type="button" className="qn-button-subtle qn-button-sm" onClick={onOpenDirect}>{t('改用直连')}</button>
+                </div>
+              </div>
+            )}
+            {panel === 'computer' && (
+              <div className="space-y-2 rounded-lg bg-qn-inset p-3">
+                {invite && <>
+                  <p className="text-ui-sm text-qn-text">{t('在另一台电脑（例如家里的）上打开「设置 → 远程访问 → 我的设备」，粘贴这个链接，就能选择要在那边使用哪些项目。不用登录 Hub，也不用配置 SSH。')}</p>
+                  <p className="text-ui-sm text-qn-muted">{t('{time} 前有效，只能用一次。粘贴时这台电脑要开着 QingCode。加入的电脑可以使用和管理账户里的全部设备，请勿发给他人。', {
+                    time: new Date(invite.expiresAt).toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+                  })}</p>
+                </>}
+                <div className="flex flex-wrap gap-2">
+                  {invite && <button className="qn-button flex items-center gap-1.5" type="button" onClick={(event) => void copy('invite', invite.link, event)}>
+                    <Copy size={14} aria-hidden /> {copied === 'invite' ? t('已复制加入链接') : t('复制加入链接')}
+                  </button>}
+                  <button className="qn-button-subtle" type="button" disabled={busy} onClick={() => createInvite(true)}>{invite ? t('重新生成') : t('生成加入链接')}</button>
+                </div>
+              </div>
+            )}
+
+            {!status.machines.length && !computers.length && !phones.length && <EmptyState>{t('还没有设备。')}</EmptyState>}
+            <ul className="space-y-1.5">
+              {[...status.machines].sort((a, b) => Number(b.local) - Number(a.local)).map((machine) => (
+                <DeviceRow key={machine.memberId} icon={machine.local || machine.desktopId ? ComputerIcon : ServerIcon}
+                  name={machine.local ? t('{name}（本机）', { name: machine.name }) : machine.name}
+                  badge={<Badge tone={machine.online ? 'ok' : 'muted'}>{machine.online ? t('在线') : t('离线')}</Badge>}
+                  detail={<>{machineDetail(machine)}{machine.error && <span className="block text-qn-warn">{translateMessage(machine.error)}</span>}</>}
+                  editor={renameEditor(machine)}
+                  menu={(ready || canSetAutostart(machine) || (!machine.local && machine.targetId)) && <>
+                    {!machine.local && machine.targetId && <MenuItem icon={<FolderPlus size={14} />}
+                      onSelect={() => useUi.getState().requestTargetOpen(machine.targetId!, true)}>{t('添加项目')}</MenuItem>}
+                    {ready && renameItem(machine)}
+                    {canSetAutostart(machine) && <MenuItem icon={<Power size={14} />} disabled={busy}
+                      onSelect={() => update(() => call('account.setAutostart', { targetId: machine.targetId!, enabled: !machine.autostart }))}>
+                      {machine.autostart ? t('关闭自启') : t('开启自启')}
+                    </MenuItem>}
+                    {ready && !machine.local && <><MenuSeparator />{removeItem(machine.memberId)}</>}
                   </>}
-                  detail={<>
-                    {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
-                      : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
-                    {joined && !client && ` · ${t('只能连接这台电脑')}`}
+                  confirm={isConfirming(machine.memberId, 'remove') && <ConfirmBar danger busy={busy} label={t('确认移除')} onCancel={cancelConfirm}
+                    text={machine.desktopId
+                      ? t('移除后，它和账户里的其他设备不能再互相访问，项目和对话不受影响。电脑丢失时，还需退出并新建账户，才能彻底收回访问。')
+                      : t('移除后，账户里的手机和电脑不能再直接连接它。设备上的项目和对话不受影响。')}
+                    onConfirm={() => update(() => call('account.removeMember', { memberId: machine.memberId }))} />}
+                  footer={!machine.local && machine.targetId && <DeviceProjects machine={machine} busy={busy} onChoose={chooseProjects(machine)} />}>
+                  {!machine.local && machine.targetId && <>
+                    <button type="button" className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1" disabled={busy}
+                      aria-label={t('同步 {name} 的全部项目', { name: machine.name })}
+                      onClick={() => chooseProjects(machine)({ syncAll: true })}>
+                      <RefreshCw size={14} aria-hidden />
+                      <span aria-live="polite">{projectSync?.memberId === machine.memberId
+                        ? projectSync.done ? t('项目已同步') : t('正在同步项目…')
+                        : t('同步全部项目')}</span>
+                    </button>
+                    <button className="qn-button-subtle qn-button-sm shrink-0" type="button"
+                      aria-label={t('打开 {name}', { name: machine.name })}
+                      onClick={() => useUi.getState().requestTargetOpen(machine.targetId!)}>{t('打开')}</button>
                   </>}
-                  editor={client && renameEditor(client)}
-                  menu={(removable || paired) && <>
-                    {removable && renameItem(client)}
-                    {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
-                      if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
-                      else setConfirming({ id, action: 'workbench' })
-                    }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
-                    <MenuSeparator />
-                    {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
-                  </>}
-                  confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
-                    text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，并使用 HTTPS 地址访问。')}
-                    onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
-                    : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
-                      text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
-                        : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
-                          : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
-                      onConfirm={() => changePhone(async () => {
-                        if (removable) await call('account.removeMember', { memberId: client.memberId })
-                        else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
-                      })} />} />
-              )
-            })}
-          </ul>
-          <SwitchField label={t('允许本人已配对的手机在项目中打开终端')} checked={terminalEnabled} disabled={busy} onChange={onTerminalChange} />
-        </section>
-      )}
+                </DeviceRow>
+              ))}
+              {computers.map((client) => (
+                <DeviceRow key={client.memberId} icon={ComputerIcon} name={client.self ? t('{name}（本机）', { name: client.name }) : client.name}
+                  detail={t('加入于 {time}', { time: new Date(client.addedAt).toLocaleDateString() })} editor={renameEditor(client)}
+                  menu={ready && <>{renameItem(client)}{!client.self && removeItem(client.memberId)}</>}
+                  confirm={isConfirming(client.memberId, 'remove') && <ConfirmBar danger busy={busy} label={t('确认移除')} onCancel={cancelConfirm}
+                    text={t('移除后，这台电脑不能再访问账户里的设备。')}
+                    onConfirm={() => update(() => call('account.removeMember', { memberId: client.memberId }))} />} />
+              ))}
+              {phones.map(({ id, name, online, client, paired }) => {
+                const removable = client && ready
+                return (
+                  <DeviceRow key={id} icon={PhoneIcon} name={name}
+                    badge={<>
+                      <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
+                      {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
+                    </>}
+                    detail={<>
+                      {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
+                        : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
+                      {joined && !client && ` · ${t('只能连接这台电脑')}`}
+                    </>}
+                    editor={client && renameEditor(client)}
+                    menu={(removable || paired) && <>
+                      {removable && renameItem(client)}
+                      {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
+                        if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
+                        else setConfirming({ id, action: 'workbench' })
+                      }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
+                      <MenuSeparator />
+                      {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
+                    </>}
+                    confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
+                      text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，并使用 HTTPS 地址访问。')}
+                      onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
+                      : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
+                        text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
+                          : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
+                            : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
+                        onConfirm={() => changePhone(async () => {
+                          if (removable) await call('account.removeMember', { memberId: client.memberId })
+                          else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
+                        })} />} />
+                )
+              })}
+            </ul>
+            <SwitchField label={t('允许本人已配对的手机在项目中打开终端')} checked={terminalEnabled} disabled={busy} onChange={onTerminalChange} />
+          </section>
+        )}
+      </div>
 
       {ready && status.candidates.length > 0 && (
         <section className="space-y-2" aria-label={t('可加入的服务器')}>

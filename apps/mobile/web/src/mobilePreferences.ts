@@ -6,11 +6,12 @@ import {
 import { useLayoutEffect, useState } from 'react'
 import { create } from 'zustand'
 import { callDevice } from './client'
+import { initialSystemDark, mobilePreferencesKey, parseTheme, type MobileTheme } from './initialTheme'
 import { getWindowNativePort } from './native'
 import { parseTerminalGpu, type TerminalGpuAcceleration } from './terminalGpu'
 
-/** 与电脑版主题一致：深色（默认）、灰色、浅色。 */
-export type MobileTheme = 'dark' | 'gray' | 'light'
+export { parseTheme, type MobileTheme } from './initialTheme'
+
 /** 图片压缩档位：高压缩体积最小，低压缩画质最好。 */
 export type ImageCompression = 'high' | 'medium' | 'low'
 export const IMAGE_COMPRESSIONS: readonly ImageCompression[] = ['high', 'medium', 'low']
@@ -40,7 +41,6 @@ type MobilePreferences = {
   terminalSendKey: 'newline' | 'send'
 }
 
-const storageKey = 'qn.mobile.preferences'
 /**
  * 选择存在 runningSendMode 字段：旧版把当时的默认值「引导」写进过 runningSend，不能当作用户的选择。
  */
@@ -65,16 +65,10 @@ export function parseImageCompression(value: unknown): ImageCompression {
   return IMAGE_COMPRESSIONS.find((item) => item === value) ?? defaults.imageCompression
 }
 
-/** 旧版存过「石墨灰」（graphite）和「跟随系统」（system）：前者并入灰色，后者回到默认深色。 */
-export function parseTheme(value: unknown): MobileTheme {
-  if (value === 'gray' || value === 'graphite') return 'gray'
-  return value === 'light' ? 'light' : defaults.theme
-}
-
 function readPreferences(): MobilePreferences {
   if (typeof window === 'undefined') return defaults
   try {
-    const value: Partial<Record<keyof MobilePreferences | 'runningSendMode', unknown>> | null = JSON.parse(window.localStorage.getItem(storageKey) ?? 'null')
+    const value: Partial<Record<keyof MobilePreferences | 'runningSendMode', unknown>> | null = JSON.parse(window.localStorage.getItem(mobilePreferencesKey) ?? 'null')
     return {
       theme: parseTheme(value?.theme),
       followSystemDark: value?.followSystemDark === true,
@@ -109,7 +103,7 @@ export const useMobilePreferences = create<MobilePreferences & {
     set(next)
     try {
       const { runningSend: runningSendMode, ...rest } = next
-      window.localStorage.setItem(storageKey, JSON.stringify({ ...rest, runningSendMode }))
+      window.localStorage.setItem(mobilePreferencesKey, JSON.stringify({ ...rest, runningSendMode }))
       return true
     } catch {
       return false
@@ -131,8 +125,17 @@ export function useMobileAppearance(grouped = false) {
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
-  const [systemDark, setSystemDark] = useState(false)
+  const [systemDark, setSystemDark] = useState(initialSystemDark)
   const effectiveTheme = followSystemDark && systemDark ? 'dark' : theme
+
+  useLayoutEffect(() => {
+    try {
+      // 保存手选值，避免把系统临时切到的深色当作下次启动的固定主题。
+      getWindowNativePort()?.setLaunchTheme?.(theme, followSystemDark)
+    } catch {
+      // 原生启动底色同步失败时，页面主题仍然可用。
+    }
+  }, [theme, followSystemDark])
 
   useLayoutEffect(() => {
     if (getWindowNativePort()) {

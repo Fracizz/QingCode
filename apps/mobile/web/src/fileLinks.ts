@@ -1,5 +1,5 @@
 import {
-  sandboxFilePath, findPathsInText as findFilePaths, isAbsolutePath, isDrivePath, isFileWithLineSuffix,
+  sandboxFilePath, findPathsInText as findFilePaths, isAbsolutePath, isDrivePath, isFileWithLineSuffix, isHomePath,
   joinPath, normalizePath, parseFileHref as parseHref, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, unwrapFileHref, type FileLocation, type PathMatch,
 } from '@qn/codex-client'
 
@@ -22,7 +22,8 @@ export function parseFileHref(href: string, cwd: string): FileLocation | null {
 export function resolvePath(path: string, cwd: string): string {
   const value = path.trim()
   if (!value) return ''
-  if (isAbsolutePath(value) || /^~[\\/]/.test(value) || !cwd.trim()) return normalizePath(value)
+  if (isHomePath(value)) return value
+  if (isAbsolutePath(value) || !cwd.trim()) return normalizePath(value)
   return joinPath(cwd, value)
 }
 

@@ -460,9 +460,10 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         patchSide(key, { busy: false, error: friendlyError(err, t('重新开始侧聊失败')) })
       }
     },
-    endSideChat: async (discardUnsent = false, branch = 'keep') => {
+    endSideChat: async (discardUnsent = false, branch = 'keep', sideKey) => {
       const state = get()
-      const key = currentSideKey(state)
+      const key = sideKey ?? currentSideKey(state)
+      if (sideOwnerKey(key) !== currentChatKey(state)) return
       const side = state.sideChats[key]
       if (!side || state.threadChanges.has(pendingSendKey(parentAddress(side)))) return
       const { targetId, agent, threadId } = side

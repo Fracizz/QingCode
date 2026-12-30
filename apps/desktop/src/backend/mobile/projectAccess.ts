@@ -3,6 +3,7 @@ import path from 'node:path'
 import { imageDataUrl, isHtmlPath, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
+import { mobileThumbnail } from './imageThumbnail'
 import { legacyProjectPreview } from './legacyProjectPreview'
 
 type RecordValue = Record<string, unknown>
@@ -15,7 +16,7 @@ const MOBILE_IMAGE_BYTES = 5 * 1024 * 1024
 export async function mobileSandboxImage(
   invoke: (method: string, params: unknown) => Promise<unknown>,
   raw: unknown,
-): Promise<string> {
+): Promise<string | { thumbnail: string | null }> {
   if (!isRecord(raw) || typeof raw.targetId !== 'string' || !raw.targetId || typeof raw.url !== 'string') {
     throw new RouterError('invalid_params', '图片预览缺少目标或地址')
   }
@@ -29,6 +30,10 @@ export async function mobileSandboxImage(
   if (!isRecord(result) || result.encoding !== 'base64' || result.truncated !== false ||
       typeof result.content !== 'string' || !result.content) {
     throw new RouterError('protocol', '目标机返回的图片内容无效')
+  }
+  // 小图直接复用原图，既保留透明度和动图，也省去点开时的第二次请求。
+  if (raw.thumbnail === true && result.content.length > 64 * 1024) {
+    return { thumbnail: await mobileThumbnail(result.content) }
   }
   return imageDataUrl(result.content, path)
 }

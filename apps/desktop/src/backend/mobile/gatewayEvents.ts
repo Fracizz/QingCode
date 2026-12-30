@@ -4,6 +4,7 @@ import type { Writable } from 'node:stream'
 import { constants, createGzip } from 'node:zlib'
 import { MAX_FRAME_BYTES, type JsonRpcId } from '@qn/protocol'
 import { GZIP_LEVEL, acceptsGzip, clientIp, isHubRequest } from './gatewayHttp'
+import { MobileTraffic, countResponse } from './gatewayTraffic'
 import type { DeviceStore } from './pairing'
 
 export const EVENT_HEARTBEAT_MS = 20_000
@@ -44,6 +45,7 @@ type EventClient = {
 }
 
 export class MobileEventStreams {
+  readonly traffic = new MobileTraffic()
   private readonly eventClients = new Set<EventClient>()
 
   constructor(
@@ -62,6 +64,7 @@ export class MobileEventStreams {
     res.setHeader('Connection', 'keep-alive')
     res.setHeader('X-Accel-Buffering', 'no')
     const hub = isHubRequest(req)
+    this.traffic.track(deviceId, res, hub, 'events')
     res.setHeader('X-QingCode-Link-Route', hub ? 'hub' : 'lan')
     const client: EventClient = {
       deviceId,
@@ -104,6 +107,7 @@ export class MobileEventStreams {
     gzip.on('error', () => res.destroy())
     res.once('close', () => gzip.destroy())
     gzip.pipe(res)
+    gzip.on('data', (chunk: Buffer) => countResponse(res, chunk.length))
     return gzip
   }
 
@@ -116,7 +120,7 @@ export class MobileEventStreams {
   }
 
   /** 回放占用这台设备的当前流，其余设备和其它 Agent 继续接收实时事件。 */
-  async replay<T extends { lastSeq: number; truncated: boolean; accessModes: boolean; pendingInteractionIds?: JsonRpcId[] }>(
+  async replay<T extends { instance?: string; sinceSeq?: number; lastSeq: number; truncated: boolean; accessModes: boolean; pendingInteractionIds?: JsonRpcId[] }>(
     deviceId: string, eventClient: string | undefined, targetId: string, agent: string,
     run: (send: (event: GatewayEvent) => Promise<void>, signal: AbortSignal) => Promise<T | null>,
   ): Promise<T | null> {
@@ -139,7 +143,7 @@ export class MobileEventStreams {
       signal.throwIfAborted()
       // 等待时其它 Agent 也可能写到同一条流，恢复后要重新检查。
       while (client.out.writableNeedDrain) await waitWritable()
-      client.out.write(line)
+      this.writeBody(client, line)
       sent = true
     }
     let offset = 0
@@ -166,7 +170,7 @@ export class MobileEventStreams {
         const { lastSeq, truncated, accessModes, pendingInteractionIds } = result
         // 带上接入结果：慢网下 HTTP 回包可能先超时，手机仍能凭这条事件完成接入。
         this.writeEvent(client, { name: 'mobile.replay.complete', payload: {
-          targetId, agent, lastSeq, truncated, accessModes, pendingInteractionIds,
+          targetId, agent, lastSeq, truncated, accessModes, pendingInteractionIds, instance: result.instance, sinceSeq: result.sinceSeq,
         } })
       }
       return result
@@ -256,6 +260,11 @@ export class MobileEventStreams {
     }
   }
 
+  private writeBody(client: EventClient, line: string): void {
+    if (client.out === client.res) countResponse(client.res, Buffer.byteLength(line))
+    client.out.write(line)
+  }
+
   private writeLine(client: EventClient, line: string, bytes: number, limit: number): void {
     if (client.closed || client.out.writableEnded) {
       this.closeClient(client)
@@ -273,7 +282,7 @@ export class MobileEventStreams {
       return
     }
     try {
-      client.out.write(line)
+      this.writeBody(client, line)
     } catch {
       this.closeClient(client)
     }
@@ -283,7 +292,7 @@ export class MobileEventStreams {
     if (client.closed) return
     if (lastEvent && !client.out.writableEnded) {
       try {
-        client.out.write(`${JSON.stringify(lastEvent)}\n`)
+        this.writeBody(client, this.serialize(lastEvent))
       } catch {
         // 连接可能已断开。
       }
