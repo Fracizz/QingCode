@@ -154,7 +154,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
 
   return (
     <Modal
-      icon={<Logo size={40} />}
+      icon={<Logo size={40} className="qn-update-logo" />}
       title={update ? t('QingCode {version} 可更新', { version: update.version }) : t('软件更新')}
       description={update ? <>
         {details}
