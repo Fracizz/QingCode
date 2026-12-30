@@ -46,6 +46,7 @@ export type MobileGatewayOptions = {
   router: RouterGateway
   devices: DeviceStore
   getPairingCode: () => Promise<string | null>
+  getHubWebPassword?: () => Promise<string | null>
   desktopName: string
   version: string
   now?: () => number
@@ -585,29 +586,31 @@ export class MobileGateway {
 
     const body = await readJsonBody(req, this.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', '配对请求格式不正确')
-    let password: string | null
-    try {
-      password = hub
-        ? (this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null)
-        : await this.options.getPairingCode()
-    } catch {
-      return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
+    const candidate = typeof body.code === 'string' ? body.code : ''
+    const activeCode = hub && this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null
+    // Keep the single-use path synchronous until consumption, even during a password lockout.
+    const singleUse = activeCode !== null && constantTimeEqual(candidate, activeCode)
+    let authenticated = singleUse
+    if (!singleUse && (!hub || origin)) {
+      if (this.rejectLockedPair(req, res, ip, this.now())) return
+      try {
+        const password = hub ? await this.options.getHubWebPassword?.() : await this.options.getPairingCode()
+        if (!password && !hub) return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
+        authenticated = !!password && constantTimeEqual(candidate, password)
+      } catch {
+        return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
+      }
+    } else if (!activeCode) {
+      return sendError(res, 401, 'pair_failed', '配对信息已使用或已过期，请在电脑上重新生成')
     }
-    if (!password) {
-      if (hub) return sendError(res, 401, 'pair_failed', '配对信息已使用或已过期，请在电脑上重新生成')
-      return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
-    }
-    // 读取请求体和密码期间可能有其他配对请求完成，须在校验前重新读取同一来源的计数。
+    // Another request may have reached the failure limit while the secret was being read.
     const now = this.now()
-    if (!hub && this.rejectLockedPair(req, res, ip, now)) return
+    if (!singleUse && this.rejectLockedPair(req, res, ip, now)) return
     const fingerprint = hub ? this.hub?.fingerprint : this.fingerprint
     if (!fingerprint || (origin && body.fingerprint !== undefined && normalizeFingerprint(body.fingerprint) !== fingerprint)) {
       return sendError(res, 409, 'fingerprint', '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
     }
-    const candidate = typeof body.code === 'string' ? body.code : ''
-    if (!constantTimeEqual(candidate, password)) {
-      // 中继不传真实 IP。不同手机共享失败计数时，不能让错误请求锁死合法的一次性随机码。
-      if (hub && this.rejectLockedPair(req, res, ip, now)) return
+    if (!authenticated) {
       if (now >= this.nextFailureSweep) {
         for (const [source, state] of this.failures) {
           if (!normalizePairFailure(state, now)) this.failures.delete(source)
@@ -616,10 +619,11 @@ export class MobileGateway {
       }
       this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
       if (this.rejectLockedPair(req, res, ip, now)) return
+      if (hub && origin) return sendError(res, 401, 'pair_failed', '网页版密码错误或一次性配对码无效')
       return sendError(res, 401, 'pair_failed', hub ? '配对信息已使用或已过期，请在电脑上重新生成' : '配对密码错误')
     }
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
-    if (hub) this.hubCode = null
+    if (singleUse) this.hubCode = null
     this.failures.delete(ip)
     const created = await this.options.devices.add({ name: body.deviceName, ip, now, browser: !!origin })
     if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin, hub), { 'Set-Cookie': webCookie(created.token, origin) })

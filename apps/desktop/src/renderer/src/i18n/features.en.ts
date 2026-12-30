@@ -5,6 +5,7 @@ export default {
   '适用智能体': 'Enabled agents',
   '关闭某个智能体后，它的发送和回复都不再翻译。': 'Turning an agent off disables translation of both outgoing messages and replies for that agent.',
   '{agent} 消息翻译': 'Translate messages for {agent}',
+  '消息翻译（beta）': 'Message translation (beta)',
   '更新目标机服务后可按智能体配置翻译。': 'Update the target service to control translation for each agent.',
   '为每台目标机配置消息、对话标题和智能体回复的翻译。': 'Configure translation of outgoing messages, chat titles and agent replies for each target.',
   '连接目标机后即可配置翻译服务。': 'Connect to the target to configure translation.',

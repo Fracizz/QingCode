@@ -56,8 +56,8 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
     event.preventDefault()
     const browser = getGateway().browser
     if (busy || retryAfter || !browser) return
-    if (!isValidPairingCode(code)) {
-      setError(t('配对密码需为 6–20 位且不含空白字符'))
+    if (hub ? Array.from(code).length < 6 : !isValidPairingCode(code)) {
+      setError(hub ? t('网页版密码至少需要 6 个字符') : t('配对密码需为 6–20 位且不含空白字符'))
       return
     }
     setSaving(true)
@@ -88,11 +88,12 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
         {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
         {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
           onClose={busy ? undefined : () => { setImported(null); setCode(''); setError(null) }} />}
-        <Field label={hub ? t('一次性配对码') : t('配对密码')} hint={hub
-          ? t('在电脑端「我的设备 → 网页版访问」点「配对浏览器」，再在下方导入连接信息。')
+        {hub && location.protocol === 'http:' && <Note tone="warn" message={t('HTTP 会明文传输密码和配对码。公网访问建议使用 HTTPS。')} />}
+        <Field label={hub ? t('网页版密码或一次性配对码') : t('配对密码')} hint={hub
+          ? t('在电脑端「我的设备 → 网页版访问」设置密码，或点「配对浏览器」后在下方导入连接信息。')
           : t('就是你在电脑端「设置 → 远程访问」里设的密码，忘了可以在那里重新设。')}>
           <input className="qn-input" name="code" type="password" autoComplete="off" autoCapitalize="none"
-            spellCheck={false} required minLength={6} maxLength={20} disabled={busy} value={code}
+            spellCheck={false} required minLength={hub ? undefined : 6} maxLength={hub ? undefined : 20} disabled={busy} value={code}
             onChange={(event) => { setCode(event.target.value); setError(null) }} />
         </Field>
         {pairingError && <div role="alert"><Note tone="error" message={pairingError} /></div>}

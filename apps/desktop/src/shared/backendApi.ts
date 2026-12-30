@@ -205,6 +205,7 @@ export type MobileSettings = {
   webHttpAddresses?: string[]
   port: number
   hasPassword: boolean
+  hasHubWebPassword?: boolean
   publicAddresses: string[]
   lanAddresses: string[]
   fingerprint: string
@@ -219,6 +220,7 @@ export type MobileSettingsInput = {
   webHttpEnabled?: boolean
   port?: number
   password?: string
+  hubWebPassword?: string | null
   publicAddresses?: string[]
 }
 export type MobileDevice = {

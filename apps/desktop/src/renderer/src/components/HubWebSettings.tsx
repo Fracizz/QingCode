@@ -4,6 +4,7 @@ import { Copy, ExternalLink, Globe, Laptop, QrCode, Smartphone } from 'lucide-re
 import type { HubDevice, HubStatus } from '../../../shared/backendApi'
 import { WORKBENCH_PATH } from '../../../shared/workbench'
 import { copyText } from '../lib/clipboard'
+import { useMobile } from '../store/mobile'
 import { ConnectionQr } from './ConnectionQr'
 import { Badge } from './ui'
 
@@ -50,6 +51,44 @@ function WebLink({ desktop, link }: { desktop: boolean; link: string }) {
   )
 }
 
+function HubWebPassword() {
+  const configured = useMobile((state) => state.settings?.hasHubWebPassword)
+  const busy = useMobile((state) => state.busy !== null)
+  const save = useMobile((state) => state.save)
+  const [draft, setDraft] = useState<string | null>(null)
+  const valid = draft !== null && Array.from(draft).length >= 6
+
+  async function update(password: string | null) {
+    if (await save({ hubWebPassword: password })) setDraft(null)
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-ui text-qn-text">{t('网页版密码')}</span>
+        {draft === null && <button type="button" className="qn-button-subtle qn-button-sm ml-auto"
+          disabled={busy} onClick={() => setDraft('')}>{configured ? t('修改密码') : t('设置密码')}</button>}
+      </div>
+      {draft !== null && <>
+        <form className="flex flex-wrap items-center gap-1.5" onSubmit={(event) => {
+          event.preventDefault()
+          if (!busy && valid) void update(draft)
+        }}>
+          <input className="qn-input min-w-0 flex-[1_1_12rem]" type="password" autoComplete="new-password"
+            aria-label={t('网页版密码')} placeholder={t('至少 6 个字符，类型不限')} disabled={busy}
+            value={draft} onChange={(event) => setDraft(event.target.value)} />
+          <button type="submit" className="qn-button qn-button-sm" disabled={busy || !valid}>{t('保存密码')}</button>
+          {configured && <button type="button" className="qn-button-subtle qn-button-sm" disabled={busy}
+            onClick={() => void update(null)}>{t('移除密码')}</button>}
+          <button type="button" className="qn-button-subtle qn-button-sm" disabled={busy} onClick={() => setDraft(null)}>{t('取消')}</button>
+        </form>
+        {draft && !valid && <p role="alert" className="text-qn-warn">{t('网页版密码至少需要 6 个字符')}</p>}
+        <p>{t('仅用于这台电脑的 Hub 网页登录。修改或移除密码不会退出已登录的浏览器。')}</p>
+      </>}
+    </div>
+  )
+}
+
 export function HubWebSettings({ status, device, busy, onPair, pairing, count, online, children }: {
   status: HubStatus
   device?: HubDevice
@@ -77,11 +116,12 @@ export function HubWebSettings({ status, device, busy, onPair, pairing, count, o
       </div>
       {reason ? <p className="select-text break-words">{reason}</p> : usingProxy
         ? <p>{t('需自行配置同域名 HTTPS 反代，保留 Host 并设置 X-Forwarded-Proto 为 https。')}</p>
-        : origin.startsWith('http:') && <p className="text-qn-warn">{t('HTTP 会明文传输配对信息和会话内容。公网访问建议自行反代 HTTPS。')}</p>}
+        : origin.startsWith('http:') && <p className="text-qn-warn">{t('HTTP 会明文传输密码、配对信息和会话内容。公网访问建议自行反代 HTTPS。')}</p>}
+      <HubWebPassword />
       <WebLink key={'mobile' + origin} desktop={false} link={origin && origin + '/web/'} />
       <WebLink key={'desktop' + origin} desktop link={origin && origin + WORKBENCH_PATH} />
       {origin && <>
-        <p>{t('首次打开请导入一次性配对信息。使用电脑网页版还需在浏览器设备菜单中允许使用完整工作台。')}</p>
+        <p>{t('可用网页版密码登录，也可导入一次性配对信息。使用电脑网页版还需在浏览器设备菜单中允许使用完整工作台。')}</p>
         {pairing || <button type="button" disabled={busy} className="qn-button-subtle qn-button-sm" onClick={onPair}>{t('配对浏览器')}</button>}
       </>}
       <p className="font-medium text-qn-text">{t('浏览器设备（{online}/{count} 在线）', { online, count })}</p>

@@ -82,6 +82,29 @@ describe('设置纯逻辑', () => {
     }
   })
 
+  it('accepts any six or more Unicode characters for the independent Hub web password', async () => {
+    for (const hubWebPassword of ['123456', '  汉字🙂!', ' '.repeat(6), 'a'.repeat(100), null]) {
+      expect(validateSettingsPatch({ hubWebPassword })).toEqual({ hubWebPassword })
+    }
+    for (const hubWebPassword of ['', '12345', '1234🙂', 123456, false]) {
+      expect(() => validateSettingsPatch({ hubWebPassword })).toThrow(RouterError)
+    }
+    const userData = await mkdtemp(join(tmpdir(), 'qn-hub-web-password-'))
+    tempDirs.push(userData)
+    const store = new MobileSettingsStore(userData, cipher)
+    await store.setPassword('direct123')
+    const password = '  密码🙂!' + 'a'.repeat(60) + ' '
+    await store.setHubWebPassword(password)
+    const restored = new MobileSettingsStore(userData, cipher)
+    expect(await restored.passwordStatus()).toEqual({ hasHubWebPassword: true, hasPassword: true })
+    expect(await restored.getHubWebPassword()).toBe(password)
+    expect(await readFile(join(userData, 'secrets.json'), 'utf8')).not.toContain(password)
+    await expect(restored.setHubWebPassword('short')).rejects.toThrow(RouterError)
+    await restored.setHubWebPassword(null)
+    expect(await store.getHubWebPassword()).toBeNull()
+    expect(await store.getPassword()).toBe('direct123')
+  })
+
   it('只列非内部 IPv4 并去重', () => {
     const interfaces = {
       eth0: [
@@ -104,7 +127,7 @@ describe('MobileSettingsStore', () => {
   it('设置文件不含明文，配对密码经注入的 cipher 保存与读取', async () => {
     const userData = await tempDir()
     const store = new MobileSettingsStore(userData, cipher)
-    expect(await store.hasPassword()).toBe(false)
+    expect((await store.passwordStatus()).hasPassword).toBe(false)
     expect(await store.getPassword()).toBeNull()
 
     await store.setPassword('Pair.Code!')
@@ -115,7 +138,7 @@ describe('MobileSettingsStore', () => {
       webHttpEnabled: true,
       publicAddresses: ['frp.example.com:7001'],
     })
-    expect(await store.hasPassword()).toBe(true)
+    expect((await store.passwordStatus()).hasPassword).toBe(true)
     expect(await store.getPassword()).toBe('Pair.Code!')
     expect(await store.read()).toEqual({
       enabled: false,

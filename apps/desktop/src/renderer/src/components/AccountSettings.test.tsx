@@ -624,6 +624,26 @@ it.each([
   expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
 })
 
+it('configures a separate web password even before the Hub publishes a web address', async () => {
+  hub = sharing
+  others['mobile.saveSettings'] = { hasHubWebPassword: true }
+  await render()
+  await click('设置密码')
+  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="网页版密码"]')!
+  await type(field(), '1234🙂')
+  expect(button('保存密码')?.disabled).toBe(true)
+  const password = '  密码🙂!' + 'a'.repeat(30) + ' '
+  await type(field(), password)
+  await click('保存密码')
+  expect(calls('mobile.saveSettings')).toEqual([{ hubWebPassword: password }])
+  await click('修改密码')
+  expect(field().value).toBe('')
+  others['mobile.saveSettings'] = { hasHubWebPassword: false }
+  await click('移除密码')
+  expect(calls('mobile.saveSettings').at(-1)).toEqual({ hubWebPassword: null })
+  expect(button('设置密码')).toBeTruthy()
+})
+
 it('opens both web apps on the published IP address', async () => {
   const origin = 'http://203.0.113.10:16003'
   hub = { ...sharing, web: { origin, httpOrigin: origin, ip: true } }

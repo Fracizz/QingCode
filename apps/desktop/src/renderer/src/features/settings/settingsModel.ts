@@ -421,7 +421,7 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
-  { id: 'translation', label: t('消息翻译'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
+  { id: 'translation', label: t('消息翻译（beta）'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
   { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 订阅额度和历史用量'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词

@@ -1,7 +1,10 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
-  '一次性配对码': 'One-time pairing code',
-  '在电脑端「我的设备 → 网页版访问」点「配对浏览器」，再在下方导入连接信息。': 'On your computer, choose My devices → Web access → Pair browser. Import the connection details below.',
+  '网页版密码至少需要 6 个字符': 'The web password must be at least 6 characters long',
+  'HTTP 会明文传输密码和配对码。公网访问建议使用 HTTPS。': 'HTTP sends passwords and pairing codes in clear text. Use HTTPS for public access.',
+  '网页版密码错误或一次性配对码无效': 'Incorrect web password or invalid one-time pairing code',
+  '网页版密码或一次性配对码': 'Web password or one-time pairing code',
+  '在电脑端「我的设备 → 网页版访问」设置密码，或点「配对浏览器」后在下方导入连接信息。': 'On your computer, open My devices → Web access. Set a password or choose Pair browser and import the details below.',
   '长按 1 秒后拖动调整输入框高度': 'Press and hold for 1 second, then drag to resize the message box',
   '输入到网页': 'Type into page',
   '网页退格': 'Backspace',

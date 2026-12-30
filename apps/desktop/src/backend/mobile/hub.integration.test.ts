@@ -114,6 +114,27 @@ async function checkHttp(service: MobileService, info: PairingInfo, proxy: boole
   const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
   const body = { code: pairing.code, deviceName: 'Browser', fingerprint: info.fp }
   await json(await call('/web/session', body, { Origin: 'https://wrong.example' }), 403)
+  const password = '  任意密码🙂' + '1'.repeat(25) + ' '
+  const login = (code: string) => call('/web/session', { code, deviceName: 'Browser' })
+  await json(await login(password), 401)
+  const settings = await service.saveSettings({ hubWebPassword: password })
+  expect(settings.hasHubWebPassword).toBe(true)
+  expect(JSON.stringify(settings)).not.toContain(password)
+  await json(await open(info, '/pair', { code: password }), 401)
+  await json(await login(password.trim()), 401)
+  const loggedIn = await login(password)
+  const browser = await json(loggedIn) as { id: string; workbench: string }
+  expect(browser.workbench).toBe('denied')
+  expect(loggedIn.headers['set-cookie']![0]).toContain('HttpOnly')
+  await service.saveSettings({ hubWebPassword: '123456' })
+  await json(await login(password), 401)
+  await json(await login('123456'))
+  expect((await service.saveSettings({ hubWebPassword: null })).hasHubWebPassword).toBe(false)
+  await json(await login('123456'), 401)
+  await json(await call('/web/session', undefined, {
+    Cookie: loggedIn.headers['set-cookie']![0]!.split(';')[0]!, 'X-QingCode-Device': browser.id,
+  }))
+  // The previously issued code must still work exactly once.
   const response = await call('/web/session', body)
   const session = await json(response) as { id: string; workbench: string }
   expect(session.workbench).toBe('denied')
