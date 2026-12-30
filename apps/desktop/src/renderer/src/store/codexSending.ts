@@ -1,6 +1,6 @@
 import {
   acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
-  isMessageDeliveryUnconfirmed, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
+  isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
   editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
   continuationMessageId, requestSubagents, sessionStatus,
   sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
@@ -158,7 +158,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     }
   }
 
-  async function flushPending(chat: ChatAddress, retry = false): Promise<void> {
+  async function flushPending(chat: ChatAddress, retry = false, originalId?: number): Promise<void> {
     const key = pendingSendKey(chat)
     const state = get()
     if (state.threadChanges.has(key)) return
@@ -175,6 +175,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     const next = state.pendingSends[key]?.[0]
     if (!session?.opened || !view || !next || submitting.has(key) || holdingPending.has(next.id)) return
     if (session.openedConfig?.directory !== configDirFor(chat.targetId, chat.agent)) return
+    if (originalId !== undefined && (next.id !== originalId || !isQueuedTranslationFailure(next.error))) return
     // 因上一轮中断或失败暂停的队列，在之后有一轮正常完成（用户继续或会话恢复）时自动恢复。
     const resumed = next.error === t('上一轮未完成，队列已暂停') && view.status === 'idle' && view.activity === 'completed'
     if (view.status === 'running' || (!retry && !resumed && (view.status !== 'idle' || next.error))) return
@@ -185,7 +186,7 @@ export function createCodexSending({ get, set }: CodexStore, {
     if (pendingUser) addPendingUser(session.key, chat.threadId, pendingUser)
     else setCompacting(key, true)
     try {
-      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser, undefined, lateQueue(chat, next))
+      if (pendingUser) await startTurn(session, chat.threadId, next.input, next.overrides, pendingUser, undefined, lateQueue(chat, next), originalId !== undefined)
       else await startQueuedCompaction(session, chat.threadId, next.compactInstructions)
       updatePending(chat, (list) => list.filter((item) => item.id !== next.id))
     } catch (err) {
@@ -546,9 +547,9 @@ export function createCodexSending({ get, set }: CodexStore, {
       void flushPending(chat)
     },
 
-    retryPendingSend: (chat) => {
+    retryPendingSend: (chat, originalId) => {
       void ensureOpen(chat.targetId, chat.agent).then((ok) => {
-        if (ok) void flushPending(chat, true)
+        if (ok) void flushPending(chat, true, originalId)
         else pausePending(chat, t('连接未就绪，请重新连接后继续'))
       })
     },

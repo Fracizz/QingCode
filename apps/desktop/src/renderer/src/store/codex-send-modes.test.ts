@@ -176,6 +176,26 @@ describe('聊天发送方式', () => {
     expect(methods()).toEqual(['turn/interrupt', 'turn/start', 'turn/start'])
   })
 
+  it('retries only the selected failed translation as original and leaves later messages unchanged', async () => {
+    const { send, retryPendingSend } = useCodex.getState()
+    await send('原文', chat)
+    await send('下一条', chat)
+    backend.send.mockImplementationOnce((agent, { id }) => receive(agent, {
+      id, error: { code: -32000, message: '翻译失败，未发送。翻译服务请求失败 (HTTP 402)', data: { code: 'translation_failed' } },
+    }))
+    notifyTurn('turn/completed', 'active', 'completed')
+    await vi.waitFor(() => expect(pending()[0]?.error).toContain('402'))
+    retryPendingSend(chat, pending()[1]!.id)
+    await Promise.resolve()
+    expect(methods()).toEqual(['turn/start'])
+    retryPendingSend(chat, pending()[0]!.id)
+    await vi.waitFor(() => expect(pending()).toHaveLength(1))
+    expect(calls()[1]![1].params).toMatchObject({ qingcodeSkipTranslation: true, input: [{ text: '原文' }] })
+    notifyTurn('turn/completed', calls()[1]![1].id, 'completed')
+    await vi.waitFor(() => expect(pending()).toHaveLength(0))
+    expect(calls()[2]![1].params).not.toHaveProperty('qingcodeSkipTranslation')
+  })
+
   it('失败后暂停队列，显式继续才派发', async () => {
     await useCodex.getState().send('等候', chat)
     notifyTurn('turn/completed', 'active', 'failed')

@@ -359,3 +359,59 @@ it.each([true, false])('关于页默认跟随 Beta 通道 %s，三个开关可�
     vi.unstubAllGlobals()
   }
 })
+
+it('shows translation progress in its action and opens fetched models outside the settings layout', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  const previousTargets = useTargets.getState()
+  useSettings.setState({ load: async () => {} })
+  useTargets.setState({
+    loaded: true,
+    selectedId: 'local',
+    targets: [LOCAL_TARGET, { id: 'remote', kind: 'ssh', name: 'Remote', host: 'dev.test', port: 22, username: 'user', auth: { kind: 'agent' } }],
+    states: { remote: { id: 'remote', state: 'ready' } },
+  })
+  useSettingsDialog.setState({ open: true, section: 'translation', targetId: 'remote' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(button => button.textContent === label)!
+  const profile = { model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
+    replyChinese: false, canConfigure: true, configured: true }
+  const rpc = vi.mocked(call)
+  let resolve!: (models: string[]) => void
+  const models = new Promise<string[]>(done => { resolve = done })
+  rpc.mockResolvedValueOnce(profile).mockReturnValueOnce(models).mockResolvedValueOnce({ ...profile, enabled: false, model: 'hy4' })
+  try {
+    await act(() => root.render(<SettingsPage />))
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.read' }))
+    expect(host.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
+    const fetch = find('获取模型')
+    await act(() => fetch.click())
+    expect(fetch.querySelector('.animate-spin')).toBeTruthy()
+    expect(find('测试翻译').querySelector('.animate-spin')).toBeNull()
+    expect(host.querySelectorAll('.animate-spin')).toHaveLength(1)
+    await act(async () => resolve(['old', 'hy4']))
+    const options = document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')
+    expect(options).toHaveLength(2)
+    expect(host.contains(options[0]!)).toBe(false)
+    await act(() => options[1]!.click())
+    await act(() => find('手动输入').click())
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('hy4')
+    await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="自动翻译总开关"]')!.click())
+    await act(() => find('保存').click())
+    expect(rpc).toHaveBeenLastCalledWith('server.req', {
+      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4' }),
+    })
+    expect(host.textContent).toContain('翻译设置已保存')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    vi.unstubAllGlobals()
+  }
+})

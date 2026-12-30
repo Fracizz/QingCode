@@ -11,6 +11,8 @@ import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
 import { imagePlaceholder, type Attachment } from '../lib/attachments'
+import { openSettings } from '../features/settings/dialogState'
+import { isWebWorkbench } from '../lib/webWorkbench'
 import { useSetting } from '../features/settings/settingsStore'
 import { AccessModePicker } from '../features/access/AccessModePicker'
 import { ProjectTrustButton } from '../features/access/ProjectTrustButton'
@@ -525,6 +527,7 @@ export function Composer({
             <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
               {!terminalScope && targetId && translationSupported && <TranslationButton key={JSON.stringify([targetId, agent, threadId])}
+                onConfigure={isWebWorkbench() ? undefined : () => openSettings('translation', targetId)}
                 scope={{ agent, threadId: threadId ?? undefined }}
                 request={(method, params) => call('server.req', { targetId, method, params })}
                 subscribe={load => onServerEvt('translation.changed', id => { if (id === targetId) load() })}

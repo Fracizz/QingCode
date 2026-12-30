@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, errorDisplayText, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, isUnfinishedForkPoint, parseAsyncQuestionReply,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, errorDisplayText, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, isQueuedTranslationFailure, isUnfinishedForkPoint, parseAsyncQuestionReply,
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
   type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t,
 } from '@qn/codex-client'
@@ -167,11 +167,12 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
     const images = draft.images.map((image) => ({ ...image, mime: image.dataUrl.slice(5).split(/[;,]/, 1)[0]! }))
     setEdit({ id, text: draft.text, initial: draft.text, images, initialImages: images })
   }
-  const sendFirst = async (unpausedId?: string) => {
+  const sendFirst = async (unpausedId?: string, originalId?: string) => {
     if (!first || resumingId) return
     setResumingId(first.id)
     try {
-      if (restoreArchived) await retry(undefined, true)
+      if (originalId) await retry(undefined, false, originalId)
+      else if (restoreArchived) await retry(undefined, true)
       else await retry(unpausedId)
     } finally {
       setResumingId(null)
@@ -189,6 +190,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
   }
   const queueBusy = !!(resumingId || steeringId || edit || destination)
   // 运行中可以解除暂停，等本轮结束再发。恢复归档仍需先等会话空闲。
+  const translationFailed = isQueuedTranslationFailure(first?.error)
   const canResume = connected && !queueBusy && !(running && restoreArchived)
   return (
     <>
@@ -201,12 +203,15 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
         status={!connected ? <Badge tone="warn">{t('等待重连')}</Badge> : undefined}
         beforeList={
         first?.error && (
-          <div className="mb-1 flex items-center gap-2 text-xs text-qn-warn">
-            {!errorNote.hidden && <span className="min-w-0 flex-1 wrap-anywhere" role="status">
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-qn-warn">
+            {!errorNote.hidden && <span className="min-w-0 grow basis-40 wrap-anywhere" role="status">
               {restoreArchived ? t('对话已归档') : errorDisplayText(describeThreadError(first.error))}
             </span>}
+            {translationFailed && <Button variant="ghost" className="shrink-0 px-2 text-xs"
+              disabled={!canResume || running || waitingForLegacyRelay(first) || first.sending || first.saving}
+              onClick={() => void sendFirst(undefined, first.id)}>{t('按原文发送')}</Button>}
             <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canResume || waitingForLegacyRelay(first) || first.sending || first.saving}
-              onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : t('继续发送')}</Button>
+              onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : translationFailed ? t('重试翻译') : t('继续发送')}</Button>
             {!errorNote.hidden && isUnfinishedForkPoint(first.error) && (
               <button type="button" className="qn-note-action" aria-label={t('复制原始错误')}
                 onClick={(event) => void copyWithFeedback(first.error!, { from: event.currentTarget })}>

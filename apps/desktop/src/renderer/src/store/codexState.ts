@@ -368,7 +368,7 @@ export type CodexState = {
   removePendingSend: (chat: ChatAddress, id: number) => void
   /** 把排队消息移到另一条之前或之后；正在发送的消息保持原位。 */
   movePendingSend: (chat: ChatAddress, id: number, anchorId: number, placement: 'before' | 'after') => void
-  retryPendingSend: (chat: ChatAddress) => void
+  retryPendingSend: (chat: ChatAddress, originalId?: number) => void
   /** 暂停该排队消息的自动发送并返回释放函数；消息正在发送或已被暂停时返回 null。 */
   holdPendingSend: (chat: ChatAddress, id: number) => ((resume?: boolean) => void) | null
   /** 修改排队消息正文、技能和图片；需先 holdPendingSend。 */

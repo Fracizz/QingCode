@@ -35,3 +35,8 @@ export type TranslationRequest = {
 export type TranslationMethod = keyof TranslationRequest
 
 export const OPENCODE_BASE = 'https://opencode.ai/inference/openai/v1'
+export const OPENCODE_GO_BASE = 'https://opencode.ai/inference/go/openai/v1'
+
+export function isOpenCodeTranslation(baseUrl: string): boolean {
+  return baseUrl === OPENCODE_BASE || baseUrl === OPENCODE_GO_BASE
+}

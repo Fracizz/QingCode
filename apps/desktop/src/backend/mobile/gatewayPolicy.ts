@@ -18,7 +18,7 @@ const hasOwn = (value: object, key: string): boolean =>
 
 const THREAD = ['threadId']
 const PAGE = ['threadId', 'cursor', 'limit', 'sortDirection', 'itemsView']
-const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clientUserMessageId']
+const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clientUserMessageId', 'qingcodeSkipTranslation']
 
 // 只转发手机实际构造的字段。运行配置、Agent 权限和认证参数不可由原始 RPC 指定。
 const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
@@ -375,6 +375,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
       method: 'turn/start',
       params: {
         threadId, input, ...(forceDefault ? null : access),
+        ...(params.msg.params.qingcodeSkipTranslation === true ? { qingcodeSkipTranslation: true } : {}),
         ...(typeof clientUserMessageId === 'string' ? { clientUserMessageId } : {}),
         ...(typeof model === 'string' ? { model } : {}),
         ...(typeof effort === 'string' ? { effort } : {}),

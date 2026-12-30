@@ -535,6 +535,12 @@ describe('手机网关纯逻辑', () => {
     expect(({} as Record<string, unknown>).codex).toBeUndefined()
   })
 
+  it('preserves the single-message translation opt-out when applying mobile access overrides', () => {
+    const params = { threadId: 'thread', input: [], qingcodeSkipTranslation: true }
+    const turn = { targetId: 'local', agent: 'codex', accessMode: 'auto', msg: { id: 'turn', method: 'turn/start', params } }
+    expect(mobileTurnParams(turn)).toHaveProperty('msg.params.qingcodeSkipTranslation', true)
+  })
+
   it('按本轮 Agent 核对继承档位，两者不同时省略旧版的统一档位', () => {
     const globalAccessModes = { codex: 'auto', claude: 'default' }
     const settings = { general: { globalAccessModes } }

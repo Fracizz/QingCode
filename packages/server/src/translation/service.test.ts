@@ -1,3 +1,4 @@
+import { OPENCODE_BASE, OPENCODE_GO_BASE } from '@qn/protocol'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -130,7 +131,7 @@ it('rejects bad provider responses without submitting and allows a retry with th
   expect(host.sent).toHaveLength(0)
 })
 
-it('aborts a pending request before dispatch and does not allow later messages to overtake it', async () => {
+it.each(['cancel', 'disable'])('aborts before dispatch on %s and prevents later messages overtaking it', async action => {
   await service.request('translation.configure', 'codex', config, true)
   vi.stubGlobal('fetch', (_url: string, options: RequestInit) => new Promise((_, reject) => {
     options.signal!.addEventListener('abort', () => reject(new Error('cancelled')))
@@ -139,7 +140,8 @@ it('aborts a pending request before dispatch and does not allow later messages t
   host.handleClientMessage(1, send)
   host.handleClientMessage(2, { ...send, id: 3, params: { ...send.params, clientUserMessageId: 'second' } })
   expect(await service.request('translation.read', 'codex', scope, false)).toMatchObject({ pending: true })
-  await service.request('translation.cancel', 'codex', scope, false)
+  if (action === 'cancel') await service.request('translation.cancel', 'codex', scope, false)
+  else await service.request('translation.configure', 'codex', { ...config, enabled: false }, true)
   await vi.waitFor(() => expect(replies).toHaveLength(2))
   expect(host.sent).toEqual([])
 })
@@ -148,7 +150,7 @@ it('uses the workspace catalog and never reuses a saved key for a different serv
   await service.request('translation.configure', 'codex', config, true)
   const fetch = vi.fn().mockResolvedValue(Response.json({ data: [{ id: 'm' }, { id: 'm-free' }, { id: 'image', modalities: { output: ['image'] } }] }))
   vi.stubGlobal('fetch', fetch)
-  expect(await service.request('translation.models', 'codex', defaults, true)).toEqual(['m'])
+  expect(await service.request('translation.models', 'codex', { ...defaults, baseUrl: OPENCODE_BASE }, true)).toEqual(['m'])
   expect(fetch).toHaveBeenCalledWith('https://opencode.ai/inference/v1/models', expect.objectContaining({ headers: { Authorization: 'Bearer test-key' } }))
   await expect(service.request('translation.configure', 'codex', defaults, false)).rejects.toThrow()
   expect(configuration({ ...defaults, baseUrl: 'https://example.com/v1' }, config).apiKey).toBeUndefined()
@@ -234,4 +236,70 @@ it('recovers a pi translation only for an unambiguous native timestamp', () => {
   const ambiguous = messagesToThread(meta, [message, message], ids).items
   expect(ambiguous).toHaveLength(2)
   expect(ambiguous.some(item => item.clientId === id)).toBe(false)
+})
+
+it('applies the master switch before thread overrides and preserves preferences across restarts', async () => {
+  const fetch = vi.fn()
+  vi.stubGlobal('fetch', fetch)
+  await service.request('translation.configure', 'codex', config, true)
+  await service.request('translation.toggle', 'codex', { ...scope, enabled: true }, false)
+  await service.request('translation.toggle', 'pi', { ...scope, enabled: false }, false)
+  await service.request('translation.skip', 'codex', { ...scope, skip: true }, false)
+  await service.request('translation.configure', 'codex', { ...config, enabled: false }, true)
+  const call = { id, threadId: scope.threadId, method: 'turn/start' }
+  expect(service.prepare('codex', call, { input })).toBeUndefined()
+  expect(fetch).not.toHaveBeenCalled()
+  service = new TranslationService(root)
+  expect(await service.request('translation.read', 'codex', scope, false))
+    .toMatchObject({ active: false, enabled: false, override: true, skipNext: false })
+  await service.request('translation.toggle', 'codex', { enabled: true }, true)
+  expect(await service.request('translation.read', 'codex', scope, false)).toMatchObject({ active: true })
+  expect(await service.request('translation.read', 'pi', scope, false)).toMatchObject({ active: false })
+})
+
+it('uses Go subscription models and stable session headers without changing existing paid profiles', async () => {
+  const paid = { ...config, baseUrl: OPENCODE_BASE }
+  const go = { ...defaults, baseUrl: OPENCODE_GO_BASE, enabled: true }
+  await service.request('translation.configure', 'codex', paid, true)
+  service = new TranslationService(root)
+  expect(await service.request('translation.read', 'codex', scope, true)).toMatchObject({ baseUrl: OPENCODE_BASE })
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ id: 'hy4' }] }))
+    .mockImplementation(async () => reply('Check'))
+  vi.stubGlobal('fetch', fetch)
+  expect(await service.request('translation.models', 'codex', go, true)).toEqual(['hy4'])
+  expect(fetch.mock.calls[0]![0]).toBe('https://opencode.ai/inference/go/v1/models')
+  await service.request('translation.configure', 'codex', go, true)
+  for (const [i, threadId] of ['one', 'one', 'two'].entries()) {
+    await service.prepare('codex', { method: 'turn/start', threadId, id: String(i) }, { input: [{ type: 'text', text: '检查' }] })
+  }
+  const sessions = fetch.mock.calls.slice(1).map(([url, opts]) => {
+    expect(url).toBe('https://opencode.ai/inference/go/openai/v1/chat/completions')
+    expect(opts.headers.Authorization).toBe('Bearer test-key')
+    return opts.headers['x-opencode-session']
+  })
+  expect(sessions[0]).toMatch(/^ses_[a-f0-9]{32}$/)
+  expect(sessions[0]).toBe(sessions[1])
+  expect(sessions[2]).not.toBe(sessions[1])
+  expect(configuration({ ...go, baseUrl: OPENCODE_GO_BASE + '/other' }, paid).apiKey).toBeUndefined()
+})
+
+it('explains a 402, never switches billing automatically, and retries just this message with its image intact', async () => {
+  await service.request('translation.configure', 'codex', { ...config, baseUrl: OPENCODE_BASE }, true)
+  const fetch = vi.fn().mockImplementation(async () => new Response('private billing data', { status: 402 }))
+  vi.stubGlobal('fetch', fetch)
+  const { host, replies } = harness('codex')
+  host.handleClientMessage(1, send)
+  await vi.waitFor(() => expect(replies).toHaveLength(1))
+  expect(replies[0]).toMatchObject({ error: { message: expect.stringContaining('OpenCode Go'), data: { code: 'translation_failed' } } })
+  expect(JSON.stringify(replies[0])).not.toContain('private billing data')
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(host.sent).toHaveLength(0)
+  host.handleClientMessage(1, { ...send, id: 2, params: { ...send.params, qingcodeSkipTranslation: true } })
+  expect(host.sent).toHaveLength(1)
+  expect(host.sent[0]!.params).toEqual(send.params)
+  expect(fetch).toHaveBeenCalledOnce()
+  host.handleClientMessage(1, { ...send, id: 3, params: { ...send.params, clientUserMessageId: 'next' } })
+  await vi.waitFor(() => expect(replies).toHaveLength(2))
+  expect(fetch).toHaveBeenCalledTimes(2)
+  expect(host.sent).toHaveLength(1)
 })

@@ -37,9 +37,17 @@ export class TranslationService {
 
   private update(next: State) {
     saveJson(this.file, next)
+    if (this.state.config.enabled && !next.config.enabled) {
+      this.skipping.clear()
+      for (const controller of this.pending.values()) controller.abort()
+    }
     this.state = next
     this.configured = true
     this.changed()
+  }
+
+  private active(key: string) {
+    return this.state.config.enabled && this.state.overrides[key] !== false
   }
 
   private count(tokens: number) {
@@ -92,18 +100,19 @@ export class TranslationService {
     const { apiKey, ...visible } = config
     const override = thread ? overrides[key] ?? null : null
     return { ...visible, override, configured: this.configured, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin,
-      active: override ?? config.enabled, pending: this.pending.has(key), requests, tokens }
+      active: this.active(key), pending: this.pending.has(key), requests, tokens }
   }
 
   // Return synchronously when translation is off. The normal delivery path stays synchronous.
-  prepare(agent: string, call: TranslationCall, params: Json): Promise<Json> | undefined {
+  prepare(agent: string, call: TranslationCall, params: Json, skipTranslation = false): Promise<Json> | undefined {
     const id = call.id
     if (!id || !call.threadId || /^[0-9a-f]{8}-5143-8/i.test(id)) return
     const key = scopeKey(agent, call.threadId)
     if (this.pending.has(key)) return Promise.reject(new TranslationError('上一条消息仍在翻译，请稍后重试'))
+    if (skipTranslation) return
     if (this.broken) return Promise.reject(new TranslationError('节点翻译配置损坏，请重新配置'))
     const config = this.state.config
-    if (!(this.state.overrides[key] ?? config.enabled)) return
+    if (!this.active(key)) return
     const source = messageBody(params.input)
     if (!source) return
     const masked = protect(source.body, config.language)
@@ -120,7 +129,7 @@ export class TranslationService {
       let row = this.history.find(key, id)
       if (row && row.original !== source.body) throw new TranslationError('本次消息内容已改变，请重新发送')
       if (!row) {
-        const result = await translate(config, masked.masked, controller.signal)
+        const result = await translate(config, masked.masked, controller.signal, key)
         controller.signal.throwIfAborted()
         this.count(result.tokens)
         const translated = masked.restore(result.text)

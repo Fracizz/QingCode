@@ -191,10 +191,10 @@ export function SwitchField({
 }
 
 /** Agent、插件和用量分区共用的目标机选择：默认跟随当前目标，选项带连接状态点。 */
-export function useSettingsTarget(): { targets: Target[]; target: Target | undefined; select: (id: string) => void } {
+export function useSettingsTarget(initialTargetId?: string): { targets: Target[]; target: Target | undefined; select: (id: string) => void } {
   const targets = useTargets((state) => state.targets)
   const selected = useTargets((state) => state.selectedId)
-  const [selection, setSelection] = useState(selected)
+  const [selection, setSelection] = useState(initialTargetId ?? selected)
   const target = targets.find((item) => item.id === selection) ?? targets.find((item) => item.id === selected) ?? targets[0]
   return { targets, target, select: setSelection }
 }

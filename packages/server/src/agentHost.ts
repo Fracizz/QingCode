@@ -319,7 +319,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'request') {
       const originalId = msg.id as JsonRpcId
       const method = msg.method as string
-      const outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
+      let outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
       if (!outgoing) {
         this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: DIRECT_AGENT_FORBIDDEN } })
         return
@@ -340,6 +340,13 @@ export abstract class JsonRpcAgentHost implements AgentHost {
           msg: { id: originalId, error: { code: -32000, message: `${this.agentLabel} 未运行` } }, // i18n-ignore: 按实际取值在词典登记整句
         })
         return
+      }
+      let skipTranslation = false
+      // A retry can opt out for just this submission. Never pass QingCode control fields to the Agent.
+      if (method === 'turn/start' && isRecord(outgoing.params) && 'qingcodeSkipTranslation' in outgoing.params) {
+        const { qingcodeSkipTranslation, ...params } = outgoing.params
+        skipTranslation = qingcodeSkipTranslation === true
+        outgoing = { ...outgoing, params }
       }
       const params = isRecord(outgoing.params) ? outgoing.params : undefined
       const threadId = params?.threadId
@@ -379,7 +386,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       }
       if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
       const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
-        ? this.hub.translation?.prepare(this.eventName, translation, params) : undefined
+        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation) : undefined
       if (prepared) {
         const release = () => {
           if (submissionKey && this.submissions.get(submissionKey)?.requestId === daemonId) this.submissions.delete(submissionKey)

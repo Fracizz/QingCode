@@ -531,6 +531,11 @@ export type TurnOverrides = {
   serviceTier?: string | null
 }
 
+// Persisted queues retain the localized message, including entries from older daemons.
+export function isQueuedTranslationFailure(message?: string): boolean {
+  return !!message && /^(?:翻译失败，未发送。|Translation failed\. Message not sent\.)/.test(message)
+}
+
 export function sendText(
   rpc: CodexRpcLike,
   threadId: string,
@@ -547,12 +552,13 @@ export function sendInput(
   input: UserInput[],
   overrides: TurnOverrides = {},
   clientUserMessageId?: string,
+  skipTranslation = false,
 ): Promise<TurnStartResponse> {
   const extra: TurnOverrides = {}
   if (overrides.model) extra.model = overrides.model
   if (overrides.effort) extra.effort = overrides.effort
   if (overrides.serviceTier !== undefined) extra.serviceTier = overrides.serviceTier
-  return rpc.request('turn/start', { threadId, input, ...extra, ...(clientUserMessageId ? { clientUserMessageId } : {}) })
+  return rpc.request('turn/start', { threadId, input, ...extra, ...(skipTranslation && { qingcodeSkipTranslation: true }), ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
 export function steerTurn(

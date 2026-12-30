@@ -1,5 +1,18 @@
 // 键为中文原文，值为英文。
 export default {
+  '为每台目标机单独配置翻译服务，发送时自动翻译消息正文。': 'Choose a translation service for each target to translate outgoing messages.',
+  '连接目标机后即可配置翻译服务。': 'Connect to the target to configure translation.',
+  '无法读取翻译设置，请检查连接和目标机服务版本。': 'Could not load translation settings. Check the connection and target server version.',
+  '计费方式': 'Billing plan',
+  'OpenCode Go 订阅': 'OpenCode Go',
+  '按量付费': 'Pay as you go',
+  '自动翻译总开关': 'Enable automatic translation on this target',
+  '保存后，修改将对使用此目标机的所有设备生效。': 'Saving applies these changes to all devices using this target.',
+  '翻译服务': 'Translation service',
+  '自定义接口': 'Custom API',
+  '手动输入': 'Enter manually',
+  '已清除翻译配置，历史译文已保留。': 'Settings cleared. Previous translations are still available.',
+  '翻译设置已保存。': 'Translation settings saved.',
   // 存储与清理
   '存储与清理': 'Storage and cleanup',
   '管理这台电脑上的诊断日志、下载缓存和临时文件': 'Manage diagnostic logs, cached downloads and temporary files on this computer',

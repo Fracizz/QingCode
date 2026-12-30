@@ -6,26 +6,27 @@ import { isSettingsSection, type SettingsSectionId } from './settingsModel'
 export type SettingsDialogState = {
   open: boolean
   section?: SettingsSectionId
-  openSettings: (section?: SettingsSectionId) => void
+  targetId?: string
+  openSettings: (section?: SettingsSectionId, targetId?: string) => void
   closeSettings: () => void
 }
 
 export const useSettingsDialog = create<SettingsDialogState>((set, get) => ({
   open: false,
   section: undefined,
-  openSettings: (section) => {
-    const next = { open: true, section: isSettingsSection(section) ? section : undefined }
+  openSettings: (section, targetId) => {
+    const next = { open: true, targetId, section: isSettingsSection(section) ? section : undefined }
     // 已在设置页内只切换分区，不播整页转场。
     if (get().open) set(next)
     else transitionLayout('settings-open', () => set(next))
   },
   closeSettings: () => {
-    if (get().open) transitionLayout('settings-close', () => set({ open: false, section: undefined }))
+    if (get().open) transitionLayout('settings-close', () => set({ open: false, section: undefined, targetId: undefined }))
   },
 }))
 
-export function openSettings(section?: SettingsSectionId): void {
-  useSettingsDialog.getState().openSettings(section)
+export function openSettings(section?: SettingsSectionId, targetId?: string): void {
+  useSettingsDialog.getState().openSettings(section, targetId)
 }
 
 export function closeSettings(): void {

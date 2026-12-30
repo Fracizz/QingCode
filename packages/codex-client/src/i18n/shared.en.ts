@@ -1,5 +1,7 @@
 // 键为中文原文，值为英文。
 export default {
+  '按原文发送': 'Send original',
+  '重试翻译': 'Retry translation',
   '下一条发原文': 'Send the next message untranslated',
   '取消下一条发原文': 'Cancel sending the next message untranslated',
   '此对话下一条发原文（所有设备）': 'Skip translation for the next message in this chat (all devices)',
