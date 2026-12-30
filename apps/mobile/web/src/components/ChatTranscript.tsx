@@ -31,6 +31,7 @@ type ChatTranscriptProps = {
   continueTurn: () => Promise<void>
   interrupted: boolean
   submittingId?: string
+  stopWaiting?: () => void
   onCancelSubmit?: () => void
   turnError: string | undefined
   retry?: TurnRetry
@@ -42,7 +43,7 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, questionRecord, requestRecord, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, submittingId, onCancelSubmit, turnError, retry,
+  currentStopKey, canContinue, continueTurn, interrupted, submittingId, stopWaiting, onCancelSubmit, turnError, retry,
   onQuote, onReply, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const questionRequests = view?.pendingApprovals.filter((approval) => approval.questions?.length) ?? []
@@ -57,7 +58,7 @@ export function ChatTranscript({
         active: active.has(item.id),
         showActions: finalReply,
         ...(item.kind === 'user' ? revisionFor(item.id) : {}),
-        submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit } : undefined,
+        submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit, stopWaiting } : undefined,
         continueAction: item.id === continueUserId ? continueAction : undefined,
         onFork: finalReply ? forkAction(item.id) : undefined,
       })}

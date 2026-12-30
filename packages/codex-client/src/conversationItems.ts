@@ -249,7 +249,9 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
     case 'agentMessage': {
       const completedAtMs = positive(item.completedAtMs) ?? completionTime
       const questions = Array.isArray(item.questions) ? parseAsyncQuestions(id, item.questions) : []
+      const replyTranslation = scalarText(item.qingcodeReplyTranslation)
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        ...(replyTranslation ? { replyTranslation } : {}),
         // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
         ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),
         ...(questions.length ? { asyncQuestions: questions } : {}),

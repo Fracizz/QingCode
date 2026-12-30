@@ -45,7 +45,12 @@ export function scopeKey(agent: string, thread: string) {
   return createHash('sha256').update(JSON.stringify([agent, thread])).digest('hex')
 }
 
-type Thread = { rows: TranslationRow[]; ephemeral?: boolean }
+type ReplyRow = { itemId: string; turnId: string; sourceHash: string; translation: string }
+type Thread = { rows: TranslationRow[]; replies: ReplyRow[]; ephemeral?: boolean }
+
+function sourceHash(text: string) {
+  return createHash('sha256').update(text.trim()).digest('hex')
+}
 
 export class TranslationHistory {
   private cache = new Map<string, Thread>()
@@ -63,7 +68,9 @@ export class TranslationHistory {
     const file = key + '.json'
     const rows = this.files.has(file) ? readJson(path.join(this.dir, file)) : undefined
     thread = { rows: Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string' &&
-      typeof row.sent === 'string' && typeof row.original === 'string') : [] }
+      typeof row.sent === 'string' && typeof row.original === 'string') : [],
+      replies: Array.isArray(rows) ? rows.filter(row => row && typeof row.sourceHash === 'string' &&
+        typeof row.itemId === 'string' && typeof row.turnId === 'string' && typeof row.translation === 'string') : [] }
     this.cache.set(key, thread)
     if (this.cache.size > 32) {
       for (const [old, value] of this.cache) {
@@ -75,7 +82,7 @@ export class TranslationHistory {
 
   private save(key: string, thread: Thread) {
     if (!thread.ephemeral) {
-      saveJson(path.join(this.dir, key + '.json'), thread.rows)
+      saveJson(path.join(this.dir, key + '.json'), [...thread.rows, ...thread.replies])
       this.files.add(key + '.json')
     }
     this.cache.set(key, thread)
@@ -100,6 +107,21 @@ export class TranslationHistory {
     this.save(key, { ...thread, rows })
   }
 
+  reply(key: string, itemId: string, turnId: string, text: string) {
+    if (!this.files.has(key + '.json') && !this.cache.has(key)) return
+    const { replies } = this.thread(key)
+    if (!replies.length) return
+    const hash = sourceHash(text)
+    return replies.find(row => row.sourceHash === hash && row.itemId === itemId &&
+      (!turnId || turnId === row.turnId))?.translation
+  }
+
+  putReply(key: string, itemId: string, turnId: string, text: string, translation: string) {
+    const thread = this.thread(key)
+    const row = { itemId, turnId, sourceHash: sourceHash(text), translation }
+    this.save(key, { ...thread, replies: [...thread.replies, row] })
+  }
+
   private remove(key: string) {
     this.cache.delete(key)
     if (this.files.has(key + '.json')) {
@@ -111,6 +133,11 @@ export class TranslationHistory {
   // Only attach metadata to actual Agent items. Never synthesize a history row from a pending send.
   private item(key: string, value: unknown, turnId: string) {
     const item = asRecord(value)
+    if (item?.type === 'agentMessage' && typeof item.text === 'string') {
+      const translation = this.reply(key, scalarText(item.id), turnId, item.text)
+      if (translation) item.qingcodeReplyTranslation = translation
+      return
+    }
     if (item?.type !== 'userMessage' || !Array.isArray(item.content)) return
     const thread = this.thread(key)
     if (!thread.rows.length) return
@@ -134,9 +161,19 @@ export class TranslationHistory {
     }
   }
 
-  private turn(key: string, value: unknown) {
+  private turn(key: string, value: unknown, bridgeHistory = false) {
     const turn = asRecord(value)
-    if (Array.isArray(turn?.items)) for (const item of turn.items) this.item(key, item, scalarText(turn.id))
+    if (!Array.isArray(turn?.items)) return
+    for (const item of turn.items) this.item(key, item, scalarText(turn.id))
+    // Claude and pi can rebuild both turn and item IDs from native history.
+    if (!bridgeHistory) return
+    const last = asRecord(turn.items.findLast(entry => asRecord(entry)?.type === 'agentMessage'))
+    if (!last || last.qingcodeReplyTranslation || typeof last.text !== 'string') return
+    const replies = this.thread(key).replies
+    if (!replies.length) return
+    const hash = sourceHash(last.text)
+    const matches = replies.filter(row => row.sourceHash === hash)
+    if (matches.length === 1) last.qingcodeReplyTranslation = matches[0]!.translation
   }
 
   notification(agent: string, msg: Json) {
@@ -155,10 +192,12 @@ export class TranslationHistory {
     const key = scopeKey(agent, scalarText(thread?.id) || call.threadId)
     if (call.method === 'thread/delete') return this.remove(key)
     if (thread?.id && (call.method === 'thread/fork' || call.method === 'thread/start')) {
-      const rows = call.method === 'thread/fork'
-        ? this.thread(scopeKey(agent, call.threadId)).rows.filter(row => row.confirmed) : []
+      const parent = call.method === 'thread/fork' ? this.thread(scopeKey(agent, call.threadId)) : undefined
+      const rows = parent?.rows.filter(row => row.confirmed) ?? []
+      const replies = parent?.replies ?? []
       const last = call.lastTurnId ? rows.findLastIndex(row => row.turnId === call.lastTurnId) : -1
-      if (rows.length || call.ephemeral) this.save(key, {
+      if (rows.length || replies.length || call.ephemeral) this.save(key, {
+        replies: replies.slice(),
         ephemeral: call.ephemeral, rows: last < 0 ? rows.slice() : rows.slice(0, last + 1),
       })
     }
@@ -168,11 +207,12 @@ export class TranslationHistory {
       if (turnId && row && !row.turnId) this.put(key, { ...row, turnId })
     }
     this.turn(key, result.turn)
-    if (Array.isArray(thread?.turns)) for (const turn of thread.turns) this.turn(key, turn)
+    const bridgeHistory = agent === 'pi' || agent === 'claude'
+    if (Array.isArray(thread?.turns)) for (const turn of thread.turns) this.turn(key, turn, bridgeHistory)
     if (Array.isArray(result.data)) {
       for (const entry of result.data) {
         if (call.method === 'thread/items/list') this.item(key, entry, '')
-        else this.turn(key, entry)
+        else this.turn(key, entry, bridgeHistory)
       }
     }
   }

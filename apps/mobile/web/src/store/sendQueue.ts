@@ -408,8 +408,8 @@ export function createSendQueue({
       slow: (stop?: () => void) => set(state => {
         if (epoch !== epochs.desktop) return state
         const slowSends = { ...state.slowSends }
-        if (stop) slowSends[key] = stop
-        else delete slowSends[key]
+        if (stop) slowSends[key] = { clientId, stop }
+        else if (slowSends[key]?.clientId === clientId) delete slowSends[key]
         return { slowSends }
       }),
       late: (message: string) => {

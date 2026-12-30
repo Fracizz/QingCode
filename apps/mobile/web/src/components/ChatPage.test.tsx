@@ -254,6 +254,17 @@ it.each([
     expect(bubbles()).toHaveLength(1)
     expect(host.querySelector('.qn-queue')).toBeNull()
     expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeTruthy()
+    expect(host.querySelector('.qn-send-button[aria-busy="true"]')).toBeNull()
+    const stop = vi.fn()
+    await act(() => useApp.setState({ slowSends: {
+      [JSON.stringify([conn.id, targetId, agent, threadId])]: { clientId: request.id, stop },
+    } }))
+    expect(host.textContent?.match(/等待确认…/g)).toHaveLength(1)
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeNull()
+    const action = [...host.querySelectorAll<HTMLButtonElement>('.qn-user-actions button')].find(button => button.textContent === '停止等待')!
+    await act(() => action.click())
+    expect(stop).toHaveBeenCalledOnce()
+    await act(() => useApp.setState({ slowSends: {} }))
     if (agent === 'pi') {
       await act(() => useApp.setState({ eventsConnected: false }))
       expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)

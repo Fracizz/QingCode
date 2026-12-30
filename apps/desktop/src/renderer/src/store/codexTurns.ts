@@ -71,8 +71,8 @@ export function createCodexTurns({ get, set }: CodexStore, {
       view: () => get().sessions[session.key]?.state.threads[threadId],
       slow: (stop?: () => void) => set(state => {
         const slowSends = { ...state.slowSends }
-        if (stop) slowSends[key] = stop
-        else delete slowSends[key]
+        if (stop) slowSends[key] = { clientId, stop }
+        else if (slowSends[key]?.clientId === clientId) delete slowSends[key]
         return { slowSends }
       }),
     }

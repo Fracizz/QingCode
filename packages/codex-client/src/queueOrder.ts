@@ -1,3 +1,11 @@
+import type { ItemView } from './conversationState'
+
+// Keep the actual queue intact until the receipt. Identical text is not a delivery identity.
+export function submissionBubbleId(items: readonly ItemView[], clientId: string): string | undefined {
+  return items.findLast(item => item.kind === 'user' && !item.sendError &&
+    (item.id === clientId || item.clientId === clientId))?.id
+}
+
 type QueuedMessage = { id: string | number; sending?: boolean; error?: string }
 
 /**

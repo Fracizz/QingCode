@@ -29,6 +29,8 @@ export function protect(body: string, language: string) {
   const masked = body.replace(literals, value => prefix + (fragments.push(value) - 1))
   const pattern = new RegExp(prefix + '\\d+', 'g')
   const prose = masked.replace(pattern, '')
+  if (language === 'Simplified Chinese' && /\p{Script=Han}/u.test(prose) &&
+    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[a-z]{2,}\s+[a-z]{2,}/iu.test(prose)) return
   if (!/\p{L}/u.test(prose) || (/^(english|en|英语)$/i.test(language) && !/[^\u0000-\u024f\p{P}\p{S}\s]/u.test(prose))) return
   return {
     masked,

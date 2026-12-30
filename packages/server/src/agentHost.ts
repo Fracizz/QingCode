@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
 import { randomUUID } from 'node:crypto'
 import type { NotificationSnapshot } from '@qn/protocol'
-import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, OUTGOING_TRANSLATION_METHOD, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -353,6 +353,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
       const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
         (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      if (method === 'thread/name/set' && typeof threadId === 'string') this.hub.translation?.manualTitle(this.eventName, threadId)
       const userId = params?.clientUserMessageId
       const submissionKey = method === 'turn/start' && typeof threadId === 'string' && threadId.length <= 512 &&
         typeof userId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId)
@@ -386,7 +387,11 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       }
       if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
       const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
-        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation) : undefined
+        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation, startedAt => {
+          this.emit({ method: OUTGOING_TRANSLATION_METHOD, params: {
+            threadId: translation.threadId, clientUserMessageId: translation.id, startedAt,
+          } })
+        }) : undefined
       if (prepared) {
         const release = () => {
           if (submissionKey && this.submissions.get(submissionKey)?.requestId === daemonId) this.submissions.delete(submissionKey)
@@ -488,7 +493,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const call = forwarded.translation ?? (forwarded.historyThreadId
         ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
       if (call && !msg.error) {
-        try { this.hub.translation?.history.response(this.eventName, call, result) }
+        try { this.hub.translation?.response(this.eventName, call, result, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be loaded', 'warn') }
       }
       const response = remoteAgentReply(forwarded.remoteMethod, {
@@ -515,8 +520,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
     if (kind === 'notification') {
       if (msg.method === 'item/started' || msg.method === 'item/completed' ||
-        msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'thread/deleted') {
-        try { this.hub.translation?.history.notification(this.eventName, msg) }
+        msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' || msg.method === 'thread/deleted' ||
+        msg.method === 'thread/name/updated') {
+        try { this.hub.translation?.notification(this.eventName, msg, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be updated', 'warn') }
       }
       msg = this.turnTiming.notification(msg)

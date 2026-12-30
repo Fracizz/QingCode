@@ -1708,10 +1708,10 @@ it.each([false, true])('主聊停止等待后迟到确认只清原稿（继续�
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentCwd: '/work', currentThreadId: chat.threadId,
     send: (_, options) => new Promise(resolve => {
       late = options!.onLateDelivery!
-      useCodex.setState({ slowSends: { [pendingSendKey(chat)]: () => {
+      useCodex.setState({ slowSends: { [pendingSendKey(chat)]: { clientId: 'missing', stop: () => {
         useCodex.setState({ slowSends: {} })
         resolve(false)
-      } } })
+      } } } })
     }),
     sessions: { [key]: {
       key, targetId: chat.targetId, agent: chat.agent, rpc, transport, state: { threads: { [view.id]: view } },
@@ -2635,6 +2635,104 @@ it('用键盘预览并跳转到尚未渲染的早期轮次', async () => {
     rpc.dispose()
     transport.dispose()
     position.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows one bubble and one progress indicator per queued submission in main and side chat', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previous = useCodex.getState()
+  const targets = useTargets.getState()
+  const targetId = 'local'
+  const key = sessionKey(targetId, 'codex')
+  const transport = new BackendCodexTransport(targetId)
+  const rpc = new CodexRpc(transport)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const show = async (phase: 'translating' | 'sending' | 'echo' | 'failed', more = false) => {
+    const thread = (id: string): ThreadView => ({
+      id, status: 'idle', activeTurnId: null, pendingApprovals: [],
+      items: [
+        { kind: 'agent', id: 'old', text: 'Previous answer', streaming: false },
+        ...phase === 'failed' ? [] : [{
+          kind: 'user' as const, id: phase === 'echo' ? 'native' : 'client', text: 'Check this file',
+          pending: phase !== 'echo', clientId: phase === 'echo' ? 'client' : undefined,
+          translatingSince: phase === 'translating' ? Date.now() : undefined,
+        }],
+      ],
+    })
+    const message = { id: 1, text: 'Check this file', input: [], overrides: {} }
+    const queue = [
+      { ...message, sending: phase !== 'failed', bubbleId: 'client', error: phase === 'failed' ? '翻译失败，未发送。HTTP 402' : undefined },
+      ...more ? [{ ...message, id: 2 }] : [],
+    ]
+    await act(() => useCodex.setState({
+      pendingSends: Object.fromEntries(['front', 'side'].map(threadId => [
+        pendingSendKey({ targetId, threadId, agent: 'codex' }), queue,
+      ])),
+      sessions: { [key]: {
+        key, targetId, agent: 'codex', rpc, transport, state: { threads: { front: thread('front'), side: thread('side') } },
+        threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+      } },
+    }))
+  }
+  try {
+    useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
+    useCodex.setState({ currentTargetId: targetId, currentAgent: 'codex', currentCwd: '/work', currentThreadId: 'front' })
+    useCodex.setState({ sideChats: { [currentChatKey(useCodex.getState())]: {
+      targetId, agent: 'codex', cwd: '/work', parentThreadId: 'front', threadId: 'side',
+      open: true, busy: false, expired: false, draft: '', draftId: Symbol(), firstMessage: 'Previous question', annotations: [], error: null,
+    } } })
+    await show('translating')
+    await act(() => root.render(
+      <TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /><SideChat /></TooltipProvider>,
+    ))
+    const panels = ['main', 'aside[aria-label="侧边对话"]'].map(selector => host.querySelector(selector)!)
+    for (const panel of panels) {
+      expect(panel.textContent?.match(/Check this file/g)).toHaveLength(1)
+      expect(panel.textContent?.match(/正在翻译…/g)).toHaveLength(1)
+      expect(panel.textContent).not.toMatch(/排队消息|正在处理…|发送中…|正在发送…/)
+    }
+    await show('sending', true)
+    for (const panel of panels) {
+      expect(panel.textContent).toContain('排队消息（1）')
+      expect(panel.textContent?.match(/正在发送…/g)).toHaveLength(1)
+      expect(panel.textContent).not.toMatch(/正在处理…|正在翻译…/)
+      expect(panel.querySelector('[data-sort-row="2"]')).toBeTruthy()
+    }
+    const stops = [vi.fn(), vi.fn()]
+    await act(() => useCodex.setState({
+      slowSends: Object.fromEntries(['front', 'side'].map((threadId, i) => [
+        pendingSendKey({ targetId, threadId, agent: 'codex' }), { clientId: 'client', stop: stops[i]! },
+      ])),
+    }))
+    for (const [index, panel] of panels.entries()) {
+      expect(panel.textContent?.match(/等待确认…/g)).toHaveLength(1)
+      expect(panel.textContent).not.toMatch(/正在发送…|消息确认较慢|正在翻译…/)
+      const row = panel.querySelector('[data-chat-entry="client"]')!
+      expect(row.querySelectorAll('[role="status"]')).toHaveLength(1)
+      const stop = [...row.querySelectorAll('button')].find(button => button.textContent === '停止等待')!
+      await act(() => stop.click())
+      expect(stops[index]).toHaveBeenCalledOnce()
+    }
+    await act(() => useCodex.setState({ slowSends: {} }))
+    await show('echo')
+    expect(host.textContent).not.toMatch(/等待确认…|停止等待/)
+    expect(host.textContent).not.toMatch(/排队消息|正在处理…|正在发送…/)
+    await show('failed')
+    for (const panel of panels) {
+      expect(panel.textContent).toContain('重试翻译')
+      expect(panel.textContent).toContain('按原文发送')
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.dispose()
+    transport.dispose()
+    useCodex.setState(previous, true)
+    useTargets.setState(targets, true)
     vi.unstubAllGlobals()
   }
 })

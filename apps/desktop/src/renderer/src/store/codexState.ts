@@ -1,7 +1,7 @@
 import type { StoreApi } from 'zustand'
 import type {
   AddedQueueAttachment, ApprovalDecision, ApprovalView, CodexRpc, ConversationState, FileRewindResult, ItemView, QueuedMessageSkill, RequestId,
-  MessageRevisionMode, SendMode, SessionStatus, TrackedSteer, TurnOverrides, UserInput,
+  MessageRevisionMode, SendMode, SessionStatus, SlowSend, TrackedSteer, TurnOverrides, UserInput,
 } from '@qn/codex-client'
 import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
@@ -57,6 +57,8 @@ export type PendingUser = Extract<ItemView, { kind: 'user' }>
 
 export type PendingSend = {
   id: number
+  /** Same-thread optimistic bubble for this dispatch attempt only. */
+  bubbleId?: string
   text: string
   input: UserInput[]
   overrides: TurnOverrides
@@ -310,7 +312,7 @@ export type CodexState = {
   threadLists: Record<string, ThreadListState>
   /** 主聊变更按 pendingSendKey 互斥，侧栏与发送、侧聊共用同一份状态。 */
   threadChanges: ReadonlyMap<string, ThreadChange>
-  slowSends?: Record<string, () => void>
+  slowSends?: Record<string, SlowSend>
   sending: boolean
   /** draft：草稿首条消息正在创建会话（启动 Agent + thread/start），侧栏先显示占位行。 */
   sendingMessage: { key: string; preview?: PendingUser; draft?: PendingDraftThread } | null

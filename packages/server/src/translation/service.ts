@@ -1,35 +1,46 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { TranslationSettings, TranslationUpdate } from '@qn/protocol'
+import { OUTGOING_TRANSLATION_TIMEOUT_MS, translationEnabledFor, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { TranslationHistory, scopeKey, readJson, saveJson, type TranslationCall } from './history'
-import { configuration, defaults, models, translate, TranslationError } from './provider'
+import { configuration, defaults, models, nonNegativeNumber, translate, TranslationError, type TranslationUsage } from './provider'
+import { TitleTranslator } from './titles'
+import { ReplyTranslator } from './replies'
 import { messageBody, protect } from './text'
 
-type State = { config: TranslationUpdate; overrides: Record<string, boolean>; requests: number; tokens: number }
+type State = { config?: TranslationUpdate; overrides: Record<string, boolean>; requests: number; tokens: number; billing: TranslationBilling }
+const emptyState: State = { overrides: {}, requests: 0, tokens: 0, billing: { chargedUsd: 0, goAllowanceUsd: 0, unreportedRequests: 0 } }
 
 export class TranslationService {
   readonly history: TranslationHistory
+  private titles: TitleTranslator
+  private replies = new Map<string, ReplyTranslator>()
   private file: string
-  private state: State
-  private pending = new Map<string, AbortController>()
+  private state = emptyState
+  private pending = new Map<string, { agent: string; controller: AbortController }>()
   private broken = false
-  private configured = false
-  private skipping = new Set<string>()
+  private usageGeneration = 0
+  private skipping = new Map<string, string>()
 
   constructor(root: string, private changed: () => void = () => {}) {
     this.file = path.join(root, 'translation', 'settings.json')
+    this.titles = new TitleTranslator(path.join(root, 'translation', 'titles'), () => this.usageRecorder())
     this.history = new TranslationHistory(path.join(root, 'translation', 'messages'))
-    this.state = { config: defaults, overrides: {}, requests: 0, tokens: 0 }
     try {
       const saved = asRecord(readJson(this.file))
       if (saved) {
-        const config = configuration(asRecord(saved.config) ?? {}, defaults)
+        const config = saved.config === undefined ? undefined : configuration(asRecord(saved.config) ?? {}, defaults)
         const overrides = asRecord(saved.overrides) ?? {}
-        this.configured = true
+        const requests = nonNegativeNumber(saved.requests) ?? 0
+        const billing = asRecord(saved.billing)
         this.state = {
           config, overrides: Object.fromEntries(Object.entries(overrides).filter(([, value]) => typeof value === 'boolean')) as Record<string, boolean>,
-          requests: Number(saved.requests) || 0, tokens: Number(saved.tokens) || 0,
+          requests, tokens: nonNegativeNumber(saved.tokens) ?? 0,
+          billing: {
+            chargedUsd: nonNegativeNumber(billing?.chargedUsd) ?? 0,
+            goAllowanceUsd: nonNegativeNumber(billing?.goAllowanceUsd) ?? 0,
+            unreportedRequests: Math.min(requests, nonNegativeNumber(billing?.unreportedRequests) ?? requests),
+          },
         }
       }
     } catch { this.broken = true }
@@ -37,21 +48,41 @@ export class TranslationService {
 
   private update(next: State) {
     saveJson(this.file, next)
-    if (this.state.config.enabled && !next.config.enabled) {
-      this.skipping.clear()
-      for (const controller of this.pending.values()) controller.abort()
+    const config = next.config
+    const previous = this.state.config
+    if (config !== previous) {
+      this.titles.cancelWhere(agent => !translationEnabledFor(config, agent) || !config?.keepTitleLanguage ||
+        config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey)
+      for (const [agent, replies] of this.replies) {
+        if (!translationEnabledFor(config, agent) || !config?.translateReplies || config.model !== previous?.model ||
+          config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey) replies.cancel()
+      }
+      for (const [key, agent] of this.skipping) {
+        if (!translationEnabledFor(config, agent)) this.skipping.delete(key)
+      }
+      for (const { agent, controller } of this.pending.values()) {
+        if (!translationEnabledFor(config, agent)) controller.abort()
+      }
     }
     this.state = next
-    this.configured = true
     this.changed()
   }
 
-  private active(key: string) {
-    return this.state.config.enabled && this.state.overrides[key] !== false
+  private active(agent: string, key: string) {
+    return translationEnabledFor(this.state.config, agent) && this.state.overrides[key] !== false
   }
 
-  private count(tokens: number) {
-    this.update({ ...this.state, tokens: this.state.tokens + tokens, requests: this.state.requests + 1 })
+  private usageRecorder() {
+    const generation = this.usageGeneration
+    return ({ tokens, chargedUsd, goAllowanceUsd }: TranslationUsage) => {
+      if (this.broken || generation !== this.usageGeneration) return
+      const { billing, requests } = this.state
+      this.update({ ...this.state, tokens: this.state.tokens + tokens, requests: requests + 1, billing: {
+        chargedUsd: billing.chargedUsd + (chargedUsd ?? 0),
+        goAllowanceUsd: billing.goAllowanceUsd + (goAllowanceUsd ?? 0),
+        unreportedRequests: billing.unreportedRequests + (chargedUsd === undefined ? 1 : 0),
+      } })
+    }
   }
 
   async request(method: string, agent: string, p: Json, admin: boolean): Promise<TranslationSettings | string | string[]> {
@@ -59,60 +90,125 @@ export class TranslationService {
     const key = scopeKey(agent, thread)
     if (method === 'translation.skip') {
       if (!thread || typeof p.skip !== 'boolean') throw new TranslationError('无效的翻译选项')
-      if (p.skip) this.skipping.add(key)
+      if (p.skip && this.active(agent, key)) this.skipping.set(key, agent)
       else this.skipping.delete(key)
       this.changed()
     } else if (method === 'translation.toggle') {
       if (typeof p.enabled !== 'boolean' && !(thread && p.enabled === null)) throw new TranslationError('无效的翻译选项')
-      if (this.broken || !this.configured) throw new TranslationError('请先在电脑上配置节点翻译服务')
+      const config = this.state.config
+      if (this.broken || !config) throw new TranslationError('请先在电脑上配置节点翻译服务')
       this.skipping.delete(key)
       const overrides = { ...this.state.overrides }
       if (thread) {
+        if (p.enabled === false) {
+          this.replies.get(agent)?.cancel(key)
+          this.titles.cancel(key)
+        }
         if (p.enabled === null) delete overrides[key]
         else overrides[key] = p.enabled
         this.update({ ...this.state, overrides })
-      } else this.update({ ...this.state, config: { ...this.state.config, enabled: p.enabled === true } })
+      } else this.update({ ...this.state, config: { ...config, enabled: p.enabled === true } })
     } else if (method === 'translation.cancel') {
-      this.pending.get(key)?.abort()
+      this.pending.get(key)?.controller.abort()
     } else if (method === 'translation.clear' && admin) {
-      for (const controller of this.pending.values()) controller.abort()
+      this.titles.cancelWhere(() => true)
+      for (const replies of this.replies.values()) replies.cancel()
+      for (const { controller } of this.pending.values()) controller.abort()
       this.skipping.clear()
       fs.rmSync(this.file, { force: true })
-      this.state = { config: defaults, overrides: {}, requests: 0, tokens: 0 }
-      this.configured = false
+      this.state = emptyState
+      this.usageGeneration++
       this.broken = false
       this.changed()
     } else if (method !== 'translation.read') {
       if (!admin) throw new TranslationError('请在节点本机或 SSH 连接中配置翻译服务')
-      const next = configuration(method === 'translation.models' ? { ...p, model: 'list' } : p, this.state.config)
+      const next = configuration(method === 'translation.models' ? { ...p, model: 'list' } : p, this.state.config ?? defaults)
       if (method === 'translation.models') return models(next)
       if (method === 'translation.test') {
         // i18n-ignore: fixed Chinese translation sample
-        const result = await translate(next, '检查登录页面，暂时不要修改代码。', AbortSignal.timeout(10000))
-        if (!this.broken && this.configured) this.count(result.tokens)
-        return result.text
+        return translate(next, '检查登录页面，暂时不要修改代码。', AbortSignal.timeout(10000), this.usageRecorder())
       }
       if (method !== 'translation.configure') throw new TranslationError('无效的翻译选项')
       this.update({ ...this.state, config: next })
       this.broken = false
     }
-    const { config, overrides, requests, tokens } = this.state
-    const { apiKey, ...visible } = config
+    const { config, overrides, requests, tokens, billing } = this.state
+    const { apiKey, ...visible } = config ?? defaults
     const override = thread ? overrides[key] ?? null : null
-    return { ...visible, override, configured: this.configured, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin,
-      active: this.active(key), pending: this.pending.has(key), requests, tokens }
+    return { ...visible, override, configured: !!config, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin,
+      active: this.active(agent, key), pending: this.pending.has(key), requests, tokens, billing }
+  }
+
+  manualTitle(agent: string, threadId: string) {
+    this.titles.cancel(scopeKey(agent, threadId))
+  }
+
+  response(agent: string, call: TranslationCall, result: unknown, emit: (msg: Json) => void = () => {}) {
+    const key = scopeKey(agent, call.threadId)
+    if (call.method === 'thread/delete') this.replies.get(agent)?.cancel(key)
+    this.history.response(agent, call, result)
+    if (call.method === 'thread/delete' || call.method === 'thread/name/set') return this.titles.remove(key)
+    const config = this.state.config
+    const data = asRecord(result)
+    if (!data || !config?.keepTitleLanguage || !translationEnabledFor(config, agent)) return
+    const decorate = (value: unknown) => {
+      const thread = asRecord(value)
+      const id = scalarText(thread?.id)
+      if (!thread || !id || thread.ephemeral || thread.forkedFromId || !this.active(agent, scopeKey(agent, id))) return value
+      const name = scalarText(thread.name)
+      const preview = scalarText(thread.preview)
+      if (call.method === 'thread/start') {
+        if (!call.ephemeral && !name && !preview) this.titles.start(agent, id)
+        return value
+      }
+      const field = name ? 'name' : 'preview'
+      const raw = name || preview
+      const title = this.titles.display(agent, id, raw, field, config, emit)
+      return title === raw ? value : { ...thread, [field]: title }
+    }
+    if (call.method === 'thread/list' && Array.isArray(data.data)) data.data = data.data.map(decorate)
+    if (data.thread) data.thread = decorate(data.thread)
+  }
+
+  notification(agent: string, msg: Json, emit: (msg: Json) => void) {
+    this.history.notification(agent, msg)
+    const config = this.state.config
+    if (msg.method === 'thread/deleted' || msg.method === 'thread/name/updated') {
+      const params = asRecord(msg.params)
+      const id = scalarText(params?.threadId)
+      if (!params || !id) return
+      const key = scopeKey(agent, id)
+      if (msg.method === 'thread/deleted') {
+        this.replies.get(agent)?.cancel(key)
+        return this.titles.remove(key)
+      }
+      if (config?.keepTitleLanguage && this.active(agent, key) && typeof params.threadName === 'string') {
+        const threadName = this.titles.display(agent, id, params.threadName, 'name', config, emit)
+        msg.params = { ...params, threadName }
+      }
+      return
+    }
+    if (!config?.translateReplies || !translationEnabledFor(config, agent)) return
+    let replies = this.replies.get(agent)
+    if (!replies) {
+      replies = new ReplyTranslator(this.history, () => this.usageRecorder())
+      this.replies.set(agent, replies)
+    }
+    replies.notification(agent, msg, config, key => this.active(agent, key), emit)
   }
 
   // Return synchronously when translation is off. The normal delivery path stays synchronous.
-  prepare(agent: string, call: TranslationCall, params: Json, skipTranslation = false): Promise<Json> | undefined {
+  prepare(agent: string, call: TranslationCall, params: Json, skipTranslation = false,
+    onProgress?: (startedAt: number | null) => void): Promise<Json> | undefined {
     const id = call.id
-    if (!id || !call.threadId || /^[0-9a-f]{8}-5143-8/i.test(id)) return
     const key = scopeKey(agent, call.threadId)
+    if (call.method === 'turn/start') this.titles.begin(key, id)
+    if (!id || !call.threadId || /^[0-9a-f]{8}-5143-8/i.test(id)) return
     if (this.pending.has(key)) return Promise.reject(new TranslationError('上一条消息仍在翻译，请稍后重试'))
     if (skipTranslation) return
     if (this.broken) return Promise.reject(new TranslationError('节点翻译配置损坏，请重新配置'))
     const config = this.state.config
-    if (!this.active(key)) return
+    if (!config || !this.active(agent, key)) return
     const source = messageBody(params.input)
     if (!source) return
     const masked = protect(source.body, config.language)
@@ -122,28 +218,32 @@ export class TranslationService {
       return
     }
     const controller = new AbortController()
-    this.pending.set(key, controller)
+    this.pending.set(key, { agent, controller })
     this.changed()
-    const timer = setTimeout(() => controller.abort(), 12000)
+    const timer = setTimeout(() => controller.abort(), OUTGOING_TRANSLATION_TIMEOUT_MS)
+    let translating = false
     const run = async () => {
       let row = this.history.find(key, id)
       if (row && row.original !== source.body) throw new TranslationError('本次消息内容已改变，请重新发送')
       if (!row) {
-        const result = await translate(config, masked.masked, controller.signal, key)
+        translating = true
+        onProgress?.(Date.now())
+        const detect = config.keepTitleLanguage ? this.titles.detect(key, id, masked.masked) : undefined
+        const result = await translate(config, masked.masked, controller.signal, this.usageRecorder(), key, detect)
         controller.signal.throwIfAborted()
-        this.count(result.tokens)
-        const translated = masked.restore(result.text)
-        if (translated === source.body) return params
-        const sent = translated + (config.replyChinese ? '\n\nPlease respond in Simplified Chinese.' : '')
+        const sent = masked.restore(result)
+        if (sent === source.body) return params
         row = { id, original: source.body, sent, model: config.model, language: config.language }
         this.history.put(key, row)
       }
+      if (config.keepTitleLanguage) this.titles.record(key, row)
       const text = row.sent + source.suffix
       return { ...params, input: (params.input as unknown[]).map(part => part === source.part ? { ...source.part, text } : part) }
     }
     return run().finally(() => {
       clearTimeout(timer)
       this.pending.delete(key)
+      if (translating) onProgress?.(null)
       this.changed()
     })
   }

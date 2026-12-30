@@ -1,9 +1,12 @@
 import { t } from '../../protocol/src/i18n'
 import type { AgentKind } from '../../protocol/src/messages'
+import { OUTGOING_TRANSLATION_METHOD, OUTGOING_TRANSLATION_TIMEOUT_MS } from '../../protocol/src/translation'
 import type { TurnStartResponse } from './codex-types'
-import { asRecord } from './conversationPayload'
+import { asRecord, positive } from './conversationPayload'
 import type { ThreadView } from './conversationState'
 import { CodexRpcError, isMessageDeliveryUnconfirmed, type CodexRpc } from './rpc'
+
+export type SlowSend = { clientId: string; stop: () => void }
 
 export type DeliveryOptions = {
   agent: AgentKind
@@ -82,11 +85,16 @@ export function sendWithReceipt(options: DeliveryOptions, submit: () => Promise<
     const observe = turnReceiptObserver(options)
     let check: ReturnType<typeof setInterval> | undefined
     let expiry: ReturnType<typeof setTimeout> | undefined
-    const notice = setTimeout(() => {
-      slow = true
-      options.slow?.(stop)
-      observeHistory()
-    }, NOTICE_MS)
+    let translation: 'unknown' | 'active' | 'done' = 'unknown'
+    let notice: ReturnType<typeof setTimeout>
+    function scheduleNotice(delay = NOTICE_MS) {
+      hide()
+      notice = setTimeout(() => {
+        slow = true
+        options.slow?.(stop)
+        observeHistory()
+      }, delay)
+    }
     function hide() {
       clearTimeout(notice)
       if (slow) options.slow?.(undefined)
@@ -165,6 +173,21 @@ export function sendWithReceipt(options: DeliveryOptions, submit: () => Promise<
       }
     }
     const unsubscribe = options.rpc.onNotification(note => {
+      if (finished) return
+      if (asRecord(note)?.method === OUTGOING_TRANSLATION_METHOD) {
+        const params = asRecord(note.params)
+        if (background || translation === 'done' || !params || params.threadId !== options.threadId ||
+          params.clientUserMessageId !== options.clientId) return
+        // Progress is not a receipt. Bound the wait even if reconnect loses the end event.
+        if (params.startedAt === null) {
+          translation = 'done'
+          scheduleNotice()
+        } else if (translation === 'unknown' && positive(params.startedAt) !== null) {
+          translation = 'active'
+          scheduleNotice(OUTGOING_TRANSLATION_TIMEOUT_MS + NOTICE_MS)
+        }
+        return
+      }
       const receipt = observe(note)
       if (receipt) accept({ turnId: receipt.id })
     })
@@ -183,6 +206,7 @@ export function sendWithReceipt(options: DeliveryOptions, submit: () => Promise<
         fail(error)
       }
     }
+    scheduleNotice()
     request()
   })
 }

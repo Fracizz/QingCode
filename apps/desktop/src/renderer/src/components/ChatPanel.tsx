@@ -1,6 +1,6 @@
 import { PullBadge } from '../features/workspace/PullBadge'
 import { searchAddress } from '@qn/codex-client'
-import { SlowSendNotice } from './SlowSendNotice'
+import { SlowSendNotice, useSlowSend } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
 import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
 import { ChatFind } from './ChatFind'
@@ -30,7 +30,7 @@ import { CHAT_CONTENT_WIDTH_CLASS } from '../lib/layout'
 import { cn } from '../lib/cn'
 import { resolveRemotePreviewUrl } from '../lib/browserPreview'
 import { useWorkspaceWidth } from '../hooks/useWorkspaceWidth'
-import { hasPendingSubmission, needsTurnProgress, showsRunningCommand } from '../lib/turnGroups'
+import { needsTurnProgress, showsRunningCommand } from '../lib/turnGroups'
 import { composerDraftKey, currentThreadApprovals, pendingSendKey, useCodex } from '../store/codex'
 import { threadCwd } from '../store/codexState'
 import { browserPreviewScope, closeBrowserPreview, rememberBrowserPreviewUrl, type BrowserPreviewRequest } from '../store/browserPreview'
@@ -197,7 +197,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const chatKey = currentTargetId ? pendingSendKey({ targetId: currentTargetId, agent: currentAgent, threadId: visibleThreadId }) : null
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
-  const sendingQueued = !!queueHead?.sending
   const queued = !!queueHead
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
@@ -252,7 +251,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const chatShownAt = useMemo(() => performance.now(), [chatKey])
   const showProgress = approvals.length === 0 && !openError && !(running && showCurrentError)
     && (running ? stalled !== null || waitDeadline !== undefined || needsTurnProgress(view, visibleFlow)
-      : subagentLabel || hasPendingSubmission(items, !!sendingMessage || sendingQueued))
+      : subagentLabel)
   const currentStopKey = interrupted ? latestStoppedEntryKey(flow, view?.turns) : undefined
   const empty = items.length === 0 && flow.length === 0 && approvals.length === 0 && !running && !showProgress && !backgroundTasks && !interrupted
   const removePendingSend = useCodex((s) => s.removePendingSend)
@@ -331,6 +330,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   }, [turnByItem, confirmingCurrentThread, currentThreadId, activeTurnId, currentAgent, forkThread])
   const { allowed: imagesAllowed, reason: imagesReason } = attach.imageSupport
   const imageSupport = useMemo(() => ({ allowed: imagesAllowed, reason: imagesReason }), [imagesAllowed, imagesReason])
+  const { waitingId, stopWaiting } = useSlowSend(chatKey, items)
   const messageOptions = useCallback<NonNullable<ComponentProps<typeof ChatTranscript>['messageOptions']>>((item) => {
     const turnId = turnOpeners.get(item.id)
     // Codex 返回持久轮次 ID，Claude SDK 与 pi 重载后按消息重建轮次。
@@ -338,6 +338,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
     const checkpoint = id && checkpointCwd && checkpointIds.has(id) ? { id, cwd: checkpointCwd } : undefined
     const mode = confirmingCurrentThread ? undefined : revisions.get(item.id)
     return {
+      stopWaiting: item.id === waitingId ? stopWaiting : undefined,
       availableSkills: skillList?.items,
       continueAction: item.id === continueUserId ? continueAction : undefined,
       onEdit: mode && messageChat ? (_text, input) => sendRevision(messageChat, item.id, input, { mode }) : undefined,
@@ -348,7 +349,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         ? () => setRewinding({ key: chatKey, turnId, checkpoint })
         : undefined,
     }
-  }, [turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey, imageSupport, currentAgent, checkpointCwd, checkpointIds])
+  }, [waitingId, stopWaiting, turnOpeners, revisions, confirmingCurrentThread, messageChat, running, skillList?.items, continueUserId, continueAction, sendRevision, rewindFiles, chatKey, imageSupport, currentAgent, checkpointCwd, checkpointIds])
 
   const project = projects.find((item) => item.id === selectedProjectId)
   const isDraft = !currentThreadId
@@ -480,7 +481,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       </ChatReadingArea>
       </ChatFind>
 
-      <SlowSendNotice chatKey={chatKey} />
+      {stopWaiting && !waitingId && <div className="flex justify-end"><SlowSendNotice stop={stopWaiting} /></div>}
       {visible && project?.trusted && project.path === statusCwd && currentTargetId && currentThreadId && !editing && (
         <PullBadge key={draftKey} place="composer" targetId={currentTargetId} cwd={project.path}
           append={(text) => setDraft([draft, text].filter(Boolean).join('\n\n'))} />
@@ -606,6 +607,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             draft={editing ? undefined : stripAttachmentPlaceholders(draft, attach.attachments)} skills={skills} access={accessMode} contentWidthClassName={contentWidthClassName} />}
         <PlanPanel key={`plan:${chatKey}`} plan={view?.plan} running={running} contentWidthClassName={contentWidthClassName} />
         <SendQueue
+          items={items}
           key={chatKey}
           targetId={currentTargetId}
           agent={currentAgent}

@@ -265,6 +265,8 @@ describe('filterSettings', () => {
     expect(filterSettings('terminal font').itemIds).toEqual(['terminalFontSize'])
     expect(filterSettings('语言').itemIds).toEqual(['language'])
     expect(filterSettings('language').itemIds).toEqual(['language'])
+    expect(filterSettings('标题翻译').itemIds).toEqual(['translation'])
+    expect(filterSettings('translation title').itemIds).toEqual(['translation'])
   })
 
   it('按关键词分别定位 Agent 插件、离线工具和历史用量', () => {

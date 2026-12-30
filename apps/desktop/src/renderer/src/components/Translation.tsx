@@ -1,7 +1,11 @@
-import { Check, ChevronDown, ChevronUp, Copy, Languages, LoaderCircle, X } from 'lucide-react'
+import { Check, Copy, Languages, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { t, translateMessage, type ItemView } from '@qn/codex-client'
+import { t, translateMessage, translationEnabledFor, type ItemView } from '@qn/codex-client'
 import type { TranslationMethod, TranslationScope, TranslationSettings } from '@qn/protocol'
+import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
+import { ThinkingIndicator } from './ThinkingIndicator'
+import { TurnElapsed } from './TurnElapsed'
+import { IconButton } from './ui'
 
 type User = Extract<ItemView, { kind: 'user' }>
 type Props = {
@@ -30,7 +34,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       try {
         const result = await latest.current.request('translation.read', latest.current.scope) as TranslationSettings
         if (version !== revision.current || typeof result?.active !== 'boolean') return
-        if (!result.enabled) {
+        if (!translationEnabledFor(result, latest.current.scope.agent)) {
           show(false)
           report('')
         }
@@ -42,7 +46,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
     return () => { ++revision.current; off() }
   }, [])
 
-  if (!settings?.configured || !settings.enabled) return null
+  if (!settings?.configured || !translationEnabledFor(settings, scope.agent)) return null
   const close = () => {
     show(false)
     report('')
@@ -66,9 +70,11 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   const shortcut = configure && !scope.threadId ? configure : undefined
   return <>
     <button type="button" aria-label={label} aria-pressed={settings.active} aria-expanded={shortcut ? undefined : open}
-      className={mobile ? 'qn-icon-button shrink-0' : 'qn-button-subtle inline-flex shrink-0 items-center gap-1'}
+      data-qn-tip={mobile ? undefined : label}
+      className={mobile ? 'qn-icon-button relative shrink-0' : 'qn-button-subtle relative inline-flex shrink-0 items-center gap-1'}
       onClick={shortcut ?? (() => show(true))}>
-      {settings.skipNext ? <X size={16} aria-hidden /> : settings.pending ? <LoaderCircle className="animate-spin" size={16} aria-hidden /> : <Languages size={16} aria-hidden />}
+      <Languages size={16} aria-hidden />
+      {settings.skipNext && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-qn-warn forced-colors:outline" />}
       {!mobile && settings.active && !settings.skipNext && <span className="max-w-16 truncate text-xs">{settings.language}</span>}
     </button>
     {open && dialog(<div className="qn-translation flex min-w-0 flex-col gap-3 whitespace-normal text-sm text-qn-text">
@@ -95,27 +101,47 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   </>
 }
 
-export function TranslationDetail({ value, copy }: {
-  value: NonNullable<User['translation']>; copy: (text: string) => Promise<boolean>
-}) {
-  const [expanded, toggle] = useState(false)
+type DetailProps = {
+  value: NonNullable<User['translation']>
+  copy: (text: string, from: HTMLButtonElement) => Promise<boolean>
+}
+
+export function TranslationProgress({ since }: { since: number }) {
+  return <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-qn-muted">
+    <ThinkingIndicator />
+    <span role="status">{t('正在翻译…')}</span>
+    <TurnElapsed since={since} />
+  </span>
+}
+
+export function TranslationAction({ value, copy }: DetailProps) {
+  const label = t('查看译文')
+  const title = t('译文 · {language}', { language: value.language })
+  return <PopoverRoot>
+    <PopoverTrigger asChild>
+      <IconButton label={label} tooltip={false} data-qn-tip={label} size="sm" className="data-[state=open]:bg-qn-hover">
+        <Languages size={14} aria-hidden />
+      </IconButton>
+    </PopoverTrigger>
+    <PopoverContent align="end" aria-label={title}
+      className="qn-chat-float qn-scroll w-96 max-w-(--radix-popover-content-available-width) max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-auto rounded-xl p-3">
+      <h3 className="mb-2 wrap-anywhere text-ui-sm font-medium text-qn-text">{title}</h3>
+      <TranslationDetail value={value} copy={copy} />
+    </PopoverContent>
+  </PopoverRoot>
+}
+
+export function TranslationDetail({ value, copy }: DetailProps) {
   const [copied, mark] = useState(false)
-  return <div className="qn-translation min-w-0 max-w-full self-end text-xs text-qn-muted">
-    <button type="button" aria-expanded={expanded} className="qn-button-subtle qn-button-sm inline-flex items-center gap-1"
-      onClick={() => toggle(!expanded)}>
-      <Languages size={13} aria-hidden />
-      {expanded ? t('收起译文') : t('已翻译为{language} · 查看译文', { language: value.language })}
-      {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-    </button>
-    {expanded && <div className="mt-1 rounded-lg border border-qn-border px-3 py-2 text-left">
-      <div className="whitespace-pre-wrap break-words text-sm text-qn-text">{value.text}</div>
-      <div className="mt-1 flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate">{value.model}</span>
-        <button type="button" className="qn-button-subtle qn-button-sm inline-flex shrink-0 items-center gap-1"
-          onClick={() => void copy(value.text).then(ok => { mark(ok); if (ok) setTimeout(() => mark(false), 1600) })}>
-          {copied ? <Check size={13} /> : <Copy size={13} />}{copied ? t('已复制') : t('复制译文')}
-        </button>
-      </div>
-    </div>}
+  const copyLabel = copied ? t('已复制') : t('复制译文')
+  return <div className="qn-translation-detail min-w-0 text-start text-xs text-qn-muted">
+    <p className="whitespace-pre-wrap wrap-anywhere font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,var(--chat-font,14px))] leading-[1.7] text-qn-text" dir="auto">{value.text}</p>
+    <div className="mt-1 flex items-center justify-between gap-2">
+      <span className="min-w-0 wrap-anywhere">{value.model}</span>
+      <IconButton label={copyLabel} tooltip={false} data-qn-tip={copyLabel} size="sm" className="qn-translation-copy"
+        onClick={event => void copy(value.text, event.currentTarget).then(ok => { mark(ok); if (ok) setTimeout(() => mark(false), 1600) })}>
+        {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+      </IconButton>
+    </div>
   </div>
 }

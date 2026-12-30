@@ -1,14 +1,31 @@
 import type { AgentKind } from './messages'
 
+export const REPLY_TRANSLATION_METHOD = 'qingcode/replyTranslation'
+export const OUTGOING_TRANSLATION_METHOD = 'qingcode/outgoingTranslation'
+
+export const OUTGOING_TRANSLATION_TIMEOUT_MS = 12_000
+
 export type TranslationConfig = {
+  enabledAgents?: AgentKind[]
+  keepTitleLanguage?: boolean
+  translateReplies: boolean
   baseUrl: string
   model: string
   language: string
-  replyChinese: boolean
   enabled: boolean
 }
 
+export function translationEnabledFor(config: TranslationConfig | undefined, agent: string): boolean {
+  return config?.enabled === true && (config.enabledAgents?.some(kind => kind === agent) ?? true)
+}
+
 export type TranslationScope = { agent: AgentKind; threadId?: string }
+export type TranslationBilling = {
+  chargedUsd: number
+  goAllowanceUsd: number
+  unreportedRequests: number
+}
+
 export type TranslationSettings = TranslationConfig & {
   configured: boolean
   skipNext: boolean
@@ -19,6 +36,7 @@ export type TranslationSettings = TranslationConfig & {
   pending: boolean
   requests: number
   tokens: number
+  billing?: TranslationBilling
 }
 
 export type TranslationUpdate = TranslationConfig & { apiKey?: string }

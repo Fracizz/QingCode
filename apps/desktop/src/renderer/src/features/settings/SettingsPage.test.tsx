@@ -2,10 +2,14 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { addEnglishMessages, getLocale, setLocale } from '@qn/codex-client'
+import sharedEn from '../../../../../../../packages/codex-client/src/i18n/shared.en'
 import { LOCAL_TARGET } from '../../../../shared/backendApi'
+import featuresEn from '../../i18n/features.en'
 import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
 import { SettingsPage } from './SettingsPage'
+import { TranslationSection } from './TranslationSection'
 import { useSettingsDialog } from './dialogState'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { mergeAppSettings } from './settingsModel'
@@ -377,8 +381,8 @@ it('shows translation progress in its action and opens fetched models outside th
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const find = (label: string) => Array.from(host.querySelectorAll('button')).find(button => button.textContent === label)!
-  const profile = { model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
-    replyChinese: false, canConfigure: true, configured: true }
+  const profile = { enabledAgents: ['codex', 'claude', 'pi'], model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
+    canConfigure: true, configured: true }
   const rpc = vi.mocked(call)
   let resolve!: (models: string[]) => void
   const models = new Promise<string[]>(done => { resolve = done })
@@ -387,6 +391,19 @@ it('shows translation progress in its action and opens fetched models outside th
     await act(() => root.render(<SettingsPage />))
     expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.read' }))
     expect(host.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
+    expect(host.textContent).toContain('更新目标机服务后可查看费用。')
+    const agents = host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="适用智能体"] [role="switch"]')
+    expect(Array.from(agents, button => button.getAttribute('aria-label'))).toEqual(['Codex 消息翻译', 'Claude 消息翻译', 'Pi 消息翻译'])
+    await act(() => agents[1]!.click())
+    expect(Array.from(agents, button => button.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true'])
+    const titleSwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="标题保持原语言"]')!
+    expect(titleSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => titleSwitch.click())
+    expect(titleSwitch.getAttribute('aria-checked')).toBe('false')
+    const replySwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="智能体回复使用翻译"]')!
+    expect(replySwitch.getAttribute('aria-checked')).toBe('false')
+    await act(() => replySwitch.click())
+    expect(replySwitch.getAttribute('aria-checked')).toBe('true')
     const fetch = find('获取模型')
     await act(() => fetch.click())
     expect(fetch.querySelector('.animate-spin')).toBeTruthy()
@@ -402,7 +419,7 @@ it('shows translation progress in its action and opens fetched models outside th
     await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="自动翻译总开关"]')!.click())
     await act(() => find('保存').click())
     expect(rpc).toHaveBeenLastCalledWith('server.req', {
-      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4' }),
+      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),
     })
     expect(host.textContent).toContain('翻译设置已保存')
   } finally {
@@ -412,6 +429,43 @@ it('shows translation progress in its action and opens fetched models outside th
     useTargets.setState(previousTargets, true)
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { locale: 'zh', button: '测试翻译', status: '测试翻译成功', charges: 'US$0.0062', allowance: 'Go 累计额度折算 US$0.012',
+    missing: '有 2 次请求缺少计费金额，未计入累计费用。' },
+  { locale: 'en', button: 'Test translation', status: 'Translation test succeeded', charges: '$0.0062', allowance: 'Total Go allowance used · $0.012',
+    missing: 'The total excludes requests without charge data (2).' },
+] as const)('localizes translation billing and test feedback in $locale', async ({ locale, button, status, charges, allowance, missing }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousLocale = getLocale()
+  const previousTargets = useTargets.getState()
+  addEnglishMessages(sharedEn)
+  addEnglishMessages(featuresEn)
+  setLocale(locale)
+  useTargets.setState({ loaded: true, targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = vi.mocked(call)
+  const translation = 'Check the login page, but do not modify the code for now.'
+  rpc.mockResolvedValueOnce({ baseUrl: 'https://example.org/v1', model: 'test-model', language: 'English', canConfigure: true,
+    requests: 5, billing: { chargedUsd: 0.0062, goAllowanceUsd: 0.012, unreportedRequests: 2 } }).mockResolvedValueOnce(translation)
+  try {
+    await act(() => root.render(<TranslationSection />))
+    expect(host.textContent).toContain(charges)
+    expect(host.textContent).toContain(allowance)
+    expect(host.textContent).toContain(missing)
+    const testButton = Array.from(host.querySelectorAll('button')).find(item => item.textContent === button)!
+    await act(() => testButton.click())
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`${status}\n${translation}`)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    setLocale(previousLocale)
     vi.unstubAllGlobals()
   }
 })

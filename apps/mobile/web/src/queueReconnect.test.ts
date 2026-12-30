@@ -286,7 +286,7 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     state().setDraftText('手动停止等待')
     const slow = state().send('手动停止等待')
     await vi.advanceTimersByTimeAsync(4100)
-    state().slowSends![JSON.stringify([conn.id, 'local', 'codex', 't-demo'])]!()
+    state().slowSends![JSON.stringify([conn.id, 'local', 'codex', 't-demo'])]!.stop()
     expect(await slow).toBe(false)
     expect(state().draftText).toBe('手动停止等待')
     expect(state().error).toContain('停止等待')

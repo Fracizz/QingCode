@@ -199,6 +199,10 @@ it('提交失败后在同一条用户气泡下显示状态，确认送达后清�
   const root = createRoot(host)
   const message = { kind: 'user' as const, id: 'local-id', text: '保留这条消息' }
   try {
+    await act(() => root.render(<MessageItem item={{ ...message, pending: true, translatingSince: Date.now() }} submission={{}} />))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在翻译…')
+    expect(host.querySelector('.qn-user-actions .qn-thinking-indicator')).toBeTruthy()
+    expect(host.querySelector('[aria-label="发送中"]')).toBeNull()
     await act(() => root.render(<MessageItem item={{ ...message, pending: true, sendError: 'failed' }} />))
     expect(host.querySelector('.qn-user-bubble[data-send-error="failed"]')?.textContent).toBe(message.text)
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')

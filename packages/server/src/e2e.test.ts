@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { OUTGOING_TRANSLATION_METHOD, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -1010,10 +1010,13 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     const a = new Bridge(bundle, dir)
     const b = new Bridge(bundle, dir)
     const calls: string[] = []
+    let completeTranslation!: () => void
+    const translationResponse = new Promise<void>(resolve => { completeTranslation = resolve })
     const api = createServer(async (request, response) => {
       let body = ''
       for await (const piece of request) body += piece
       calls.push(JSON.parse(body).messages[1].content)
+      await translationResponse
       response.end(JSON.stringify({ choices: [{ message: { content: 'Check the login page.' } }] }))
     })
     try {
@@ -1026,16 +1029,24 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       await b.req('codex.open', { codexPath })
       await b.req('codex.attach', { sinceSeq: 0 })
       const threadId = 'translation-test'
+      const clientUserMessageId = 'aa65e642-dcdc-4482-bc1e-ab3e54acc74b'
       const original = '检查登录页面。'
       const apiKey = 'not-for-client-readback'
       await a.req('translation.configure', { agent: 'codex', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
         model: 'test', language: 'English', apiKey, enabled: true })
       expect(await b.req('translation.read', { threadId })).toMatchObject({ active: true, hasKey: true })
       a.send({ t: 'codex.send', msg: { id: 78, method: 'turn/start', params: {
-        threadId, clientUserMessageId: 'aa65e642-dcdc-4482-bc1e-ab3e54acc74b',
+        threadId, clientUserMessageId,
         input: [{ type: 'text', text: original, text_elements: [] }],
       } } })
+      const began = await b.take(f => recvMsg(f).method === OUTGOING_TRANSLATION_METHOD)
+      expect(recvMsg(began)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: expect.any(Number) } })
+      expect(b.all.some(f => recvMsg(f).method === 'item/completed')).toBe(false)
+      completeTranslation()
+      const finished = await b.take(f => recvMsg(f).method === OUTGOING_TRANSLATION_METHOD)
+      expect(recvMsg(finished)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: null } })
       const frame = await b.take(f => recvMsg(f).method === 'item/completed')
+      expect(Number(frame.seq)).toBeGreaterThan(Number(finished.seq))
       const item = { content: [{ type: 'text', text: 'Check the login page.' }], qingcodeTranslation: { original } }
       expect(recvMsg(frame)).toMatchObject({ params: { item } })
       b.send({ t: 'codex.send', msg: { id: 88, method: 'thread/turns/list', params: { threadId } } })
@@ -1046,6 +1057,7 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(log).not.toContain(original)
       expect(log).not.toContain(apiKey)
     } finally {
+      completeTranslation()
       api.close()
       await a.req('server.shutdown').catch(() => undefined)
       a.close()

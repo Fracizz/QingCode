@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { t, translateMessage } from '@qn/codex-client'
+import { agentLabel, getLocale, t, translateMessage } from '@qn/codex-client'
 import { isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationRequest, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { AgentIcon } from '../../components/AgentIcon'
 import { SearchSelect } from '../../components/SearchSelect'
 import { Spinner } from '../../components/ui'
 import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
 import { onServerEvt } from '../workspace/serverCall'
+import { SETTINGS_AGENTS } from './settingsModel'
 import { useSettingsDialog } from './dialogState'
 import { Segmented, SettingRow, Switch, TargetPicker, useSettingsTarget } from './fields'
 
@@ -69,14 +71,33 @@ function TranslationProfile({ targetId }: { targetId: string }) {
   return <ProfileForm targetId={targetId} settings={settings} onSaved={setSettings} />
 }
 
+function BillingRow({ billing, requests }: Pick<TranslationSettings, 'billing' | 'requests'>) {
+  const format = new Intl.NumberFormat(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
+    style: 'currency', currency: 'USD', maximumFractionDigits: 9,
+  })
+  const description = !billing ? t('更新目标机服务后可查看费用。') : billing.unreportedRequests > 0
+    ? t('有 {count} 次请求缺少计费金额，未计入累计费用。', { count: billing.unreportedRequests })
+    : t('累计本节点翻译服务返回的扣费金额，包含测试翻译。')
+  const amount = billing && (requests === 0 || billing.unreportedRequests < requests)
+    ? format.format(billing.chargedUsd) : t('暂无计费金额')
+  return <SettingRow title={t('累计翻译费用')} description={description} controlClassName={width}>
+    <div className="min-w-0 text-ui text-qn-text sm:text-right">
+      <div className="wrap-anywhere font-medium tabular-nums">{amount}</div>
+      {!!billing?.goAllowanceUsd && <div className="mt-1 text-ui-sm text-qn-muted">
+        {t('Go 累计额度折算 {amount}', { amount: format.format(billing.goAllowanceUsd) })}
+      </div>}
+    </div>
+  </SettingRow>
+}
+
 function ProfileForm({ targetId, settings, onSaved }: {
   targetId: string
   settings: TranslationSettings
   onSaved: (value: TranslationSettings) => void
 }) {
   const [edited, setEdited] = useState<TranslationUpdate>()
-  const { baseUrl, language, model, replyChinese, enabled } = settings
-  const draft = edited ?? { baseUrl, language, model, replyChinese, enabled }
+  const { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage = true } = settings
+  const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage }
   const [models, setModels] = useState<string[]>()
   const [busy, setBusy] = useState<Action>()
   const [error, setError] = useState('')
@@ -103,7 +124,8 @@ function ProfileForm({ targetId, settings, onSaved }: {
         if (items.length) setModels(items)
         else setError(t('没有可用模型'))
       } else if (action === 'translation.test') {
-        setResult(await request(targetId, action, draft))
+        const translation = await request(targetId, action, draft)
+        setResult(t('测试翻译成功\n{translation}', { translation }))
       } else {
         const clear = action === 'translation.clear'
         const saved = clear ? await request(targetId, action, scope)
@@ -128,6 +150,30 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('自动翻译总开关')} description={t('开启后，节点会把新消息正文发给翻译服务。历史消息和附件不会随请求上传。')}>
       <Switch label={t('自动翻译总开关')} checked={draft.enabled} onChange={enabled => change({ enabled })} />
     </SettingRow>
+    <SettingRow title={t('适用智能体')} controlClassName={width}
+      description={t('关闭某个智能体后，它的发送和回复都不再翻译。')}>
+      {draft.enabledAgents ? <div role="group" aria-label={t('适用智能体')} className="@container w-full">
+        <div className="grid gap-3 @min-[22rem]:grid-cols-3">
+          {SETTINGS_AGENTS.map(agent => (
+            <div key={agent} className="flex items-center justify-between gap-2 @min-[22rem]:justify-end">
+              <span className="inline-flex items-center gap-1.5 text-ui text-qn-text">
+                <AgentIcon agent={agent} size={15} />{agentLabel(agent)}
+              </span>
+              <Switch label={t('{agent} 消息翻译', { agent: agentLabel(agent) })} checked={draft.enabledAgents?.includes(agent) === true}
+                onChange={checked => change({
+                  enabledAgents: SETTINGS_AGENTS.filter(kind => kind === agent ? checked : draft.enabledAgents?.includes(kind)),
+                })} />
+            </div>
+          ))}
+        </div>
+      </div> : <span className="text-ui-sm text-qn-muted">{t('更新目标机服务后可按智能体配置翻译。')}</span>}
+    </SettingRow>
+    <SettingRow title={t('标题保持原语言')} description={t('新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。')}>
+      <Switch label={t('标题保持原语言')} checked={draft.keepTitleLanguage !== false} onChange={keepTitleLanguage => change({ keepTitleLanguage })} />
+    </SettingRow>
+    <SettingRow title={t('智能体回复使用翻译')} description={t('每轮结束后，节点会把最后一条回复正文发给翻译服务。默认显示简体中文译文，可切回原文。')}>
+      <Switch label={t('智能体回复使用翻译')} checked={draft.translateReplies === true} onChange={translateReplies => change({ translateReplies })} />
+    </SettingRow>
     <SettingRow title={t('翻译服务')} controlClassName={width}>
       <Segmented ariaLabel={t('翻译服务')} value={preset ? 'preset' : 'custom'} className="w-full"
         options={[{ value: 'preset', label: 'OpenCode' }, { value: 'custom', label: t('自定义接口') }]}
@@ -141,6 +187,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
         options={[{ value: OPENCODE_GO_BASE, label: t('OpenCode Go 订阅') }, { value: OPENCODE_BASE, label: t('按量付费') }]}
         onChange={baseUrl => { if (baseUrl !== draft.baseUrl) change({ baseUrl }) }} />
     </SettingRow>}
+    <BillingRow billing={settings.billing} requests={settings.requests} />
     {!preset && <SettingRow title="API Base URL" controlClassName={width}>
       <input className="qn-input" aria-label="API Base URL" value={draft.baseUrl} placeholder="https://…/v1"
         onChange={e => change({ baseUrl: e.target.value, apiKey: undefined })} />
@@ -164,12 +211,9 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('目标语言')} controlClassName={width}>
       <input className="qn-input" aria-label={t('目标语言')} value={draft.language} onChange={e => change({ language: e.target.value })} />
     </SettingRow>
-    <SettingRow title={t('要求 Agent 用简体中文回复')}>
-      <Switch label={t('要求 Agent 用简体中文回复')} checked={draft.replyChinese} onChange={replyChinese => change({ replyChinese })} />
-    </SettingRow>
     {edited && <p className="text-ui-sm text-qn-muted">{t('保存后，修改将对使用此目标机的所有设备生效。')}</p>}
     <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-qn-border pt-4">
-      {settings.configured && <button type="button" aria-busy={busy === 'translation.clear'}
+      {(settings.configured || settings.requests > 0) && <button type="button" aria-busy={busy === 'translation.clear'}
         className="qn-button-subtle mr-auto inline-flex items-center gap-1.5 whitespace-normal text-qn-danger"
         onClick={() => confirmClear ? void run('translation.clear') : setConfirmClear(true)}>
         {busy === 'translation.clear' && <LoaderCircle size={14} className="animate-spin" aria-hidden />}

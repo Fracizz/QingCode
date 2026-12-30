@@ -176,6 +176,30 @@ describe('聊天发送方式', () => {
     expect(methods()).toEqual(['turn/interrupt', 'turn/start', 'turn/start'])
   })
 
+  it.each(['codex', 'claude', 'pi'] as const)('keeps %s queue ownership until receipt and exposes the exact bubble ID', async agent => {
+    const { ensureOpen, send } = useCodex.getState()
+    const address = { ...chat, agent }
+    await ensureOpen(targetId, agent)
+    if (agent !== 'codex') notifyTurn('turn/started', 'active', 'inProgress', agent)
+    await send('Same text', address)
+    await send('Same text', address)
+    const respond = backend.send.getMockImplementation()!
+    backend.send.mockImplementationOnce(() => {})
+    notifyTurn('turn/completed', 'active', 'completed', agent)
+    await vi.waitFor(() => expect(methods()).toEqual(['turn/start']))
+    const request = calls()[0]![1]
+    const list = () => useCodex.getState().pendingSends[pendingSendKey(address)]!
+    const clientId = request.params.clientUserMessageId
+    expect(clientId).toBeTruthy()
+    expect(list()[0]).toMatchObject({ sending: true, bubbleId: clientId })
+    expect(list()[1]?.bubbleId).toBeUndefined()
+    expect(useCodex.getState().sessions[sessionKey(targetId, agent)]!.state.threads[threadId]!.items.at(-1))
+      .toMatchObject({ kind: 'user', pending: true, id: clientId })
+    respond(agent, request)
+    await vi.waitFor(() => expect(list()).toHaveLength(1))
+    expect(methods()).toEqual(['turn/start'])
+  })
+
   it('retries only the selected failed translation as original and leaves later messages unchanged', async () => {
     const { send, retryPendingSend } = useCodex.getState()
     await send('原文', chat)
