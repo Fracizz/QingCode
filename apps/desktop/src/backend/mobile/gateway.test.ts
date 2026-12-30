@@ -1119,7 +1119,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(cookie).toMatch(/^__Host-qn-mobile=[a-f0-9]{64}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=\d+$/)
       const web = { ...host, Cookie: cookie!.split(';')[0]!, 'X-QingCode-Device': session.id }
       const writable = { ...web, Origin: origin }
-      expect((await get('/web/session', web)).json()).toEqual(session)
+      expect((await get('/web/session', web)).json()).toEqual({ ...session, historyKey: expect.any(String) })
       expect((await get('/web/push', web)).json()).toEqual({ publicKey: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/), enabled: false })
       expect((await post('/rpc', body, writable)).status).toBe(401)
       expect((await post('/web/rpc', body, web)).status).toBe(403)

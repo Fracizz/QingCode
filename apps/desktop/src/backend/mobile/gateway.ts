@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { STATUS_CODES, createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import type { Duplex } from 'node:stream'
@@ -78,6 +78,7 @@ export class MobileGateway {
   private readonly rpc: MobileRpc
   private readonly downloads: MobileWebDownloads
   private readonly webPush: MobileWebPush
+  private readonly historySeed = randomBytes(32)
   private readonly workbench: WorkbenchChannels | null
   private listener: MobileGatewayListener | null = null
   private hub: { listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
@@ -131,8 +132,8 @@ export class MobileGateway {
 
   setWebOrigin(origin: string): void {
     if (origin === this.webOrigin) return
-    this.webPush.abortDeliveries()
     if (this.webOrigin) {
+      this.webPush.abortDeliveries(this.webOrigin)
       this.events.closeBrowser(this.webOrigin)
       this.downloads.closeOrigin(this.webOrigin)
       this.workbench?.closeOrigin(this.webOrigin)
@@ -244,6 +245,7 @@ export class MobileGateway {
     this.hub = null
     for (const origin of hub.web ? new Set([hub.web.origin, hub.web.httpOrigin, hub.web.proxyOrigin]) : []) {
       if (!origin) continue
+      this.webPush.abortDeliveries(origin)
       this.events.closeBrowser(origin)
       this.downloads.closeOrigin(origin)
       this.workbench?.closeOrigin(origin)
@@ -257,7 +259,10 @@ export class MobileGateway {
     if (this.unsubscribe) return
     this.unsubscribe = this.options.router.onEmit((name, payload) => {
       this.rpc.observeRouterEvent(name, payload)
-      this.webPush.observe(name, payload, this.webOrigin)
+      if (name === 'codex.recv') {
+        const web = this.hub?.web
+        this.webPush.observe(name, payload, this.listener ? this.webOrigin : undefined, web?.origin, web?.proxyOrigin)
+      }
       if (name === 'server.evt') {
         const terminal = this.terminals.toDevice(payload)
         if (terminal) {
@@ -273,6 +278,7 @@ export class MobileGateway {
   async stop(): Promise<void> {
     const listener = this.listener
     this.listener = null
+    this.webPush.abortDeliveries(this.webOrigin)
     this.clearIfIdle()
     await listener?.close()
   }
@@ -436,7 +442,6 @@ export class MobileGateway {
       return serveMobileWeb(req, res, path, this.options.webRoot ?? '', hub)
     }
 
-    if (hub && push) return sendError(res, 404, 'not_found', '手机网关路由不存在')
     if (req.method !== 'GET' && req.headers.origin !== origin) {
       return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
     }
@@ -455,7 +460,13 @@ export class MobileGateway {
       req.resume()
       return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint, origin, hub))
+    if (openingSession) {
+      // This cache key is independent of the session cookie and expires on gateway restart.
+      const historyKey = origin.startsWith('https:')
+        ? createHmac('sha256', this.historySeed).update(JSON.stringify([origin, device.id, fingerprint])).digest('base64')
+        : undefined
+      return sendJson(res, 200, { ...this.webSession(device, fingerprint, origin, hub), historyKey })
+    }
     if (path === '/web/session') {
       await this.options.devices.revoke(device.id)
       this.disconnectDevice(device.id)

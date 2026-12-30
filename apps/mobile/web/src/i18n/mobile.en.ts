@@ -1,5 +1,12 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '直连访问': 'Direct access',
+  '扫码或粘贴配对信息': 'Scan or paste pairing info',
+  '通过 Hub 接收通知需要使用 HTTPS 网页地址。': 'Use an HTTPS web address for Hub notifications.',
+  '移除此地址': 'Remove this address',
+  '电脑备注（可选）': 'Computer nickname (optional)',
+  '编辑电脑': 'Edit computer',
+  '编辑 {name}': 'Edit {name}',
   '网页版密码至少需要 6 个字符': 'The web password must be at least 6 characters long',
   'HTTP 会明文传输密码和配对码。公网访问建议使用 HTTPS。': 'HTTP sends passwords and pairing codes in clear text. Use HTTPS for public access.',
   '网页版密码错误或一次性配对码无效': 'Incorrect web password or invalid one-time pairing code',

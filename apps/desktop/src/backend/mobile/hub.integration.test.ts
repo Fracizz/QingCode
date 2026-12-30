@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
+import { createECDH, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { request, type IncomingMessage } from 'node:http'
@@ -143,6 +143,20 @@ async function checkHttp(service: MobileService, info: PairingInfo, proxy: boole
   expect(cookie.includes('HttpOnly')).toBe(true)
   expect(cookie.includes('Secure')).toBe(proxy)
   const headers = { Cookie: cookie.split(';')[0]!, 'X-QingCode-Device': session.id }
+  await json(await call('/web/push'), 401)
+  const push = await json(await call('/web/push', undefined, headers), proxy ? 200 : 404)
+  const restored = await json(await call('/web/session', undefined, headers)) as { historyKey?: string }
+  if (proxy) {
+    expect(push).toMatchObject({ publicKey: expect.any(String), enabled: false })
+    const subscription = {
+      endpoint: 'https://web.push.apple.com/qn-hub-integration-test',
+      keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') },
+    }
+    await json(await call('/web/push', { subscription }, headers))
+    expect(await json(await call('/web/push', undefined, headers))).toMatchObject({ enabled: true })
+    expect(restored.historyKey).toHaveLength(44)
+    expect(await json(await call('/web/session', undefined, headers))).toMatchObject({ historyKey: restored.historyKey })
+  } else expect(restored.historyKey).toBeUndefined()
   await json(await call('/web/session', body), 401)
   expect(await json(await call('/web/rpc', { method: 'targets.list' }, headers))).toMatchObject([{ name: 'Desk1' }])
   const workbench = async (expected: number) => {
@@ -186,6 +200,7 @@ async function checkBrowser(service: MobileService, info: PairingInfo, root: str
   expect(cookie.startsWith('__Host-')).toBe(true)
   expect(cookie.includes('HttpOnly; Secure')).toBe(true)
   const headers = { Cookie: cookie.split(';')[0]!, Origin: web.origin, 'X-QingCode-Device': session.id }
+  expect(await json(await open(browser, '/web/push', undefined, undefined, headers))).toMatchObject({ enabled: false })
   expect(await json(await open(browser, '/web/rpc', { method: 'targets.list' }, undefined, headers))).toMatchObject([{ name: 'Desk1' }])
   await json(await open(info, '/pair', body), 401)
 }

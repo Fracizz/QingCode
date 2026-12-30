@@ -1,3 +1,4 @@
+import { browserReload } from './browserHistory'
 import { takeHistory } from './historyPreload'
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
@@ -1771,8 +1772,12 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads), localDrafts: restoreLocalDrafts(local, connections),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
       if (activeId) {
-        const page = webSession || devicePreviewMode() ? 'connections' : 'workspace'
-        await get().activate(activeId, page, { startup: true, restore: page === 'workspace' && !inLaunchSafeMode() })
+        const resume = webSession ? browserReload(webSession) : null
+        if (resume?.chat) savedChats[activeId] = resume.chat
+        const page = webSession ? (resume ? 'workspace' : 'connections') : devicePreviewMode() ? 'connections' : 'workspace'
+        const restore = webSession ? !!resume?.chat : page === 'workspace' && !inLaunchSafeMode()
+        if (resume?.chat) delete offlineSelection[activeId]
+        await get().activate(activeId, page, { startup: true, restore })
       }
       else void get().refreshStatuses('reuse')
       return true

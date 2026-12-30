@@ -1,5 +1,7 @@
 import { t } from '@qn/codex-client'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Monitor } from 'lucide-react'
+import { readBrowserDesktops } from '../browserDesktops'
 import { BrowserPairLockedError } from '../browserGateway'
 import { getGateway } from '../client'
 import { isValidPairingCode, parsePairingLink } from '../link'
@@ -10,6 +12,7 @@ import { Button, Card, Field, Note } from './ui'
 export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: boolean; loadError: string | null }) {
   // Older domain-mode gateways identify themselves only by hostname.
   const hub = Boolean(document.querySelector('meta[name="qingcode-hub"]')) || /^w-[a-f0-9]{32}\./i.test(location.hostname)
+  const [expandImport] = useState(() => hub && !readBrowserDesktops().length)
   const [code, setCode] = useState('')
   const [imported, setImported] = useState<{ name: string; fingerprint: string } | null>(null)
   const [paste, setPaste] = useState('')
@@ -73,7 +76,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
   }
 
   if (loadError) return (
-    <Card>
+    <Card className="qn-browser-login">
       <Note tone="error" message={loadError} />
       <Button variant="primary" onClick={() => window.location.reload()}>{t('重试')}</Button>
     </Card>
@@ -83,7 +86,14 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
     ? t('配对尝试次数过多，请 {minutes} 分钟后重试。', { minutes: Math.ceil(retryAfter / 60) })
     : error
   return (
-    <Card>
+    <Card className="qn-browser-login">
+      <div className="mb-3 flex items-center gap-3">
+        <span className="qn-connection-icon" aria-hidden><Monitor size={20} /></span>
+        <div className="qn-row-copy qn-connection-details">
+          <span className="qn-list-primary">{hub ? 'QingCode Hub' : t('直连访问')}</span>
+          <span className="qn-subtitle qn-connection-address">{location.host}</span>
+        </div>
+      </div>
       <form onSubmit={(event) => void submit(event)}>
         {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
         {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
@@ -101,8 +111,8 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
           {saving ? t('正在登录…') : t('登录')}
         </Button>
       </form>
-      <details className="qn-details mt-2" open={hub && !imported ? true : undefined}>
-        <summary>{t('导入连接信息')}</summary>
+      <details className="qn-details mt-2" open={expandImport && !imported ? true : undefined}>
+        <summary>{hub ? t('扫码或粘贴配对信息') : t('导入连接信息')}</summary>
         <div className="mb-3 flex flex-wrap gap-2">
           {navigator.clipboard && <Button className="flex-1" disabled={busy} onClick={() => void importFrom(
             () => getGateway().readClipboard(), t('请手动粘贴'))}>{t('从剪贴板导入')}</Button>}

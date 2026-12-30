@@ -37,7 +37,9 @@ function save(key: string, value: string): void {
 }
 
 export function browserPushUnavailable(): string | null {
-  if (!window.isSecureContext || location.protocol !== 'https:') return t('网页通知需要 HTTPS 地址')
+  if (!window.isSecureContext || location.protocol !== 'https:') {
+    return document.querySelector('meta[name="qingcode-hub"]') ? t('通过 Hub 接收通知需要使用 HTTPS 网页地址。') : t('网页通知需要 HTTPS 地址')
+  }
   const standalone = (navigator as Navigator & { standalone?: boolean }).standalone
   if (standalone === false) return t('请从主屏幕打开网页 App 后启用通知')
   if (!navigator.serviceWorker || !('PushManager' in window) || !('Notification' in window)) return t('当前浏览器不支持网页通知')

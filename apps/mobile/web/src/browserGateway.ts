@@ -1,5 +1,6 @@
 import { t, type MobileLinkRoute, type MobileRpcMethod } from '@qn/codex-client'
 import { unwrapRpcResult, type Gateway, type StreamMessageHandler } from './client'
+import { BrowserHistory } from './browserHistory'
 import { normalizeFingerprint } from './link'
 import { NativeRequestError } from './native'
 import { isRecord, makeId } from './state'
@@ -14,7 +15,7 @@ const MAX_EVENT_LENGTH = 16 * 1024 * 1024 + 1024
 const MAX_KEEPALIVE_BODY = 16 * 1024
 
 type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number
-  workbench?: Connection['workbench'] }
+  historyKey?: string; workbench?: Connection['workbench'] }
 type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean; route?: MobileLinkRoute }
 type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean; eventClient?: string }
 
@@ -61,16 +62,22 @@ export class BrowserGateway implements Gateway {
   private eventClient: string | undefined
   private nextStream = 0
 
+  private readonly history = new BrowserHistory()
   readonly browser: NonNullable<Gateway['browser']> = {
+    history: this.history,
     readSession: async () => {
       try {
         const session = readSession(await this.json<BrowserSession>('session'))
+        await this.history.unlock(session.historyKey)
         return {
           ...endpoint(this.location), id: session.id, name: session.desktopName, desktopName: session.desktopName,
           fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench,
         }
       } catch (error) {
-        if (error instanceof NativeRequestError && error.code === 'unauthorized') return null
+        if (error instanceof NativeRequestError && error.code === 'unauthorized') {
+          this.history.clear()
+          return null
+        }
         throw error
       }
     },
@@ -87,6 +94,7 @@ export class BrowserGateway implements Gateway {
     },
     signOut: async (connection) => {
       await this.json('session', { method: 'DELETE', deviceId: connection.id })
+      this.history.clear()
     },
     downloadTicket: (connection, file) => this.json('download', { method: 'POST', body: file, deviceId: connection.id }),
   }
