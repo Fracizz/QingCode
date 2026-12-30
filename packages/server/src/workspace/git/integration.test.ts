@@ -69,6 +69,7 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
     const methods: WorkspaceMethod[] = [
       'git.status',
       'git.branchStatus',
+      'git.workspaceInfo',
       'git.diff',
       'git.diffStat',
       'git.show',
@@ -86,6 +87,25 @@ describe('git.* 集成（os.tmpdir() 下的真实仓库）', () => {
       'git.commitFiles',
     ]
     expect(methods.every((method) => typeof gitHandlers[method] === 'function')).toBe(true)
+  })
+
+  it('recognizes local repositories and external worktrees, including nested and detached checkouts', async () => {
+    const info = (cwd: string) => call('git.workspaceInfo', { cwd })
+    const outside = tempDir('qn-nonrepo-')
+    expect(await info(outside)).toBeNull()
+    const repo = makeRepo()
+    const root = fs.realpathSync(repo)
+    expect(await info(repo)).toEqual({ root, branch: 'main', linked: false })
+    fs.mkdirSync(path.join(repo, 'sub'))
+    write(repo, 'sub/file', 'base')
+    commitAll(repo, 'base')
+    expect(await info(path.join(repo, 'sub'))).toEqual({ root, branch: 'main', linked: false })
+    const linked = path.join(outside, 'other checkout')
+    git(repo, ['worktree', 'add', '-q', '-b', 'topic/test', linked])
+    const nested = path.join(linked, 'sub')
+    expect(await info(nested)).toEqual({ root: fs.realpathSync(linked), branch: 'topic/test', linked: true })
+    git(linked, ['switch', '-q', '--detach'])
+    expect(await info(nested)).toEqual({ root: fs.realpathSync(linked), branch: null, linked: true })
   })
 
   it('git.branchStatus 区分空分支、已分叉上游和分离 HEAD', async () => {

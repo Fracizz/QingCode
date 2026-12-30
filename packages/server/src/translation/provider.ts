@@ -86,12 +86,14 @@ export async function models(config: TranslationUpdate) {
 const testSession = randomUUID().replaceAll('-', '')
 
 export async function translate(config: TranslationUpdate, text: string, signal: AbortSignal,
-  onUsage: (usage: TranslationUsage) => void, session = testSession, kind: 'message' | 'reply' | 'title' | ((language: string) => void) = 'message') {
+  onUsage: (usage: TranslationUsage) => void, session = testSession, kind: 'message' | 'reply' | 'title' | 'questions' | ((language: string) => void) = 'message') {
   let instruction: string
   if (kind === 'title') {
     instruction = 'Translate this short conversation title to ' + config.language + '. Return one concise line.'
   } else if (kind === 'reply') {
     instruction = 'Translate this coding assistant reply to Simplified Chinese. Preserve Markdown formatting and link destinations.'
+  } else if (kind === 'questions') {
+    instruction = 'Translate the values of this JSON object of coding assistant question and option text to Simplified Chinese. Keep each key and its corresponding value. Return a JSON object with exactly the same keys and string values.'
   } else if (config.language === AUTO_TRANSLATION_LANGUAGE) {
     instruction = 'Detect the primary language of the user’s prose, ignoring protected placeholders. Translate Chinese to English and English to Simplified Chinese. If the primary language is something else or unclear, return the text unchanged.'
   } else {

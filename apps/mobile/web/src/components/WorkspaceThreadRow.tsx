@@ -1,7 +1,8 @@
 import { prepareHistory } from '../historyPreload'
+import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../../../../desktop/src/renderer/src/components/GitWorkspace'
 import { LaterPicker } from '../../../../desktop/src/renderer/src/components/LaterPicker'
 import { serverRpc as threadRequest } from '../client'
-import { laterAt, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, type SessionStatus } from '@qn/codex-client'
+import { laterAt, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
 import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
 import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
@@ -165,6 +166,11 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const connection = useApp((s) => s.connections.find(({ id }) => id === desktopId))
   const scope = workspaceToolsKey(connection, thread.targetId)
+  const projectReady = targetReady && project?.targetId === thread.targetId && project.id === thread.projectId
+  const gitCwd = projectReady && project.trusted && connection ? workspaceCwd(project.path, thread.cwd) : undefined
+  const git = useGitWorkspace(scope, gitCwd, async (cwd) => connection
+    ? threadRequest<GitWorkspaceInfo | null>(connection, { targetId: thread.targetId, method: 'git.workspaceInfo', params: { cwd } })
+    : null)
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
   const at = laterAt(tools, thread)
   const [pickingLater, setPickingLater] = useState(false)
@@ -280,7 +286,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       <div className="flex items-center">
         <div className="qn-thread-swipe min-w-0 flex-1">
           <button type="button" className="qn-row qn-list-row qn-thread-content" aria-current={selected ? 'true' : undefined}
-            aria-busy={opening} {...swipe.contentProps}
+            ref={git.ref} aria-busy={opening} {...swipe.contentProps}
             onPointerDownCapture={(event) => {
               if (!swipe.revealed && !terminal && !thread.terminalOnlyId && !opening && !archiving &&
                 event.pointerType === 'touch' && event.isPrimary && event.button === 0) {
@@ -298,6 +304,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               </span>
               <span className="qn-thread-line qn-thread-meta">
                 <AgentTag agent={thread.agent} />
+                {git.info && <GitWorkspaceIcon info={git.info} />}
                 {/* 与电脑侧栏一致：绿色表示 CLI 正在运行，灰色表示已退出或休眠。 */}
                 {terminal ? <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
                   <TerminalIcon /></span>
@@ -330,7 +337,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           </button>
         </div>
         {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
-          aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
+          aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); git.refresh(); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}
       {confirmDesktop && confirmDesktop === desktopId && (
@@ -364,7 +371,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       {menu && desktopId && (
         <Dialog title={menu === 'rename' ? t('重命名对话') : thread.title} onClose={() => { if (!renaming) setMenu(null) }}>
           {menu === 'actions' ? <div ref={actions} className="qn-sheet-actions">
-            {targetReady && project?.targetId === thread.targetId && project.id === thread.projectId && <PullDetails project={project} />}
+            {git.info && <GitWorkspaceDetails info={git.info} />}
+            {projectReady && <PullDetails project={project} />}
             <SheetAction icon={preference?.pinned ? PinOff : Pin} onClick={() => {
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
               setMenu(null)

@@ -2,7 +2,7 @@
 import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { asyncQuestionReply, parseAsyncQuestions, type ApprovalView, type ItemView, type QueuedAnswer } from '@qn/codex-client'
+import { applyServerRequest, asyncQuestionReply, emptyState, parseAsyncQuestionReply, parseAsyncQuestions, USER_INPUT_METHOD, type ApprovalView, type ItemView, type QueuedAnswer } from '@qn/codex-client'
 import { useQuestionPanel } from './QuestionPanel'
 
 const host = document.createElement('div')
@@ -55,6 +55,41 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.clearAllMocks()
+})
+
+it.each([false, true])('keeps the selected native option when a question translation arrives (mobile = %s)', async mobile => {
+  const visible = (translation?: [string, string][]) => {
+    const params = { threadId: 'thread', itemId: 'ask', turnId: 'turn', isBlocking: true, autoResolutionMs: null,
+      qingcodeQuestionTranslation: translation, questions: [
+        { id: 'q', header: '', question: 'Which repo?', isOther: false, isSecret: false,
+          options: [{ label: 'All repos', description: 'Include worktrees' }] },
+      ] }
+    const state = applyServerRequest(emptyState(), { id: 5, method: USER_INPUT_METHOD, params })
+    return act(() => root.render(<Chat mobile={mobile} scope={'translation-' + mobile} items={[]}
+      approvals={state.threads.thread!.pendingApprovals} />))
+  }
+  await visible()
+  await act(() => host.querySelector<HTMLButtonElement>('[role="radio"]')!.click())
+  await visible([['Which repo?', '选哪个仓库？'], ['All repos', '所有仓库'], ['Include worktrees', '包括工作树']])
+  expect(host.querySelector('legend')?.textContent).toBe('选哪个仓库？')
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toContain('所有仓库')
+  expect(host.querySelector('[aria-checked="true"]')?.textContent).toContain('包括工作树')
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看原文"]')!.click())
+  expect(host.querySelector('legend')?.textContent).toBe('Which repo?')
+  await act(() => host.querySelector<HTMLButtonElement>('[aria-label="查看译文"]')!.click())
+  await click('提交回答')
+  expect(respond).toHaveBeenCalledWith(5, { q: ['All repos'] })
+})
+
+it('uses the native question and option in an asynchronous answer', async () => {
+  const item: ItemView = { kind: 'agent', id: 'async', text: '', streaming: false,
+    asyncQuestions: parseAsyncQuestions('async', [{ title: 'Pick a repo', options: ['All repos'] }]),
+    questionTranslation: [['Pick a repo', '选择仓库'], ['All repos', '所有仓库']],
+  }
+  await act(() => root.render(<Chat scope="async-translation" items={[item]} />))
+  await act(() => host.querySelector<HTMLButtonElement>('[role="radio"]')!.click())
+  await click('提交回答')
+  expect(parseAsyncQuestionReply(reply.mock.calls[0]![0])).toMatchObject([{ question: 'Pick a repo', answer: 'All repos' }])
 })
 
 it.each([false, true])('滚动区只留入口，翻题、切会话、折叠不会丢答案，手机 %s', async (mobile) => {

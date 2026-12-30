@@ -1,7 +1,7 @@
 import type { ServerNotification } from './codex-types'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
-import { OUTGOING_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
+import { OUTGOING_TRANSLATION_METHOD, parseQuestionTranslation, QUESTION_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
 import { resolveServerRequest } from './conversationApprovals'
@@ -293,6 +293,29 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
         const items = thread.items.slice()
         items[index] = { ...item, translationStatus: status === 'pending' || status === 'failed' ? status : undefined,
           replyTranslation: status === 'ready' && translation ? translation : undefined }
+        return { ...thread, items }
+      })
+    }
+    case QUESTION_TRANSLATION_METHOD: {
+      const threadId = threadIdFrom(params)
+      const itemId = itemIdFrom(params)
+      const requestId = asRequestId(params.requestId)
+      const questionTranslation = parseQuestionTranslation(params.translation)
+      if (!threadId || !questionTranslation || !ownThread(s, threadId)) return s
+      return withThread(s, threadId, thread => {
+        if (requestId !== null) {
+          const index = thread.pendingApprovals.findIndex(approval => approval.requestId === requestId && (approval.itemId ?? '') === itemId)
+          const approval = thread.pendingApprovals[index]
+          if (!approval?.questions?.length) return thread
+          const pendingApprovals = thread.pendingApprovals.slice()
+          pendingApprovals[index] = { ...approval, questionTranslation }
+          return { ...thread, pendingApprovals }
+        }
+        const index = thread.items.findIndex(item => item.id === itemId)
+        const item = thread.items[index]
+        if (item?.kind !== 'agent' || !item.asyncQuestions?.length) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, questionTranslation }
         return { ...thread, items }
       })
     }

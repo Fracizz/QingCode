@@ -440,8 +440,7 @@ export class MobileGateway {
     if ((path === '/web/rpc' || download) && req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
     if ((path === '/web/events' || ticket) && req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
 
-    const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
+    const device = await this.browserDevice(req, origin)
     if (this.webRequestOrigin(req, httpListener) !== origin) return sendError(res, 404, 'not_found', '手机网关路由不存在')
     // 标签页可能看到另一个标签页换发的 Cookie。旧会话的 RPC 不能借用新授权。
     const openingSession = path === '/web/session' && req.method === 'GET'
@@ -480,8 +479,7 @@ export class MobileGateway {
       const origin = this.webRequestOrigin(req, source === 'http')
       if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
       if (req.headers.origin !== origin) return reject(403)
-      const token = readWebCookie(req, origin)
-      const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
+      const device = await this.browserDevice(req, origin)
       if (socket.destroyed) return
       if (this.webRequestOrigin(req, source === 'http') !== origin) return reject(404)
       // 浏览器的 WebSocket 不能带自定义请求头，设备 ID 放在查询参数里核对。
@@ -492,6 +490,11 @@ export class MobileGateway {
     } catch {
       socket.destroy()
     }
+  }
+
+  private async browserDevice(req: IncomingMessage, origin: string): Promise<MobileDevice | null> {
+    const token = readWebCookie(req, origin)
+    return token ? this.options.devices.authenticate(token, clientIp(req), this.now(), { browser: true }) : null
   }
 
   private workbenchAccess(device: MobileDevice, origin: string, hub: boolean): WorkbenchAccess {
@@ -516,8 +519,7 @@ export class MobileGateway {
     if (req.method === 'POST' && req.headers.origin !== origin) {
       return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
     }
-    const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
+    const device = await this.browserDevice(req, origin)
     if (!device || (!page && req.headers['x-qingcode-device'] !== device.id)) {
       req.resume()
       return page ? backToMobile() : sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
@@ -623,7 +625,7 @@ export class MobileGateway {
 
   private async pairedDevice(req: IncomingMessage, res: ServerResponse): Promise<MobileDevice | null> {
     const token = parseBearerToken(req.headers.authorization)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), reportedDeviceName(req)) : null
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), { name: reportedDeviceName(req) }) : null
     if (device) return device
     req.resume()
     sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')

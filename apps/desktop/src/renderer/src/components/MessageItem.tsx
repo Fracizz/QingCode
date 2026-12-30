@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ChartNoAxesGantt, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
@@ -33,10 +33,11 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFork }: {
+function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFork, translationAction }: {
   id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number
   onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
+  translationAction?: ReactNode
 }) {
   const content = useRef<HTMLDivElement>(null)
   return (
@@ -45,6 +46,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFo
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
       {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onReply={onReply} onContinue={onFork?.(id)}
+        translationAction={translationAction}
         time={completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="ml-1 tabular-nums" />} />}
     </div>
   )
@@ -132,7 +134,7 @@ function MessageContent({ item, attachmentContext, availableSkills, onReply, onF
     case 'agent':
       return item.text.trim()
         ? <ReplyTranslation key={item.id} item={item}>
-          {text => <AgentMessage id={item.id} text={text} model={item.model} streaming={item.streaming === true}
+          {(text, translationAction) => <AgentMessage id={item.id} text={text} model={item.model} streaming={item.streaming === true} translationAction={translationAction}
             completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />}
         </ReplyTranslation>
         : null

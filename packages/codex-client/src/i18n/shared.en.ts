@@ -1,7 +1,7 @@
 // 键为中文原文，值为英文。
 export default {
   '智能体回复使用翻译': 'Translate agent replies',
-  '每轮结束后，节点会把最后一条回复正文发给翻译服务。默认显示简体中文译文，可切回原文。': 'After each turn, the node sends the final reply to the translation provider. The Simplified Chinese translation appears by default. You can switch back to the original.',
+  '节点会将最终回复以及提问的题干和选项发给翻译服务。默认显示简体中文译文，可切回原文。': 'The node sends final replies, question text and choices to the translation provider. The Simplified Chinese translation appears by default. You can switch back to the original.',
   '查看原文': 'View original',
   '翻译失败，已显示原文': 'Translation failed. Showing the original.',
   '按原文发送': 'Send original',
@@ -980,6 +980,9 @@ export default {
   '没有待处理的对话': 'No conversations need attention',
   '对话 {id}': 'Conversation {id}',
   '打开对话失败，请稍后重试': 'Could not open the conversation. Try again.',
+  'Git 仓库': 'Git repository',
+  'Git 关联工作树': 'Linked Git worktree',
+  '分离 HEAD': 'Detached HEAD',
   '独立工作区': 'Isolated worktrees',
   '独立工作区需要已信任的项目': 'Worktrees require a trusted project',
   '需要项目的绝对路径': 'An absolute project path is required',

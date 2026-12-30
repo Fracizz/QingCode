@@ -106,7 +106,7 @@ export type MobileOperationReceipt =
 export const MOBILE_SERVER_METHODS = [
   'ping', 'fs.home', 'fs.list', 'codex.open', 'codex.attach', 'codex.status', 'agent.authStatus',
   'translation.read', 'translation.toggle', 'translation.skip', 'translation.cancel',
-  'thread.later.set', 'thread.search', 'thread.search.cancel', 'git.pr.status',
+  'thread.later.set', 'thread.search', 'thread.search.cancel', 'git.workspaceInfo', 'git.pr.status',
   'thread.unread.list', 'thread.unread.set', 'thread.attention.list', 'thread.attention.dismiss', 'fs.read',
   'schedule.continuation.get', 'schedule.continuation.enable', 'schedule.continuation.cancel',
 ] as const satisfies readonly ServerMethod[]

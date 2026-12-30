@@ -64,6 +64,7 @@
 @source "../../../desktop/src/renderer/src/components/ChatRequestCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatQueue.tsx";
 @source "../../../desktop/src/renderer/src/components/Translation.tsx";
+@source "../../../desktop/src/renderer/src/components/ReplyTranslation.tsx";
 @source "../../../desktop/src/renderer/src/features/terminal/TerminalDecision.tsx";
 
 /* 手机版单独排版双端共用的正文搜索结果，覆盖组件的桌面间距和字号。 */

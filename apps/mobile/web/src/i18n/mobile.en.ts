@@ -1,5 +1,7 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '一次性配对码': 'One-time pairing code',
+  '在电脑端「我的设备 → 网页版访问」点「配对浏览器」，再在下方导入连接信息。': 'On your computer, choose My devices → Web access → Pair browser. Import the connection details below.',
   '长按 1 秒后拖动调整输入框高度': 'Press and hold for 1 second, then drag to resize the message box',
   '输入到网页': 'Type into page',
   '网页退格': 'Backspace',

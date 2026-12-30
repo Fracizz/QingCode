@@ -1,6 +1,7 @@
 import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import { t } from '../../protocol/src/i18n'
 import type { PiExtensionUi } from '../../protocol/src/agents'
+import type { QuestionTranslation } from '../../protocol/src/translation'
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
@@ -111,7 +112,7 @@ export type ItemView =
       /** Agent 已受理提交，正文还没回显。引导要等当前步骤结束才会被读取。 */
       accepted?: true
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; questionTranslation?: QuestionTranslation; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
@@ -149,6 +150,7 @@ export type ApprovalView = {
   raw: unknown
   /** 提问或表单的问题；有值时界面按问答渲染，而不是允许/拒绝。 */
   questions?: UserInputQuestion[]
+  questionTranslation?: QuestionTranslation
   /** 问答卡片上方的说明。 */
   intro?: string
   /** 不回答按钮的文案；缺省为“跳过”。 */

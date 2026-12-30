@@ -19,6 +19,7 @@ import { DeviceProjects, JoinedNotice, type ChooseProjects } from './DeviceProje
 import { CodeForm, ConfirmBar, DeviceRow, Disclosure, RenameForm } from './DeviceRow'
 import { openForceUpdate } from './ForceUpdateDialog'
 import { HubBar, PhonePairing, useHub } from './HubSettings'
+import { HubWebSettings } from './HubWebSettings'
 import { PhoneGuide } from './PhoneGuide'
 import { MenuItem, MenuSeparator } from './primitives'
 import { Badge, EmptyState, ErrorNote, Spinner } from './ui'
@@ -28,7 +29,7 @@ const PAIRING_LIFETIME_MS = 5 * 60 * 1000
 const SHARE_POLL_MS = 500
 const SHARE_POLLS = 30
 
-type Panel = 'phone' | 'computer'
+type Panel = 'phone' | 'computer' | 'browser'
 type Phone = { id: string; name: string; online: boolean; client?: AccountClient; paired?: MobileDevice }
 
 const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
@@ -157,8 +158,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     // 配对码用过即失效，出现新手机后收起二维码并告知结果。
     if (!pairing || devices.every((device) => knownPhones.includes(device.id))) return
     setPairing(null)
-    setPairNotice('paired')
-  }, [pairing, devices, knownPhones])
+    if (panel !== 'browser') setPairNotice('paired')
+  }, [pairing, devices, knownPhones, panel])
 
   async function perform(action: () => Promise<void>) {
     if (busy) return
@@ -275,8 +276,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     })
   }
 
-  function generatePairing() {
-    setPanel('phone')
+  function generatePairing(target: 'phone' | 'browser' = 'phone') {
+    setPanel(target)
     void perform(async () => {
       // 先取最新名单作基准，避免把早已配对的手机当成刚连上的。
       const paired = await call('mobile.devices')
@@ -293,7 +294,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       const info = await call('mobile.hubPairingInfo')
       setKnownPhones(paired.map((phone) => phone.id))
       useMobile.setState({ devices: paired })
-      if (!paired.length) setGuiding(true)
+      if (target === 'phone' && !paired.length) setGuiding(true)
       setPairNotice(null)
       setPairing(info)
     })
@@ -355,7 +356,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const showGuide = !joined || ready ? hub.status !== null && status !== null && (guiding || phones.length === 0) : false
   const guideSteps = [
     { text: t('在这台电脑上粘贴登录码，登录 Hub。'), done: !!endpoint },
-    { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing },
+    { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing && panel !== 'browser' },
     { text: t('在手机上打开 QingCode，点「扫码连接」，5 分钟内对准二维码。手机无需登录 Hub。'), done: false },
   ]
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
@@ -378,6 +379,44 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     <button className="qn-button-subtle" type="button" disabled={busy}
       onClick={() => update(() => call('account.create', { autostart: true }))}>{t('创建新账户')}</button>
   </>
+
+  const browsers = phones.filter((phone) => phone.paired?.browser)
+  const renderPhone = ({ id, name, online, client, paired }: Phone) => {
+    const removable = client && ready
+    return (
+      <DeviceRow key={id} icon={paired?.browser ? MonitorSmartphone : PhoneIcon} name={name}
+        badge={<>
+          <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
+          {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
+        </>}
+        detail={<>
+          {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
+            : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
+          {joined && !client && ` · ${t('只能连接这台电脑')}`}
+        </>}
+        editor={client && renameEditor(client)}
+        menu={(removable || paired) && <>
+          {removable && renameItem(client)}
+          {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
+            if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
+            else setConfirming({ id, action: 'workbench' })
+          }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
+          <MenuSeparator />
+          {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
+        </>}
+        confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
+          text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，公网访问建议使用 HTTPS。')}
+          onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
+          : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
+            text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
+              : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
+                : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
+            onConfirm={() => changePhone(async () => {
+              if (removable) await call('account.removeMember', { memberId: client.memberId })
+              else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
+            })} />} />
+    )
+  }
 
   return (
     <div className="@container space-y-4">
@@ -410,6 +449,13 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
               setAccountNotice(null)
               setPanel(null)
             })} />}
+
+          {hub.status && <HubWebSettings key={hub.status.deviceId} status={hub.status} busy={busy}
+            device={hub.devices.find((device) => device.id === hub.status?.deviceId)}
+            onPair={() => generatePairing('browser')} count={browsers.length} online={browsers.filter((browser) => browser.online).length}
+            pairing={panel === 'browser' && pairing && <PhonePairing browser pairing={pairing} busy={busy} onRegenerate={() => generatePairing('browser')} />}>
+            {browsers.map(renderPhone)}
+          </HubWebSettings>}
 
           {endpoint && status?.state === 'none' && (
             <section className="space-y-3" aria-label={t('账户')}>
@@ -478,7 +524,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
             {panel === 'phone' && (
               <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                 {endpoint
-                  ? <PhonePairing status={hub.status} pairing={pairing} busy={busy} onRegenerate={generatePairing}
+                  ? <PhonePairing pairing={pairing} busy={busy} onRegenerate={() => generatePairing()}
                       note={ready ? t('手机会自动加入账户，可直接打开所有设备上的项目。')
                         : joined ? t('在这里配对的手机暂时只能连接这台电脑，开通后会自动加入账户。') : undefined} />
                   : <p className="text-ui-sm text-qn-text">{t('先在上方登录 Hub，手机在任何网络都能连接。')}</p>}
@@ -552,42 +598,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                     text={t('移除后，这台电脑不能再访问账户里的设备。')}
                     onConfirm={() => update(() => call('account.removeMember', { memberId: client.memberId }))} />} />
               ))}
-              {phones.map(({ id, name, online, client, paired }) => {
-                const removable = client && ready
-                return (
-                  <DeviceRow key={id} icon={PhoneIcon} name={name}
-                    badge={<>
-                      <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
-                      {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
-                    </>}
-                    detail={<>
-                      {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
-                        : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
-                      {joined && !client && ` · ${t('只能连接这台电脑')}`}
-                    </>}
-                    editor={client && renameEditor(client)}
-                    menu={(removable || paired) && <>
-                      {removable && renameItem(client)}
-                      {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
-                        if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
-                        else setConfirming({ id, action: 'workbench' })
-                      }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
-                      <MenuSeparator />
-                      {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
-                    </>}
-                    confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
-                      text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，并使用 HTTPS 地址访问。')}
-                      onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
-                      : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
-                        text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
-                          : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
-                            : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
-                        onConfirm={() => changePhone(async () => {
-                          if (removable) await call('account.removeMember', { memberId: client.memberId })
-                          else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
-                        })} />} />
-                )
-              })}
+              {phones.filter((phone) => !phone.paired?.browser).map(renderPhone)}
             </ul>
             <SwitchField label={t('允许本人已配对的手机在项目中打开终端')} checked={terminalEnabled} disabled={busy} onChange={onTerminalChange} />
           </section>

@@ -1,12 +1,12 @@
 # QingCode Hub 自托管
 
-QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问其手机网关。桌面主动连接 Hub，手机到桌面的 TLS 由桌面终止。电脑通过「设置 → 远程访问 → 我的设备」登录和共享。Android 在连接页登录 Hub 后可以查看与撤销电脑。无需单独的管理网页。
+QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问其手机网关。桌面主动连接 Hub，Android 到桌面的 TLS 由桌面终止。电脑通过「设置 → 远程访问 → 我的设备」登录和共享。Android 在连接页登录 Hub 后可以查看与撤销电脑。无需单独的管理网页。
 
 ## 第一次接入
 
 - **已有团队 Hub**：向管理员索取普通用户登录码，直接[连接手机](#连接手机)。
 - **没有公网 IP**：推荐 Android 用户[用 Cloudflare 免费连接 Hub（复制 AI 提示词）](./cloudflare.md)，无需域名或端口映射。
-- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。Safari 等浏览器请看[域名部署](#可选的域名部署)和网页证书要求。
+- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。Safari 等浏览器请看[域名部署](#可选的域名部署)和[网页版访问](#网页版访问)。
 
 ### 让 AI 帮你部署（公网 IPv4）
 
@@ -97,7 +97,7 @@ hubctl users create alice --data /var/lib/qingcode-hub --host 203.0.113.10 --por
 ./hub -host 203.0.113.10 -listen :16003 -data ./hub-data -login-code -user alice
 ```
 
-请使用支持单端口模式的新版 Android 客户端。配对信息内的 `<设备 ID>.<IPv4>.qnhub.invalid` 用于 TLS SNI 分流，APK 直接拨其中的 IP，无需注册域名或配置 DNS。Hub 管理连接直接使用 IP。APK 在建立业务连接前仍需校验电脑证书指纹。用手机登录 Hub 可以管理电脑的公网登记，不能代替电脑生成的一次性手机配对码。Safari 网页入口需要下方的域名模式及独立网页证书。
+请使用支持单端口模式的新版 Android 客户端。配对信息内的 `<设备 ID>.<IPv4>.qnhub.invalid` 用于 TLS SNI 分流，APK 直接拨其中的 IP，无需注册域名或配置 DNS。Hub 管理连接直接使用 IP。APK 在建立业务连接前仍需校验电脑证书指纹。用手机登录 Hub 可以管理电脑的公网登记，不能代替电脑生成的一次性手机配对码。网页入口需要下方的域名模式，默认使用 HTTP。
 
 如需兼容不支持这种 SNI 的旧版 Android，可另行指定 `-ports 17601-17620`，为每台电脑分配独立端口。这是另一种数据目录模式。
 
@@ -124,7 +124,7 @@ docker compose exec hub /hub -host "$HUB_HOST" -listen :16003 -data /data -login
 ./hub -host hub.example.com -domain relay.example.com -listen :443 -ports 443 -data ./hub-data
 ```
 
-桌面使用 `hub.example.com:443` 管理设备和建立转发连接。Android 使用 `<设备 ID>.relay.example.com:443` 和电脑的 TLS 指纹。已在电脑配置网页 TLS 的设备可以使用 `w-<设备 ID>.relay.example.com:443`，浏览器信任的证书由该电脑提供。域名模式按 TLS ClientHello 的 SNI 分流。若 `-host` 是 IP，控制连接使用不含 SNI 的 ClientHello。需要分开监听时可以将管理端口改成 `-listen :16000`，并保留 `-ports 443`。
+桌面使用 `hub.example.com:443` 管理设备和建立转发连接。Android 使用 `<设备 ID>.relay.example.com:443` 和电脑的 TLS 指纹。浏览器通过 `http://w-<设备 ID>.relay.example.com:443/web/` 访问。Hub 用 Host 分流 HTTP 网页请求，用 TLS ClientHello 的 SNI 分流加密连接。若 `-host` 是 IP，控制连接使用不含 SNI 的 ClientHello。需要分开监听时可以将管理端口改成 `-listen :16000`，并保留 `-ports 443`。
 
 ### 使用 Docker Compose 运行域名模式
 
@@ -200,11 +200,35 @@ WantedBy=multi-user.target
 
 电脑登录后点击「添加手机」，会自动打开「通过 Hub 共享这台电脑」并生成配对信息。Android 扫码或粘贴，首次配对需要公网连通。信息含随机单次码，5 分钟过期，重新生成会使旧码失效。局域网网关可独立关闭。开启时，配对链接可能携带一个私网 IPv4 备用地址。关闭 Hub 不会撤销本机手机授权，关闭所有远程入口需要同时检查原直连和 FRP 设置。
 
-### 可选的 iPhone 和浏览器入口
+### 网页版访问
 
-在域名模式打开共享后，桌面会显示本机专属的网页域名、证书链与私钥文件路径。使用自有证书管理工具为这个确切域名签发浏览器信任的证书（例如通过 DNS-01），将 PEM 完整证书链写到 `mobile/hub-web-cert.pem`，匹配的 PEM 私钥写到 `mobile/hub-web-key.pem`，只允许当前用户读取。证书的 DNS SAN 必须精确匹配，不要向多台电脑分发通配符私钥。安装或续期后关闭并重新开启 Hub 共享。Hub 不代办证书申请或续期。若更换登记导致设备 ID 改变，网页域名也会改变。
+升级 Hub 和桌面端，在「设置 → 远程访问 → 我的设备」开启共享，保持电脑在线。「网页版访问」会显示这台电脑的两个入口。域名模式需要通配符 DNS，纯 IP 模式没有独立的浏览器域名。
 
-用手机相机扫描网页地址二维码，进入网页后通过「导入连接信息」扫描或粘贴上方新生成的配对信息。每个客户端各用一次新码。网页证书独立于 Android 指纹，Hub 网页使用同源安全 Cookie，不支持 Web Push。公网网页信任 DNS 和证书签发体系，域名控制者可能另行申请证书。中心能观察连接元数据和流量，但正常中继不解析手机请求正文。手机连接与本机/SSH 目标仍需要电脑在线。
+1. 打开手机网页版 `/web/`，或用相机扫描网页二维码。电脑网页版地址为 `/web/workbench/`，未授权时会跳转至手机网页版。
+2. 点「配对浏览器」，在网页的「导入连接信息」中扫码或粘贴一次性配对信息。每个浏览器使用一个新码，5 分钟内有效。
+3. 要使用电脑网页版，在「浏览器设备」中打开对应设备的菜单，选择「允许使用完整工作台」并确认，再打开电脑网页版。可从同一菜单收回权限或移除设备。旧浏览器在下次连接后归入该列表。
+
+默认使用 HTTP，无需提供网页证书。HTTP 会明文传输配对码、会话 Cookie、对话和工作台数据，Hub 及传输路径上的观察者可以读取这些内容。完整工作台可以修改文件、执行终端命令。公网访问建议自行反代 HTTPS，使用可信的 Hub 和代理。代理至 Hub 的 HTTP 链路仍为明文。已配置有效 `mobile/hub-web-cert.pem` 和 `mobile/hub-web-key.pem` 的电脑仍可使用原有的直连 HTTPS 地址。Hub 网页不支持 Web Push。
+
+#### 自行反代 HTTPS
+
+将这台电脑的 `w-<设备 ID>.relay.example.com` 指向反向代理，其余设备和管理域名仍指向 Hub。代理在 443 端口提供该域名的 HTTPS，向 Hub 实际地址和中继端口转发 HTTP。若同机运行，确保代理和 Hub 不占用同一监听地址及端口。以下示例假定 Hub 在本机端口 16003，放入已有的 Nginx HTTPS 虚拟主机中。
+
+```nginx
+location /web/ {
+    proxy_pass http://127.0.0.1:16003;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_buffering off;
+    proxy_cache off;
+    proxy_read_timeout 120s;
+}
+```
+
+每台电脑使用独立域名，保留浏览器的 Origin。配置好后点击「使用 HTTPS 反代地址」切换打开、复制和二维码中的地址。此操作只切换链接，不会部署代理或关闭 Hub 的 HTTP 入口。HTTP 和 HTTPS 分别配对。
 
 ## 管理接口
 
@@ -218,9 +242,9 @@ WantedBy=multi-user.target
 | `POST /v1/wait` | 设备密钥 | `{}` → 按到达顺序取一条 `{"stream":"…"}`，或约 20 秒后 `{"stream":null}`。`{"batch":true}` 一次取全部排队的连接（最多 32 条），另附 `"streams":[…]`；旧版 Hub 对此回 400，电脑端随即改回单条 |
 | `POST /v1/stream` | 设备密钥 | `{"stream":"…"}`，请求头包含 `Connection: Upgrade` 和 `Upgrade: qingcode-relay`，成功后以 HTTP 101 升级为双向字节流。 |
 
-普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
+普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。支持域名 HTTP 分流的 Hub 另返回 `webHttp: true`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
 
-公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 64 条待转发或活跃的连接。因限速、电脑离线、连接已满或电脑 12 秒内未领取而断开手机连接时，Hub 按原因每 10 秒最多写一行日志（`relay <原因>: …`，附省略次数），可用 `journalctl -u qingcode-hub` 查看。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。Hub 公网端口只接受 TLS 握手开头的连接。
+公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 64 条待转发或活跃的连接。因限速、电脑离线、连接已满或电脑 12 秒内未领取而断开手机连接时，Hub 按原因每 10 秒最多写一行日志（`relay <原因>: …`，附省略次数），可用 `journalctl -u qingcode-hub` 查看。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。域名模式还接受独立网页域名的 HTTP 请求，管理接口和 Android 仍走 TLS。
 
 ## 本地验收
 

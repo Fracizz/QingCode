@@ -149,6 +149,8 @@ export type GitFileStatus = {
   conflict: boolean
 }
 
+export type GitWorkspaceInfo = { root: string; branch: string | null; linked: boolean }
+
 export type GitBranchStatus = {
   /** 当前 Git 工作树的根目录。旧版轻量状态接口可能省略。 */
   root?: string
@@ -250,6 +252,7 @@ export interface WorkspaceMethods {
   'fs.findRepos': { params: { path: string; maxDepth?: number; limit?: number }; result: FsRepoScan }
 
   'git.status': { params: { cwd: string }; result: GitStatusResult }
+  'git.workspaceInfo': { params: { cwd: string }; result: GitWorkspaceInfo | null }
   'git.branchStatus': { params: { cwd: string }; result: GitBranchStatus }
   'git.pr.status': { params: { cwd: string; id?: string; failureFor?: string }; result: { failureLog?: string; status: import('./threadTools').BranchPullStatus | null } }
   'git.worktree.landed': { params: { cwd: string; id: string; targetRef?: string }; result: { status: import('./threadTools').LandedStatus | null } }

@@ -598,3 +598,66 @@ it('加入链接在新电脑加入后收起，还没取得账户密钥时看不�
   await click('确认退出')
   expect(calls('account.leave')).toHaveLength(1)
 })
+
+const webHost = 'w-' + 'a'.repeat(32) + '.relay.example.test'
+const origin = 'http://' + webHost + ':16003'
+const web = { origin, httpOrigin: origin, proxyOrigin: 'https://' + webHost }
+const webDevice: HubDevice = {
+  id: 'share', name: 'PC', host: webHost.slice(2), port: 16003, fingerprint: 'f', online: true, lastSeenAt: 1, bytes: 0,
+}
+
+it.each([
+  [signedOut, '登录 Hub 后'],
+  [signedIn, '请开启'],
+  [sharing, '纯 IP 模式'],
+  [{ ...sharing, web }, '请升级 Hub'],
+] as const)('keeps both browser entries visible when unavailable (%s)', async (state, reason) => {
+  hub = state
+  hubDevices = [webDevice]
+  await render()
+  const section = host.querySelector('section[aria-label="网页版访问"]')!
+  expect(section.textContent).toContain(reason)
+  expect(section.textContent).toContain('电脑网页版')
+  expect(section.textContent).toContain('手机网页版')
+  expect(section.querySelectorAll('button:disabled')).toHaveLength(5)
+  expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
+})
+
+it('opens and copies Hub URLs, switches proxy links and pairs a browser without granting access', async () => {
+  hub = { ...sharing, web }
+  hubDevices = [{ ...webDevice, webHttp: true }]
+  others['mobile.hubPairingInfo'] = { link: 'x', text: 'x', rows: ['1'] }
+  phones = [device('Chrome', { browser: true, online: true }), device('Pixel')]
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  try {
+    await render()
+    const section = host.querySelector('section[aria-label="网页版访问"]')!
+    const mobile = section.querySelector('[aria-label="手机网页版"]')!
+    const desktop = section.querySelector('[aria-label="电脑网页版"]')!
+    expect(section.textContent).toContain('明文传输')
+    expect(section.textContent).toContain('浏览器设备（1/1 在线）')
+    expect(section.textContent).toContain('Chrome')
+    expect(section.textContent).not.toContain('Pixel')
+    await click('打开网页', desktop)
+    expect(open).toHaveBeenCalledWith(origin + '/web/workbench/', '_blank', 'noopener,noreferrer')
+    await click('复制链接', mobile)
+    expect(vi.mocked(copyText).mock.calls[0]?.[0]).toBe(origin + '/web/')
+    await click('二维码', mobile)
+    expect(section.querySelector('[aria-label="手机网页版二维码"]')).toBeTruthy()
+    await click('使用 HTTPS 反代地址')
+    expect(section.textContent).toContain(web.proxyOrigin + '/web/workbench/')
+    expect(section.querySelector('[aria-label="手机网页版二维码"]')).toBeNull()
+    await click('配对浏览器')
+    expect(section.querySelector('[aria-label="浏览器配对二维码"]')).toBeTruthy()
+    expect(calls('mobile.hubPairingInfo')).toHaveLength(1)
+    expect(calls('mobile.setDeviceWorkbench')).toHaveLength(0)
+    await choose('Chrome', '允许使用完整工作台')
+    await click('确认允许')
+    expect(calls('mobile.setDeviceWorkbench')).toEqual([{ id: 'Chrome', enabled: true }])
+    await choose('Chrome', '移除')
+    await click('确认移除')
+    expect(calls('mobile.revokeDevice')).toEqual([{ id: 'Chrome' }])
+  } finally {
+    open.mockRestore()
+  }
+})

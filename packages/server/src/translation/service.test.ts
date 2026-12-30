@@ -1,12 +1,13 @@
-import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD, QUESTION_TRANSLATION_METHOD } from '@qn/protocol'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { applyNotification, emptyState } from '../../../codex-client/src/conversation'
+import { applyNotification, applyServerRequest, emptyState } from '../../../codex-client/src/conversation'
 import { itemViewFromRaw } from '../../../codex-client/src/conversationItems'
 import { findChatMessages } from '../../../codex-client/src/chatFind'
+import { USER_INPUT_METHOD } from '../../../codex-client/src/userInput'
 import { JsonRpcAgentHost } from '../agentHost'
 import { messagesToThread, parsePiSteer } from '../pi/history'
 import { asRecord, type Json } from '../agentV2'
@@ -468,6 +469,75 @@ it.each(['codex', 'claude', 'pi'])('%s translates only a completed final reply a
   service.response(agent, { method: 'thread/turns/list', threadId }, read)
   expect(itemViewFromRaw(saved, 0, false)).toMatchObject({ text: item.text, replyTranslation: '检查 `secret`' })
   expect(fetch).toHaveBeenCalledOnce()
+})
+
+it.each(['codex', 'claude', 'pi'])('%s broadcasts the original question immediately and replays its display translation', async agent => {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const { messages } = JSON.parse(String(init.body))
+    expect(messages[1].content).not.toMatch(/private|README\.md/)
+    const fields = JSON.parse(messages[1].content) as Record<string, string>
+    for (const [id, value] of Object.entries(fields)) fields[id] = value.replace('Which file?', '哪个文件？').replace('Open', '打开')
+    return reply(JSON.stringify(fields))
+  })
+  vi.stubGlobal('fetch', fetch)
+  const { host, notes, replies } = harness(agent)
+  const params = { threadId: 'thread', itemId: 'ask', turnId: 'turn', questions: [
+    { id: 'q', question: 'Which file?', options: [{ label: 'Open README.md' }] },
+    { id: 'secret', question: 'private prompt', isSecret: true, prefill: 'private value' },
+  ] }
+  await service.request('translation.configure', agent, config, true)
+  host.receive({ id: 1, method: USER_INPUT_METHOD, params })
+  expect(fetch).not.toHaveBeenCalled()
+  await service.request('translation.configure', agent, { ...config, translateReplies: true }, true)
+  host.receive({ id: 2, method: USER_INPUT_METHOD, params })
+  const request = notes.at(-1)!
+  expect(request).toMatchObject({ method: USER_INPUT_METHOD, params })
+  expect(request.params).not.toHaveProperty('qingcodeQuestionTranslation')
+  const translation = [['Which file?', '哪个文件？'], ['Open README.md', '打开 README.md']]
+  await vi.waitFor(() => expect(notes.at(-1)).toMatchObject({ method: QUESTION_TRANSLATION_METHOD,
+    params: { requestId: request.id, itemId: 'ask', translation } }))
+  expect(fetch).toHaveBeenCalledOnce()
+  let state = applyServerRequest(emptyState(), request as Parameters<typeof applyServerRequest>[1])
+  state = applyNotification(state, notes.at(-1) as Parameters<typeof applyNotification>[1])
+  expect(state.threads.thread?.pendingApprovals[0]).toMatchObject({ questions: [{ question: 'Which file?' }, { isSecret: true }], questionTranslation: translation })
+  const through = host.lastSeq
+  host.attach(4, through)
+  expect(replies.at(-1)).toMatchObject({ id: request.id, params: { qingcodeQuestionTranslation: translation } })
+  expect(host.replayPage({ sinceSeq: through }).events.at(-1)?.msg).toMatchObject({ id: request.id, params: { qingcodeQuestionTranslation: translation } })
+  expect(host.sent).toEqual([])
+})
+
+it.each([false, true])('restores a Codex asynchronous question translation (full turn only = %s)', async turnOnly => {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const fields = JSON.parse(JSON.parse(String(init.body)).messages[1].content)
+    return reply(JSON.stringify({ ...fields, QC0: '选哪个仓库？', QC1: '所有仓库' }))
+  })
+  vi.stubGlobal('fetch', fetch)
+  await service.request('translation.configure', 'codex', { ...config, translateReplies: true }, true)
+  const { host, notes } = harness('codex')
+  const item = { type: 'agentMessage', id: 'ask', text: '', questions: [{ title: 'Which repo?', options: ['All repos'] }] }
+  const params = { threadId: 'thread', turnId: 'turn', item }
+  if (!turnOnly) host.receive({ method: 'item/completed', params })
+  host.receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { id: 'turn', items: [item], status: 'completed' } } })
+  const translation = [['Which repo?', '选哪个仓库？'], ['All repos', '所有仓库']]
+  await vi.waitFor(() => expect(notes.at(-1)).toMatchObject({ method: QUESTION_TRANSLATION_METHOD, params: { translation } }))
+  const state = notes.reduce<ReturnType<typeof emptyState>>((state, note) => applyNotification(state, note as Parameters<typeof applyNotification>[1]), emptyState())
+  expect(state.threads.thread?.items[0]).toMatchObject({ questionTranslation: translation, asyncQuestions: [{ question: 'Which repo?' }] })
+  service = new TranslationService(root)
+  const fromHistory = { ...item }
+  service.response('codex', { method: 'thread/turns/list', threadId: 'thread' }, { data: [{ id: 'turn', items: [fromHistory] }] })
+  expect(itemViewFromRaw(fromHistory, 0, false)).toMatchObject({ questionTranslation: translation })
+  expect(fetch).toHaveBeenCalledOnce()
+})
+
+it('leaves the original question answerable when the translation provider returns invalid fields', async () => {
+  const fetch = vi.fn(async () => reply('{"wrong":"无效"}'))
+  vi.stubGlobal('fetch', fetch)
+  await service.request('translation.configure', 'codex', { ...config, translateReplies: true }, true)
+  const { host, notes } = harness('codex')
+  host.receive({ id: 1, method: USER_INPUT_METHOD, params: { threadId: 'thread', questions: [{ id: 'q', question: 'Pick an option' }] } })
+  await vi.waitFor(async () => expect(await service.request('translation.read', 'codex', scope, false)).toMatchObject({ requests: 1 }))
+  expect(notes.map(note => note.method)).toEqual([USER_INPUT_METHOD])
 })
 
 it('keeps reply translation opt-in and leaves failures out of the Agent conversation', async () => {

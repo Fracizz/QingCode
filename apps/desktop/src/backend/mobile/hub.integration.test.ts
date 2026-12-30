@@ -53,6 +53,8 @@ async function json(response: IncomingMessage, expected = 200): Promise<unknown>
 function desktop(root: string, desktopName: string) {
   const secrets = new Map<string, string>()
   const service = new MobileService({
+    webRoot: root,
+    workbench: { root, createSession: () => { throw new Error('Unexpected workbench event stream') } },
     desktopName, userData: join(root, desktopName), bindHost: '127.0.0.1',
     router: {
       onEmit: () => () => {},
@@ -83,19 +85,64 @@ async function share(service: MobileService, code: string) {
   return info
 }
 
-async function checkBrowser(service: MobileService, info: PairingInfo) {
+async function checkHttp(service: MobileService, info: PairingInfo, proxy: boolean) {
   const web = service.hubWeb()!
-  expect(web.ready).toBe(false)
+  expect(web.origin).toBe(`http://w-${info.host}:${info.port}`)
+  expect((await service.hub.devices()).find((device) => device.host === info.host)?.webHttp).toBe(true)
+  const origin = proxy ? web.proxyOrigin : web.origin
+  const call = (path: string, body?: object, headers: Record<string, string> = {}) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request({
+        hostname: '127.0.0.1', port: info.port, path, method: body ? 'POST' : 'GET',
+        headers: { Host: new URL(origin).host, Origin: origin, ...(proxy ? { 'X-Forwarded-Proto': 'https' } : {}), ...headers },
+      }, resolve)
+      req.on('error', (error) => reject(new Error(`${origin} ${path}: ${error.message}`)))
+      req.end(body ? JSON.stringify(body) : undefined)
+    })
+  const page = await call('/web/')
+  expect(page.statusCode).toBe(200)
+  page.resume()
+  const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
+  const body = { code: pairing.code, deviceName: 'Browser', fingerprint: info.fp }
+  await json(await call('/web/session', body, { Origin: 'https://wrong.example' }), 403)
+  const response = await call('/web/session', body)
+  const session = await json(response) as { id: string; workbench: string }
+  expect(session.workbench).toBe('denied')
+  expect((await service.devices()).find((device) => device.id === session.id)?.browser).toBe(true)
+  const cookie = response.headers['set-cookie']![0]!
+  expect(cookie.includes('HttpOnly')).toBe(true)
+  expect(cookie.includes('Secure')).toBe(proxy)
+  const headers = { Cookie: cookie.split(';')[0]!, 'X-QingCode-Device': session.id }
+  await json(await call('/web/session', body), 401)
+  expect(await json(await call('/web/rpc', { method: 'targets.list' }, headers))).toMatchObject([{ name: 'Desk1' }])
+  const workbench = async (expected: number) => {
+    const page = await call('/web/workbench/', undefined, headers)
+    page.resume()
+    expect(page.statusCode).toBe(expected)
+  }
+  await workbench(302)
+  await service.setDeviceWorkbench({ id: session.id, enabled: true })
+  expect(await json(await call('/web/session', undefined, headers))).toMatchObject({ workbench: 'ready' })
+  await workbench(200)
+  await service.setDeviceWorkbench({ id: session.id, enabled: false })
+  await workbench(302)
+  await service.revokeDevice({ id: session.id })
+  await json(await call('/web/session', undefined, headers), 401)
+}
+
+async function checkBrowser(service: MobileService, info: PairingInfo, root: string) {
+  const dir = join(root, 'Desk1', 'mobile')
   const host = 'w-' + info.host
   const identity = await generate([{ name: 'commonName', value: 'test' }], {
     keyType: 'ec', curve: 'P-256', algorithm: 'sha256',
     extensions: [{ name: 'subjectAltName', altNames: [{ type: 2, value: host }] }],
   })
   await service.hub.setEnabled(false)
-  await writeFile(web.certFile, identity.cert)
-  await writeFile(web.keyFile, identity.private, { mode: 0o600 })
+  await writeFile(join(dir, 'hub-web-cert.pem'), identity.cert)
+  await writeFile(join(dir, 'hub-web-key.pem'), identity.private, { mode: 0o600 })
   await service.hub.setEnabled(true)
-  await vi.waitFor(() => expect(service.hubWeb()?.ready).toBe(true))
+  await vi.waitFor(() => expect(service.hubWeb()?.origin).toMatch(/^https:/))
+  const web = service.hubWeb()!
   const browser = { ...info, host, fp: certificateFingerprint(identity.cert) }
   const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
   const body = { code: pairing.code, deviceName: 'Safari', fingerprint: info.fp }
@@ -186,8 +233,12 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     await json(await list(b, token), 401)
     expect(await json(await list(b, other.token))).toMatchObject([{ name: 'Desk2' }])
     await json(await open(a, '/rpc', { method: 'mobile.hubDevices' }, token), 403)
-    if (mode === 'domain') await checkBrowser(first, a)
-    else {
+    if (mode === 'domain') {
+      await writeFile(join(root, 'index.html'), 'Web client')
+      await checkHttp(first, a, false)
+      await checkHttp(first, a, true)
+      await checkBrowser(first, a, root)
+    } else {
       expect(first.hubWeb()).toBeNull()
       expect(second.hubWeb()).toBeNull()
       expect(first.hub.status().address).toBe('127.0.0.1:' + port)
