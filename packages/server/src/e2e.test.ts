@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -999,6 +1000,59 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       fs.rmSync(oldRoot, { recursive: true, force: true })
     }
   }, 90_000)
+
+  it('translates on the daemon and restores the original over a second connection', async () => {
+    const dir = path.join(root, 'translate')
+    const started = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', dir], {
+      encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    })
+    const info = JSON.parse(started.stdout) as { pid: number; token: string }
+    const a = new Bridge(bundle, dir)
+    const b = new Bridge(bundle, dir)
+    const calls: string[] = []
+    const api = createServer(async (request, response) => {
+      let body = ''
+      for await (const piece of request) body += piece
+      calls.push(JSON.parse(body).messages[1].content)
+      response.end(JSON.stringify({ choices: [{ message: { content: 'Check the login page.' } }] }))
+    })
+    try {
+      await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+      const address = api.address()
+      if (!address || typeof address === 'string') throw new Error('Missing test address')
+      await a.hello(info.token)
+      await b.hello(info.token)
+      expect(await a.req('codex.open', { codexPath })).toMatchObject({ capabilities: { messageTranslation: true } })
+      await b.req('codex.open', { codexPath })
+      await b.req('codex.attach', { sinceSeq: 0 })
+      const threadId = 'translation-test'
+      const original = '检查登录页面。'
+      const apiKey = 'not-for-client-readback'
+      await a.req('translation.configure', { agent: 'codex', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+        model: 'test', language: 'English', apiKey, enabled: true })
+      expect(await b.req('translation.read', { threadId })).toMatchObject({ active: true, hasKey: true })
+      a.send({ t: 'codex.send', msg: { id: 78, method: 'turn/start', params: {
+        threadId, clientUserMessageId: 'aa65e642-dcdc-4482-bc1e-ab3e54acc74b',
+        input: [{ type: 'text', text: original, text_elements: [] }],
+      } } })
+      const frame = await b.take(f => recvMsg(f).method === 'item/completed')
+      const item = { content: [{ type: 'text', text: 'Check the login page.' }], qingcodeTranslation: { original } }
+      expect(recvMsg(frame)).toMatchObject({ params: { item } })
+      b.send({ t: 'codex.send', msg: { id: 88, method: 'thread/turns/list', params: { threadId } } })
+      expect(recvMsg(await b.take(f => recvMsg(f).id === 88))).toMatchObject({ result: { data: [{ items: [item] }] } })
+      expect(calls).toEqual([original])
+      expect(JSON.stringify(b.all)).not.toContain(apiKey)
+      const log = fs.readFileSync(path.join(dir, 'run', 'daemon.log'), 'utf8')
+      expect(log).not.toContain(original)
+      expect(log).not.toContain(apiKey)
+    } finally {
+      api.close()
+      await a.req('server.shutdown').catch(() => undefined)
+      a.close()
+      b.close()
+      await until(() => !alive(info.pid), 5_000).catch(() => null)
+    }
+  }, 30000)
 
   it.each([false, true])('Codex 定时会话等待用户审批并保留记录（继续已有对话=%s）', async (continuing) => {
     const scheduledState = path.join(root, `schedule-state-${continuing}`)

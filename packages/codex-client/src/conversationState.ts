@@ -86,6 +86,7 @@ export type ItemView =
       kind: 'user'
       id: string
       clientId?: string
+      translation?: { text: string; language: string; model: string }
       steering?: 'currentTurn' | 'nextTurn'
       text: string
       answeredQuestions?: AnsweredQuestion[]

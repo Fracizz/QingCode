@@ -6,6 +6,7 @@ import type { AgentKind } from './messages'
  * Claude、pi 的方法级能力由 server/src/agentCapabilities.test.ts 核对，声明与实现须一起改。
  */
 export type AgentCapabilities = {
+  messageTranslation?: boolean
   serviceTiers: boolean
   approvals: boolean
   /** 对话消息可携带轮次结束后仍可回答的结构化提问。 */
@@ -132,13 +133,13 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true,
-    sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
+    messageTranslation: true, sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, claudeFirstTurnReset: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false, accountSync: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
+    messageTranslation: true, sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatRecap: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
@@ -150,7 +151,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, openCodeGoQuota: true, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false, accountSync: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
+    messageTranslation: true, sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }
 

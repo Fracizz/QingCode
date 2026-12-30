@@ -1,3 +1,4 @@
+import { TranslationDetail } from './Translation'
 import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
@@ -375,6 +376,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           })}
         </div>
       )}
+      {!edit && item.translation && <TranslationDetail value={item.translation} copy={text => copySentMessage(context?.targetId ?? '', text, [])} />}
       {item.sendError && (
         <span className="flex items-center gap-1.5 text-ui-sm text-qn-danger">
           <span role="status" className="flex items-center gap-1.5">

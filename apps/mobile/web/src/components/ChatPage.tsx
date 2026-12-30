@@ -20,7 +20,10 @@ import { currentDownload, startProjectDownload, trackDownload } from '../downloa
 import { sandboxDownloadLocation, projectRpc } from '../projectApi'
 import { basename } from '../fileLinks'
 import { BrowserDownloadDialog } from './BrowserDownloadDialog'
-import { getGateway } from '../client'
+import { getGateway, serverRpc } from '../client'
+import { onServerEvt } from '../store'
+import { TranslationButton } from '../../../../desktop/src/renderer/src/components/Translation'
+import type { MobileServerRequest } from '@qn/codex-client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
@@ -855,6 +858,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           } : undefined}
           toolbar={
             <>
+              {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
+                <TranslationButton mobile key={chatKey} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
+                  request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
+                  subscribe={load => onServerEvt((desktop, id, name) => {
+                    if (desktop === connection.id && id === selectedTargetId && name === 'translation.changed') load()
+                  })}
+                  dialog={(body, close) => <Dialog title={t('消息翻译')} onClose={close}>{body}</Dialog>} />}
               {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && (selectedThreadId || localDraft) && selectedAgent !== 'pi' && (
                 <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}

@@ -1,3 +1,4 @@
+import { TranslationService } from './translation/service'
 import { ContentSearch } from './contentSearch'
 import { LaterStore } from './laterStore'
 import { timingSafeEqual } from 'node:crypto'
@@ -245,7 +246,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
     return changed
   }
-  const contentSearch = new ContentSearch(paths.stateDir)
+  const translation = new TranslationService(paths.stateDir,
+    () => broadcastAll({ t: 'evt', name: 'translation.changed', payload: {} }))
+  const contentSearch = new ContentSearch(paths.stateDir, translation.history)
   const later = new LaterStore(paths.stateDir,
     (payload) => broadcastAll({ t: 'evt', name: 'thread.tools', payload }),
     (agent, threadId) => setUnread(agent, threadId, true),
@@ -276,7 +279,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const agentRuntimes: Partial<Record<AgentKind, ScheduleRuntime>> = {}
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
-    checkpoints, replay: replay[agent],
+    checkpoints, translation, replay: replay[agent],
     lostTurn: (threadId) => unfinished.lost(agent, threadId),
     rejectedTurn: (threadId, turnId, snapshot) => {
       if (agent === 'claude') limitEvents.rejected(agent, threadId, turnId, snapshot)
@@ -936,6 +939,15 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           }
           return sendOk(session, id, schedule.request(method, p ?? {}))
+        case 'translation.read':
+        case 'translation.configure':
+        case 'translation.models':
+        case 'translation.test':
+        case 'translation.toggle':
+        case 'translation.skip':
+        case 'translation.clear':
+        case 'translation.cancel':
+          return sendOk(session, id, await translation.request(method, agent, p ?? {}, session.origin === 'ipc' && !session.headless))
         case 'thread.search':
         case 'thread.search.cancel':
           return sendOk(session, id, await contentSearch.request(session.id, p ?? {}, method === 'thread.search.cancel', {

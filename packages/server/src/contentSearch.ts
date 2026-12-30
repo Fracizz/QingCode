@@ -145,7 +145,9 @@ async function collect(roots: Roots, job: Job): Promise<Source[]> {
   return files.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
-async function scan(stateDir: string, roots: Roots, cwds: string[], query: string, job: Job) {
+type History = import('./translation/history').TranslationHistory
+
+async function scan(stateDir: string, roots: Roots, cwds: string[], query: string, job: Job, history?: History) {
   const terms = [...new Set(query.trim().toLowerCase().split(/\s+/))]
   const bindings = new ClaudeSessionBindings(stateDir, roots.claudeConfigDir)
   const archives = { pi: new ArchiveStore(stateDir, 'pi', () => {}), claude: new ArchiveStore(stateDir, 'claude', () => {}) }
@@ -200,7 +202,8 @@ async function scan(stateDir: string, roots: Roots, cwds: string[], query: strin
         const message = searchMessage(agent, row)
         if (!message) continue
         if (!title && message.role === 'user') title = message.text.slice(0, 90).split('\n')[0]!
-        const snippet = matchExcerpt(message.text, terms)
+        const original = message.role === 'user' && !child ? history?.search(agent, id, message.text) : undefined
+        const snippet = (original && matchExcerpt(original, terms)) || matchExcerpt(message.text, terms)
         if (!snippet) { previous = undefined; continue }
         if (agent === 'codex') {
           // 相同片段不代表整条正文相同。只保留一份摘要，避免长回复常驻内存。
@@ -240,7 +243,7 @@ async function scan(stateDir: string, roots: Roots, cwds: string[], query: strin
 /** 客户端按页取增量，避免跨设备广播搜索词或片段。关闭连接和取消立即中断文件流。 */
 export class ContentSearch {
   private readonly jobs = new Map<string, Job>()
-  constructor(private readonly stateDir: string) {}
+  constructor(private readonly stateDir: string, private history?: History) {}
 
   close(client: number) {
     for (const key of this.jobs.keys()) if (key.startsWith(client + ':')) this.stop(key)
@@ -273,7 +276,7 @@ export class ContentSearch {
       const job: Job = { controller: new AbortController(), hits: [], scanned: 0, total: 0, done: false, scope, count: 0 }
       this.jobs.set(key, job)
       const timer = setTimeout(() => { job.limited = true; job.controller.abort() }, 20000)
-      void scan(this.stateDir, roots, cwds, query, job).catch(() => { job.limited = true }).finally(() => {
+      void scan(this.stateDir, roots, cwds, query, job, this.history).catch(() => { job.limited = true }).finally(() => {
         clearTimeout(timer)
         job.done = true
         job.wake?.()

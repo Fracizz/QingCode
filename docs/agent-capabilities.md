@@ -36,6 +36,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 结构化对话（`chat`） | ◐ | ✓ | ✓ | Claude 默认使用 SDK，可按目标改用终端或终端聊天，已保存的选择不变。 |
+| Outgoing translation (`messageTranslation`) | ◐ | ✓ | ✓ | The target daemon translates new structured user text for Codex, Claude SDK and pi. PTY chat is excluded. See [T79](tasks/T79-message-translation.md). |
 | 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 可在终端续接，终端聊天和 SDK 对话都可分页翻阅历史。 |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |

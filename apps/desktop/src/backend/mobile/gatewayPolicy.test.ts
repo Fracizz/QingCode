@@ -136,3 +136,11 @@ it('手机只可让 pi 查询列出的 OpenCode 提供方，不能指定地址�
   expect(checkRpcWhitelist('codex.send', request('pi', { provider: 'opencode-other' })).ok).toBe(false)
   for (const agent of ['codex', 'claude']) expect(checkRpcWhitelist('codex.send', request(agent, params)).ok).toBe(false)
 })
+
+it('mobile can use a node translation profile without configuring providers', () => {
+  const allowed = (method: string) => checkRpcWhitelist('server.req', { method, targetId: 'node', params: {
+    threadId: 'thread', agent: 'pi', enabled: true,
+  } }).ok
+  for (const method of ['translation.read', 'translation.toggle', 'translation.skip', 'translation.cancel']) expect(allowed(method)).toBe(true)
+  for (const method of ['translation.configure', 'translation.test', 'translation.models', 'translation.clear']) expect(allowed(method)).toBe(false)
+})

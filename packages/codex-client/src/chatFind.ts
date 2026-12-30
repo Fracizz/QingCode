@@ -17,7 +17,8 @@ export function findChatMessages(
     const text = before !== undefined && item.kind === 'user' && item.text.startsWith('> ')
       ? sentMessageParts(item.text, []).map((part) => part.text).join('\n')
       : item.text
-    if (normalize(text).includes(needle) || (item.kind === 'agent' && normalize(text.replace(/\*\*|__|`/gu, '')).includes(needle))) {
+    if (normalize(text).includes(needle) ||
+      (before === undefined && item.kind === 'user' && item.translation && normalize(item.translation.text).includes(needle)) || (item.kind === 'agent' && normalize(text.replace(/\*\*|__|`/gu, '')).includes(needle))) {
       matches.push(item.id)
     }
   }

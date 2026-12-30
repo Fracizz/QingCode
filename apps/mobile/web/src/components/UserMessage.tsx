@@ -1,3 +1,5 @@
+import { TranslationDetail } from '../../../../desktop/src/renderer/src/components/Translation'
+import { copyWithFeedback } from '../clipboard'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { imageFile } from '../../../../desktop/src/renderer/src/features/composer/draftClipboard'
@@ -226,6 +228,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           </ImagePreviewGroup>
         </div>}
       </div>
+      {!edit && item.translation && <TranslationDetail value={item.translation} copy={copyWithFeedback} />}
       {item.sendError && (
         <span className="mt-1 flex items-center gap-1.5 text-xs text-qn-danger">
           <span role="status" className="flex items-center gap-1.5">

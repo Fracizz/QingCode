@@ -722,6 +722,11 @@ export class MockNativePort implements NativePort {
         return mockRead(str(inner.path), inner)
       case 'git.pr.status':
         return { status: null }
+      case 'translation.read':
+      case 'translation.toggle':
+      case 'translation.skip':
+      case 'translation.cancel':
+        throw new MockError('method', 'Mock target does not support translation')
       case 'thread.search':
         return { hits: [], scanned: 0, total: 0, done: true }
       case 'thread.search.cancel':

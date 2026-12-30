@@ -1,3 +1,5 @@
+import { TranslationError } from './translation/provider'
+import type { TranslationCall } from './translation/history'
 import path from 'node:path'
 import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
 import { randomUUID } from 'node:crypto'
@@ -27,6 +29,7 @@ export class AgentStream {
 }
 
 export interface AgentHostHub {
+  translation?: import('./translation/service').TranslationService
   stream?: AgentStream
   namespace?: string
   claim?(threadId: string): void
@@ -353,7 +356,13 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         } } })
         return
       }
+      const translation: TranslationCall | undefined = this.hub.translation &&
+        (method.startsWith('thread/') || method === 'turn/start' || method === 'turn/steer')
+        ? { method, threadId: typeof threadId === 'string' ? threadId : '',
+          id: typeof userId === 'string' ? userId : undefined, ephemeral: params?.ephemeral === true,
+          lastTurnId: typeof params?.lastTurnId === 'string' ? params.lastTurnId : undefined } : undefined
       const daemonId = this.ids.allocate(clientId, originalId, {
+        translation,
         threadList: method === 'thread/list',
         claimsThread: method === 'thread/start' || method === 'thread/fork' || method === 'thread/resume',
         submissionKey,
@@ -369,7 +378,24 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         if (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value!)
       }
       if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
-      this.sendToAgent({ ...outgoing, id: daemonId })
+      const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
+        ? this.hub.translation?.prepare(this.eventName, translation, params) : undefined
+      if (prepared) {
+        const release = () => {
+          if (submissionKey && this.submissions.get(submissionKey)?.requestId === daemonId) this.submissions.delete(submissionKey)
+        }
+        void prepared.then(input => {
+          // A detached client has lost its submit intent. Do not start a new turn in the background.
+          if (this.closed || !this.ids.has(daemonId)) return release()
+          this.sendToAgent({ ...outgoing, params: input, id: daemonId })
+        }).catch(error => {
+          release()
+          if (this.closed || !this.ids.has(daemonId)) return
+          const detail = error instanceof TranslationError ? error.message : '请检查节点翻译配置和存储'
+          this.emit({ id: daemonId, error: { code: -32000,
+            message: `翻译失败，未发送。${detail}`, data: { code: 'translation_failed' } } })
+        })
+      } else this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
     if (this.closed) return
@@ -452,6 +478,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         this.threadUsage.history(this.turnTiming.history(this.markLostTurn(msg.result, forwarded.historyThreadId), forwarded.historyThreadId)),
         forwarded.historyThreadId,
       )
+      const call = forwarded.translation ?? (forwarded.historyThreadId
+        ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
+      if (call && !msg.error) {
+        try { this.hub.translation?.history.response(this.eventName, call, result) }
+        catch { this.hub.log('Translation history could not be loaded', 'warn') }
+      }
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
@@ -475,6 +507,11 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
 
     if (kind === 'notification') {
+      if (msg.method === 'item/started' || msg.method === 'item/completed' ||
+        msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'thread/deleted') {
+        try { this.hub.translation?.history.notification(this.eventName, msg) }
+        catch { this.hub.log('Translation history could not be updated', 'warn') }
+      }
       msg = this.turnTiming.notification(msg)
       this.threadUsage.notification(msg)
     } else if (kind === 'request' && isRecord(msg.params)) {
