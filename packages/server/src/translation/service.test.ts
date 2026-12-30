@@ -941,3 +941,39 @@ it('keeps the original preview after a provider failure without retrying on refr
   expect(list('Review login')).toMatchObject({ data: [{ name: '检查登录页面' }] })
   expect(fetch).toHaveBeenCalledTimes(2)
 })
+
+it.each(['codex', 'claude', 'pi'])('%s waits for a manual reply request and reuses the result across clients', async agent => {
+  const profile = { ...config, translateReplies: true, replyMode: 'manual' }
+  await service.request('translation.configure', agent, profile, true)
+  const fetch = vi.fn(async (_url: string, options: RequestInit) => {
+    const body = JSON.parse(String(options.body))
+    expect(body.messages[1].content).not.toContain('private')
+    return reply(body.messages[1].content.replace('Check', '检查'))
+  })
+  vi.stubGlobal('fetch', fetch)
+  const { threadId } = scope
+  const { host } = harness(agent)
+  const item = { type: 'agentMessage', id: 'answer', text: 'Check `private`' }
+  const turn = { id: 'turn', items: [item], status: 'completed' }
+  host.receive({ method: 'item/completed', params: { threadId, turnId: turn.id, item } })
+  host.receive({ method: 'turn/completed', params: { threadId, turn } })
+  service.response(agent, { method: 'thread/turns/list', threadId }, { data: [turn] })
+  expect(fetch).not.toHaveBeenCalled()
+  const params = { threadId, turnId: turn.id, itemId: item.id, text: item.text }
+  const notes: Json[] = []
+  const request = () => service.translateReply(agent, params, note => notes.push(note))
+  expect(request()).toEqual({ accepted: true })
+  request()
+  await vi.waitFor(() => expect(notes.at(-1)).toMatchObject({ params: { status: 'ready', translation: '检查 `private`' } }))
+  expect(notes).toHaveLength(2)
+  service = new TranslationService(root)
+  expect(await service.request('translation.read', agent, scope, false)).toMatchObject({ replyMode: 'manual' })
+  const { replyMode: _mode, ...legacy } = profile
+  expect(await service.request('translation.configure', agent, legacy, true)).toMatchObject({ replyMode: 'manual' })
+  request()
+  expect(notes).toHaveLength(3)
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await service.request('translation.toggle', agent, { threadId, enabled: false }, false)
+  expect(request).toThrow()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})

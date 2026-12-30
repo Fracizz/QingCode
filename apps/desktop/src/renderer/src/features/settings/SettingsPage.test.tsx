@@ -381,7 +381,7 @@ it('shows translation progress in its action and opens fetched models outside th
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const find = (label: string) => Array.from(host.querySelectorAll('button')).find(button => button.textContent === label)!
-  const profile = { enabledAgents: ['codex', 'claude', 'pi'], model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
+  const profile = { replyMode: 'auto', enabledAgents: ['codex', 'claude', 'pi'], model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
     canConfigure: true, configured: true }
   const rpc = vi.mocked(call)
   let resolve!: (models: string[]) => void
@@ -414,16 +414,19 @@ it('shows translation progress in its action and opens fetched models outside th
     expect(titleSwitch.getAttribute('aria-checked')).toBe('true')
     await act(() => titleSwitch.click())
     expect(titleSwitch.getAttribute('aria-checked')).toBe('false')
-    const replySwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="智能体回复使用翻译"]')!
+    const replySwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="翻译智能体回复"]')!
     expect(replySwitch.getAttribute('aria-checked')).toBe('false')
     await act(() => replySwitch.click())
     expect(replySwitch.getAttribute('aria-checked')).toBe('true')
+    expect(host.textContent).toContain('每次回复完成后自动翻译')
+    await act(() => find('手动').click())
+    expect(host.textContent).toContain('仅翻译这一条')
     expect(configureCalls).toBe(1)
     expect(host.textContent).toContain('正在应用翻译设置…')
     await act(() => finishFirstWrite())
     expect(configureCalls).toBe(2)
     expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
-      params: expect.objectContaining({ keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }) }))
+      params: expect.objectContaining({ keepTitleLanguage: false, translateReplies: true, replyMode: 'manual', enabledAgents: ['codex', 'pi'] }) }))
     const fetch = find('获取模型')
     await act(() => fetch.click())
     expect(fetch.querySelector('.animate-spin')).toBeTruthy()
@@ -436,7 +439,7 @@ it('shows translation progress in its action and opens fetched models outside th
     await act(() => options[1]!.click())
     await act(() => find('手动输入').click())
     expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('hy4')
-    await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="自动翻译总开关"]')!.click())
+    await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="消息翻译总开关"]')!.click())
     expect(find('保存')).toBeUndefined()
     expect(rpc).toHaveBeenLastCalledWith('server.req', {
       method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),

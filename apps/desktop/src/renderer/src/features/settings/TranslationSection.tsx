@@ -117,8 +117,8 @@ function ProfileForm({ targetId, settings, onSaved }: {
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState('')
   const [useCustomLanguage, setUseCustomLanguage] = useState<boolean>()
-  const { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage = true } = settings
-  const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage }
+  const { baseUrl, language, model, enabled, translateReplies, replyMode, enabledAgents, keepTitleLanguage = true } = settings
+  const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, replyMode, enabledAgents, keepTitleLanguage }
   const [models, setModels] = useState<string[]>()
   const [busy, setBusy] = useState<Action>()
   const [error, setError] = useState('')
@@ -208,8 +208,8 @@ function ProfileForm({ targetId, settings, onSaved }: {
     </button>
 
   return <fieldset className="min-w-0" disabled={!!busy}>
-    <SettingRow title={t('自动翻译总开关')} description={t('开启后，节点会把新消息正文发给翻译服务。历史消息和附件不会随请求上传。')}>
-      <Switch label={t('自动翻译总开关')} checked={draft.enabled} onChange={enabled => change({ enabled })} />
+    <SettingRow title={t('消息翻译总开关')} description={t('节点仅向翻译服务发送待翻译的内容，不附带对话历史或附件。')}>
+      <Switch label={t('消息翻译总开关')} checked={draft.enabled} onChange={enabled => change({ enabled })} />
     </SettingRow>
     <SettingRow title={t('适用智能体')} controlClassName={width}
       description={t('关闭某个智能体后，它的发送和回复都不再翻译。')}>
@@ -232,9 +232,18 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('标题保持原语言')} description={t('新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。')}>
       <Switch label={t('标题保持原语言')} checked={draft.keepTitleLanguage !== false} onChange={keepTitleLanguage => change({ keepTitleLanguage })} />
     </SettingRow>
-    <SettingRow title={t('智能体回复使用翻译')} description={t('节点会将最终回复以及提问的题干和选项发给翻译服务。默认显示简体中文译文，可切回原文。')}>
-      <Switch label={t('智能体回复使用翻译')} checked={draft.translateReplies === true} onChange={translateReplies => change({ translateReplies })} />
+    <SettingRow title={t('翻译智能体回复')} description={t('回复译为简体中文，可随时切回原文。两种方式下，智能体提问和选项都会自动翻译。')}>
+      <Switch label={t('翻译智能体回复')} checked={draft.translateReplies === true} onChange={translateReplies => change({ translateReplies })} />
     </SettingRow>
+    {draft.translateReplies && <SettingRow title={t('回复翻译方式')} controlClassName={width}
+      description={draft.replyMode === 'manual'
+        ? t('默认显示原文。点击回复下方的翻译按钮，仅翻译这一条。')
+        : t('每次回复完成后自动翻译，默认显示译文。')}>
+      {draft.replyMode ? <Segmented ariaLabel={t('回复翻译方式')} value={draft.replyMode} className="w-full"
+        options={[{ value: 'manual', label: t('手动') }, { value: 'auto', label: t('自动') }]}
+        onChange={value => change({ replyMode: value === 'manual' ? 'manual' : 'auto' })} />
+        : <span className="text-ui-sm text-qn-muted">{t('更新目标机服务后可选择手动翻译。')}</span>}
+    </SettingRow>}
     <SettingRow title={t('翻译服务')} controlClassName={width}>
       <Segmented ariaLabel={t('翻译服务')} value={preset ? 'preset' : 'custom'} className="w-full"
         options={[{ value: 'preset', label: 'OpenCode' }, { value: 'custom', label: t('自定义接口') }]}

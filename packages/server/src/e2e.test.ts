@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { OUTGOING_TRANSLATION_METHOD, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { OUTGOING_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -1017,7 +1017,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       for await (const piece of request) body += piece
       calls.push(JSON.parse(body).messages[1].content)
       await translationResponse
-      response.end(JSON.stringify({ choices: [{ message: { content: 'Check the login page.' } }] }))
+      const content = calls.at(-1) === 'Done.' ? '已完成。' : 'Check the login page.'
+      response.end(JSON.stringify({ choices: [{ message: { content } }] }))
     })
     try {
       await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
@@ -1028,12 +1029,13 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(await a.req('codex.open', { codexPath })).toMatchObject({ capabilities: { messageTranslation: true } })
       await b.req('codex.open', { codexPath })
       await b.req('codex.attach', { sinceSeq: 0 })
+      await a.req('codex.attach', { sinceSeq: 0 })
       const threadId = 'translation-test'
       const clientUserMessageId = 'aa65e642-dcdc-4482-bc1e-ab3e54acc74b'
       const original = '检查登录页面。'
       const apiKey = 'not-for-client-readback'
       await a.req('translation.configure', { agent: 'codex', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
-        model: 'test', language: 'English', apiKey, enabled: true })
+        model: 'test', language: 'English', apiKey, enabled: true, translateReplies: true, replyMode: 'manual' })
       expect(await b.req('translation.read', { threadId })).toMatchObject({ active: true, hasKey: true })
       a.send({ t: 'codex.send', msg: { id: 78, method: 'turn/start', params: {
         threadId, clientUserMessageId,
@@ -1051,8 +1053,20 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       const item = { content: [{ type: 'text', text: 'Check the login page.' }], qingcodeTranslation: { original } }
       expect(recvMsg(frame)).toMatchObject({ params: { item } })
       b.send({ t: 'codex.send', msg: { id: 88, method: 'thread/turns/list', params: { threadId } } })
-      expect(recvMsg(await b.take(f => recvMsg(f).id === 88))).toMatchObject({ result: { data: [{ items: [item] }] } })
+      const answer = { id: 'answer', text: 'Done.' }
+      expect(recvMsg(await b.take(f => recvMsg(f).id === 88))).toMatchObject({ result: { data: [{ items: [item, answer] }] } })
       expect(calls).toEqual([original])
+      const request = { threadId, turnId: 'translation-turn', itemId: answer.id, text: answer.text, agent: 'codex' }
+      expect(await b.req('translation.reply', request)).toMatchObject({ accepted: true })
+      for (const client of [a, b]) {
+        const translated = await client.take(f => {
+          const msg = recvMsg(f)
+          return msg.method === REPLY_TRANSLATION_METHOD && isRecord(msg.params) && msg.params.status === 'ready'
+        })
+        expect(recvMsg(translated)).toMatchObject({ params: { threadId, itemId: 'answer', translation: '已完成。' } })
+      }
+      await a.req('translation.reply', request)
+      expect(calls).toEqual([original, answer.text])
       expect(JSON.stringify(b.all)).not.toContain(apiKey)
       const log = fs.readFileSync(path.join(dir, 'run', 'daemon.log'), 'utf8')
       expect(log).not.toContain(original)

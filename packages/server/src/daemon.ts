@@ -939,6 +939,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           }
           return sendOk(session, id, schedule.request(method, p ?? {}))
+        case 'translation.reply':
+          return sendOk(session, id, translation.translateReply(agent, p ?? {}, note => {
+            hubFor(agent).broadcastRecv(replay[agent].push(note).seq, note)
+          }))
         case 'translation.read':
         case 'translation.configure':
         case 'translation.models':

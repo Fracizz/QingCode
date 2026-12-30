@@ -131,7 +131,7 @@ function handle(msg) {
       return
     }
     if (msg.method === 'thread/turns/list') {
-      write({ id: msg.id, result: { data: [{ id: 'translation-turn', items: [translatedItem] }], nextCursor: null } })
+      write({ id: msg.id, result: { data: [{ id: 'translation-turn', status: 'completed', items: [translatedItem, { type: 'agentMessage', id: 'answer', text: 'Done.' }] }], nextCursor: null } })
       return
     }
   }

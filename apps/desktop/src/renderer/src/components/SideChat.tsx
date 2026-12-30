@@ -1,3 +1,4 @@
+import { ReplyTranslationScope } from './ReplyTranslationScope'
 import { SlowSendNotice, useSlowSend } from './SlowSendNotice'
 import { useQuestionPanel } from './QuestionPanel'
 import { dismissQuestions, useAttention, useDismissedQuestions } from '../store/threadAttention'
@@ -341,6 +342,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   )
 
   return (
+    <ReplyTranslationScope view={view}>
     <aside data-chat-find-scope=""
       ref={panelRef}
       aria-label={t('侧边对话')}
@@ -474,6 +476,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       <ChatCommandDialogs commands={commands} currentTargetId={sideTargetId} currentAgent={agent} access={access} />
       {confirmEnd && <EndSideChatDialog target={confirmEnd} onClose={() => setConfirmEnd(undefined)} />}
     </aside>
+    </ReplyTranslationScope>
   )
 }
 

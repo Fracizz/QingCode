@@ -240,6 +240,7 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       const questionTranslation = questions.length ? parseQuestionTranslation(item.qingcodeQuestionTranslation) : undefined
       const replyTranslation = scalarText(item.qingcodeReplyTranslation)
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        ...(item.phase === 'commentary' ? { commentary: true as const } : {}),
         ...(replyTranslation ? { replyTranslation } : {}),
         // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
         ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),

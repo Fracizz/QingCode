@@ -1,3 +1,4 @@
+import { ReplyTranslationScope } from './ReplyTranslationScope'
 import { PullBadge } from '../features/workspace/PullBadge'
 import { searchAddress } from '@qn/codex-client'
 import { SlowSendNotice, useSlowSend } from './SlowSendNotice'
@@ -407,6 +408,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
+    <ReplyTranslationScope view={view}>
     <main data-chat-find-scope=""
       className={cn('qn-enter qn-vt-chat', CHAT_SURFACE_CLASS, previewBesideTerminal && 'hidden')}
       style={{ ['--qn-enter-order' as string]: 2 }}
@@ -634,6 +636,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         <RewindDialog chat={messageChat} turnId={rewinding.turnId} checkpoint={rewinding.checkpoint} native={rewindFiles} onClose={() => setRewinding(null)} />
       )}
     </main>
+    </ReplyTranslationScope>
     {browserPreview && (
       <BrowserPreviewDock>
         <Suspense fallback={<div className="m-auto"><Spinner label={t('正在加载…')} /></div>}>

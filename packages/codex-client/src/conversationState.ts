@@ -113,7 +113,7 @@ export type ItemView =
       /** Agent 已受理提交，正文还没回显。引导要等当前步骤结束才会被读取。 */
       accepted?: true
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; questionTranslation?: QuestionTranslation; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; commentary?: true; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; questionTranslation?: QuestionTranslation; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
@@ -493,6 +493,20 @@ export function finishedTurn(thread: ThreadView, turnId: string, itemId: string)
   if (tail && turnId && tail.id === turnId) return tail.outcome !== undefined
   return thread.turns?.some((turn) => turn.outcome !== undefined &&
     (turnId ? turn.id === turnId : turn.itemIds.includes(itemId))) ?? false
+}
+
+// A completed turn can contain multiple progress messages. Only offer its last assistant reply.
+export function finalReplyTurns(thread: ThreadView): Map<string, string> {
+  const byId = new Map(thread.items.map(item => [item.id, item]))
+  const turns = new Map<string, string>()
+  for (const turn of thread.turns ?? []) {
+    if (turn.outcome !== 'completed' || turn.id === thread.activeTurnId) continue
+    const id = turn.itemIds.findLast(id => byId.get(id)?.kind === 'agent')
+    const reply = id && byId.get(id)
+    if (reply && reply.kind === 'agent' && !reply.streaming && !reply.commentary && !reply.review &&
+        !reply.asyncQuestions?.length && !reply.replyTranslation && reply.text.trim()) turns.set(reply.id, turn.id)
+  }
+  return turns
 }
 
 export function upsertTurnMeta(

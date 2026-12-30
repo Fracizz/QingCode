@@ -58,16 +58,24 @@ export class ReplyTranslator {
     const item = Array.isArray(turn?.items) && turn.items.findLast(entry => asRecord(entry)?.type === 'agentMessage')
     const last = item ? candidate(turnId, asRecord(item)) : previous?.turnId === turnId ? previous : undefined
     if (!last) return
-    const { itemId, text } = last
+    this.start(agent, threadId, last, config, emit)
+  }
+
+  start(agent: string, threadId: string, reply: Candidate, config: TranslationUpdate, emit: (msg: Json) => void): boolean {
+    const key = scopeKey(agent, threadId)
+    const { turnId, itemId, text } = reply
     const id = JSON.stringify([key, turnId, itemId])
-    if (this.jobs.has(id)) return
+    if (this.jobs.has(id)) return true
     const publish = (status: string, translation?: string) => emit({
       method: REPLY_TRANSLATION_METHOD, params: { threadId, turnId, itemId, status, translation },
     })
     const cached = this.history.reply(key, itemId, turnId, text)
-    if (cached) return publish('ready', cached)
+    if (cached) {
+      publish('ready', cached)
+      return true
+    }
     const source = protect(text, 'Simplified Chinese')
-    if (!source) return
+    if (!source) return false
     const controller = new AbortController()
     this.jobs.set(id, { key, controller })
     publish('pending')
@@ -80,5 +88,6 @@ export class ReplyTranslator {
       publish('ready', translation)
     }).catch(() => publish(controller.signal.aborted ? 'unchanged' : 'failed'))
       .finally(() => this.jobs.delete(id))
+    return true
   }
 }

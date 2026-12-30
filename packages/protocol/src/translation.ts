@@ -25,6 +25,7 @@ export type TranslationConfig = {
   enabledAgents?: AgentKind[]
   keepTitleLanguage?: boolean
   translateReplies: boolean
+  replyMode?: 'manual' | 'auto'
   baseUrl: string
   model: string
   language: string
@@ -58,6 +59,7 @@ export type TranslationSettings = TranslationConfig & {
 
 export type TranslationUpdate = TranslationConfig & { apiKey?: string }
 export type TranslationRequest = {
+  'translation.reply': { params: TranslationScope & { threadId: string; turnId: string; itemId: string; text: string }; result: { accepted: boolean } }
   'translation.read': { params: TranslationScope; result: TranslationSettings }
   'translation.configure': { params: TranslationScope & TranslationUpdate; result: TranslationSettings }
   'translation.models': { params: TranslationUpdate; result: string[] }

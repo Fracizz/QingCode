@@ -3,8 +3,10 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, type TranslationSettings } from '@qn/protocol'
-import { addEnglishMessages, setLocale } from '@qn/codex-client'
+import { addEnglishMessages, setLocale, type ThreadView } from '@qn/codex-client'
 import sharedEnglish from '../../../../../../packages/codex-client/src/i18n/shared.en'
+import { ReplyTranslation } from './ReplyTranslation'
+import { ReplyTranslationScope } from './ReplyTranslationScope'
 import { TranslationButton, translationLanguageLabel } from './Translation'
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
@@ -118,5 +120,45 @@ it.each([false, true])('hides the composer control and closes its dialog when th
     await act(async () => reload())
     expect(host.querySelector('.qn-translation')).toBeNull()
     expect(host.querySelector('button')).toBeTruthy()
+  } finally { act(() => root.unmount()) }
+})
+
+it.each([false, true])('requests only the selected final reply in manual mode (mobile = %s)', async mobile => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const scope = { agent: 'pi', threadId: 'sample' } as const
+  const items = ['progress', 'first', 'second', 'stopped', 'live'].map(id =>
+    ({ kind: 'agent' as const, id, streaming: id === 'live', text: id + ' reply' }))
+  const view: ThreadView = {
+    id: scope.threadId, items, activeTurnId: 't4', status: 'running', activity: 'pending', pendingApprovals: [],
+    turns: [['progress', 'first'], ['second'], ['stopped'], ['live']].map((itemIds, i) => ({
+      id: 't' + (i + 1), startedAtMs: null, durationMs: null, itemIds,
+      outcome: i === 2 ? 'interrupted' : i === 3 ? undefined : 'completed',
+    })),
+  }
+  let reload!: () => void
+  let active = true
+  const request = vi.fn(async (method: string, _params: unknown) => method === 'translation.read'
+    ? { ...settings, active, translateReplies: true, replyMode: 'manual' } : { accepted: true })
+  const buttons = () => host.querySelectorAll<HTMLButtonElement>('button[aria-label="翻译这条回复"]')
+  try {
+    await act(() => root.render(<ReplyTranslationScope view={view}>
+      {items.map(item => <ReplyTranslation key={item.id} item={item} mobile={mobile}>
+        {(text, action) => <div>{text}{action}</div>}
+      </ReplyTranslation>)}
+      <TranslationButton scope={scope} mobile={mobile} request={request}
+        subscribe={load => { reload = load; return () => {} }} dialog={body => body} />
+    </ReplyTranslationScope>))
+    expect(buttons()).toHaveLength(2)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request).toHaveBeenCalledWith('translation.read', scope)
+    request.mockRejectedValueOnce(new Error('offline'))
+    await act(() => buttons()[1]!.click())
+    expect(request).toHaveBeenLastCalledWith('translation.reply', { ...scope, turnId: 't2', itemId: 'second', text: 'second reply' })
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="重试翻译"]')!.click())
+    expect(request).toHaveBeenCalledTimes(3)
+    active = false
+    await act(async () => reload())
+    expect(buttons()).toHaveLength(0)
   } finally { act(() => root.unmount()) }
 })

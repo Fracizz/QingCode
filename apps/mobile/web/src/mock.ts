@@ -724,6 +724,7 @@ export class MockNativePort implements NativePort {
         return { root: str(inner.cwd), branch: inner.cwd === LONG_PROJECT_PATH ? 'feature/demo' : 'main', linked: inner.cwd === LONG_PROJECT_PATH }
       case 'git.pr.status':
         return { status: null }
+      case 'translation.reply':
       case 'translation.read':
       case 'translation.toggle':
       case 'translation.skip':

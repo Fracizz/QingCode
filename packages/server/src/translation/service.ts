@@ -62,7 +62,7 @@ export class TranslationService {
       this.titles.cancelWhere(agent => !translationEnabledFor(config, agent) || !config?.keepTitleLanguage ||
         config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey)
       for (const [agent, replies] of this.replies) {
-        if (stopIncoming(agent)) replies.cancel()
+        if (stopIncoming(agent) || config?.replyMode !== previous?.replyMode) replies.cancel()
       }
       this.questions.cancelWhere(stopIncoming)
       for (const [key, agent] of this.skipping) {
@@ -240,12 +240,28 @@ export class TranslationService {
       const items = msg.method === 'item/completed' ? [params?.item] : asRecord(params?.turn)?.items
       if (Array.isArray(items)) this.translateAsyncQuestions(agent, scalarText(params?.threadId), items, config, emit)
     }
+    if (config.replyMode === 'manual') return
+    this.replyTranslator(agent).notification(agent, msg, config, key => this.active(agent, key), emit)
+  }
+
+  private replyTranslator(agent: string) {
     let replies = this.replies.get(agent)
     if (!replies) {
       replies = new ReplyTranslator(this.history, () => this.usageRecorder())
       this.replies.set(agent, replies)
     }
-    replies.notification(agent, msg, config, key => this.active(agent, key), emit)
+    return replies
+  }
+
+  translateReply(agent: string, params: Json, emit: (msg: Json) => void) {
+    const { threadId, turnId, itemId, text } = params
+    const config = this.state.config
+    if (typeof threadId !== 'string' || !threadId || typeof turnId !== 'string' || !turnId ||
+      typeof itemId !== 'string' || !itemId || typeof text !== 'string' || !text.trim() ||
+      !config?.translateReplies || config.replyMode !== 'manual' || !this.active(agent, scopeKey(agent, threadId))) {
+      throw new TranslationError('无效的翻译选项')
+    }
+    return { accepted: this.replyTranslator(agent).start(agent, threadId, { turnId, itemId, text }, config, emit) }
   }
 
   // Return synchronously when translation is off. The normal delivery path stays synchronous.

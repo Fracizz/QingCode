@@ -141,6 +141,6 @@ it('mobile can use a node translation profile without configuring providers', ()
   const allowed = (method: string) => checkRpcWhitelist('server.req', { method, targetId: 'node', params: {
     threadId: 'thread', agent: 'pi', enabled: true,
   } }).ok
-  for (const method of ['translation.read', 'translation.toggle', 'translation.skip', 'translation.cancel']) expect(allowed(method)).toBe(true)
+  for (const method of ['translation.read', 'translation.toggle', 'translation.skip', 'translation.cancel', 'translation.reply']) expect(allowed(method)).toBe(true)
   for (const method of ['translation.configure', 'translation.test', 'translation.models', 'translation.clear']) expect(allowed(method)).toBe(false)
 })

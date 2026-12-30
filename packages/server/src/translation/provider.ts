@@ -13,7 +13,7 @@ export type TranslationUsage = { tokens: number; chargedUsd?: number; goAllowanc
 export const defaults: TranslationUpdate = {
   enabledAgents: ['codex', 'claude', 'pi'],
   baseUrl: OPENCODE_GO_BASE, model: 'deepseek-v4.1-flash', language: AUTO_TRANSLATION_LANGUAGE,
-  keepTitleLanguage: true, translateReplies: false, enabled: false,
+  keepTitleLanguage: true, translateReplies: false, replyMode: 'auto', enabled: false,
 }
 
 export function configuration(p: Json, saved: TranslationUpdate): TranslationUpdate {
@@ -35,7 +35,9 @@ export function configuration(p: Json, saved: TranslationUpdate): TranslationUpd
   // Older clients omit the agent list. Keep the node's selection when they save.
   const agents = p.enabledAgents === undefined ? saved.enabledAgents : p.enabledAgents
   if (!Array.isArray(agents) || !agents.every(isAgentKind)) throw new TranslationError('无效的翻译选项')
-  return { baseUrl, apiKey, model, language, enabledAgents: [...new Set(agents)],
+  const replyMode = p.replyMode === undefined ? saved.replyMode ?? 'auto' : p.replyMode
+  if (replyMode !== 'manual' && replyMode !== 'auto') throw new TranslationError('无效的翻译选项')
+  return { baseUrl, apiKey, replyMode, model, language, enabledAgents: [...new Set(agents)],
     keepTitleLanguage: p.keepTitleLanguage === undefined ? saved.keepTitleLanguage !== false : p.keepTitleLanguage === true,
     translateReplies: p.translateReplies === true, enabled: p.enabled === true }
 }

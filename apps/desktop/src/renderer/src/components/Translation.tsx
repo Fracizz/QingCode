@@ -1,7 +1,8 @@
 import { Languages, LoaderCircle } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { t, translateMessage, translationEnabledFor } from '@qn/codex-client'
-import { AUTO_TRANSLATION_LANGUAGE, type TranslationMethod, type TranslationScope, type TranslationSettings } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, type TranslationMethod, type TranslationRequest, type TranslationScope, type TranslationSettings } from '@qn/protocol'
+import { useRegisterManualReply } from './ReplyTranslationScope'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { TurnElapsed } from './TurnElapsed'
 
@@ -31,6 +32,10 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   const revision = useRef(0)
   const latest = useRef({ request, scope })
   latest.current = { request, scope }
+  const translateReply = useCallback(async (params: Omit<TranslationRequest['translation.reply']['params'], 'agent'>) =>
+    await latest.current.request('translation.reply', { ...params, agent: latest.current.scope.agent }) as TranslationRequest['translation.reply']['result'], [])
+  useRegisterManualReply(settings?.active && settings.translateReplies && settings.replyMode === 'manual'
+    ? scope.threadId : undefined, translateReply)
   // The parent keys this component by connection, target, agent and thread.
   useEffect(() => {
     const load = async () => {
@@ -85,7 +90,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       {!mobile && settings.active && !settings.skipNext && <span className="max-w-16 truncate text-xs">{automatic ? t('自动') : language}</span>}
     </button>
     {open && dialog(<div className="qn-translation flex min-w-0 flex-col gap-3 whitespace-normal text-sm text-qn-text">
-      <p className="text-qn-muted">{t('开启后，节点会把新消息正文发给翻译服务。历史消息和附件不会随请求上传。')}</p>
+      <p className="text-qn-muted">{t('节点仅向翻译服务发送待翻译的内容，不附带对话历史或附件。')}</p>
       <p className="wrap-anywhere">{settings.model + ' · ' + language}</p>
       <p className="text-xs text-qn-muted">{t('节点已翻译 {count} 次，共 {tokens} tokens', { count: settings.requests, tokens: settings.tokens })}</p>
       {settings.pending && <button type="button" className={action} disabled={!!busy}

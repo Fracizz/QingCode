@@ -1,3 +1,4 @@
+import { ReplyTranslationScope } from '../../../../desktop/src/renderer/src/components/ReplyTranslationScope'
 import { PullDetails } from './PullDetails'
 import { PreviewScope } from './WebPreview'
 import { useQuestionPanel } from '../../../../desktop/src/renderer/src/components/QuestionPanel'
@@ -696,6 +697,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
 
   return (
     <PreviewScope project={project} items={items}>
+    <ReplyTranslationScope view={view}>
     <SandboxImageLoaderContext.Provider value={loadSandboxImage}>
       {download && download.desktopId === activeId && download.project.targetId === selectedTargetId && (
         browserBuild ? <BrowserDownloadDialog {...download} /> : (
@@ -929,6 +931,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
     </SandboxImageLoaderContext.Provider>
+    </ReplyTranslationScope>
     </PreviewScope>
   )
 }

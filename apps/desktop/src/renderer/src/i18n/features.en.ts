@@ -15,7 +15,7 @@ export default {
   '按量付费': 'Pay as you go',
   '累计翻译用量': 'Total translation usage',
   '统计本节点翻译服务返回的 token 数，包含测试翻译。': 'Tokens reported by the translation service for this node, including translation tests.',
-  '自动翻译总开关': 'Enable automatic translation on this target',
+  '消息翻译总开关': 'Enable message translation on this target',
   '填写完整的翻译配置后自动生效。': 'Translation settings apply automatically once the profile is complete.',
   '正在应用翻译设置…': 'Applying translation settings…',
   '翻译服务': 'Translation service',
