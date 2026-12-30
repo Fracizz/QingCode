@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="./branding/icon.svg" alt="QingCode" width="96" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./branding/icon-dark-512.png" />
+    <img src="./branding/icon-512.png" alt="QingCode" width="96" height="96" />
+  </picture>
 </p>
 
 <h1 align="center">QingCode</h1>

@@ -56,7 +56,6 @@ nav, .platforms { color: var(--body) }
 .git { border: 1px solid var(--line); padding: 0 11px; height: 36px; border-radius: 9px }
 .git > span { border-left: 1px solid var(--line); padding-left: 9px }
 h1 { font-size: clamp(50px, 4.55vw, 69px); line-height: 1.14; font-weight: 800; letter-spacing: -.025em }
-h1 span { display: inline-block; width: .51em; height: .115em; border-radius: .02em; margin-left: .09em; background: #12b892; vertical-align: -.025em }
 .intro p { font-size: clamp(17px, 1.34vw, 20px); line-height: 1.7; margin-top: 23px; color: var(--body); max-width: 25em; text-wrap: balance }
 .cta { gap: 12px; margin-top: 30px }
 .platforms { font-size: 14px; margin-top: 17px }
