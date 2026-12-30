@@ -1,14 +1,22 @@
 import { X509Certificate } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { isIP } from 'node:net'
 import { join } from 'node:path'
 import { createSecureContext, type SecureContext } from 'node:tls'
 import type { HubDevice, HubWebStatus } from '../../shared/backendApi'
+import { publicHubHost } from './hubClient'
+import { formatAddress } from './link'
 
 type HubWeb = { status: HubWebStatus; context?: SecureContext }
 
 // HTTP works without certificate files. Preserve direct TLS for existing installations.
 export async function loadHubWeb(directory: string, device: HubDevice): Promise<HubWeb | undefined> {
   const { host, port, id } = device
+  const publicHost = publicHubHost(device)
+  if (isIP(publicHost.replace(/^\[|\]$/g, ''))) {
+    const origin = new URL(`http://${formatAddress(publicHost, port)}`).origin
+    return { status: { origin, httpOrigin: origin, ip: true } }
+  }
   if (host.endsWith('.qnhub.invalid') || !/^[a-f0-9]{32}$/.test(id) || !host.startsWith(id + '.') ||
       host.length > 251 || !/^[a-z0-9.-]+$/.test(host)) return
   const hostname = 'w-' + host

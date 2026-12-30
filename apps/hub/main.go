@@ -29,6 +29,7 @@ type config struct {
 	listen      string
 	host        string
 	domain      string
+	webDevice   string
 	data        string
 	firstPort   int
 	lastPort    int
@@ -45,6 +46,7 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.host, "host", "", "public IP or hostname for the Hub")
 	flags.StringVar(&ports, "ports", "", "phone relay port or range (default: share -listen)")
 	flags.StringVar(&c.domain, "domain", "", "optional wildcard DNS suffix for the shared relay port")
+	flags.StringVar(&c.webDevice, "web-device", "", "device ID to serve at the Hub's IP web address")
 	flags.StringVar(&c.data, "data", "./hub-data", "private identity and device state directory")
 	flags.StringVar(&c.user, "user", "", "create an isolated user with -login-code (print once)")
 	flags.StringVar(&c.disableUser, "disable-user", "", "revoke a user and all of their devices")
@@ -100,6 +102,12 @@ func parseConfig(args []string) (config, error) {
 	}
 	if port := parsePort(controlPort); port >= c.firstPort && port <= c.lastPort && !c.sharedPort() {
 		return c, errors.New("-listen port overlaps -ports")
+	}
+	if c.webDevice != "" {
+		if _, ok := decodeHex(c.webDevice, 16); !ok || net.ParseIP(c.host) == nil ||
+			(c.domain != "" && c.domain != c.host+".qnhub.invalid") {
+			return c, errors.New("-web-device requires a device ID and an IP relay without wildcard DNS")
+		}
 	}
 	return c, nil
 }

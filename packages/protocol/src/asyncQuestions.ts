@@ -4,6 +4,10 @@ export const ASYNC_QUESTION_REPLY_END = '</send_user_message_question_reply>'
 
 type AnsweredQuestion = { questionItemId: string; question: string; answer: string }
 
+export function encodeAsyncQuestionReply(replies: readonly AnsweredQuestion[]): string {
+  return `${ASYNC_QUESTION_REPLY_START}\n${JSON.stringify(replies)}\n${ASYNC_QUESTION_REPLY_END}`
+}
+
 export function asyncQuestionId(itemId: string, index: number): string {
   return JSON.stringify(['request_user_input_async', itemId, index])
 }

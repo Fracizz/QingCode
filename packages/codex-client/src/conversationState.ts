@@ -1,7 +1,7 @@
 import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import { t } from '../../protocol/src/i18n'
 import type { PiExtensionUi } from '../../protocol/src/agents'
-import type { QuestionTranslation } from '../../protocol/src/translation'
+import type { OutgoingMessageTranslation, QuestionTranslation } from '../../protocol/src/translation'
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
@@ -87,7 +87,8 @@ export type ItemView =
       kind: 'user'
       id: string
       clientId?: string
-      translation?: { text: string; language: string; model: string }
+      /** The submitted version of the message, including quoted context and attachment references. */
+      translation?: OutgoingMessageTranslation & { answeredQuestions?: AnsweredQuestion[] }
       steering?: 'currentTurn' | 'nextTurn'
       text: string
       answeredQuestions?: AnsweredQuestion[]
@@ -314,7 +315,8 @@ export function markOptimisticUserFailed(
     const item = thread.items[index]
     if (item?.kind !== 'user') return thread
     const items = thread.items.slice()
-    items[index] = { ...item, pendingSteer: undefined, translatingSince: undefined, sendError }
+    items[index] = { ...item, pendingSteer: undefined, translatingSince: undefined, sendError,
+      ...(sendError === 'failed' && item.translation && { translation: undefined }) }
     return { ...thread, items }
   })
 }

@@ -1,4 +1,5 @@
-import { TranslationAction, TranslationProgress } from './Translation'
+import { TranslationToggle, useTranslationView } from './ReplyTranslation'
+import { TranslationProgress } from './Translation'
 import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
@@ -89,10 +90,13 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
+  const translated = item.translation?.text
+  const view = useTranslationView(item.text, translated)
+  const displayed = view.text === item.text ? parsed : splitUserText(view.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   // 开头的技能命令会从正文拆出，复制时要补回。
-  const copyable = userMessageDraft(parsed)
+  const copyable = userMessageDraft(displayed)
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/')
@@ -119,7 +123,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon,
       preview: () => imagePreviewTriggers.current.get(index)?.click() })
   })
-  const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
+  const answers = view.original ? item.answeredQuestions : item.translation?.answeredQuestions ?? item.answeredQuestions
+  const parts = sentMessageParts(displayed.text, displayed.skills, answers)
   const draft = edit === null ? null : joinDraftQuotes(edit.quotes, edit.body, skills)
   const addedImages = edit?.addedImages ?? []
   const revision = draft === null ? null : editUserMessage(item, draft, edit?.removedImages, addedImages)
@@ -392,9 +397,9 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           )}
         </span>
       )}
-      {edit === null && (stopWaiting || pendingLabel || item.translatingSince !== undefined || timestamp || copyable.trim() || visible.length > 0 || item.translation || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
-        // 与回复一致：发送时间和操作平时隐藏，悬停消息时显出；等待引导或可继续时常驻。
-        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !stopWaiting && item.translatingSince === undefined && !pendingLabel && !continueAction && !copied &&
+      {edit === null && (stopWaiting || pendingLabel || item.translatingSince !== undefined || timestamp || copyable.trim() || visible.length > 0 || translated || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
+        // Keep the translation control visible while the message awaits its echo.
+        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !stopWaiting && item.translatingSince === undefined && !pendingLabel && !(item.pending && translated) && !continueAction && !copied &&
           'opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[aria-expanded=true]]:opacity-100')}>
           {stopWaiting ? <SlowSendNotice stop={stopWaiting} /> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : pendingLabel && (
             <Tip label={pendingLabel}>
@@ -415,7 +420,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               {copied ? <Check size={14} /> : <Copy size={14} />}
             </IconButton>
           )}
-          {item.translation && <TranslationAction value={item.translation} copy={text => copySentMessage(context?.targetId ?? '', text, [])} />}
+          {translated && <TranslationToggle original={view.original} toggle={view.toggle} />}
           {onEdit && (
             <IconButton label={t('编辑消息')} size="sm" onClick={() => begin(parsed.text, skills)}>
               <Pencil size={14} />

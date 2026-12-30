@@ -248,7 +248,7 @@ export type HubDevice = {
   lastSeenAt: number
   bytes: number
 }
-export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin: string }
+export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin?: string; ip?: true }
 export type HubStatus = {
   web?: HubWebStatus
   endpoint?: string

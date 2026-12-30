@@ -6,7 +6,7 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 
 - **已有团队 Hub**：向管理员索取普通用户登录码，直接[连接手机](#连接手机)。
 - **没有公网 IP**：推荐 Android 用户[用 Cloudflare 免费连接 Hub（复制 AI 提示词）](./cloudflare.md)，无需域名或端口映射。
-- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。Safari 等浏览器请看[域名部署](#可选的域名部署)和[网页版访问](#网页版访问)。
+- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。Safari 等浏览器可[通过 Hub IP 地址使用 HTTP](#通过-hub-ip-地址使用-http)。
 
 ### 让 AI 帮你部署（公网 IPv4）
 
@@ -97,7 +97,7 @@ hubctl users create alice --data /var/lib/qingcode-hub --host 203.0.113.10 --por
 ./hub -host 203.0.113.10 -listen :16003 -data ./hub-data -login-code -user alice
 ```
 
-请使用支持单端口模式的新版 Android 客户端。配对信息内的 `<设备 ID>.<IPv4>.qnhub.invalid` 用于 TLS SNI 分流，APK 直接拨其中的 IP，无需注册域名或配置 DNS。Hub 管理连接直接使用 IP。APK 在建立业务连接前仍需校验电脑证书指纹。用手机登录 Hub 可以管理电脑的公网登记，不能代替电脑生成的一次性手机配对码。网页入口需要下方的域名模式，默认使用 HTTP。
+请使用支持单端口模式的新版 Android 客户端。配对信息内的 `<设备 ID>.<IPv4>.qnhub.invalid` 用于 TLS SNI 分流，APK 直接拨其中的 IP，无需注册域名或配置 DNS。Hub 管理连接直接使用 IP。APK 在建立业务连接前仍需校验电脑证书指纹。用手机登录 Hub 可以管理电脑的公网登记，不能代替电脑生成的一次性手机配对码。纯 IP 网页入口见[下方配置](#通过-hub-ip-地址使用-http)。
 
 如需兼容不支持这种 SNI 的旧版 Android，可另行指定 `-ports 17601-17620`，为每台电脑分配独立端口。这是另一种数据目录模式。
 
@@ -202,13 +202,23 @@ WantedBy=multi-user.target
 
 ### 网页版访问
 
-升级 Hub 和桌面端，在「设置 → 远程访问 → 我的设备」开启共享，保持电脑在线。「网页版访问」会显示这台电脑的两个入口。域名模式需要通配符 DNS，纯 IP 模式没有独立的浏览器域名。
+升级 Hub 和桌面端，在「设置 → 远程访问 → 我的设备」开启共享，保持电脑在线。「网页版访问」会显示这台电脑的两个入口。可以使用 Hub IP 地址，或为多台电脑配置通配符域名。
 
 1. 打开手机网页版 `/web/`，或用相机扫描网页二维码。电脑网页版地址为 `/web/workbench/`，未授权时会跳转至手机网页版。
 2. 点「配对浏览器」，在网页的「导入连接信息」中扫码或粘贴一次性配对信息。每个浏览器使用一个新码，5 分钟内有效。
 3. 要使用电脑网页版，在「浏览器设备」中打开对应设备的菜单，选择「允许使用完整工作台」并确认，再打开电脑网页版。可从同一菜单收回权限或移除设备。旧浏览器在下次连接后归入该列表。
 
 默认使用 HTTP，无需提供网页证书。HTTP 会明文传输配对码、会话 Cookie、对话和工作台数据，Hub 及传输路径上的观察者可以读取这些内容。完整工作台可以修改文件、执行终端命令。公网访问建议自行反代 HTTPS，使用可信的 Hub 和代理。代理至 Hub 的 HTTP 链路仍为明文。已配置有效 `mobile/hub-web-cert.pem` 和 `mobile/hub-web-key.pem` 的电脑仍可使用原有的直连 HTTPS 地址。Hub 网页不支持 Web Push。
+
+#### 通过 Hub IP 地址使用 HTTP
+
+先在桌面开启共享。在「网页版访问」中查找 `--web-device` 后的设备 ID，也可从 `hubctl devices list --json` 查询。将 `HUB_WEB_DEVICE` 设置为该 ID，再把下例中的 `--web-device` 参数追加到 Hub 的现有启动命令并重新启动。使用 IP 模式 Compose 部署时，导出 `HUB_WEB_DEVICE` 后重新创建 Hub 容器。
+
+```sh
+./hub -host 203.0.113.10 -listen :16003 -data ./hub-data --web-device "$HUB_WEB_DEVICE"
+```
+
+打开 `http://203.0.113.10:16003/` 即可进入手机网页版，电脑网页版位于 `/web/workbench/`。独立端口部署使用被选电脑的中继端口。两种部署均复用现有端口。每个 Hub IP 入口对应一台明确指定的电脑，便于保持浏览器的来源和会话隔离。需要同时发布多台电脑时，可使用下节的独立域名。将同一 IP 网页地址交给另一台电脑前，在已使用过该地址的浏览器中清除该站点数据。
 
 #### 自行反代 HTTPS
 
@@ -242,7 +252,7 @@ location /web/ {
 | `POST /v1/wait` | 设备密钥 | `{}` → 按到达顺序取一条 `{"stream":"…"}`，或约 20 秒后 `{"stream":null}`。`{"batch":true}` 一次取全部排队的连接（最多 32 条），另附 `"streams":[…]`；旧版 Hub 对此回 400，电脑端随即改回单条 |
 | `POST /v1/stream` | 设备密钥 | `{"stream":"…"}`，请求头包含 `Connection: Upgrade` 和 `Upgrade: qingcode-relay`，成功后以 HTTP 101 升级为双向字节流。 |
 
-普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。支持域名 HTTP 分流的 Hub 另返回 `webHttp: true`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
+普通用户登记的电脑还带有 `user`。设备字段为 `id`、`name`、`host`、`port`、`fingerprint`、`online`、`lastSeenAt` 和 `bytes`。Hub 对已启用 HTTP 网页分流的设备返回 `webHttp: true`。设备指纹是电脑 TLS 证书 DER 的 SHA-256，编码为 64 位小写十六进制。时间使用 Unix 毫秒，设备首次连接前为 0。流量为双向转发字节数。长轮询、活跃流和最近 30 秒的设备信号都算在线。每个流 ID 只能由对应的设备密钥领取一次，并在 12 秒后失效。
 
 公网入口按来源 IP 约束连接速率，IPv6 按 /64 计数。每台电脑最多同时占用 64 条待转发或活跃的连接。因限速、电脑离线、连接已满或电脑 12 秒内未领取而断开手机连接时，Hub 按原因每 10 秒最多写一行日志（`relay <原因>: …`，附省略次数），可用 `journalctl -u qingcode-hub` 查看。每条流的每个方向约束在 8 MiB/s，空闲 2 分钟关闭。域名模式还接受独立网页域名的 HTTP 请求，管理接口和 Android 仍走 TLS。
 

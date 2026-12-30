@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
-import { agentLabel, getLocale, t, translateMessage } from '@qn/codex-client'
+import { agentLabel, formatContextWindowTokens, t, translateMessage } from '@qn/codex-client'
 import { AUTO_TRANSLATION_LANGUAGE, isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationRequest, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
 import { AgentIcon } from '../../components/AgentIcon'
 import { SearchSelect } from '../../components/SearchSelect'
@@ -14,13 +14,13 @@ import { SETTINGS_AGENTS } from './settingsModel'
 import { useSettingsDialog } from './dialogState'
 import { Segmented, SettingRow, Switch, TargetPicker, useSettingsTarget } from './fields'
 
-type Action = 'translation.models' | 'translation.test' | 'translation.configure' | 'translation.clear'
+type Action = 'translation.models' | 'translation.test' | 'translation.clear'
 const scope = { agent: 'codex' } as const
 const width = 'sm:w-[min(58%,24rem)]'
 const button = 'qn-button-subtle inline-flex shrink-0 items-center gap-1.5'
 const inputClass = 'qn-input qn-translation-input'
 
-function request<M extends Action | 'translation.read'>(targetId: string, method: M, params: TranslationRequest[M]['params']) {
+function request<M extends Action | 'translation.read' | 'translation.configure'>(targetId: string, method: M, params: TranslationRequest[M]['params']) {
   return call('server.req', { targetId, method, params }) as Promise<TranslationRequest[M]['result']>
 }
 
@@ -46,23 +46,23 @@ function TranslationProfile({ targetId }: { targetId: string }) {
   const [settings, setSettings] = useState<TranslationSettings>()
   const [failed, setFailed] = useState(false)
   const [attempt, retry] = useState(0)
+  const revision = useRef(0)
   useEffect(() => {
-    let revision = 0
     const read = async () => {
-      const current = ++revision
+      const current = ++revision.current
       try {
         const next = await request(targetId, 'translation.read', scope)
-        if (current === revision) {
+        if (current === revision.current) {
           setSettings(next)
           setFailed(false)
         }
       } catch {
-        if (current === revision) setFailed(true)
+        if (current === revision.current) setFailed(true)
       }
     }
     void read()
     const off = onServerEvt('translation.changed', id => { if (id === targetId) void read() })
-    return () => { ++revision; off() }
+    return () => { ++revision.current; off() }
   }, [targetId, attempt])
 
   if (failed) return <div role="alert" className="flex items-center gap-2 text-ui text-qn-danger">
@@ -71,26 +71,38 @@ function TranslationProfile({ targetId }: { targetId: string }) {
   </div>
   if (!settings) return <Spinner label={t('加载中…')} />
   if (!settings.canConfigure) return <p className="text-ui text-qn-muted">{t('请在节点本机或 SSH 连接中配置翻译服务')}</p>
-  return <ProfileForm targetId={targetId} settings={settings} onSaved={setSettings} />
+  return <ProfileForm targetId={targetId} settings={settings} onSaved={value => {
+    ++revision.current
+    setSettings(value)
+  }} />
 }
 
-function BillingRow({ billing, requests }: Pick<TranslationSettings, 'billing' | 'requests'>) {
-  const format = new Intl.NumberFormat(getLocale() === 'en' ? 'en-US' : 'zh-CN', {
-    style: 'currency', currency: 'USD', maximumFractionDigits: 9,
-  })
-  const description = !billing ? t('更新目标机服务后可查看费用。') : billing.unreportedRequests > 0
-    ? t('有 {count} 次请求缺少计费金额，未计入累计费用。', { count: billing.unreportedRequests })
-    : t('累计本节点翻译服务返回的扣费金额，包含测试翻译。')
-  const amount = billing && (requests === 0 || billing.unreportedRequests < requests)
-    ? format.format(billing.chargedUsd) : t('暂无计费金额')
-  return <SettingRow title={t('累计翻译费用')} description={description} controlClassName={width}>
-    <div className="min-w-0 text-ui text-qn-text sm:text-right">
-      <div className="wrap-anywhere font-medium tabular-nums">{amount}</div>
-      {!!billing?.goAllowanceUsd && <div className="mt-1 text-ui-sm text-qn-muted">
-        {t('Go 累计额度折算 {amount}', { amount: format.format(billing.goAllowanceUsd) })}
-      </div>}
+function TranslationUsageRow({ tokens }: Pick<TranslationSettings, 'tokens'>) {
+  const usage = Number.isFinite(tokens)
+    ? `${formatContextWindowTokens(tokens).replace(/ K$/, ' k')} tokens`
+    : t('暂无用量数据')
+  return <SettingRow title={t('累计翻译用量')} controlClassName={width}
+    description={t('统计本节点翻译服务返回的 token 数，包含测试翻译。')}>
+    <div className="min-w-0 wrap-anywhere text-ui font-medium tabular-nums text-qn-text sm:text-right">
+      {usage}
     </div>
   </SettingRow>
+}
+
+function retainsKey(draft: TranslationUpdate, settings: TranslationSettings) {
+  const baseUrl = draft.baseUrl.trim().replace(/\/+$/, '')
+  return settings.hasKey && (baseUrl === settings.baseUrl ||
+    (isOpenCodeTranslation(baseUrl) && isOpenCodeTranslation(settings.baseUrl)))
+}
+
+function canApply(draft: TranslationUpdate, settings: TranslationSettings) {
+  try {
+    const baseUrl = draft.baseUrl.trim().replace(/\/+$/, '')
+    const url = new URL(baseUrl)
+    return ['http:', 'https:'].includes(url.protocol) && !url.search && !url.hash && !url.username && !url.password &&
+      !!draft.model.trim() && !!draft.language.trim() &&
+      (!isOpenCodeTranslation(baseUrl) || !!draft.apiKey?.trim() || retainsKey(draft, settings))
+  } catch { return false }
 }
 
 function ProfileForm({ targetId, settings, onSaved }: {
@@ -99,6 +111,11 @@ function ProfileForm({ targetId, settings, onSaved }: {
   onSaved: (value: TranslationSettings) => void
 }) {
   const [edited, setEdited] = useState<TranslationUpdate>()
+  const editedRef = useRef<TranslationUpdate | undefined>(undefined)
+  const submitted = useRef<TranslationUpdate | undefined>(undefined)
+  const writes = useRef(Promise.resolve())
+  const [applying, setApplying] = useState(false)
+  const [applyError, setApplyError] = useState('')
   const [useCustomLanguage, setUseCustomLanguage] = useState<boolean>()
   const { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage = true } = settings
   const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage }
@@ -111,13 +128,48 @@ function ProfileForm({ targetId, settings, onSaved }: {
   const languages = settings.supportsAutomaticLanguage
     ? [AUTO_TRANSLATION_LANGUAGE, 'English', 'Simplified Chinese'] : ['English', 'Simplified Chinese']
   const customLanguage = useCustomLanguage ?? !languages.includes(draft.language)
-  const keepKey = settings.hasKey && (draft.baseUrl === settings.baseUrl || (preset && isOpenCodeTranslation(settings.baseUrl)))
-  const change = (patch: Partial<TranslationUpdate>) => {
+  const keepKey = retainsKey(draft, settings)
+  const apply = (next = editedRef.current) => {
+    if (!next || submitted.current === next || !canApply(next, settings)) return
+    submitted.current = next
+    setApplying(true)
+    setApplyError('')
+    writes.current = writes.current.then(async () => {
+      if (submitted.current !== next) return
+      try {
+        const saved = await request(targetId, 'translation.configure', { ...scope, ...next })
+        onSaved(saved)
+        if (editedRef.current === next) {
+          editedRef.current = undefined
+          setEdited(undefined)
+          setResult(t('翻译设置已生效。'))
+        }
+      } catch (e) {
+        if (editedRef.current === next) setApplyError(e instanceof Error ? translateMessage(e.message) : t('翻译服务不可用'))
+      } finally {
+        if (submitted.current === next) {
+          submitted.current = undefined
+          setApplying(false)
+        }
+      }
+    })
+  }
+  const change = (patch: Partial<TranslationUpdate>, applyNow = true) => {
     if ('baseUrl' in patch || 'apiKey' in patch) setModels(undefined)
-    setEdited({ ...draft, ...patch })
+    const next = { ...(editedRef.current ?? draft), ...patch }
+    editedRef.current = next
+    setEdited(next)
     setConfirmClear(false)
     setError('')
+    setApplyError('')
     setResult('')
+    if (applyNow) apply(next)
+  }
+  const commitInput = {
+    onBlur: () => apply(),
+    onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur()
+    },
   }
   const run = async (action: Action) => {
     if (busy) return
@@ -126,6 +178,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
     setBusy(action)
     setConfirmClear(false)
     try {
+      await writes.current
       if (action === 'translation.models') {
         const items = await request(targetId, action, draft)
         if (items.length) setModels(items)
@@ -134,14 +187,14 @@ function ProfileForm({ targetId, settings, onSaved }: {
         const translation = await request(targetId, action, draft)
         setResult(t('测试翻译成功\n{translation}', { translation }))
       } else {
-        const clear = action === 'translation.clear'
-        const saved = clear ? await request(targetId, action, scope)
-          : await request(targetId, action, { ...scope, ...draft })
+        const saved = await request(targetId, action, scope)
         onSaved(saved)
+        editedRef.current = undefined
         setEdited(undefined)
+        setApplyError('')
         setUseCustomLanguage(undefined)
         setModels(undefined)
-        setResult(clear ? t('已清除翻译配置，历史译文已保留。') : t('翻译设置已保存。'))
+        setResult(t('已清除翻译配置，历史译文已保留。'))
       }
     } catch (e) {
       setError(e instanceof Error ? translateMessage(e.message) : t('翻译服务不可用'))
@@ -149,7 +202,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
   }
   const actionButton = (method: Exclude<Action, 'translation.clear'>, label: string) =>
     <button type="button" disabled={!!busy} aria-busy={busy === method}
-      className={method === 'translation.configure' ? 'qn-button inline-flex items-center gap-1.5' : button}
+      className={button}
       onClick={() => void run(method)}>
       {busy === method && <LoaderCircle aria-hidden size={14} className="animate-spin" />}{label}
     </button>
@@ -195,15 +248,15 @@ function ProfileForm({ targetId, settings, onSaved }: {
         options={[{ value: OPENCODE_GO_BASE, label: t('OpenCode Go 订阅') }, { value: OPENCODE_BASE, label: t('按量付费') }]}
         onChange={baseUrl => { if (baseUrl !== draft.baseUrl) change({ baseUrl }) }} />
     </SettingRow>}
-    <BillingRow billing={settings.billing} requests={settings.requests} />
+    <TranslationUsageRow tokens={settings.tokens} />
     {!preset && <SettingRow title="API Base URL" controlClassName={width}>
       <input className={inputClass} aria-label="API Base URL" value={draft.baseUrl} placeholder="https://…/v1"
-        onChange={e => change({ baseUrl: e.target.value, apiKey: undefined })} />
+        {...commitInput} onChange={e => change({ baseUrl: e.target.value, apiKey: undefined }, false)} />
     </SettingRow>}
     <SettingRow title="API Key" description={t('密钥以明文保存在目标机的翻译配置文件中。请使用独立密钥。')} controlClassName={width}>
       <input type="password" autoComplete="new-password" className={inputClass} aria-label="API Key"
         placeholder={keepKey ? t('已配置，留空保留') : t('按服务商要求填写')}
-        value={draft.apiKey ?? ''} onChange={e => change({ apiKey: e.target.value || undefined })} />
+        value={draft.apiKey ?? ''} {...commitInput} onChange={e => change({ apiKey: e.target.value || undefined }, false)} />
     </SettingRow>
     <SettingRow title={t('翻译模型')} controlClassName={width}>
       <div className="grid w-full grid-cols-[minmax(0,1fr)_auto] gap-2">
@@ -211,7 +264,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
           options={models.map(value => ({ value, label: value }))} onValueChange={model => change({ model })}
           searchLabel={t('搜索模型')} searchPlaceholder={t('搜索模型…')} emptyText={t('没有匹配的模型')}
           contentClassName="min-w-64" /> : <input className={inputClass} aria-label={t('翻译模型')}
-          value={draft.model} onChange={e => change({ model: e.target.value })} />}
+          value={draft.model} {...commitInput} onChange={e => change({ model: e.target.value }, false)} />}
         {models ? <button type="button" className={button} onClick={() => setModels(undefined)}>{t('手动输入')}</button>
           : actionButton('translation.models', t('获取模型'))}
       </div>
@@ -229,10 +282,10 @@ function ProfileForm({ targetId, settings, onSaved }: {
             change({ language: value === 'custom' ? '' : value })
           }} />
         {customLanguage && <input className={inputClass} aria-label={t('其他语言')}
-          value={draft.language} maxLength={48} onChange={e => change({ language: e.target.value })} />}
+          value={draft.language} maxLength={48} {...commitInput} onChange={e => change({ language: e.target.value }, false)} />}
       </div>
     </SettingRow>
-    {edited && <p className="text-ui-sm text-qn-muted">{t('保存后，修改将对使用此目标机的所有设备生效。')}</p>}
+    {edited && !canApply(edited, settings) && <p className="text-ui-sm text-qn-muted">{t('填写完整的翻译配置后自动生效。')}</p>}
     <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-qn-border pt-4">
       {(settings.configured || settings.requests > 0) && <button type="button" aria-busy={busy === 'translation.clear'}
         className="qn-button-subtle mr-auto inline-flex items-center gap-1.5 whitespace-normal text-qn-danger"
@@ -241,9 +294,14 @@ function ProfileForm({ targetId, settings, onSaved }: {
         {confirmClear ? t('确认清除配置、密钥和统计，保留历史译文') : t('清除节点翻译配置')}
       </button>}
       {actionButton('translation.test', t('测试翻译'))}
-      {actionButton('translation.configure', t('保存'))}
     </div>
     {error && <p role="alert" className="mt-3 wrap-anywhere text-ui text-qn-danger">{error}</p>}
-    {result && <p role="status" className="mt-3 wrap-anywhere whitespace-pre-wrap text-ui text-qn-text">{result}</p>}
+    {applyError && <div className="mt-3 flex items-center gap-2 text-ui text-qn-danger">
+      <span role="alert" className="min-w-0 wrap-anywhere">{applyError}</span>
+      <button type="button" className="qn-button-subtle shrink-0" onClick={() => apply()}>{t('重试')}</button>
+    </div>}
+    {(applying || result) && <p role="status" className="mt-3 wrap-anywhere whitespace-pre-wrap text-ui text-qn-text">
+      {applying ? t('正在应用翻译设置…') : result}
+    </p>}
   </fieldset>
 }

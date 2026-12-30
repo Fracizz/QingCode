@@ -4,6 +4,8 @@ export const REPLY_TRANSLATION_METHOD = 'qingcode/replyTranslation'
 export const OUTGOING_TRANSLATION_METHOD = 'qingcode/outgoingTranslation'
 export const QUESTION_TRANSLATION_METHOD = 'qingcode/questionTranslation'
 
+export type OutgoingMessageTranslation = { text: string; language: string; model: string }
+
 export type QuestionTranslation = [original: string, translated: string][]
 
 export function parseQuestionTranslation(value: unknown): QuestionTranslation | undefined {

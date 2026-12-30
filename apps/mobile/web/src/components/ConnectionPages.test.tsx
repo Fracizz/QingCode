@@ -158,4 +158,14 @@ it('opens one-time pairing import only on a Hub browser host', async () => {
   await act(() => root.render(<BrowserLoginForm key="lan" needsRepair={false} loadError={null} />))
   expect(host.querySelector('details')?.open).toBe(false)
   expect(host.textContent).toContain('配对密码')
+  const meta = document.createElement('meta')
+  meta.name = 'qingcode-hub'
+  document.head.append(meta)
+  try {
+    await act(() => root.render(<BrowserLoginForm key="hub-ip" needsRepair={false} loadError={null} />))
+    expect(host.querySelector('details')?.open).toBe(true)
+    expect(host.textContent).toContain('配对浏览器')
+  } finally {
+    meta.remove()
+  }
 })

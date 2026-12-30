@@ -973,6 +973,8 @@ export default {
   '原始错误': 'Raw error',
   '复制错误': 'Copy error',
   '复制原始错误': 'Copy raw error',
+  '对话被另一个 Codex 进程占用。请关闭原客户端中的对话，或退出原客户端后重试':
+    'Another Codex process is using this chat. Close it in the original client, or quit that client, then try again',
   'Codex 没有找到这一轮的结束记录，暂时不能从这里创建分支。请等这一轮结束后重试，或从更早的回复创建分支。': 'Codex has no end record for this turn, so it cannot branch from here yet. Retry after the turn ends, or branch from an earlier reply.',
   '展开全文': 'Show all',
   '{seconds} 秒后继续': 'Continuing in {seconds} seconds',

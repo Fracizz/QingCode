@@ -609,7 +609,8 @@ const webDevice: HubDevice = {
 it.each([
   [signedOut, '登录 Hub 后'],
   [signedIn, '请开启'],
-  [sharing, '纯 IP 模式'],
+  [sharing, '配置网页访问'],
+  [{ ...sharing, web: { origin: 'http://203.0.113.10:16003', httpOrigin: 'http://203.0.113.10:16003', ip: true } }, '--web-device share'],
   [{ ...sharing, web }, '请升级 Hub'],
 ] as const)('keeps both browser entries visible when unavailable (%s)', async (state, reason) => {
   hub = state
@@ -621,6 +622,22 @@ it.each([
   expect(section.textContent).toContain('手机网页版')
   expect(section.querySelectorAll('button:disabled')).toHaveLength(5)
   expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
+})
+
+it('opens both web apps on the published IP address', async () => {
+  const origin = 'http://203.0.113.10:16003'
+  hub = { ...sharing, web: { origin, httpOrigin: origin, ip: true } }
+  hubDevices = [{ ...webDevice, webHttp: true }]
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  try {
+    await render()
+    await click('打开网页', host.querySelector('[aria-label="手机网页版"]')!)
+    await click('打开网页', host.querySelector('[aria-label="电脑网页版"]')!)
+    expect(open.mock.calls.map(([url]) => url)).toEqual([origin + '/web/', origin + '/web/workbench/'])
+    expect(button('使用 HTTPS 反代地址')).toBeUndefined()
+  } finally {
+    open.mockRestore()
+  }
 })
 
 it('opens and copies Hub URLs, switches proxy links and pairs a browser without granting access', async () => {

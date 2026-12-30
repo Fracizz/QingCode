@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { parseAsyncQuestionReply, withoutAgentToolGuide, withoutProjectToolGuide } from '@qn/protocol'
+import { encodeAsyncQuestionReply, parseAsyncQuestionReply, withoutAgentToolGuide, withoutProjectToolGuide } from '@qn/protocol'
 import { stripUserAttachmentNotes } from '../../../codex-client/src/userText'
 import { asRecord, type Json } from '../agentV2'
 import { TranslationError } from './provider'
 
 // Only the user's prose goes to the provider. Adapter notes remain in their original position.
-export function messageBody(input: unknown): { part: Json; body: string; suffix: string } | undefined {
+export function messageBody(input: unknown): { part: Json; body: string; suffix: string; skillNames: string[] } | undefined {
   if (!Array.isArray(input)) return
   const parts = input.filter(entry => {
     const part = asRecord(entry)
@@ -17,16 +17,36 @@ export function messageBody(input: unknown): { part: Json; body: string; suffix:
   const part = asRecord(parts[0])!
   if (typeof part.text !== 'string' || (Array.isArray(part.text_elements) && part.text_elements.length)) return
   const body = stripUserAttachmentNotes(withoutAgentToolGuide(withoutProjectToolGuide(part.text))).trimEnd()
-  if (!part.text.startsWith(body) || !body.trim() || /^\s*\/[\w:-]+(?:\s|$)/.test(body) || parseAsyncQuestionReply(body)) return
-  return { part, body, suffix: part.text.slice(body.length) }
+  if (!part.text.startsWith(body) || !body.trim()) return
+  const skillNames = input.flatMap(entry => {
+    const skill = asRecord(entry)
+    return skill?.type === 'skill' && typeof skill.name === 'string' && skill.name &&
+      typeof skill.path === 'string' && skill.path ? [skill.name] : []
+  })
+  const slashName = /^\s*\/([\w:-]+)(?=\s|$)/.exec(body)?.[1]
+  if (slashName && !skillNames.includes(slashName)) return
+  return { part, body, suffix: part.text.slice(body.length), skillNames }
 }
 
 const literals = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`|^[ \t]*>[^\n]*|https?:\/\/[^\s<>，。！？]+|(?:[A-Za-z]:\\|(?:\.{0,2}\/|~\/))[\w./\\-]+|(?<![\w.-])[\w.-]+(?:\/[\w./-]+|\.[a-zA-Z0-9_.-]+)|\b(?:pnpm|npm|yarn|git|docker|kubectl|cargo|pytest)\s+[\w:.-]+(?:\s+--?[\w=-]+)*|\b\w+_\w+\b|[#$@][\w./-]+|--[\w-]+|「[^」]*」|“[^”]*”|"[^"\n]*"|\b\d+(?:\.\d+)*\b/gm
 
-export function protect(body: string, language: string) {
+// An ASCII URL followed by Han text after a numeric query value is commonly pasted without a space.
+// Keep explicitly delimited URLs and other internationalized URLs intact.
+const numericUrlProse = /^https?:\/\/[!-~]+[?&][\w.%~-]+=\d+(\p{Script=Han}+)$/u
+
+export function protect(body: string, language: string, skillNames: readonly string[] = []) {
   const fragments: string[] = []
   const prefix = 'QC' + randomUUID().slice(0, 8) + '_'
-  const masked = body.replace(literals, value => prefix + (fragments.push(value) - 1))
+  const skillPattern = skillNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  const literalPattern = skillPattern ? new RegExp(`(?<!\\S)[/$](?:${skillPattern})(?!\\S)|${literals.source}`, literals.flags) : literals
+  const masked = body.replace(literalPattern, (value: string, offset: number) => {
+    const prose = numericUrlProse.exec(value)?.[1]
+    const leading = body.slice(Math.max(0, offset - 2), offset)
+    if (prose && !leading.endsWith('<') && leading !== '](') {
+      return prefix + (fragments.push(value.slice(0, -prose.length)) - 1) + prose
+    }
+    return prefix + (fragments.push(value) - 1)
+  })
   const pattern = new RegExp(prefix + '\\d+', 'g')
   const prose = masked.replace(pattern, '')
   if (language === 'Simplified Chinese' && /\p{Script=Han}/u.test(prose) &&
@@ -42,6 +62,36 @@ export function protect(body: string, language: string) {
       })
       if (next !== fragments.length || restored.includes(prefix)) throw new TranslationError('译文缺少受保护的内容')
       return restored
+    },
+  }
+}
+
+export function protectAsyncAnswers(body: string, language: string, optionsFor: (id: string) => ReadonlySet<string> | undefined) {
+  const replies = parseAsyncQuestionReply(body)
+  if (!replies) return
+  const fields = replies.flatMap(({ questionItemId, answer }, index) => {
+    const options = optionsFor(questionItemId)
+    if (!options || options.has(answer.trim())) return []
+    const source = protect(answer, language)
+    return source ? [{ key: `A${index}`, index, source }] : []
+  })
+  if (!fields.length) return
+
+  return {
+    masked: JSON.stringify(Object.fromEntries(fields.map(({ key, source }) => [key, source.masked]))),
+    restore(result: string) {
+      let output: Json | null
+      try { output = asRecord(JSON.parse(result)) }
+      catch { throw new TranslationError('翻译服务返回无效数据') }
+      if (!output || Object.keys(output).length !== fields.length) throw new TranslationError('翻译服务返回无效数据')
+      const translated = replies.slice()
+      for (const { key, index, source } of fields) {
+        const value = output[key]
+        if (typeof value !== 'string' || !value.trim()) throw new TranslationError('翻译服务返回无效数据')
+        translated[index] = { ...replies[index]!, answer: source.restore(value.trim()) }
+      }
+      return fields.some(({ index }) => translated[index]!.answer !== replies[index]!.answer)
+        ? encodeAsyncQuestionReply(translated) : body
     },
   }
 }

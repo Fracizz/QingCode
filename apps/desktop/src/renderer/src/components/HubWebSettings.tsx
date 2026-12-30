@@ -12,9 +12,11 @@ function unavailable(status: HubStatus, device?: HubDevice): string {
   if (!status.enabled) return t('请开启「通过 Hub 共享这台电脑」。')
   if (status.connection === 'revoked') return t('共享已被撤销，请重新开启共享。')
   if (!status.address || (status.connection !== 'online' && !device?.online)) return t('正在等待这台电脑连接 Hub。')
-  if (!status.web) return t('纯 IP 模式没有独立的网页域名。请使用 Hub 域名模式并配置通配符 DNS。')
+  if (!status.web) return t('请在 Hub 上为这台电脑配置网页访问。')
   if (!device?.webHttp && !status.web.origin.startsWith('https:')) {
-    return device ? t('请升级 Hub 服务端以支持 HTTP 网页访问。') : t('正在检查 Hub 网页支持。')
+    if (!device) return t('正在检查 Hub 网页支持。')
+    if (status.web.ip) return t('请升级 Hub，并在启动参数中添加 --web-device {id}。', { id: device.id })
+    return t('请升级 Hub 服务端以支持 HTTP 网页访问。')
   }
   return ''
 }
@@ -61,17 +63,19 @@ export function HubWebSettings({ status, device, busy, onPair, pairing, count, o
   const [proxy, setProxy] = useState(false)
   const reason = unavailable(status, device)
   const web = status.web
-  const origin = !reason && web ? proxy && device?.webHttp ? web.proxyOrigin : web.origin : ''
+  const proxyOrigin = device?.webHttp ? web?.proxyOrigin : undefined
+  const usingProxy = proxy && !!proxyOrigin
+  const origin = !reason && web ? (usingProxy ? proxyOrigin : web.origin) : ''
   return (
     <section aria-label={t('网页版访问')} className="space-y-3 rounded-lg bg-qn-inset p-3 text-ui-sm text-qn-muted">
       <div className="flex flex-wrap items-center gap-2">
         <Globe size={16} className="text-qn-accent" aria-hidden />
         <h3 className="text-ui font-medium text-qn-text">{t('网页版访问')}</h3>
         <Badge tone={reason ? 'muted' : 'ok'}>{reason ? t('暂不可用') : origin.startsWith('https:') ? 'HTTPS' : 'HTTP'}</Badge>
-        {origin && device?.webHttp && web?.origin !== web?.proxyOrigin && <button type="button" className="ml-auto text-qn-accent hover:underline"
+        {origin && proxyOrigin && web?.origin !== proxyOrigin && <button type="button" className="qn-button-subtle qn-button-sm ml-auto"
           onClick={() => setProxy(!proxy)}>{proxy ? t('使用原始地址') : t('使用 HTTPS 反代地址')}</button>}
       </div>
-      {reason ? <p>{reason}</p> : proxy && device?.webHttp
+      {reason ? <p className="select-text break-words">{reason}</p> : usingProxy
         ? <p>{t('需自行配置同域名 HTTPS 反代，保留 Host 并设置 X-Forwarded-Proto 为 https。')}</p>
         : origin.startsWith('http:') && <p className="text-qn-warn">{t('HTTP 会明文传输配对信息和会话内容。公网访问建议自行反代 HTTPS。')}</p>}
       <WebLink key={'mobile' + origin} desktop={false} link={origin && origin + '/web/'} />

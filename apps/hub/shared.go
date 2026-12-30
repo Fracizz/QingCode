@@ -77,7 +77,7 @@ func (h *hub) routeShared(conn net.Conn, listener *routedListener, controlSlots 
 		return
 	}
 	if head[0] != 0x16 {
-		d, prefix := h.readWebRoute(conn, head)
+		d, prefix := h.readWebRoute(conn, head, nil)
 		h.routePublic(conn, d, prefix)
 		return
 	}

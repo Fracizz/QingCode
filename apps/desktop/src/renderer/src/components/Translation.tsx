@@ -1,13 +1,10 @@
-import { Check, Copy, Languages, LoaderCircle } from 'lucide-react'
+import { Languages, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { t, translateMessage, translationEnabledFor, type ItemView } from '@qn/codex-client'
+import { t, translateMessage, translationEnabledFor } from '@qn/codex-client'
 import { AUTO_TRANSLATION_LANGUAGE, type TranslationMethod, type TranslationScope, type TranslationSettings } from '@qn/protocol'
-import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { TurnElapsed } from './TurnElapsed'
-import { IconButton } from './ui'
 
-type User = Extract<ItemView, { kind: 'user' }>
 type Props = {
   scope: TranslationScope
   mobile?: boolean
@@ -111,47 +108,10 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   </>
 }
 
-type DetailProps = {
-  value: NonNullable<User['translation']>
-  copy: (text: string, from: HTMLButtonElement) => Promise<boolean>
-}
-
 export function TranslationProgress({ since }: { since: number }) {
   return <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-qn-muted">
     <ThinkingIndicator />
     <span role="status">{t('正在翻译…')}</span>
     <TurnElapsed since={since} />
   </span>
-}
-
-export function TranslationAction({ value, copy }: DetailProps) {
-  const label = t('查看译文')
-  const title = t('译文 · {language}', { language: translationLanguageLabel(value.language) })
-  return <PopoverRoot>
-    <PopoverTrigger asChild>
-      <IconButton label={label} tooltip={false} data-qn-tip={label} size="sm" className="data-[state=open]:bg-qn-hover">
-        <Languages size={14} aria-hidden />
-      </IconButton>
-    </PopoverTrigger>
-    <PopoverContent align="end" aria-label={title}
-      className="qn-chat-float qn-scroll w-96 max-w-(--radix-popover-content-available-width) max-h-[min(24rem,var(--radix-popover-content-available-height))] overflow-auto rounded-xl p-3">
-      <h3 className="mb-2 wrap-anywhere text-ui-sm font-medium text-qn-text">{title}</h3>
-      <TranslationDetail value={value} copy={copy} />
-    </PopoverContent>
-  </PopoverRoot>
-}
-
-export function TranslationDetail({ value, copy }: DetailProps) {
-  const [copied, mark] = useState(false)
-  const copyLabel = copied ? t('已复制') : t('复制译文')
-  return <div className="qn-translation-detail min-w-0 text-start text-xs text-qn-muted">
-    <p className="whitespace-pre-wrap wrap-anywhere font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,var(--chat-font,14px))] leading-[1.7] text-qn-text" dir="auto">{value.text}</p>
-    <div className="mt-1 flex items-center justify-between gap-2">
-      <span className="min-w-0 wrap-anywhere">{value.model}</span>
-      <IconButton label={copyLabel} tooltip={false} data-qn-tip={copyLabel} size="sm" className="qn-translation-copy"
-        onClick={event => void copy(value.text, event.currentTarget).then(ok => { mark(ok); if (ok) setTimeout(() => mark(false), 1600) })}>
-        {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
-      </IconButton>
-    </div>
-  </div>
 }

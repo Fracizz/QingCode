@@ -4,6 +4,7 @@ import { OUTGOING_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
+  acceptOptimisticUser,
   addOptimisticUser,
   applyNotification,
   applyServerRequest,
@@ -64,6 +65,39 @@ it('shows outgoing translation progress only on the matching pending message unt
   const failed = markOptimisticUserFailed(state, 't1', 'local-id')
   expect(failed.threads.t1?.items[0]).toMatchObject({ sendError: 'failed', translatingSince: undefined })
   expect(applyNotification(failed, update('local-id', 2000))).toBe(failed)
+})
+
+it('shows the translated submission on its pending bubble before the agent echo', () => {
+  const clientUserMessageId = 'local-id'
+  const original = '查看图片 [image.png]'
+  const image = { type: 'image', url: 'data:image/png;base64,cA==' } as const
+  const input: UserInput[] = [{ type: 'text', text: original, text_elements: [] }, image]
+  const translation = { text: 'Review image [image.png]', language: 'English', model: 'test' }
+  const initial = addOptimisticUser(emptyState(), 't1', userItemFromInput(clientUserMessageId, input))
+  const progress = (startedAt: number | null, result?: typeof translation) => note(OUTGOING_TRANSLATION_METHOD, {
+    threadId: 't1', clientUserMessageId, startedAt, translation: result,
+  })
+  const translating = applyNotification(initial, progress(1000))
+  const done = progress(null, translation)
+  const ready = applyNotification(translating, done)
+  expect(ready.threads.t1).toMatchObject({ status: 'idle', activeTurnId: null, items: [{
+    pending: true, text: original, images: [image.url], translation, translatingSince: undefined,
+  }] })
+  expect(applyNotification(ready, progress(1000))).toBe(ready)
+  expect(applyNotification(acceptOptimisticUser(translating, 't1', clientUserMessageId), done).threads.t1?.items[0])
+    .toMatchObject({ pending: true, accepted: true, translation })
+  const failed = markOptimisticUserFailed(ready, 't1', clientUserMessageId)
+  expect(failed.threads.t1?.items[0]).toMatchObject({ text: original, translation: undefined, sendError: 'failed' })
+  expect(applyNotification(failed, done)).toBe(failed)
+
+  const echo = note('item/completed', { threadId: 't1', turnId: 'turn', item: item('userMessage', 'native-id', {
+    clientId: clientUserMessageId, content: [{ type: 'text', text: translation.text }, image],
+    qingcodeTranslation: { original, sent: translation.text, language: translation.language, model: translation.model },
+  }) })
+  const confirmed = applyNotification(ready, echo)
+  expect(confirmed.threads.t1?.items).toMatchObject([{ id: clientUserMessageId, text: original, images: [image.url], translation }])
+  expect(confirmed.threads.t1?.items[0]).not.toHaveProperty('pending')
+  expect(applyNotification(confirmed, done)).toBe(confirmed)
 })
 
 it('回退通知按指定消息截断，较早的实时轮次也包含该消息时保留前文', () => {

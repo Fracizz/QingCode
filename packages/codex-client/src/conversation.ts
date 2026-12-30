@@ -4,6 +4,7 @@ import { t } from '../../protocol/src/i18n'
 import { OUTGOING_TRANSLATION_METHOD, parseQuestionTranslation, QUESTION_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
+import { displayOutgoingTranslation } from './asyncQuestions'
 import { resolveServerRequest } from './conversationApprovals'
 import {
   addSummaryPart, appendFileChangeOutput, appendSummaryText, fileChanges, finalizeItems,
@@ -269,12 +270,18 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const startedAt = positive(params.startedAt)
       if (!id || !clientId || (startedAt === null && params.startedAt !== null)) return s
       const translatingSince = startedAt ?? undefined
+      const result = startedAt === null ? asRecord(params.translation) : null
+      const translation = typeof result?.text === 'string' && result.text.trim() &&
+        typeof result.language === 'string' && typeof result.model === 'string'
+        ? displayOutgoingTranslation({ text: result.text, language: result.language, model: result.model }) : undefined
       return withThread(s, id, thread => {
         const index = thread.items.findIndex(item => item.kind === 'user' && (item.id === clientId || item.clientId === clientId))
         const item = thread.items[index]
-        if (item?.kind !== 'user' || !item.pending || item.accepted || item.sendError || item.translatingSince === translatingSince) return thread
+        if (item?.kind !== 'user' || !item.pending || item.sendError) return thread
+        if (translatingSince !== undefined && (item.accepted || item.translation)) return thread
+        if (!translation && item.translatingSince === translatingSince) return thread
         const items = thread.items.slice()
-        items[index] = { ...item, translatingSince }
+        items[index] = { ...item, translatingSince, ...(translation && { translation }) }
         return { ...thread, items }
       })
     }

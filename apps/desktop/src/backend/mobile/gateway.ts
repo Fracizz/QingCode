@@ -242,6 +242,7 @@ export class MobileGateway {
     if (!hub) return
     this.hub = null
     for (const origin of hub.web ? new Set([hub.web.origin, hub.web.httpOrigin, hub.web.proxyOrigin]) : []) {
+      if (!origin) continue
       this.events.closeBrowser(origin)
       this.downloads.closeOrigin(origin)
       this.workbench?.closeOrigin(origin)
@@ -323,6 +324,11 @@ export class MobileGateway {
     try {
       const path = new URL(req.url ?? '/', 'http://localhost').pathname
       const { extension } = this.options
+      if (!extension && source === 'hub' && this.hub?.web?.ip && path === '/' &&
+          (req.method === 'GET' || req.method === 'HEAD') && this.webRequestOrigin(req, httpListener)) {
+        res.writeHead(302, { Location: '/web/', 'Cache-Control': 'no-store' }).end()
+        return
+      }
       if (extension && (path === '/pair' || path === '/web' || path.startsWith('/web/'))) {
         return sendError(res, 404, 'not_found', '手机网关路由不存在')
       }
@@ -377,7 +383,7 @@ export class MobileGateway {
     const web = this.hub?.web
     if (!isHubRequest(req)) return false
     const socket = req.socket as TLSSocket
-    return !socket.encrypted || (!!web && socket.servername === new URL(web.origin).hostname)
+    return !socket.encrypted || (!!web && !web.ip && socket.servername === new URL(web.origin).hostname)
   }
 
   private webRequestOrigin(req: IncomingMessage, httpListener: boolean): string | null {
@@ -389,7 +395,7 @@ export class MobileGateway {
       }
       // A proxy preserves the device host and supplies the external scheme.
       const origin = req.headers['x-forwarded-proto'] === 'https' ? web.proxyOrigin : web.httpOrigin
-      return webHostMatches(req, origin) ? origin : null
+      return origin && webHostMatches(req, origin) ? origin : null
     }
     if (!httpListener) return webHostMatches(req, this.webOrigin) ? this.webOrigin : null
     const port = this.boundPort
@@ -426,7 +432,7 @@ export class MobileGateway {
     const push = path === '/web/push'
     if (path === WORKBENCH_PATH.slice(0, -1) || path.startsWith(WORKBENCH_PATH)) return this.handleWorkbench(req, res, path, origin)
     if (path !== '/web/session' && path !== '/web/rpc' && path !== '/web/events' && !download && !ticket && !push) {
-      return serveMobileWeb(req, res, path, this.options.webRoot ?? '')
+      return serveMobileWeb(req, res, path, this.options.webRoot ?? '', hub)
     }
 
     if (hub && push) return sendError(res, 404, 'not_found', '手机网关路由不存在')

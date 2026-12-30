@@ -842,7 +842,7 @@ it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久
   }
 })
 
-it('shares Git markers across agents and shows the actual checkout on hover and keyboard focus', async () => {
+it('shows Git markers and preview details only for linked worktrees', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers()
   const host = document.body.appendChild(document.createElement('div'))
@@ -860,7 +860,7 @@ it('shares Git markers across agents and shows the actual checkout on hover and 
       thread={{ agent, id: 'one', cwd: '/other/src', title: agent, preview: 'Example', updatedAt: 0 }}
       projectCwd="/repo" showGit={showGit} current={false} onActivate={() => {}} />)}
     {['/repo', '/plain'].map((cwd) => <ThreadRow key={cwd} targetId="local"
-      thread={{ agent: 'codex', id: cwd, cwd, title: cwd, preview: '', updatedAt: 0 }}
+      thread={{ agent: 'codex', id: cwd, cwd, title: cwd === '/repo' ? 'Primary' : 'Plain', preview: '', updatedAt: 0 }}
       projectCwd={cwd} showGit={showGit} current={false} onActivate={() => {}} />)}
   </TooltipProvider>)
   try {
@@ -869,7 +869,7 @@ it('shares Git markers across agents and shows the actual checkout on hover and 
     await act(() => render(true))
     expect(calls).toHaveBeenCalledTimes(3)
     expect(host.querySelectorAll('[aria-label="Git 关联工作树"]')).toHaveLength(3)
-    expect(host.querySelectorAll('[aria-label="Git 仓库"]')).toHaveLength(1)
+    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeNull()
     expect(host.textContent).not.toContain('feature/topic')
     const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
     const linked = host.querySelector('button')!
@@ -880,11 +880,15 @@ it('shares Git markers across agents and shows the actual checkout on hover and 
     expect(tooltip()).toContain('feature/topic')
     expect(tooltip()).toContain('/other')
     expect(tooltip()).toContain('Example')
-    await act(() => host.querySelector('[aria-label="Git 仓库"]')!.closest('button')!.focus())
-    expect(tooltip()).toContain('main')
-    expect(tooltip()).toContain('/repo')
+    const primary = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Primary')!
+    await act(() => primary.focus())
+    expect(tooltip()).toContain('Primary')
+    expect(tooltip()).not.toContain('/repo')
+    expect(tooltip()).not.toContain('Git 仓库')
+    await act(() => linked.focus())
+    expect(tooltip()).toContain('feature/topic')
     await act(() => render(false))
-    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Git 关联工作树"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()

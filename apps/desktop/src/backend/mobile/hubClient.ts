@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
 import { Agent, request } from 'node:http'
-import { connect as connectTcp, isIP } from 'node:net'
+import { connect as connectTcp, isIP, isIPv4 } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { TLSSocket } from 'node:tls'
 import type { HubDevice } from '../../shared/backendApi'
@@ -68,6 +68,11 @@ export function parseHubDevice(value: unknown): HubDevice {
     ...(webHttp === true ? { webHttp: true } : {}),
     id, name, host, port, fingerprint, online, lastSeenAt, bytes,
   }
+}
+
+export function publicHubHost(device: HubDevice): string {
+  const ip = device.host.slice(device.id.length + 1, -'.qnhub.invalid'.length)
+  return device.host === `${device.id}.${ip}.qnhub.invalid` && isIPv4(ip) ? ip : device.host
 }
 
 function hubDialHost(host: string): string {

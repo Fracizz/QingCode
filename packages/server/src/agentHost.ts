@@ -387,9 +387,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       }
       if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
       const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
-        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation, startedAt => {
+        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation, (startedAt, result) => {
           this.emit({ method: OUTGOING_TRANSLATION_METHOD, params: {
             threadId: translation.threadId, clientUserMessageId: translation.id, startedAt,
+            ...(result && !this.closed && this.ids.has(daemonId) && { translation: result }),
           } })
         }) : undefined
       if (prepared) {

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, type TranslationSettings } from '@qn/protocol'
 import { addEnglishMessages, setLocale } from '@qn/codex-client'
 import sharedEnglish from '../../../../../../packages/codex-client/src/i18n/shared.en'
-import { TranslationAction, TranslationButton, translationLanguageLabel } from './Translation'
+import { TranslationButton, translationLanguageLabel } from './Translation'
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
 afterEach(() => vi.unstubAllGlobals())
@@ -63,32 +63,6 @@ it.each([false, true])('shares thread translation controls, with credentials on 
       expect(host.querySelector('input[type=password]')).toBeNull()
     }
   } finally { act(() => root.unmount()) }
-})
-
-it('opens and copies the stored translation without another request', async () => {
-  const host = document.body.appendChild(document.createElement('div'))
-  const root = createRoot(host)
-  const copy = vi.fn(async () => true)
-  try {
-    act(() => root.render(<TranslationAction value={{ text: 'real prompt', language: 'English', model: 'm' }} copy={copy} />))
-    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="查看译文"]')!
-    const dialog = () => document.querySelector('[role="dialog"][aria-label="译文 · 英语"]')
-    expect(trigger.textContent).toBe('')
-    expect(dialog()).toBeNull()
-    await act(async () => trigger.click())
-    expect(trigger.getAttribute('aria-expanded')).toBe('true')
-    expect(dialog()?.querySelector('p')?.textContent).toBe('real prompt')
-    const copyButton = dialog()?.querySelector<HTMLButtonElement>('button[aria-label="复制译文"]')!
-    await act(async () => copyButton.click())
-    expect(copy).toHaveBeenCalledWith('real prompt', copyButton)
-    expect(copyButton.getAttribute('aria-label')).toBe('已复制')
-    await act(async () => trigger.click())
-    expect(trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(dialog()).toBeNull()
-  } finally {
-    await act(() => root.unmount())
-    host.remove()
-  }
 })
 
 it.each([

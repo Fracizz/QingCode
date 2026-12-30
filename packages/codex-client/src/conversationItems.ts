@@ -1,10 +1,9 @@
 import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
-import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import { toolTarget } from '../../protocol/src/toolTarget'
 import { parseQuestionTranslation } from '../../protocol/src/translation'
 import type { UserInput } from './codex-types'
-import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
+import { displayOutgoingTranslation, formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
   arrayOf, asRecord, commandText, idValue, optionalNumber, positive, safeStringify, scalarText, userMessageClientId,
 } from './conversationPayload'
@@ -13,7 +12,7 @@ import { wholeFileDiff } from './fileDiff'
 import { planExitText } from './planMode'
 import { withStepTiming } from './stepTiming'
 import { describeSubagentItem } from './subagents'
-import { splitUserText } from './userText'
+import { splitUserText, visibleUserMessageText } from './userText'
 
 type FileChangeItem = Extract<ItemView, { kind: 'fileChange' }>
 type FileChange = FileChangeItem['changes'][number]
@@ -158,18 +157,6 @@ function userExtras(value: unknown): { images?: string[]; files?: string[]; skil
   }
 }
 
-function userText(value: unknown): string {
-  const parts: string[] = []
-  for (const entry of arrayOf(value)) {
-    const record = asRecord(entry)
-    if (!record) continue
-    const text = scalarText(record.text)
-    if (text) parts.push(text)
-  }
-  // 桌面追加的项目工具说明（及已归档派发功能的旧说明块）只给 Agent 看，界面不显示。
-  return withoutAgentToolGuide(withoutProjectToolGuide(parts.join('\n')))
-}
-
 function reasoningText(value: unknown): string {
   const parts: string[] = []
   for (const entry of arrayOf(value)) {
@@ -225,7 +212,7 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
   switch (type) {
     case 'userMessage': {
       const clientId = userMessageClientId(item)
-      const wire = userText(item.content) || scalarText(item.text)
+      const wire = visibleUserMessageText(item.content) || scalarText(item.text)
       const tr = asRecord(item.qingcodeTranslation)
       const sent = scalarText(tr?.sent)
       const translated = tr && sent && wire.includes(sent) && typeof tr.original === 'string'
@@ -240,7 +227,7 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       return {
         kind: 'user', id: clientId || id, text: replies ? formatAsyncQuestionReplies(replies) : text, ...userExtras(item.content),
         ...(replies ? { answeredQuestions: replies } : {}),
-        ...(translated ? { translation: { text: sent, language: scalarText(tr.language), model: scalarText(tr.model) } } : {}),
+        ...(translated ? { translation: displayOutgoingTranslation({ text: wire, language: scalarText(tr.language), model: scalarText(tr.model) }) } : {}),
         ...(clientId ? { clientId } : {}),
         ...(steering ? { steering } : {}),
         ...(inputExtras.length ? { inputExtras } : {}),

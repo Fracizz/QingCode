@@ -1,14 +1,14 @@
 import { useSettings } from '../features/settings/settingsStore'
 import { agentChatEnabled, createProgressTimeout } from '@qn/protocol'
 import {
-  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isThreadHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
+  AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isActiveWriterError, isThreadHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
   readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
 import type { AgentKind, AppSettings } from '../../../shared/backendApi'
 import { on } from '../lib/backend'
 import { hasReadingPosition, rememberReadingPosition } from '../lib/chatReadingPositions'
-import { friendlyError, isActiveWriterError } from '../lib/errors'
+import { friendlyError } from '../lib/errors'
 import {
   mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
   type ThreadSummary,

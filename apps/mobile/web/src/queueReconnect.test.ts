@@ -24,6 +24,8 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
   let lostReply: string | undefined
   let acknowledge!: () => void
   let sendUnavailable = false
+  let writerConflict = false
+  const writerError = 'thread t-demo already has an active writer'
   const actualOnStream = gateway.onStream.bind(gateway)
   vi.spyOn(gateway, 'onStream').mockImplementation((listener) => actualOnStream((message) => {
     if ('event' in message && message.event.name === 'codex.recv') {
@@ -67,6 +69,12 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     }
     if (sendUnavailable && method === 'codex.send' && msg?.method === 'turn/start') {
       throw Object.assign(new Error('目标未连接'), { code: 'not_connected' })
+    }
+    if (writerConflict && method === 'codex.send' &&
+      (msg?.method === 'thread/resume' || (msg?.method === 'turn/start' && msg.params?.input?.[0]?.text === '等待原对话关闭'))) {
+      state().handleGatewayEvent({ name: 'codex.recv', payload: { targetId: 'local', agent: 'codex', seq: null,
+        msg: { id: msg.id, error: { code: -32600, message: writerError } } } })
+      return {}
     }
     const result = await actualRpc(...args)
     if (method === 'server.req' && typeof params === 'object' && params !== null && 'method' in params) {
@@ -153,6 +161,22 @@ it('重连补齐会话后续发待发消息，保留中断或提交结果未确�
     expect(sent('翻译重试')).toHaveLength(2)
     expect(sent('翻译重试')[1]![2]).toMatchObject({ msg: { params: { qingcodeSkipTranslation: true, clientUserMessageId: failedTranslation.id } } })
     expect(queue()).toEqual([])
+
+    await expect(advance(state().send('会话被占用前的一轮'), 30)).resolves.toBe(true)
+    await expect(advance(state().send('等待原对话关闭'), 30)).resolves.toBe(true)
+    writerConflict = true
+    await vi.advanceTimersByTimeAsync(2000)
+    const blocked = queue()[0]!
+    expect(blocked).toMatchObject({ text: '等待原对话关闭', error: writerError })
+    await advance(state().retryQueuedSend())
+    expect(queue()[0]).toMatchObject({ id: blocked.id, error: writerError })
+    expect(state().error).toBeNull()
+    expect(sent(blocked.text)).toHaveLength(1)
+    writerConflict = false
+    await advance(state().retryQueuedSend(), 1800)
+    expect(queue()).toEqual([])
+    expect(sent(blocked.text)).toHaveLength(2)
+    expect(sent(blocked.text)[1]![2]).toMatchObject({ msg: { params: { clientUserMessageId: blocked.id } } })
 
     sendUnavailable = true
     await expect(advance(state().send('目标短暂失联'), 100)).resolves.toBe(true)

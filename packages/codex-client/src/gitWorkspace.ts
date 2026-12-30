@@ -9,10 +9,6 @@ export function workspaceCwd(project: string, cwd: string) {
   return !cwd || cwd === project || projectPathKey(project) === projectPathKey(cwd) ? project : cwd
 }
 
-export function workspaceLabel(info: GitWorkspaceInfo) {
-  return info.linked ? t('Git 关联工作树') : t('Git 仓库')
-}
-
 export function workspaceBranch(info: GitWorkspaceInfo) {
   return info.branch ?? t('分离 HEAD')
 }

@@ -1044,7 +1044,8 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       expect(b.all.some(f => recvMsg(f).method === 'item/completed')).toBe(false)
       completeTranslation()
       const finished = await b.take(f => recvMsg(f).method === OUTGOING_TRANSLATION_METHOD)
-      expect(recvMsg(finished)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: null } })
+      expect(recvMsg(finished)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: null,
+        translation: { text: 'Check the login page.', language: 'English', model: 'test' } } })
       const frame = await b.take(f => recvMsg(f).method === 'item/completed')
       expect(Number(frame.seq)).toBeGreaterThan(Number(finished.seq))
       const item = { content: [{ type: 'text', text: 'Check the login page.' }], qingcodeTranslation: { original } }

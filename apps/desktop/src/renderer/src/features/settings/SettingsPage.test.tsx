@@ -386,16 +386,30 @@ it('shows translation progress in its action and opens fetched models outside th
   const rpc = vi.mocked(call)
   let resolve!: (models: string[]) => void
   const models = new Promise<string[]>(done => { resolve = done })
-  rpc.mockResolvedValueOnce(profile).mockReturnValueOnce(models).mockResolvedValueOnce({ ...profile, enabled: false, model: 'hy4' })
+  let finishFirstWrite!: () => void
+  const firstWrite = new Promise<void>(done => { finishFirstWrite = done })
+  let configureCalls = 0
+  let saved = profile
+  rpc.mockImplementation(async (_method, params) => {
+    const req = params as { method: string; params?: Partial<typeof profile> }
+    if (req.method === 'translation.models') return models as never
+    if (req.method === 'translation.configure') {
+      if (++configureCalls === 1) await firstWrite
+      saved = { ...saved, ...req.params }
+    }
+    return saved as never
+  })
   try {
     await act(() => root.render(<SettingsPage />))
     expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.read' }))
     expect(host.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
-    expect(host.textContent).toContain('更新目标机服务后可查看费用。')
+    expect(host.textContent).toContain('暂无用量数据')
     const agents = host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="适用智能体"] [role="switch"]')
     expect(Array.from(agents, button => button.getAttribute('aria-label'))).toEqual(['Codex 消息翻译', 'Claude 消息翻译', 'Pi 消息翻译'])
     await act(() => agents[1]!.click())
     expect(Array.from(agents, button => button.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true'])
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.configure',
+      params: expect.objectContaining({ enabledAgents: ['codex', 'pi'] }) }))
     const titleSwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="标题保持原语言"]')!
     expect(titleSwitch.getAttribute('aria-checked')).toBe('true')
     await act(() => titleSwitch.click())
@@ -404,6 +418,12 @@ it('shows translation progress in its action and opens fetched models outside th
     expect(replySwitch.getAttribute('aria-checked')).toBe('false')
     await act(() => replySwitch.click())
     expect(replySwitch.getAttribute('aria-checked')).toBe('true')
+    expect(configureCalls).toBe(1)
+    expect(host.textContent).toContain('正在应用翻译设置…')
+    await act(() => finishFirstWrite())
+    expect(configureCalls).toBe(2)
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
+      params: expect.objectContaining({ keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }) }))
     const fetch = find('获取模型')
     await act(() => fetch.click())
     expect(fetch.querySelector('.animate-spin')).toBeTruthy()
@@ -417,13 +437,30 @@ it('shows translation progress in its action and opens fetched models outside th
     await act(() => find('手动输入').click())
     expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('hy4')
     await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="自动翻译总开关"]')!.click())
-    await act(() => find('保存').click())
+    expect(find('保存')).toBeUndefined()
     expect(rpc).toHaveBeenLastCalledWith('server.req', {
       method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),
     })
-    expect(host.textContent).toContain('翻译设置已保存')
+    expect(host.textContent).toContain('翻译设置已生效')
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')!
+    const calls = rpc.mock.calls.length
+    const enterModel = (value: string) => act(() => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await enterModel('')
+    await act(() => input.blur())
+    expect(rpc).toHaveBeenCalledTimes(calls)
+    expect(host.textContent).toContain('填写完整的翻译配置后自动生效')
+    await enterModel('manual-model')
+    expect(rpc).toHaveBeenCalledTimes(calls)
+    await act(() => input.blur())
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
+      params: expect.objectContaining({ model: 'manual-model', enabled: false }) }))
   } finally {
-    await act(() => root.unmount())
+    await act(() => { finishFirstWrite(); root.unmount() })
     host.remove()
     rpc.mockReset()
     useTargets.setState(previousTargets, true)
@@ -434,11 +471,9 @@ it('shows translation progress in its action and opens fetched models outside th
 })
 
 it.each([
-  { locale: 'zh', button: '测试翻译', status: '测试翻译成功', charges: 'US$0.0062', allowance: 'Go 累计额度折算 US$0.012',
-    missing: '有 2 次请求缺少计费金额，未计入累计费用。' },
-  { locale: 'en', button: 'Test translation', status: 'Translation test succeeded', charges: '$0.0062', allowance: 'Total Go allowance used · $0.012',
-    missing: 'The total excludes requests without charge data (2).' },
-] as const)('localizes translation billing and test feedback in $locale', async ({ locale, button, status, charges, allowance, missing }) => {
+  { locale: 'zh', button: '测试翻译', status: '测试翻译成功', title: '累计翻译用量', tokens: 420, usage: '0.42 k tokens' },
+  { locale: 'en', button: 'Test translation', status: 'Translation test succeeded', title: 'Total translation usage', tokens: 1_240_000, usage: '1.24 M tokens' },
+] as const)('localizes translation usage and test feedback in $locale', async ({ locale, button, status, title, tokens, usage }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previousLocale = getLocale()
   const previousTargets = useTargets.getState()
@@ -451,12 +486,12 @@ it.each([
   const rpc = vi.mocked(call)
   const translation = 'Check the login page, but do not modify the code for now.'
   rpc.mockResolvedValueOnce({ baseUrl: 'https://example.org/v1', model: 'test-model', language: 'English', canConfigure: true,
-    requests: 5, billing: { chargedUsd: 0.0062, goAllowanceUsd: 0.012, unreportedRequests: 2 } }).mockResolvedValueOnce(translation)
+    requests: 5, tokens, billing: { chargedUsd: 0.0062, goAllowanceUsd: 0.012, unreportedRequests: 2 } }).mockResolvedValueOnce(translation)
   try {
     await act(() => root.render(<TranslationSection />))
-    expect(host.textContent).toContain(charges)
-    expect(host.textContent).toContain(allowance)
-    expect(host.textContent).toContain(missing)
+    expect(host.textContent).toContain(title)
+    expect(host.textContent).toContain(usage)
+    expect(host.textContent).not.toMatch(/\$|额度折算|allowance/i)
     const testButton = Array.from(host.querySelectorAll('button')).find(item => item.textContent === button)!
     await act(() => testButton.click())
     expect(host.querySelector('[role="status"]')?.textContent).toBe(`${status}\n${translation}`)

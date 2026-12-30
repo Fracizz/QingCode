@@ -299,7 +299,7 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
           onKeyDown={sortProps?.onKeyDown}
         >
           <span className="min-w-0 flex-1 truncate">{title}</span>
-          {git.info && <GitWorkspaceIcon info={git.info} />}
+          {git.info && <GitWorkspaceIcon />}
           {sortProps && (
             <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block">
               <GripVertical size={14} aria-hidden />
@@ -654,7 +654,7 @@ export const ThreadRow = memo(function ThreadRow({
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
-                {git.info && <GitWorkspaceIcon info={git.info} />}
+                {git.info && <GitWorkspaceIcon />}
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
                   <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">

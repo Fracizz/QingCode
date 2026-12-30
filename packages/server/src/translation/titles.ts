@@ -7,8 +7,8 @@ import { readJson, saveJson, scopeKey, type TranslationRow } from './history'
 import { translate, type TranslationUsage } from './provider'
 import { protect } from './text'
 
-type Title = { original: string; sent: string; source?: string; translated?: string }
-type Opening = { agent: string; expires: number; messageId?: string; language?: string; controller?: AbortController }
+type Title = { original: string; sent: string; confirmed?: boolean; source?: string; translated?: string }
+type Opening = { agent: string; expires: number; itemId?: string; language?: string; controller?: AbortController }
 
 // Identify the script locally. Ambiguous languages can always use the original first line.
 function languageOf(text: string) {
@@ -22,13 +22,20 @@ function firstLine(value: string) {
   return withoutLeadingImages(stripUserAttachmentNotes(value)).trim().split(/\r?\n/, 1)[0]!.trim().slice(0, 200)
 }
 
-// Thread lists can include hundreds of long conversations. Read only small title records here.
+function openingTitle(row: TranslationRow) {
+  const original = firstLine(row.original)
+  const sent = firstLine(row.sent)
+  if (original && sent && original !== sent) return { original, sent, confirmed: true }
+}
+
+// Thread lists use the small title records. Repair can consult the history for a stale preview.
 export class TitleTranslator {
   private files = new Set<string>()
   private cache = new Map<string, Title>()
   private openings = new Map<string, Opening>()
 
-  constructor(private dir: string, private recorder: () => (usage: TranslationUsage) => void) {
+  constructor(private dir: string, private recorder: () => (usage: TranslationUsage) => void,
+    private firstConfirmed: (key: string) => TranslationRow | undefined) {
     try { this.files = new Set(fs.readdirSync(dir)) } catch { /* No saved titles. */ }
   }
 
@@ -43,7 +50,8 @@ export class TitleTranslator {
     try {
       const value = asRecord(readJson(path.join(this.dir, key + '.json')))
       if (typeof value?.original !== 'string' || typeof value.sent !== 'string') return
-      const title = { original: value.original, sent: value.sent, source: scalarText(value.source), translated: scalarText(value.translated) }
+      const title = { original: value.original, sent: value.sent, confirmed: value.confirmed === true,
+        source: scalarText(value.source), translated: scalarText(value.translated) }
       this.remember(key, title)
       return title
     } catch { return }
@@ -63,28 +71,22 @@ export class TitleTranslator {
     if (this.openings.size > 256) this.cancel(this.openings.keys().next().value!)
   }
 
-  // A skipped or untranslated first send must not transfer eligibility to a later turn.
-  begin(key: string, id?: string) {
+  needsLanguage(key: string, masked: string) {
     const opening = this.openings.get(key)
-    if (!opening || opening.messageId) return
-    if (!id) return this.cancel(key)
-    opening.messageId = id
+    return opening && opening.expires >= Date.now() && !opening.itemId && !languageOf(masked)
   }
 
-  // Ask for the source language in the existing first request only when the script is ambiguous.
-  detect(key: string, id: string, masked: string) {
+  record = (key: string, itemId: string, row?: TranslationRow) => {
     const opening = this.openings.get(key)
-    if (!opening || opening.messageId !== id || languageOf(masked)) return
-    return (language: string) => { opening.language = language }
-  }
-
-  record(key: string, row: TranslationRow) {
-    const opening = this.openings.get(key)
-    if (!opening || opening.messageId !== row.id || this.read(key)) return
-    const original = firstLine(row.original)
-    const sent = firstLine(row.sent)
-    if (!original || !sent || original === sent) return this.cancel(key)
-    this.save(key, { original, sent })
+    if (!opening || opening.expires < Date.now()) return
+    // A delivered but untranslated opening still owns the title. Older Codex versions
+    // can supply the translation match on a later event for the same native item.
+    opening.itemId ??= itemId
+    if (opening.itemId !== itemId || !row || this.read(key)) return
+    const title = openingTitle(row)
+    if (!title) return this.cancel(key)
+    opening.language = row.sourceLanguage
+    this.save(key, title)
   }
 
   cancel(key: string) {
@@ -115,6 +117,16 @@ export class TitleTranslator {
     const prefix = source.replace(/(?:…|\.\.\.)$/, '')
     if (source === title.sent || (field === 'preview' && prefix && title.sent.startsWith(prefix))) {
       return title.original
+    }
+    // Earlier versions could save a title before Codex recorded the first user message.
+    // Repair that pair only when the native preview corroborates the confirmed history.
+    if (agent === 'codex' && field === 'preview' && !title.confirmed && !title.source) {
+      const row = this.firstConfirmed(key)
+      const confirmed = row && openingTitle(row)
+      if (confirmed && source === confirmed.sent) {
+        this.save(key, confirmed)
+        return confirmed.original
+      }
     }
     if (field === 'preview' && agent !== 'claude') return raw
     if (title.source) {

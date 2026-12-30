@@ -13,6 +13,7 @@ export type TranslationRow = {
   sent: string
   language: string
   model: string
+  sourceLanguage?: string
   itemId?: string
   turnId?: string
   confirmed?: boolean
@@ -51,6 +52,7 @@ export function scopeKey(agent: string, thread: string) {
 type ReplyRow = { itemId: string; turnId: string; sourceHash: string; translation: string }
 type QuestionRow = { itemId: string; sourceHash: string; questionTranslation: QuestionTranslation }
 type Thread = { rows: TranslationRow[]; replies: ReplyRow[]; questions: QuestionRow[]; ephemeral?: boolean }
+type ObserveUser = (key: string, itemId: string, row?: TranslationRow) => void
 
 function sourceHash(text: string) {
   return createHash('sha256').update(text.trim()).digest('hex')
@@ -59,6 +61,7 @@ function sourceHash(text: string) {
 export class TranslationHistory {
   private cache = new Map<string, Thread>()
   private files = new Set<string>()
+  private answerOptions = new Map<string, Map<string, Set<string>>>()
 
   constructor(private dir: string) {
     // Failure to read ancillary data must not prevent the daemon from starting.
@@ -103,10 +106,20 @@ export class TranslationHistory {
     return this.thread(key).rows.find(row => row.id === id)
   }
 
+  firstConfirmed(key: string) {
+    if (!this.files.has(key + '.json') && !this.cache.has(key)) return
+    try { return this.thread(key).rows.find(row => row.confirmed) }
+    catch { /* Leave the native preview available if saved history is damaged. */ }
+  }
+
   hasTranslation(key: string, id: string) {
     // A damaged mapping must not interrupt a normal pi turn after the session becomes busy.
     try { return !!this.find(key, id) }
     catch { return false }
+  }
+
+  optionsForAnswer(key: string, questionId: string) {
+    return this.answerOptions.get(key)?.get(questionId)
   }
 
   put(key: string, row: TranslationRow) {
@@ -147,6 +160,7 @@ export class TranslationHistory {
 
   private remove(key: string) {
     this.cache.delete(key)
+    this.answerOptions.delete(key)
     if (this.files.has(key + '.json')) {
       fs.rmSync(path.join(this.dir, key + '.json'), { force: true })
       this.files.delete(key + '.json')
@@ -154,14 +168,26 @@ export class TranslationHistory {
   }
 
   // Only attach metadata to actual Agent items. Never synthesize a history row from a pending send.
-  private item(key: string, value: unknown, turnId: string) {
+  private item(key: string, value: unknown, turnId: string, observeUser?: ObserveUser) {
     const item = asRecord(value)
-    if (item?.type === 'agentMessage' && typeof item.text === 'string') {
-      const translation = this.reply(key, scalarText(item.id), turnId, item.text)
-      if (translation) item.qingcodeReplyTranslation = translation
+    if (item?.type === 'agentMessage') {
+      if (typeof item.text === 'string') {
+        const translation = this.reply(key, scalarText(item.id), turnId, item.text)
+        if (translation) item.qingcodeReplyTranslation = translation
+      }
       if (Array.isArray(item.questions) && item.questions.length) {
         const id = scalarText(item.id)
-        const texts = questionTranslationTexts(parseAsyncQuestions(id, item.questions))
+        const questions = parseAsyncQuestions(id, item.questions)
+        const options = this.answerOptions.get(key) ?? new Map<string, Set<string>>()
+        for (const question of questions) {
+          options.delete(question.id)
+          options.set(question.id, new Set(question.options.map(({ label }) => label)))
+          if (options.size > 64) options.delete(options.keys().next().value!)
+        }
+        this.answerOptions.delete(key)
+        this.answerOptions.set(key, options)
+        if (this.answerOptions.size > 128) this.answerOptions.delete(this.answerOptions.keys().next().value!)
+        const texts = questionTranslationTexts(questions)
         const question = this.question(key, id, texts)
         if (question?.length) item.qingcodeQuestionTranslation = question
       }
@@ -169,7 +195,6 @@ export class TranslationHistory {
     }
     if (item?.type !== 'userMessage' || !Array.isArray(item.content)) return
     const thread = this.thread(key)
-    if (!thread.rows.length) return
     const client = scalarText(item.clientId)
     const id = scalarText(item.id)
     const candidates = thread.rows.filter(row => client ? client === row.id : id && (row.id === id || row.itemId === id))
@@ -178,10 +203,12 @@ export class TranslationHistory {
       const byTurn = thread.rows.filter(row => !row.itemId && turnId === row.turnId)
       if (byTurn.length === 1) candidates.push(byTurn[0]!)
     }
-    const text = item.content.map(part => scalarText(asRecord(part)?.text)).filter(Boolean).join('\n')
+    const text = candidates.length ? item.content.map(part => scalarText(asRecord(part)?.text)).filter(Boolean).join('\n') : ''
     const matches = candidates.filter(row => row.sent && text.includes(row.sent))
-    const row = matches.length === 1 ? matches[0] : undefined
-    if (!row || text.indexOf(row.sent) !== text.lastIndexOf(row.sent)) return
+    const candidate = matches.length === 1 ? matches[0] : undefined
+    const row = candidate && text.indexOf(candidate.sent) === text.lastIndexOf(candidate.sent) ? candidate : undefined
+    if (id && item.content.length) observeUser?.(key, id, row)
+    if (!row) return
     item.qingcodeTranslation = {
       original: row.original, sent: row.sent, language: row.language, model: row.model,
     }
@@ -190,10 +217,10 @@ export class TranslationHistory {
     }
   }
 
-  private turn(key: string, value: unknown, bridgeHistory = false) {
+  private turn(key: string, value: unknown, bridgeHistory = false, observeUser?: ObserveUser) {
     const turn = asRecord(value)
     if (!Array.isArray(turn?.items)) return
-    for (const item of turn.items) this.item(key, item, scalarText(turn.id))
+    for (const item of turn.items) this.item(key, item, scalarText(turn.id), observeUser)
     // Claude and pi can rebuild both turn and item IDs from native history.
     if (!bridgeHistory) return
     const last = asRecord(turn.items.findLast(entry => asRecord(entry)?.type === 'agentMessage'))
@@ -205,16 +232,18 @@ export class TranslationHistory {
     if (matches.length === 1) last.qingcodeReplyTranslation = matches[0]!.translation
   }
 
-  notification(agent: string, msg: Json) {
+  notification(agent: string, msg: Json, observeUser?: ObserveUser) {
     const p = asRecord(msg.params)
     if (!p || typeof p.threadId !== 'string') return
     const key = scopeKey(agent, p.threadId)
     if (msg.method === 'thread/deleted') return this.remove(key)
-    this.item(key, p.item, scalarText(p.turnId))
-    this.turn(key, p.turn)
+    this.item(key, p.item, scalarText(p.turnId), msg.method === 'item/completed' ? observeUser : undefined)
+    const turn = asRecord(p.turn)
+    // In-progress and failed turns can contain optimistic input echoed by the bridge.
+    this.turn(key, turn, false, msg.method === 'turn/completed' && turn?.status === 'completed' ? observeUser : undefined)
   }
 
-  response(agent: string, call: TranslationCall, value: unknown) {
+  response(agent: string, call: TranslationCall, value: unknown, observeUser?: ObserveUser) {
     const result = asRecord(value)
     if (!result) return
     const thread = asRecord(result.thread)
@@ -236,7 +265,8 @@ export class TranslationHistory {
       const row = this.find(key, call.id)
       if (turnId && row && !row.turnId) this.put(key, { ...row, turnId })
     }
-    this.turn(key, result.turn)
+    const turn = asRecord(result.turn)
+    this.turn(key, turn, false, call.method === 'turn/start' && turn?.status !== 'failed' ? observeUser : undefined)
     const bridgeHistory = agent === 'pi' || agent === 'claude'
     if (Array.isArray(thread?.turns)) for (const turn of thread.turns) this.turn(key, turn, bridgeHistory)
     if (Array.isArray(result.data)) {

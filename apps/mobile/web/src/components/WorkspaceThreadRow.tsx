@@ -304,7 +304,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               </span>
               <span className="qn-thread-line qn-thread-meta">
                 <AgentTag agent={thread.agent} />
-                {git.info && <GitWorkspaceIcon info={git.info} />}
+                {git.info && <GitWorkspaceIcon />}
                 {/* 与电脑侧栏一致：绿色表示 CLI 正在运行，灰色表示已退出或休眠。 */}
                 {terminal ? <span className="inline-flex text-qn-ok" role="img" aria-label={t('在终端中运行，点按转到终端')}>
                   <TerminalIcon /></span>

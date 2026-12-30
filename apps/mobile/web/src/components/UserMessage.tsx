@@ -1,12 +1,12 @@
-import { TranslationDetail, TranslationProgress, translationLanguageLabel } from '../../../../desktop/src/renderer/src/components/Translation'
-import { copyWithFeedback } from '../clipboard'
+import { TranslationToggle, useTranslationView } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
+import { TranslationProgress } from '../../../../desktop/src/renderer/src/components/Translation'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { imageFile } from '../../../../desktop/src/renderer/src/features/composer/draftClipboard'
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
-import { CircleAlert, FileText, ImageIcon, Languages, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
+import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
 import { useContext, useRef, useState } from 'react'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
@@ -71,14 +71,15 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
-  const [translationOpen, setTranslationOpen] = useState(false)
-  const translation = edit ? undefined : item.translation
+  const translated = item.translation?.text
+  const view = useTranslationView(item.text, translated)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
+  const displayed = view.text === item.text ? parsed : splitUserText(view.text, item.skills, item.images?.length, item.imageNames)
   const timestamp = formatSentTime(item.sentAt)
-  const body = userMessageDraft(parsed)
+  const body = userMessageDraft(displayed)
   const files = userFileReferences(item, parsed)
   const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean; imageIndex?: number }>()
   const inlineOnlyImages = new Set<number>()
@@ -98,7 +99,8 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
     if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview, imageIndex: index })
     return { src, name, preview, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
-  const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
+  const answers = view.original ? item.answeredQuestions : item.translation?.answeredQuestions ?? item.answeredQuestions
+  const parts = sentMessageParts(displayed.text, displayed.skills, answers)
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
@@ -245,7 +247,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       )}
       </div>
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(submission || item.translatingSince !== undefined || timestamp || body.trim() || translation || startEdit || continueAction) && (
+      {(submission || item.translatingSince !== undefined || timestamp || body.trim() || translated || startEdit || continueAction) && (
         <div className="qn-user-actions">
           {submission?.stopWaiting ? <>
             <span role="status" className="inline-flex items-center gap-1.5 text-xs text-qn-muted">
@@ -257,10 +259,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {body.trim() && <MessageCopyButton text={body} label={t('复制消息')} className="qn-user-action" />}
-          {translation && <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('查看译文')}
-            aria-haspopup="dialog" aria-expanded={translationOpen} onClick={() => setTranslationOpen(true)}>
-            <Languages size={15} aria-hidden />
-          </Button>}
+          {translated && !edit && <TranslationToggle original={view.original} toggle={view.toggle} mobile className="qn-user-action" />}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />
@@ -276,11 +275,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           )}
         </div>
       )}
-      {translation && translationOpen && <Dialog title={t('译文 · {language}', { language: translationLanguageLabel(translation.language) })}
-        onClose={() => setTranslationOpen(false)}>
-        <TranslationDetail value={translation} copy={(text, from) => copyWithFeedback(text, { from })} />
-      </Dialog>}
-      <MessageActions text={item.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
+      <MessageActions text={view.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>
           <form onSubmit={(event) => { event.preventDefault(); void resend() }}>

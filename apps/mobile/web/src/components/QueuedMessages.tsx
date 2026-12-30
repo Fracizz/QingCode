@@ -1,5 +1,5 @@
 import {
-  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, errorDisplayText, formatQueuedMessageText, isArchivedThreadError, isChatCommandInput, isQueuedTranslationFailure, isUnfinishedForkPoint, parseAsyncQuestionReply,
+  AGENT_CAPABILITIES, COMPACT_COMMAND, accessForBranch, describeThreadError, displayAsyncQuestionReply, errorDisplayText, formatQueuedMessageText, isActiveWriterError, isArchivedThreadError, isChatCommandInput, isQueuedTranslationFailure, isUnfinishedForkPoint, parseAsyncQuestionReply,
   queuedMessageDraft, resolveAccessMode, retainDraftAttachments, sessionAccessOptions,
   type QueuedMessageImage, type QueuedMessageSkill, type SessionAccessSelection, t,
 } from '@qn/codex-client'
@@ -63,7 +63,8 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
   // 只从卡片移除已有气泡的消息，后面的消息仍要等真正的队首发完。
   const first = sends?.[0]
   const queue = first && first.id === bubbleId ? sends?.slice(1) : sends
-  const errorNote = useNoticeDismissal(first?.error ? first.id + ':' + first.error : null)
+  const writerConflict = isActiveWriterError(first?.error)
+  const errorNote = useNoticeDismissal(first?.error && !(writerConflict && resumingId === first.id) ? first.id + ':' + first.error : null)
   if (!queue?.length) return null
 
   async function reserveForEdit(id: string): Promise<boolean> {
@@ -205,14 +206,15 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
         first?.error && (
           <div className="mb-1 flex flex-wrap items-center gap-2 text-xs text-qn-warn">
             {!errorNote.hidden && <span className="min-w-0 grow basis-40 wrap-anywhere" role="status">
-              {restoreArchived ? t('对话已归档') : errorDisplayText(describeThreadError(first.error))}
+              {writerConflict ? t('另一个 Codex 正在使用此对话。关闭原客户端中的对话后，再点「继续发送」。')
+                : restoreArchived ? t('对话已归档') : errorDisplayText(describeThreadError(first.error))}
             </span>}
             {translationFailed && <Button variant="ghost" className="shrink-0 px-2 text-xs"
               disabled={!canResume || running || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst(undefined, first.id)}>{t('按原文发送')}</Button>}
             <Button variant="ghost" className="shrink-0 px-2 text-xs" disabled={!canResume || waitingForLegacyRelay(first) || first.sending || first.saving}
               onClick={() => void sendFirst()}>{restoreArchived ? t('恢复并发送') : translationFailed ? t('重试翻译') : t('继续发送')}</Button>
-            {!errorNote.hidden && isUnfinishedForkPoint(first.error) && (
+            {!errorNote.hidden && (writerConflict || isUnfinishedForkPoint(first.error)) && (
               <button type="button" className="qn-note-action" aria-label={t('复制原始错误')}
                 onClick={(event) => void copyWithFeedback(first.error!, { from: event.currentTarget })}>
                 <Copy size={14} aria-hidden />

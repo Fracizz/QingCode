@@ -1,16 +1,17 @@
-import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD, QUESTION_TRANSLATION_METHOD } from '@qn/protocol'
+import { asyncQuestionId, AUTO_TRANSLATION_LANGUAGE, encodeAsyncQuestionReply, OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD, parseAsyncQuestionReply, QUESTION_TRANSLATION_METHOD } from '@qn/protocol'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { applyNotification, applyServerRequest, emptyState } from '../../../codex-client/src/conversation'
-import { itemViewFromRaw } from '../../../codex-client/src/conversationItems'
+import { addOptimisticUser, applyNotification, applyServerRequest, emptyState } from '../../../codex-client/src/conversation'
+import { itemViewFromRaw, userItemFromInput } from '../../../codex-client/src/conversationItems'
 import { findChatMessages } from '../../../codex-client/src/chatFind'
 import { USER_INPUT_METHOD } from '../../../codex-client/src/userInput'
 import { JsonRpcAgentHost } from '../agentHost'
 import { messagesToThread, parsePiSteer } from '../pi/history'
 import { asRecord, type Json } from '../agentV2'
+import { saveJson, scopeKey } from './history'
 import { TranslationService } from './service'
 import { configuration, defaults } from './provider'
 import { messageBody, protect } from './text'
@@ -71,26 +72,34 @@ it.each(['codex', 'claude', 'pi'])('%s delivers the translated prompt once and r
     const address = api.address()
     if (!address || typeof address === 'string') throw new Error('Test server unavailable')
     await service.request('translation.configure', agent, { ...config, baseUrl: 'http://127.0.0.1:' + address.port + '/v1' }, true)
-    const { host, replies } = harness(agent)
-    host.handleClientMessage(1, send)
-    host.handleClientMessage(2, { ...send, id: 2 })
+    const { host, replies, notes } = harness(agent)
+    const quote = { type: 'text', text: '> Earlier context', text_elements: [] }
+    const request = { ...send, params: { ...send.params, input: [quote, ...input] } }
+    host.handleClientMessage(1, request)
+    host.handleClientMessage(2, { ...request, id: 2 })
     expect(replies[0]).toMatchObject({ id: 2, error: { data: { code: 'delivery_unconfirmed' } } })
     await vi.waitFor(() => expect(host.sent).toHaveLength(1))
     expect(messages).toHaveLength(1)
     expect(messages[0]).not.toContain('src/index.ts')
     expect(messages[0]).not.toContain('base64')
+    expect(messages[0]).not.toContain(quote.text)
     expect(JSON.parse(messages[0]!).messages).toEqual([
       { role: 'system', content: expect.any(String) }, { role: 'user', content: expect.any(String) },
     ])
     const text = 'Check file src/index.ts'
-    expect(host.sent[0]).toMatchObject({ params: { clientUserMessageId: id, input: [{ type: 'text', text }, input[1]] } })
+    const content = [quote, { type: 'text', text }, input[1]]
+    expect(host.sent[0]).toMatchObject({ params: { clientUserMessageId: id, input: content } })
+    expect(notes.at(-1)).toEqual({ method: OUTGOING_TRANSLATION_METHOD, params: {
+      threadId: scope.threadId, clientUserMessageId: id, startedAt: null,
+      translation: { text: `${quote.text}\n${text}`, language: config.language, model: config.model },
+    } })
     const native = agent === 'claude' ? id : 'native'
-    const item = { type: 'userMessage', id: native, clientId: id, content: [{ type: 'text', text }] }
+    const item = { type: 'userMessage', id: native, clientId: id, content }
     const params = { threadId: 'thread', turnId: 'turn', item }
     host.receive({ method: 'item/started', params })
     host.receive({ id: host.sent[0]!.id, result: { turn: { id: 'turn', items: [item] } } })
     const view = itemViewFromRaw(item, 0, false)
-    expect(view).toMatchObject({ text: input[0]!.text, translation: { text } })
+    expect(view).toMatchObject({ text: `${quote.text}\n${input[0]!.text}`, translation: { text: `${quote.text}\n${text}` } })
     expect(findChatMessages([view], 'Check file')).toEqual([id])
     expect(findChatMessages([view], '检查文件')).toEqual([id])
     service = new TranslationService(root)
@@ -111,6 +120,59 @@ it.each(['codex', 'claude', 'pi'])('%s delivers the translated prompt once and r
   }
 })
 
+it.each(['turn/start', 'turn/steer'])('translates only typed asynchronous answers before %s and updates the pending bubble', async method => {
+  await service.request('translation.configure', 'codex', config, true)
+  const { host, notes } = harness('codex')
+  const answers = [
+    { questionItemId: asyncQuestionId('question', 0), question: 'Which nodes should be updated?', answer: '都更新' },
+    { questionItemId: asyncQuestionId('question', 1), question: 'What should be updated?', answer: '仅更新程序' },
+    { questionItemId: asyncQuestionId('other', 0), question: 'An unloaded question', answer: '保持原样' },
+  ]
+  const questions = { type: 'agentMessage', id: 'question', questions: [
+    { title: answers[0]!.question }, { title: answers[1]!.question, options: ['仅更新程序'] },
+  ] }
+  if (method === 'turn/start') {
+    service.response('codex', { method: 'thread/read', threadId: scope.threadId }, {
+      thread: { id: scope.threadId, turns: [{ id: 'previous', items: [questions] }] },
+    })
+  } else {
+    host.receive({ method: 'item/completed', params: { threadId: scope.threadId, turnId: 'turn', item: questions } })
+  }
+
+  let finish!: (response: Response) => void
+  const fetch = vi.fn((_url: string, request: RequestInit) => {
+    expect(JSON.parse(request.body as string).messages[1].content).toBe(JSON.stringify({ A0: '都更新' }))
+    return new Promise<Response>(resolve => { finish = resolve })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const input = [{ type: 'text' as const, text: encodeAsyncQuestionReply(answers), text_elements: [] }]
+  host.handleClientMessage(1, { id: 1, method, params: { threadId: scope.threadId, clientUserMessageId: id, input } })
+  const update = (state: ReturnType<typeof emptyState>) => applyNotification(state, notes.at(-1) as Parameters<typeof applyNotification>[1])
+  const initial = addOptimisticUser(emptyState(), scope.threadId, userItemFromInput(id, input))
+  const translating = update(initial)
+  expect(translating.threads.thread?.items[0]).toMatchObject({ pending: true, translatingSince: expect.any(Number) })
+  expect(host.sent).toHaveLength(0)
+
+  finish(reply(JSON.stringify({ A0: 'Update both' })))
+  await vi.waitFor(() => expect(host.sent).toHaveLength(1))
+  const submitted = [{ ...answers[0]!, answer: 'Update both' }, ...answers.slice(1)]
+  const sentInput = asRecord(host.sent[0]!.params)?.input as typeof input
+  expect(parseAsyncQuestionReply(sentInput[0]!.text)).toEqual(submitted)
+  expect(fetch).toHaveBeenCalledOnce()
+  const ready = update(translating)
+  expect(ready.threads.thread?.items[0]).toMatchObject({
+    pending: true, translatingSince: undefined, answeredQuestions: answers,
+    translation: { answeredQuestions: submitted, text: expect.stringContaining('Update both') },
+  })
+
+  const item = { type: 'userMessage', id: 'native-user', clientId: id, content: sentInput }
+  host.receive({ method: 'item/completed', params: { threadId: scope.threadId, turnId: 'turn', item } })
+  const confirmed = update(ready)
+  expect(confirmed.threads.thread?.items).toMatchObject([{ id, answeredQuestions: answers,
+    translation: { answeredQuestions: submitted, text: expect.stringContaining('Update both') } }])
+  expect(confirmed.threads.thread?.items[0]).not.toHaveProperty('pending')
+})
+
 it('keeps translation off by default and bypasses controls, quotes and literal blocks', () => {
   const { host } = harness('codex')
   host.handleClientMessage(1, send)
@@ -125,6 +187,58 @@ it('keeps translation off by default and bypasses controls, quotes and literal b
   expect(masked.masked).not.toContain('继续')
   expect(() => masked.restore('Bad')).toThrow()
   expect(masked.restore(masked.masked)).toBe('不要改「继续」按钮和 https://example.org')
+})
+
+it.each([
+  ['codex', 'turn/start'],
+  ['claude', 'turn/start'],
+  ['pi', 'turn/steer'],
+])('%s translates skill prompts with prose next to a numeric URL parameter on %s', async (agent, method) => {
+  await service.request('translation.configure', agent, config, true)
+  const { host } = harness(agent)
+  const skill = { type: 'skill', name: 'build-check', path: '/skills/build-check/SKILL.md' }
+  const url = 'https://ci.example.test/jobs?record_id=5485'
+  const original = `/build-check 分析${url}卡住了`
+  const sent = `/build-check Investigate why ${url} is stuck`
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const text = JSON.parse(String(init.body)).messages[1].content as string
+    expect(text).not.toMatch(/build-check|ci\.example|5485/)
+    expect(text).toContain('分析')
+    expect(text).toContain('卡住了')
+    return reply(text.replace('分析', 'Investigate why ').replace('卡住了', ' is stuck'))
+  })
+  vi.stubGlobal('fetch', fetch)
+  const input = [skill, { type: 'text', text: original, text_elements: [] }]
+  const params = { ...send.params, expectedTurnId: 'turn', input }
+  const content = [skill, { ...input[1], text: sent }]
+  host.handleClientMessage(1, { ...send, method, params })
+  await vi.waitFor(() => expect(host.sent).toHaveLength(1))
+  expect(host.sent[0]).toMatchObject({ method, params: { ...params, input: content } })
+  expect(fetch).toHaveBeenCalledOnce()
+  const item = { type: 'userMessage', id: 'native', clientId: id, content }
+  host.receive({ method: 'item/completed', params: { threadId: scope.threadId, turnId: 'turn', item } })
+  expect(itemViewFromRaw(item, 0, false)).toMatchObject({ text: original, translation: { text: sent } })
+})
+
+it('keeps standalone skills and commands out of the provider request', () => {
+  const skill = { type: 'skill', name: 'build-check', path: '/skills/build-check/SKILL.md' }
+  expect(messageBody([skill, { type: 'text', text: '/compact 清理 /build-check' }])).toBeUndefined()
+  const invocation = messageBody([skill, { type: 'text', text: '/build-check' }])!
+  expect(protect(invocation.body, AUTO_TRANSLATION_LANGUAGE, invocation.skillNames)).toBeUndefined()
+})
+
+it('preserves explicitly delimited and internationalized URLs', () => {
+  const urls = [
+    '<https://ci.example.test/jobs?record_id=5485历史>',
+    '[历史](https://ci.example.test/jobs?record_id=5485历史)',
+    'https://ci.example.test/search?q=中文',
+    'https://例子.测试/文档',
+  ]
+  for (const url of urls) {
+    const masked = protect(`查看 ${url}`, 'English')!
+    expect(masked.masked).not.toContain('https://')
+    expect(masked.restore(masked.masked.replace('查看', 'Review'))).toBe(`Review ${url}`)
+  }
 })
 
 it('defaults to automatic Chinese and English and keeps a saved fixed target across restarts', async () => {
@@ -285,15 +399,17 @@ it('does not dispatch after the submitting client detaches during translation', 
   await service.request('translation.configure', 'codex', config, true)
   const fetch = vi.fn().mockImplementation(async () => reply('Check'))
   vi.stubGlobal('fetch', fetch)
-  const { host } = harness('codex')
+  const { host, notes } = harness('codex')
   const command = { ...send, params: { ...send.params, input: [{ type: 'text', text: '检查' }] } }
   host.handleClientMessage(1, command)
   host.detach(1)
   await new Promise<void>(resolve => setImmediate(resolve))
   expect(host.sent).toHaveLength(0)
+  expect(notes.at(-1)?.params).not.toHaveProperty('translation')
   host.handleClientMessage(2, command)
   await vi.waitFor(() => expect(host.sent).toHaveLength(1))
   expect(fetch).toHaveBeenCalledTimes(1)
+  expect(notes.at(-1)?.params).toMatchObject({ startedAt: null, translation: { text: 'Check' } })
 })
 
 it('recovers a pi translation only for an unambiguous native timestamp', () => {
@@ -653,11 +769,60 @@ async function openingChat(agent: string, keepTitleLanguage = true) {
   request('thread/start', { thread: { id: 'thread', name: null, preview: '' } })
   host.handleClientMessage(1, { ...send, params: { ...send.params, input: [{ type: 'text', text: '检查登录页面' }] } })
   await vi.waitFor(() => expect(host.sent).toHaveLength(2))
-  host.receive({ id: host.sent[1]!.id, result: { turn: { id: 't', items: [] } } })
+  host.receive({ id: host.sent[1]!.id, result: { turn: { id: 't', items: [
+    { type: 'userMessage', id: 'opening', clientId: id, content: [{ type: 'text', text: 'Check the login page' }] },
+  ] } } })
   const list = (name: string | null, preview = 'Check the login page') =>
     request('thread/list', { data: [{ id: 'thread', name, preview }] })
   return { host, notes, list, request }
 }
+
+it('uses the first delivered user message after a Codex turn fails before recording its input', async () => {
+  await service.request('translation.configure', 'codex', config, true)
+  const fetch = vi.fn().mockResolvedValueOnce(reply('Check the draft')).mockResolvedValueOnce(reply('Check the login page'))
+  vi.stubGlobal('fetch', fetch)
+  const { host, replies } = harness('codex')
+  host.handleClientMessage(1, { id: 10, method: 'thread/start' })
+  host.receive({ id: host.sent[0]!.id, result: { thread: { id: 'thread', preview: '' } } })
+  host.handleClientMessage(1, { ...send, params: { ...send.params, input: [{ type: 'text', text: '检查草稿' }] } })
+  await vi.waitFor(() => expect(host.sent).toHaveLength(2))
+  const failed = { id: 'failed', items: [] }
+  host.receive({ id: host.sent[1]!.id, result: { turn: { ...failed, status: 'inProgress' } } })
+  host.receive({ method: 'turn/completed', params: { threadId: 'thread', turn: { ...failed, status: 'failed' } } })
+
+  const clientId = '19503c34-9026-4545-8319-45ca33fa8738'
+  host.handleClientMessage(1, { ...send, id: 2, params: {
+    ...send.params, clientUserMessageId: clientId, input: [{ type: 'text', text: '检查登录页面' }],
+  } })
+  await vi.waitFor(() => expect(host.sent).toHaveLength(3))
+  host.receive({ id: host.sent[2]!.id, result: { turn: { id: 'accepted', items: [] } } })
+  host.receive({ method: 'item/completed', params: { threadId: 'thread', turnId: 'accepted', item: {
+    type: 'userMessage', id: 'native', content: [{ type: 'text', text: 'Check the login page' }],
+  } } })
+  service = new TranslationService(root)
+  const restored = harness('codex')
+  restored.host.handleClientMessage(1, { id: 20, method: 'thread/list' })
+  restored.host.receive({ id: restored.host.sent[0]!.id, result: {
+    data: [{ id: 'thread', name: null, preview: '[image.png]Check the login page' }],
+  } })
+  expect(restored.replies.at(-1)).toMatchObject({ result: { data: [{ preview: '检查登录页面' }] } })
+  expect(replies).toHaveLength(3)
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('repairs a saved preview mapping when the native preview matches the first confirmed translation', async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(reply('Check the login page'))
+  vi.stubGlobal('fetch', fetch)
+  await openingChat('codex')
+  const file = path.join(root, 'translation', 'titles', scopeKey('codex', 'thread') + '.json')
+  saveJson(file, { original: '检查草稿', sent: 'Check the draft' })
+  service = new TranslationService(root)
+  const data = { data: [{ id: 'thread', name: null, preview: '[image.png]Check the login page' }] }
+  service.response('codex', { method: 'thread/list', threadId: '' }, data)
+  expect(data.data[0]?.preview).toBe('检查登录页面')
+  expect(JSON.parse(fs.readFileSync(file, 'utf8'))).toMatchObject({ original: '检查登录页面', sent: 'Check the login page' })
+  expect(fetch).toHaveBeenCalledOnce()
+})
 
 it.each(['codex', 'claude', 'pi'])('%s restores the opening preview and translates a new generated title only once', async agent => {
   const fetch = vi.fn().mockResolvedValueOnce(reply('Check the login page')).mockResolvedValueOnce(reply('登录检查'))
@@ -737,7 +902,13 @@ it('does not submit old names, manual Claude titles, or a later turn after a ski
   service.response('codex', { method: 'thread/start', threadId: '' }, { thread: { id: 'later' } })
   const call = { method: 'turn/start', threadId: 'later', id }
   service.prepare('codex', call, send.params, true)
+  service.notification('codex', { method: 'item/completed', params: { threadId: 'later', turnId: 'first', item: {
+    type: 'userMessage', id: 'first-item', clientId: id, content: input,
+  } } }, vi.fn())
   await service.prepare('codex', { ...call, id: 'second' }, { input: [{ type: 'text', text: '继续' }] })
+  service.notification('codex', { method: 'item/completed', params: { threadId: 'later', turnId: 'second', item: {
+    type: 'userMessage', id: 'second-item', clientId: 'second', content: [{ type: 'text', text: 'Follow up' }],
+  } } }, vi.fn())
   service.response('codex', { method: 'thread/list', threadId: '' }, { data: [{ id: 'later', name: 'Follow up topic' }] })
   expect(fetch).toHaveBeenCalledTimes(2)
 })
@@ -751,6 +922,9 @@ it('uses an ambiguous prompt’s source language without resending it, and strip
     { input: [{ type: 'text', text: 'Vérifier la connexion' }] })
   expect(sent?.input).toEqual([{ type: 'text', text: '接続を確認する' }])
   const emit = vi.fn()
+  service.notification('codex', { method: 'item/completed', params: { threadId: 'thread', turnId: 'first', item: {
+    type: 'userMessage', id: 'opening', clientId: id, content: sent?.input,
+  } } }, emit)
   service.notification('codex', { method: 'thread/name/updated', params: { threadId: 'thread', threadName: 'ネットワーク確認' } }, emit)
   await vi.waitFor(() => expect(emit).toHaveBeenCalledWith({ method: 'thread/name/updated',
     params: { threadId: 'thread', threadName: 'Vérification du réseau' } }))

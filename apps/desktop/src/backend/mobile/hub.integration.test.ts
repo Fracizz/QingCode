@@ -85,11 +85,11 @@ async function share(service: MobileService, code: string) {
   return info
 }
 
-async function checkHttp(service: MobileService, info: PairingInfo, proxy: boolean) {
+async function checkHttp(service: MobileService, info: PairingInfo, proxy: boolean, ip = false) {
   const web = service.hubWeb()!
-  expect(web.origin).toBe(`http://w-${info.host}:${info.port}`)
+  expect(web.origin).toBe(ip ? `http://127.0.0.1:${info.port}` : `http://w-${info.host}:${info.port}`)
   expect((await service.hub.devices()).find((device) => device.host === info.host)?.webHttp).toBe(true)
-  const origin = proxy ? web.proxyOrigin : web.origin
+  const origin = proxy ? web.proxyOrigin! : web.origin
   const call = (path: string, body?: object, headers: Record<string, string> = {}) =>
     new Promise<IncomingMessage>((resolve, reject) => {
       const req = request({
@@ -99,9 +99,18 @@ async function checkHttp(service: MobileService, info: PairingInfo, proxy: boole
       req.on('error', (error) => reject(new Error(`${origin} ${path}: ${error.message}`)))
       req.end(body ? JSON.stringify(body) : undefined)
     })
+  if (ip) {
+    const entry = await call('/')
+    expect(entry.statusCode).toBe(302)
+    expect(entry.headers.location).toBe('/web/')
+    entry.resume()
+    await expect(call('/web/', undefined, { Host: `w-${info.host}:${info.port}` })).rejects.toThrow()
+  }
   const page = await call('/web/')
   expect(page.statusCode).toBe(200)
-  page.resume()
+  let html = ''
+  for await (const chunk of page) html += chunk
+  expect(html).toContain('name="qingcode-hub"')
   const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
   const body = { code: pairing.code, deviceName: 'Browser', fingerprint: info.fp }
   await json(await call('/web/session', body, { Origin: 'https://wrong.example' }), 403)
@@ -195,7 +204,8 @@ it.runIf(executable).each([true, false])('纯 IP 接入支持个人账号和热�
     expect(info.host).toBe(shared ? desk.hub.status().deviceId + '.127.0.0.1.qnhub.invalid' : '127.0.0.1')
     expect(desk.hub.status().address).toBe('127.0.0.1:' + relay)
     expect(info.port).toBe(relay)
-    expect(desk.hubWeb()).toBeNull()
+    expect(desk.hubWeb()).toMatchObject({ ip: true, origin: `http://127.0.0.1:${relay}` })
+    expect((await desk.hub.devices())[0]?.webHttp).toBeUndefined()
     expect((await desk.getSettings()).running).toBe(false)
     const { token } = await json(await open(info, '/pair', { code: info.code })) as { token: string }
     expect(await json(await open(info, '/rpc', { method: 'targets.list' }, token))).toMatchObject([{ name: 'DeskIP' }])
@@ -218,7 +228,7 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     const port = await freePort()
     const args = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port,
       ...(mode === 'domain' ? ['-domain', 'relay.example.test'] : []), '-ports', String(port)]
-    const start = () => spawn(executable!, args, { stdio: 'ignore' })
+    const start = (webDevice?: string) => spawn(executable!, [...args, ...(webDevice ? ['-web-device', webDevice] : [])], { stdio: 'ignore' })
     server = start()
     const code = await loginCode(args)
     const [a, b] = await Promise.all([share(first, code), share(second, code)])
@@ -233,22 +243,25 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     await json(await list(b, token), 401)
     expect(await json(await list(b, other.token))).toMatchObject([{ name: 'Desk2' }])
     await json(await open(a, '/rpc', { method: 'mobile.hubDevices' }, token), 403)
+    await writeFile(join(root, 'index.html'), '<html><head></head><body>Web client</body></html>')
     if (mode === 'domain') {
-      await writeFile(join(root, 'index.html'), 'Web client')
       await checkHttp(first, a, false)
       await checkHttp(first, a, true)
       await checkBrowser(first, a, root)
     } else {
-      expect(first.hubWeb()).toBeNull()
-      expect(second.hubWeb()).toBeNull()
+      expect((await first.hub.devices()).map((device) => device.webHttp)).toEqual([undefined, undefined])
       expect(first.hub.status().address).toBe('127.0.0.1:' + port)
       expect(second.hub.status().address).toBe(first.hub.status().address)
     }
     await stop(server)
-    server = start()
+    server = start(mode === 'ipv4' ? first.hub.status().deviceId : undefined)
     await vi.waitFor(async () => {
       expect(await json(await list(a, token))).toMatchObject([{ name: 'Desk1' }])
     }, { timeout: 15_000, interval: 500 })
+    if (mode === 'ipv4') {
+      expect((await first.hub.devices()).find((device) => device.host === b.host)?.webHttp).toBeUndefined()
+      await checkHttp(first, a, false, true)
+    }
     const events = await open(a, '/events', undefined, token)
     const closed = new Promise<void>((resolve) => events.once('close', resolve))
     events.on('error', () => {})

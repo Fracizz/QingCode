@@ -111,6 +111,11 @@ export function isArchivedThreadError(error: unknown): boolean {
   return message === ARCHIVED_THREAD_ERROR || archivedThreadPattern.test(message.trim())
 }
 
+export function isActiveWriterError(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return /\bthread \S+ already has an active writer\b/i.test(message)
+}
+
 export function isThreadListTimeout(error: unknown): boolean {
   const message = error instanceof Error ? error.message : error
   return message === 'Codex request timed out: thread/list'
@@ -502,6 +507,9 @@ export function isUnfinishedForkPoint(message: string): boolean {
 
 /** 错误在状态里保留原文，展示时换成说明，复制时仍能拿到原始错误。 */
 export function errorDisplayText(message: string): string {
+  if (isActiveWriterError(message)) {
+    return t('对话被另一个 Codex 进程占用。请关闭原客户端中的对话，或退出原客户端后重试')
+  }
   return isUnfinishedForkPoint(message)
     ? t('Codex 没有找到这一轮的结束记录，暂时不能从这里创建分支。请等这一轮结束后重试，或从更早的回复创建分支。')
     : translateMessage(message)

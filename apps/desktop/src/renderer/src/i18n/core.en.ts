@@ -173,8 +173,6 @@ export default {
   '操作失败': 'Operation failed',
   'backend 通道已重建，请重试': 'The backend channel was rebuilt. Try again',
   '发送 Agent 消息失败': 'Failed to send the Agent message',
-  '对话被另一个 Codex 进程占用。请关闭原客户端中的对话，或退出原客户端后重试':
-    'Another Codex process is using this chat. Close it in the original client, or quit that client, then try again',
   '{fallback}：后端功能尚未接入，当前版本暂不可用': '{fallback}: the backend does not implement this yet, so it is unavailable in this version',
   '{fallback}：后端不支持此操作，请升级到最新版本': '{fallback}: the backend does not support this action. Update to the latest version',
   '{fallback}：认证失败，请检查用户名或凭据': '{fallback}: authentication failed. Check the username or credentials',

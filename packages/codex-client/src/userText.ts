@@ -1,4 +1,6 @@
+import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import type { UserInput } from './codex-types'
+import { arrayOf, asRecord, scalarText } from './conversationPayload'
 import type { ItemView } from './conversationState'
 import { appendImageNote, attachmentDraftText, composeAttachmentText, embeddedImageName, IMAGE_NOTE, imagePlaceholder, referencedImageNames, terminalImageNames } from './attachmentText'
 import { basename } from './fileLocations'
@@ -9,6 +11,11 @@ const ATTACHMENT_NOTE = '附件文件（请按需读取）：'
 const SKILL_PREFIX = /^\/([\p{L}\p{N}_.:-]+)(?:\s+|$)/u
 const IMAGE_LINE = /^(\d+)\. \[(.+)\]$/
 type FileRef = { name: string; path: string }
+
+export function visibleUserMessageText(content: unknown): string {
+  const text = arrayOf(content).map(part => scalarText(asRecord(part)?.text)).filter(Boolean).join('\n')
+  return withoutAgentToolGuide(withoutProjectToolGuide(text))
+}
 
 const hasSentSkillToken = (text: string, name: string) => hasSkillToken(text, name) || hasSkillToken(text, name, '$')
 

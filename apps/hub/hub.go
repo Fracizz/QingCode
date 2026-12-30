@@ -141,7 +141,7 @@ func (h *hub) describeLocked(d *deviceState, now time.Time) Device {
 		host, port = d.ID+"."+h.cfg.domain, h.cfg.firstPort
 	}
 	return Device{
-		WebHTTP: h.cfg.webHTTP(), User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
+		WebHTTP: h.cfg.domainWebHTTP() || h.cfg.webDevice == d.ID, User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
 		Online: d.onlineLocked(now), LastSeenAt: d.LastSeenAt, Bytes: d.Bytes,
 	}
 }

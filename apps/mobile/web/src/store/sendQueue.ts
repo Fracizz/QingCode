@@ -1,6 +1,6 @@
 import {
   AGENT_CAPABILITIES, ARCHIVED_THREAD_ERROR, acceptOptimisticUser, addOptimisticUser, applyNotification, asyncQuestionAnswerState, canSendAfterInterruption, claudeQuotaBlocked, codexQuotaBlocked,
-  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isArchivedThreadError, isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected,
+  codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isActiveWriterError, isArchivedThreadError, isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, forkLatestHistory, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   messageRevisionModes, messageRevisionNote, moveQueuedMessage, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
   readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sendWithReceipt, sentModelPrefs, startThread, startThreadCompaction,
@@ -1508,7 +1508,7 @@ export function createSendQueue({
             const failed = list.find((entry) => entry.id === id)
             return failed ? [{ ...failed, sending: false, error }, ...list.filter((entry) => entry.id !== id)] : list
           })
-          set({ error })
+          if (!isActiveWriterError(error)) set({ error })
         }
         return false
       } finally {
@@ -1700,7 +1700,12 @@ export function createSendQueue({
             void updateQueue(key, (list) => list.map((item) => item.id === first.id ? { ...item, error: ARCHIVED_THREAD_ERROR } : item))
             if (canRestore) set({ error: t('恢复对话失败') })
           } else {
-            set({ error: friendlyError(err, t('无法恢复队列')) })
+            const error = friendlyError(err, t('无法恢复队列'))
+            if (isActiveWriterError(error) && (!first.error || isActiveWriterError(first.error))) {
+              void updateQueue(key, (list) => list.map((item) => item.id === first.id ? { ...item, error } : item))
+            } else {
+              set({ error })
+            }
           }
         }
         return

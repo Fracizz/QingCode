@@ -800,6 +800,8 @@ export default {
   '暂时无法补齐对话历史，请重试': 'Could not sync conversation history. Try again.',
   '暂时无法接回对话': 'Could not reconnect to the conversation',
   '继续发送': 'Resume sending',
+  '另一个 Codex 正在使用此对话。关闭原客户端中的对话后，再点「继续发送」。':
+    'Another Codex process is using this chat. Close the chat in the original client, then tap Resume sending.',
   '对话已归档': 'Conversation archived',
   '恢复并发送': 'Restore and send',
   '立即发送': 'Send now',

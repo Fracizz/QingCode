@@ -166,7 +166,9 @@ it('按目标能力显示搜索范围，切换时保留输入，正文结果不�
 it.each(['工作台', '平板左栏', '手机抽屉'])('%s 在主机列表回包前显示已确认的标题和正文选项', async (view) => {
   vi.useFakeTimers()
   const renderView = () => view === '工作台' ? <WorkspaceHome /> : <SessionSwitcher sidebar={view === '平板左栏'} onClose={() => {}} />
-  const rpc = vi.spyOn(client, 'serverRpc').mockResolvedValue({ hits: [], done: true, scanned: 0, total: 0 })
+  const rpc = vi.spyOn(client, 'serverRpc').mockImplementation(async (_connection, request) =>
+    request.method === 'thread.search' ? { hits: [], done: true, scanned: 0, total: 0 } : null)
+  const searchRequest = expect.objectContaining({ method: 'thread.search' })
   const targets = useApp.getState().targets
   const items = projects.map((project) => ({ ...project, trusted: true }))
   await act(() => {
@@ -185,14 +187,14 @@ it.each(['工作台', '平板左栏', '手机抽屉'])('%s 在主机列表回包
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await act(() => vi.advanceTimersByTimeAsync(301))
-  expect(rpc).not.toHaveBeenCalled()
+  expect(rpc).not.toHaveBeenCalledWith(conn, searchRequest)
   await act(() => {
     useApp.setState({ targets, cachedQuotaTargets: [] })
     useWorkspace.setState({ projects: { [conn.id]: { items, loaded: true, loading: false, error: false } } })
   })
   expect(searchOptions()[1]).toBe(buttons[1])
   await act(() => vi.advanceTimersByTimeAsync(301))
-  expect(rpc).toHaveBeenCalledWith(conn, expect.objectContaining({ method: 'thread.search' }))
+  expect(rpc).toHaveBeenCalledWith(conn, searchRequest)
   await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), undefined))
   expect(searchOptions()).toHaveLength(0)
 })

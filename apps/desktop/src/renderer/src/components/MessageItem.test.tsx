@@ -1089,6 +1089,77 @@ it('复制用户消息时补回从正文拆出的技能命令，只有图片的�
   }
 })
 
+it('shows translation progress and the translated answer below the original question', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const question = { questionItemId: 'question', question: 'Which nodes?', answer: '都更新' }
+  const item = { kind: 'user' as const, id: 'answer', text: '> Which nodes?\n\n都更新', pending: true, answeredQuestions: [question] }
+  const answer = () => host.querySelector('.qn-sent-response')?.textContent
+  try {
+    await act(() => root.render(<TooltipProvider><MessageItem item={{ ...item, translatingSince: Date.now() }} /></TooltipProvider>))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在翻译…')
+    expect(answer()).toBe('都更新')
+
+    await act(() => root.render(<TooltipProvider><MessageItem item={{ ...item, translation: {
+      text: '> Which nodes?\n\nUpdate both', language: 'English', model: 'test', answeredQuestions: [{ ...question, answer: 'Update both' }],
+    } }} /></TooltipProvider>))
+    expect(answer()).toBe('Update both')
+    expect(host.querySelector('blockquote')?.textContent).toBe('Which nodes?')
+    const original = host.querySelector<HTMLButtonElement>('button[aria-label="查看原文"]')!
+    await act(() => original.click())
+    expect(answer()).toBe('都更新')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows the translation control before the message echo and copies the selected version', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const original = '请检查这里'
+  const translated = 'Please check here'
+  const item = { kind: 'user', id: 'message', text: original } as const
+  const translation = { text: translated, language: 'English', model: 'test' }
+  const onEdit = vi.fn().mockResolvedValue(true)
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const bubble = () => host.querySelector('.qn-user-bubble')?.textContent
+  try {
+    await act(() => root.render(<TooltipProvider><MessageItem item={{ ...item, pending: true }} /></TooltipProvider>))
+    expect(bubble()).toBe(original)
+    expect(button('查看原文')).toBeNull()
+
+    await act(() => root.render(<TooltipProvider>
+      <MessageItem item={{ ...item, pending: true, accepted: true, translation }} />
+    </TooltipProvider>))
+    expect(bubble()).toBe(translated)
+    expect(button('复制消息')?.nextElementSibling).toBe(button('查看原文'))
+    expect(button('查看原文')?.parentElement?.classList.contains('opacity-0')).toBe(false)
+    await act(async () => button('复制消息')!.click())
+    expect(writeText).toHaveBeenLastCalledWith(translated)
+    await act(() => button('查看原文')!.click())
+    expect(bubble()).toBe(original)
+    await act(() => root.render(<TooltipProvider>
+      <MessageItem item={{ ...item, translation }} onEdit={onEdit} />
+    </TooltipProvider>))
+    expect(bubble()).toBe(original)
+    await act(async () => button('已复制')!.click())
+    expect(writeText).toHaveBeenLastCalledWith(original)
+    await act(() => button('查看译文')!.click())
+    expect(bubble()).toBe(translated)
+    await act(() => button('编辑消息')!.click())
+    expect(host.querySelector('textarea')?.value).toBe(original)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('展开一轮后可打开步骤时间线，按开始时间列出各步并标出失败', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

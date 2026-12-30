@@ -66,7 +66,7 @@ export function MessageActions({
 
   return (
     <div data-feedback={Boolean(feedback)}
-      className="mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 data-[feedback=true]:opacity-100">
+      className="mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-0.5 text-ui-sm text-qn-muted opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[data-state=open]]:opacity-100 has-[[data-reply-translation-status]]:opacity-100 data-[feedback=true]:opacity-100">
       <IconButton label={t('复制 Markdown 原文')} size="sm" onClick={() => void copy(markdown, t('已复制'))}>
         {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>

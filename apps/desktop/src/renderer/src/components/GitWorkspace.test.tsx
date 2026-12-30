@@ -16,15 +16,15 @@ it('reads only visible checkouts and discards a late result after switching targ
   })
   const host = document.createElement('div')
   const root = createRoot(host)
-  const checkout = { root: '/repo', linked: false, branch: 'main' }
+  const checkout = { root: '/worktrees/topic', linked: true, branch: 'topic' }
   let finish!: (info: typeof checkout) => void
   const read = vi.fn<() => Promise<typeof checkout | null>>()
     .mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
     .mockResolvedValueOnce(checkout)
     .mockRejectedValueOnce(new Error('Unknown method'))
   function Row({ target }: { target: string }) {
-    const git = useGitWorkspace(target, '/repo', read)
-    return <button ref={git.ref}>{git.info && <GitWorkspaceIcon info={git.info} />}</button>
+    const git = useGitWorkspace(target, checkout.root, read)
+    return <button ref={git.ref}>{git.info && <GitWorkspaceIcon />}</button>
   }
   try {
     await act(() => root.render(<Row target="first" />))
@@ -32,8 +32,8 @@ it('reads only visible checkouts and discards a late result after switching targ
     await act(() => visible[0]!(true))
     await act(() => root.render(<Row target="second" />))
     await act(() => visible[1]!(true))
-    await act(() => finish({ ...checkout, linked: true }))
-    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeTruthy()
+    await act(() => finish({ ...checkout, linked: false }))
+    expect(host.querySelector('[aria-label="Git 关联工作树"]')).toBeTruthy()
     await act(() => visible[1]!(false))
     await act(() => visible[1]!(true))
     expect(read).toHaveBeenCalledTimes(3)

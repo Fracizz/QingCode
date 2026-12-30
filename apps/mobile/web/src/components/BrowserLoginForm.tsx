@@ -8,9 +8,8 @@ import { friendlyError } from '../state'
 import { Button, Card, Field, Note } from './ui'
 
 export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: boolean; loadError: string | null }) {
-  // Only the login instructions depend on the relay hostname. The gateway
-  // verifies the actual origin and the one-time code.
-  const hub = /^w-[a-f0-9]{32}\./i.test(location.hostname)
+  // Older domain-mode gateways identify themselves only by hostname.
+  const hub = Boolean(document.querySelector('meta[name="qingcode-hub"]')) || /^w-[a-f0-9]{32}\./i.test(location.hostname)
   const [code, setCode] = useState('')
   const [imported, setImported] = useState<{ name: string; fingerprint: string } | null>(null)
   const [paste, setPaste] = useState('')

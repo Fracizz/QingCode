@@ -13,7 +13,7 @@ export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResp
 export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
 export { mcpFormFields } from './mcpForm'
 export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
-export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
+export { ASYNC_QUESTION_REPLY_START, asyncQuestionId, encodeAsyncQuestionReply, parseAsyncQuestionReply } from './asyncQuestions'
 export { toolTarget } from './toolTarget'
 export type {
   JsonRpcId,

@@ -7,7 +7,7 @@ import type { HubDevice, HubPairingInfo, HubStatus } from '../../shared/backendA
 import { writeFileAtomically } from '../fileMutation'
 import type { SecretCipher } from '../secretStore'
 import type { MobileCertificate } from './cert'
-import { HubClient, HubError, isHubKey, parseHubDevice, parseHubLoginCode, type HubCredentials } from './hubClient'
+import { HubClient, HubError, isHubKey, parseHubDevice, parseHubLoginCode, publicHubHost, type HubCredentials } from './hubClient'
 import { runHubRelay, type HubRelay } from './hubRelay'
 import { buildConnectionInfo, formatAddress, parseAddress } from './link'
 
@@ -27,11 +27,6 @@ export function isHubLanAddress(address: string): boolean {
   if (!target || target.port === null || !isIPv4(target.host)) return false
   const [first, second = 0] = target.host.split('.').map(Number)
   return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
-}
-
-function publicHost(device: HubDevice): string {
-  const ip = device.host.slice(device.id.length + 1, -'.qnhub.invalid'.length)
-  return device.host === device.id + '.' + ip + '.qnhub.invalid' && isIPv4(ip) ? ip : device.host
 }
 
 function parseStoredConfig(plaintext: string): HubConfig {
@@ -98,7 +93,7 @@ export class HubService {
       ...(account ? { endpoint: formatAddress(account.host, account.port) } : {}),
       ...(device ? { deviceId: device.id } : {}),
       ...(device && enabled && this.listening && device.fingerprint === this.certificate?.fingerprint
-        ? { address: formatAddress(publicHost(device), device.port) }
+        ? { address: formatAddress(publicHubHost(device), device.port) }
         : {}),
       enabled: enabled === true,
       connection: this.connection,
@@ -230,7 +225,7 @@ export class HubService {
         rows = encodeWebQr(output.link)
       }
       // 链接保留设备路由标识，展示给用户的地址使用可拨号的 IP。
-      return { ...output, text: output.text.replace(formatAddress(device.host, device.port), formatAddress(publicHost(device), device.port)), rows: rows ?? [] }
+      return { ...output, text: output.text.replace(formatAddress(device.host, device.port), formatAddress(publicHubHost(device), device.port)), rows: rows ?? [] }
     })
   }
 
