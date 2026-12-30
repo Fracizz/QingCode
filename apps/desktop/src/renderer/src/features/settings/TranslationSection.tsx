@@ -179,7 +179,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('标题保持原语言')} description={t('新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。')}>
       <Switch label={t('标题保持原语言')} checked={draft.keepTitleLanguage !== false} onChange={keepTitleLanguage => change({ keepTitleLanguage })} />
     </SettingRow>
-    <SettingRow title={t('智能体回复使用翻译')} description={t('每轮结束后，节点会把最后一条回复正文发给翻译服务。默认显示简体中文译文，可切回原文。')}>
+    <SettingRow title={t('智能体回复使用翻译')} description={t('节点会将最终回复以及提问的题干和选项发给翻译服务。默认显示简体中文译文，可切回原文。')}>
       <Switch label={t('智能体回复使用翻译')} checked={draft.translateReplies === true} onChange={translateReplies => change({ translateReplies })} />
     </SettingRow>
     <SettingRow title={t('翻译服务')} controlClassName={width}>

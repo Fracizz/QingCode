@@ -10,13 +10,16 @@ it.each([false, true])('shows translated replies by default and toggles the orig
   const root = createRoot(host)
   const item = { id: 'a', kind: 'agent', text: 'Done', replyTranslation: '完成', streaming: false } as const
   try {
-    await act(() => root.render(<ReplyTranslation item={item} mobile={mobile}>{text => <p>{text}</p>}</ReplyTranslation>))
+    await act(() => root.render(<ReplyTranslation item={item} mobile={mobile}>
+      {(text, action) => <><p>{text}</p><footer>{action}</footer></>}
+    </ReplyTranslation>))
     const button = host.querySelector('button')!
     expect(host.querySelector('p')!.textContent).toBe('完成')
-    expect(button.textContent).toBe('查看原文')
+    expect(button.closest('footer')).not.toBeNull()
+    expect(button.getAttribute('aria-label')).toBe('查看原文')
     await act(() => button.click())
     expect(host.querySelector('p')!.textContent).toBe('Done')
-    expect(button.textContent).toBe('查看译文')
+    expect(button.getAttribute('aria-label')).toBe('查看译文')
     await act(() => button.click())
     expect(host.querySelector('p')!.textContent).toBe('完成')
   } finally {

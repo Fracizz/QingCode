@@ -199,10 +199,6 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-qn-danger) 60%, transparent);
 }
 
-.qn-reply-translation {
-  @apply inline-flex min-h-11 items-center gap-1 text-xs text-qn-muted;
-}
-
 .qn-translation-detail .qn-translation-copy {
   min-width: 44px;
   min-height: 44px;

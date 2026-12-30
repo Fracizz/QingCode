@@ -18,6 +18,7 @@ export function MessageActions({
   model,
   onReply,
   onContinue,
+  translationAction,
   time,
 }: {
   markdown: string
@@ -27,6 +28,7 @@ export function MessageActions({
   /** 把整条回复加入草稿。 */
   onReply?: (text: string) => void
   onContinue?: () => void
+  translationAction?: ReactNode
   time?: ReactNode
 }) {
   const [feedback, setFeedback] = useState<{ ok?: boolean; label: string } | null>(null)
@@ -68,6 +70,7 @@ export function MessageActions({
       <IconButton label={t('复制 Markdown 原文')} size="sm" onClick={() => void copy(markdown, t('已复制'))}>
         {feedback?.ok ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
       </IconButton>
+      {translationAction}
       {onReply && <IconButton label={t('回复这条消息')} size="sm" onClick={() => onReply(markdown)}><Reply size={14} /></IconButton>}
       <Menu>
         <MenuTrigger asChild>

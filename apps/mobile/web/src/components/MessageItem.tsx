@@ -126,13 +126,14 @@ export function MessageItem({
         <div className="px-1 py-1" aria-label={agentName}>
           {!replyTimeInSummary && !item.streaming && item.completedAtMs !== undefined && item.text.trim() && <ReplyTime completedAtMs={item.completedAtMs} />}
           <ReplyTranslation key={item.id} item={item} mobile>
-            {text => <>
+            {(text, translationAction) => <>
               <div ref={markdownRef} className="qn-markdown break-words text-sm">
                 <Markdown text={text} streaming={item.streaming === true} />
               </div>
-              {showActions && !item.streaming && (
-                <MessageActions text={text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? text} onFork={onFork} />
-              )}
+              {showActions && !item.streaming
+                ? <MessageActions text={text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? text}
+                  onFork={onFork} translationAction={translationAction} />
+                : translationAction}
             </>}
           </ReplyTranslation>
         </div>

@@ -70,7 +70,7 @@ type WorkbenchOptions = {
   maxUnackedBytes?: number
 }
 
-/** 工作台可执行终端命令和修改文件，只在加密连接或浏览器与电脑同机时开放。 */
+/** Direct access requires a secure origin. Hub web access has its own transport policy. */
 export function isSecureWebOrigin(origin: string): boolean {
   const { protocol, hostname } = new URL(origin)
   return protocol === 'https:' || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]'

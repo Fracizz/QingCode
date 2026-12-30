@@ -110,6 +110,7 @@ export type {
   FsRepoScan,
   GitFileStatus,
   GitBranchStatus,
+  GitWorkspaceInfo,
   GitStatusResult,
   GitBranch,
   GitHandoffPackage,

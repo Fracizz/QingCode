@@ -36,7 +36,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 结构化对话（`chat`） | ◐ | ✓ | ✓ | Claude 默认使用 SDK，可按目标改用终端或终端聊天，已保存的选择不变。 |
-| Message translation (`messageTranslation`) | ◐ | ✓ | ✓ | Each node can enable translation independently for Codex, Claude SDK and pi. This covers outgoing structured text, automatic titles in the original language and optional final reply translation. PTY chat is excluded. See [T79](tasks/T79-message-translation.md). |
+| Message translation (`messageTranslation`) | ◐ | ✓ | ✓ | Each node can enable translation independently for Codex, Claude SDK and pi. This covers outgoing structured text, automatic titles in the original language and optional translation of final replies and structured questions, including Codex's asynchronous questions. PTY chat is excluded. See [T79](tasks/T79-message-translation.md). |
 | 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 可在终端续接，终端聊天和 SDK 对话都可分页翻阅历史。 |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
@@ -55,6 +55,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 文件快照和回滚（仅桌面） | ◐ | ✓ | ✓ | Git 工作区由目标服务独立保存快照。须有明确的轮次映射。Claude SDK 优先使用 rewindFiles，终端聊天仅支持可核对的文本提交。 |
 | 等待唤醒 | ◐ | — | — | Claude SDK 和终端 Hook 识别已成功设置的唤醒，延后空闲回收和自动升级。Codex 的活跃目标单独参与忙闲判断。 |
 | 搜索对话正文 | ✓ | ✓ | ✓ | 新版 daemon 只读扫描已信任项目的会话文件，包含已归档对话。 |
+| Git workspace markers | ✓ | ✓ | ✓ | The target reads the conversation directory via `git.workspaceInfo`. No agent session or remote is required. |
 | 稍后处理、工作区合入状态 | ✓ | ✓ | ✓ | 由目标机声明能力。合入状态只在桌面独立工作区列表按需读取本地 Git 引用。 |
 | 手机提前加载历史 | ◐ | ✓ | ✗ | 仅已连接的结构化对话。pi 读取历史可能启动进程。 |
 | 流式正文、思考 | ◐ | ✓ | ✓ | |

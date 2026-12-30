@@ -6,7 +6,7 @@ import type { HubDevice, HubWebStatus } from '../../shared/backendApi'
 
 type HubWeb = { status: HubWebStatus; context?: SecureContext }
 
-// 每台电脑单独持有网页证书。更新网页证书不能改变 Android 固定的长期指纹。
+// HTTP works without certificate files. Preserve direct TLS for existing installations.
 export async function loadHubWeb(directory: string, device: HubDevice): Promise<HubWeb | undefined> {
   const { host, port, id } = device
   if (host.endsWith('.qnhub.invalid') || !/^[a-f0-9]{32}$/.test(id) || !host.startsWith(id + '.') ||
@@ -25,7 +25,6 @@ export async function loadHubWeb(directory: string, device: HubDevice): Promise<
     const context = createSecureContext({ cert, key, minVersion: 'TLSv1.2' })
     return { status: { ...status, origin: new URL('https://' + hostname + ':' + port).origin }, context }
   } catch {
-    // Existing installations may still serve HTTPS directly.
     return { status }
   }
 }

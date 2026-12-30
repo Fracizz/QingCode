@@ -720,6 +720,8 @@ export class MockNativePort implements NativePort {
         return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
+      case 'git.workspaceInfo':
+        return { root: str(inner.cwd), branch: inner.cwd === LONG_PROJECT_PATH ? 'feature/demo' : 'main', linked: inner.cwd === LONG_PROJECT_PATH }
       case 'git.pr.status':
         return { status: null }
       case 'translation.read':

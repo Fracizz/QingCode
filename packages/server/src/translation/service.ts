@@ -1,11 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { AUTO_TRANSLATION_LANGUAGE, OUTGOING_TRANSLATION_TIMEOUT_MS, translationEnabledFor, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, OUTGOING_TRANSLATION_TIMEOUT_MS, QUESTION_TRANSLATION_METHOD, translationEnabledFor, type QuestionTranslation, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { parseAsyncQuestions } from '../../../codex-client/src/asyncQuestions'
+import { parseUserInputQuestions, questionTranslationTexts, USER_INPUT_METHOD } from '../../../codex-client/src/userInput'
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { TranslationHistory, scopeKey, readJson, saveJson, type TranslationCall } from './history'
 import { configuration, defaults, models, nonNegativeNumber, translate, TranslationError, type TranslationUsage } from './provider'
 import { TitleTranslator } from './titles'
 import { ReplyTranslator } from './replies'
+import { QuestionTranslator } from './questions'
 import { messageBody, protect } from './text'
 
 type State = { config?: TranslationUpdate; overrides: Record<string, boolean>; requests: number; tokens: number; billing: TranslationBilling }
@@ -15,6 +18,7 @@ export class TranslationService {
   readonly history: TranslationHistory
   private titles: TitleTranslator
   private replies = new Map<string, ReplyTranslator>()
+  private questions = new QuestionTranslator()
   private file: string
   private state = emptyState
   private pending = new Map<string, { agent: string; controller: AbortController }>()
@@ -51,12 +55,14 @@ export class TranslationService {
     const config = next.config
     const previous = this.state.config
     if (config !== previous) {
+      const stopIncoming = (agent: string) => !translationEnabledFor(config, agent) || !config?.translateReplies ||
+        config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey
       this.titles.cancelWhere(agent => !translationEnabledFor(config, agent) || !config?.keepTitleLanguage ||
         config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey)
       for (const [agent, replies] of this.replies) {
-        if (!translationEnabledFor(config, agent) || !config?.translateReplies || config.model !== previous?.model ||
-          config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey) replies.cancel()
+        if (stopIncoming(agent)) replies.cancel()
       }
+      this.questions.cancelWhere(stopIncoming)
       for (const [key, agent] of this.skipping) {
         if (!translationEnabledFor(config, agent)) this.skipping.delete(key)
       }
@@ -102,6 +108,7 @@ export class TranslationService {
       if (thread) {
         if (p.enabled === false) {
           this.replies.get(agent)?.cancel(key)
+          this.questions.cancelWhere((_agent, scope) => scope === key)
           this.titles.cancel(key)
         }
         if (p.enabled === null) delete overrides[key]
@@ -113,6 +120,7 @@ export class TranslationService {
     } else if (method === 'translation.clear' && admin) {
       this.titles.cancelWhere(() => true)
       for (const replies of this.replies.values()) replies.cancel()
+      this.questions.cancelWhere(() => true)
       for (const { controller } of this.pending.values()) controller.abort()
       this.skipping.clear()
       fs.rmSync(this.file, { force: true })
@@ -146,7 +154,7 @@ export class TranslationService {
 
   response(agent: string, call: TranslationCall, result: unknown, emit: (msg: Json) => void = () => {}) {
     const key = scopeKey(agent, call.threadId)
-    if (call.method === 'thread/delete') this.replies.get(agent)?.cancel(key)
+    if (call.method === 'thread/delete') this.cancelIncoming(agent, key)
     this.history.response(agent, call, result)
     if (call.method === 'thread/delete' || call.method === 'thread/name/set') return this.titles.remove(key)
     const config = this.state.config
@@ -171,6 +179,41 @@ export class TranslationService {
     if (data.thread) data.thread = decorate(data.thread)
   }
 
+  private cancelIncoming(agent: string, key: string) {
+    this.replies.get(agent)?.cancel(key)
+    this.questions.cancelWhere((_agent, scope) => scope === key)
+  }
+
+  questionRequest(agent: string, msg: Json, publish: (translation: QuestionTranslation) => void) {
+    if (msg.method !== USER_INPUT_METHOD) return
+    const params = asRecord(msg.params)
+    const threadId = scalarText(params?.threadId)
+    const config = this.state.config
+    if (!threadId || !config?.translateReplies) return
+    const key = scopeKey(agent, threadId)
+    if (!this.active(agent, key)) return
+    const texts = questionTranslationTexts(parseUserInputQuestions(params))
+    this.questions.start(agent, key, JSON.stringify([msg.id, params?.itemId]), texts, config, this.usageRecorder(), publish)
+  }
+
+  private translateAsyncQuestions(agent: string, threadId: string, items: unknown[], config: TranslationUpdate, emit: (msg: Json) => void) {
+    if (!threadId) return
+    const key = scopeKey(agent, threadId)
+    if (!this.active(agent, key)) return
+    for (const raw of items) {
+      const item = asRecord(raw)
+      if (item?.type !== 'agentMessage' || !Array.isArray(item.questions) || !item.questions.length || item.qingcodeQuestionTranslation) continue
+      const itemId = scalarText(item.id)
+      if (!itemId) continue
+      const texts = questionTranslationTexts(parseAsyncQuestions(itemId, item.questions))
+      if (this.history.question(key, itemId, texts)) continue
+      this.questions.start(agent, key, itemId, texts, config, this.usageRecorder(), translation => {
+        this.history.putQuestion(key, itemId, texts, translation)
+        if (translation.length) emit({ method: QUESTION_TRANSLATION_METHOD, params: { threadId, itemId, translation } })
+      })
+    }
+  }
+
   notification(agent: string, msg: Json, emit: (msg: Json) => void) {
     this.history.notification(agent, msg)
     const config = this.state.config
@@ -180,7 +223,7 @@ export class TranslationService {
       if (!params || !id) return
       const key = scopeKey(agent, id)
       if (msg.method === 'thread/deleted') {
-        this.replies.get(agent)?.cancel(key)
+        this.cancelIncoming(agent, key)
         return this.titles.remove(key)
       }
       if (config?.keepTitleLanguage && this.active(agent, key) && typeof params.threadName === 'string') {
@@ -190,6 +233,11 @@ export class TranslationService {
       return
     }
     if (!config?.translateReplies || !translationEnabledFor(config, agent)) return
+    if (msg.method === 'item/completed' || msg.method === 'turn/completed') {
+      const params = asRecord(msg.params)
+      const items = msg.method === 'item/completed' ? [params?.item] : asRecord(params?.turn)?.items
+      if (Array.isArray(items)) this.translateAsyncQuestions(agent, scalarText(params?.threadId), items, config, emit)
+    }
     let replies = this.replies.get(agent)
     if (!replies) {
       replies = new ReplyTranslator(this.history, () => this.usageRecorder())

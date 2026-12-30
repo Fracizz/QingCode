@@ -2,6 +2,19 @@ import type { AgentKind } from './messages'
 
 export const REPLY_TRANSLATION_METHOD = 'qingcode/replyTranslation'
 export const OUTGOING_TRANSLATION_METHOD = 'qingcode/outgoingTranslation'
+export const QUESTION_TRANSLATION_METHOD = 'qingcode/questionTranslation'
+
+export type QuestionTranslation = [original: string, translated: string][]
+
+export function parseQuestionTranslation(value: unknown): QuestionTranslation | undefined {
+  if (!Array.isArray(value)) return
+  const pairs: QuestionTranslation = []
+  for (const pair of value) {
+    if (!Array.isArray(pair) || typeof pair[0] !== 'string' || typeof pair[1] !== 'string' || !pair[1].trim()) continue
+    pairs.push([pair[0], pair[1]])
+  }
+  if (pairs.length) return pairs
+}
 
 export const OUTGOING_TRANSLATION_TIMEOUT_MS = 12_000
 export const AUTO_TRANSLATION_LANGUAGE = 'auto-zh-en'

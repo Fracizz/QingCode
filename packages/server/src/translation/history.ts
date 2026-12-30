@@ -2,6 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { asRecord, scalarText, type Json } from '../agentV2'
+import { parseQuestionTranslation, type QuestionTranslation } from '@qn/protocol'
+import { parseAsyncQuestions } from '../../../codex-client/src/asyncQuestions'
+import { questionTranslationTexts } from '../../../codex-client/src/userInput'
 import { stripUserAttachmentNotes } from '../../../codex-client/src/userText'
 
 export type TranslationRow = {
@@ -46,7 +49,8 @@ export function scopeKey(agent: string, thread: string) {
 }
 
 type ReplyRow = { itemId: string; turnId: string; sourceHash: string; translation: string }
-type Thread = { rows: TranslationRow[]; replies: ReplyRow[]; ephemeral?: boolean }
+type QuestionRow = { itemId: string; sourceHash: string; questionTranslation: QuestionTranslation }
+type Thread = { rows: TranslationRow[]; replies: ReplyRow[]; questions: QuestionRow[]; ephemeral?: boolean }
 
 function sourceHash(text: string) {
   return createHash('sha256').update(text.trim()).digest('hex')
@@ -70,7 +74,14 @@ export class TranslationHistory {
     thread = { rows: Array.isArray(rows) ? rows.filter(row => row && typeof row.id === 'string' &&
       typeof row.sent === 'string' && typeof row.original === 'string') : [],
       replies: Array.isArray(rows) ? rows.filter(row => row && typeof row.sourceHash === 'string' &&
-        typeof row.itemId === 'string' && typeof row.turnId === 'string' && typeof row.translation === 'string') : [] }
+        typeof row.itemId === 'string' && typeof row.turnId === 'string' && typeof row.translation === 'string') : [],
+      questions: Array.isArray(rows) ? rows.flatMap(row => {
+        const raw = row?.questionTranslation
+        const questionTranslation = Array.isArray(raw) && !raw.length ? [] : parseQuestionTranslation(raw)
+        return questionTranslation && typeof row.itemId === 'string' && typeof row.sourceHash === 'string'
+          ? [{ itemId: row.itemId, sourceHash: row.sourceHash, questionTranslation }] : []
+      }) : [],
+    }
     this.cache.set(key, thread)
     if (this.cache.size > 32) {
       for (const [old, value] of this.cache) {
@@ -82,7 +93,7 @@ export class TranslationHistory {
 
   private save(key: string, thread: Thread) {
     if (!thread.ephemeral) {
-      saveJson(path.join(this.dir, key + '.json'), [...thread.rows, ...thread.replies])
+      saveJson(path.join(this.dir, key + '.json'), [...thread.rows, ...thread.replies, ...thread.questions])
       this.files.add(key + '.json')
     }
     this.cache.set(key, thread)
@@ -122,6 +133,18 @@ export class TranslationHistory {
     this.save(key, { ...thread, replies: [...thread.replies, row] })
   }
 
+  question(key: string, itemId: string, texts: string[]) {
+    if (!this.files.has(key + '.json') && !this.cache.has(key)) return
+    const hash = sourceHash(JSON.stringify(texts))
+    return this.thread(key).questions.find(row => row.itemId === itemId && row.sourceHash === hash)?.questionTranslation
+  }
+
+  putQuestion(key: string, itemId: string, texts: string[], questionTranslation: QuestionTranslation) {
+    const thread = this.thread(key)
+    const row = { itemId, sourceHash: sourceHash(JSON.stringify(texts)), questionTranslation }
+    this.save(key, { ...thread, questions: [...thread.questions.filter(entry => entry.itemId !== itemId), row] })
+  }
+
   private remove(key: string) {
     this.cache.delete(key)
     if (this.files.has(key + '.json')) {
@@ -136,6 +159,12 @@ export class TranslationHistory {
     if (item?.type === 'agentMessage' && typeof item.text === 'string') {
       const translation = this.reply(key, scalarText(item.id), turnId, item.text)
       if (translation) item.qingcodeReplyTranslation = translation
+      if (Array.isArray(item.questions) && item.questions.length) {
+        const id = scalarText(item.id)
+        const texts = questionTranslationTexts(parseAsyncQuestions(id, item.questions))
+        const question = this.question(key, id, texts)
+        if (question?.length) item.qingcodeQuestionTranslation = question
+      }
       return
     }
     if (item?.type !== 'userMessage' || !Array.isArray(item.content)) return
@@ -195,9 +224,10 @@ export class TranslationHistory {
       const parent = call.method === 'thread/fork' ? this.thread(scopeKey(agent, call.threadId)) : undefined
       const rows = parent?.rows.filter(row => row.confirmed) ?? []
       const replies = parent?.replies ?? []
+      const questions = parent?.questions ?? []
       const last = call.lastTurnId ? rows.findLastIndex(row => row.turnId === call.lastTurnId) : -1
-      if (rows.length || replies.length || call.ephemeral) this.save(key, {
-        replies: replies.slice(),
+      if (rows.length || replies.length || questions.length || call.ephemeral) this.save(key, {
+        replies: replies.slice(), questions: questions.slice(),
         ephemeral: call.ephemeral, rows: last < 0 ? rows.slice() : rows.slice(0, last + 1),
       })
     }

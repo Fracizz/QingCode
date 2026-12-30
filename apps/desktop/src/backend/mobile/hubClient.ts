@@ -139,7 +139,7 @@ export class HubClient {
   async forwardStream(secret: string, stream: string, localPort: number, signal: AbortSignal): Promise<void> {
     const { socket, head } = await this.request('/v1/stream', secret, { body: { stream }, upgrade: true, signal }) as Upgraded
     await new Promise<void>((resolve) => {
-      // 拨号目的地始终是由本机网关返回的 TLS 专用端口。
+      // Always dial the dedicated loopback port returned by the local gateway.
       const local = connectTcp({ host: '127.0.0.1', port: localPort, allowHalfOpen: true })
       const close = () => {
         signal.removeEventListener('abort', close)

@@ -8,6 +8,9 @@ import { friendlyError } from '../state'
 import { Button, Card, Field, Note } from './ui'
 
 export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: boolean; loadError: string | null }) {
+  // Only the login instructions depend on the relay hostname. The gateway
+  // verifies the actual origin and the one-time code.
+  const hub = /^w-[a-f0-9]{32}\./i.test(location.hostname)
   const [code, setCode] = useState('')
   const [imported, setImported] = useState<{ name: string; fingerprint: string } | null>(null)
   const [paste, setPaste] = useState('')
@@ -86,7 +89,9 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
         {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
         {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
           onClose={busy ? undefined : () => { setImported(null); setCode(''); setError(null) }} />}
-        <Field label={t('配对密码')} hint={t('就是你在电脑端「设置 → 远程访问」里设的密码，忘了可以在那里重新设。')}>
+        <Field label={hub ? t('一次性配对码') : t('配对密码')} hint={hub
+          ? t('在电脑端「我的设备 → 网页版访问」点「配对浏览器」，再在下方导入连接信息。')
+          : t('就是你在电脑端「设置 → 远程访问」里设的密码，忘了可以在那里重新设。')}>
           <input className="qn-input" name="code" type="password" autoComplete="off" autoCapitalize="none"
             spellCheck={false} required minLength={6} maxLength={20} disabled={busy} value={code}
             onChange={(event) => { setCode(event.target.value); setError(null) }} />
@@ -96,11 +101,11 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
           {saving ? t('正在登录…') : t('登录')}
         </Button>
       </form>
-      <details className="qn-details mt-2">
+      <details className="qn-details mt-2" open={hub && !imported ? true : undefined}>
         <summary>{t('导入连接信息')}</summary>
         <div className="mb-3 flex flex-wrap gap-2">
-          <Button className="flex-1" disabled={busy} onClick={() => void importFrom(
-            () => getGateway().readClipboard(), t('请手动粘贴'))}>{t('从剪贴板导入')}</Button>
+          {navigator.clipboard && <Button className="flex-1" disabled={busy} onClick={() => void importFrom(
+            () => getGateway().readClipboard(), t('请手动粘贴'))}>{t('从剪贴板导入')}</Button>}
           <input ref={camera} type="file" accept="image/*" hidden onChange={(event) => {
             const file = event.target.files?.[0]
             event.target.value = ''

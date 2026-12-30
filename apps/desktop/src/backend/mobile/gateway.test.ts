@@ -394,6 +394,7 @@ describe('手机网关纯逻辑', () => {
 
   it('server.req 允许文件预览与 PR 查询，拒绝工作区比较和写操作', () => {
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'fs.read' }).ok).toBe(true)
+    expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.workspaceInfo' }).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.pr.status' }).ok).toBe(true)
     for (const method of [
       'git.worktree.landed',
@@ -745,6 +746,14 @@ describe('手机网关 HTTPS 集成', () => {
     const projects = await requestJson('/rpc', 'POST', { method: 'projects.list', params: { targetId: 'local' } }, token)
     expect(projects.status).toBe(200)
     expect((projects.json() as { id: string }[]).map(({ id }) => id)).toEqual(['test-project'])
+
+    const gitInfo = (cwd: string) => requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'local', method: 'git.workspaceInfo', params: { cwd, id: 'ignored' } },
+    }, token)
+    expect((await gitInfo('/project')).status).toBe(200)
+    expect(lastServerReq).toEqual({ targetId: 'local', method: 'git.workspaceInfo', params: { cwd: '/project' } })
+    expect((await gitInfo('/hidden')).status).toBe(403)
+    expect((await gitInfo('/unknown')).status).toBe(403)
 
     const forbiddenMethod = await requestJson(
       '/rpc',

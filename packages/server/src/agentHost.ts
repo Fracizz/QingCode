@@ -4,7 +4,7 @@ import path from 'node:path'
 import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
 import { randomUUID } from 'node:crypto'
 import type { NotificationSnapshot } from '@qn/protocol'
-import { AGENT_CAPABILITIES, OUTGOING_TRANSLATION_METHOD, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, OUTGOING_TRANSLATION_METHOD, QUESTION_TRANSLATION_METHOD, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -557,7 +557,17 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
     const seq = this.buffer.push(msg).seq
     if (kind === 'request') {
-      this.pending.add(msg.id as JsonRpcId, msg, seq)
+      const requestId = msg.id as JsonRpcId
+      this.pending.add(requestId, msg, seq)
+      if (params) this.hub.translation?.questionRequest(this.eventName, msg, translation => {
+        const pending = this.pending.get(requestId)
+        if (!translation.length || pending?.seq !== seq) return
+        // Keep the translated display fields on the pending snapshot for clients that missed the broadcast.
+        pending.msg = { ...msg, params: { ...params, qingcodeQuestionTranslation: translation } }
+        this.emit({ method: QUESTION_TRANSLATION_METHOD, params: {
+          threadId: params.threadId, itemId: params.itemId, requestId, translation,
+        } })
+      })
     }
     this.trackTurn(msg)
     if (

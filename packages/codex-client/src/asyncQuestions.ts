@@ -115,6 +115,7 @@ export function chatQuestions(
       const target = questions.every(({ id }) => accepted.has(id)) ? settling : groups
       target.push({
         key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
+        questionTranslation: item.questionTranslation,
         ...(kept.length ? { retained: {
           queueIds: kept.map(({ id }) => id),
           answers: Object.fromEntries(kept.flatMap(({ replies }) => replies.map(({ questionItemId, answer }) => [questionItemId, answer]))),
@@ -131,6 +132,7 @@ export type QuestionGroup = {
   request?: ApprovalView
   itemId?: string
   questions: UserInputQuestion[]
+  questionTranslation?: Extract<ItemView, { kind: 'agent' }>['questionTranslation']
   submitting?: boolean
   /** 答案停在暂停的队列里，可以修改后重新提交，替换原排队项。 */
   retained?: { queueIds: QueuedAnswer['id'][]; answers: Record<string, string> }

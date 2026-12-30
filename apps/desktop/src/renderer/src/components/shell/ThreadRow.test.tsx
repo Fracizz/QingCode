@@ -841,3 +841,55 @@ it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久
     vi.unstubAllGlobals()
   }
 })
+
+it('shares Git markers across agents and shows the actual checkout on hover and keyboard focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const calls = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    if (!params || !('method' in params) || params.method !== 'git.workspaceInfo') throw new Error('unexpected call')
+    const { cwd } = params.params as { cwd: string }
+    if (cwd === '/plain') return null
+    return cwd === '/repo'
+      ? { root: cwd, branch: 'main', linked: false }
+      : { root: '/other', branch: 'feature/topic', linked: true }
+  })
+  const render = (showGit: boolean) => root.render(<TooltipProvider delayDuration={tooltipDelay}>
+    {(['claude', 'codex', 'pi'] as const).map((agent) => <ThreadRow key={agent} targetId="local"
+      thread={{ agent, id: 'one', cwd: '/other/src', title: agent, preview: 'Example', updatedAt: 0 }}
+      projectCwd="/repo" showGit={showGit} current={false} onActivate={() => {}} />)}
+    {['/repo', '/plain'].map((cwd) => <ThreadRow key={cwd} targetId="local"
+      thread={{ agent: 'codex', id: cwd, cwd, title: cwd, preview: '', updatedAt: 0 }}
+      projectCwd={cwd} showGit={showGit} current={false} onActivate={() => {}} />)}
+  </TooltipProvider>)
+  try {
+    await act(() => render(false))
+    expect(calls).not.toHaveBeenCalled()
+    await act(() => render(true))
+    expect(calls).toHaveBeenCalledTimes(3)
+    expect(host.querySelectorAll('[aria-label="Git 关联工作树"]')).toHaveLength(3)
+    expect(host.querySelectorAll('[aria-label="Git 仓库"]')).toHaveLength(1)
+    expect(host.textContent).not.toContain('feature/topic')
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+    const linked = host.querySelector('button')!
+    await act(() => {
+      linked.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }))
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(tooltip()).toContain('feature/topic')
+    expect(tooltip()).toContain('/other')
+    expect(tooltip()).toContain('Example')
+    await act(() => host.querySelector('[aria-label="Git 仓库"]')!.closest('button')!.focus())
+    expect(tooltip()).toContain('main')
+    expect(tooltip()).toContain('/repo')
+    await act(() => render(false))
+    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    calls.mockRestore()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})

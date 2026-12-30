@@ -30,7 +30,13 @@ The node stores the original and sent preview lines and the automatic title mapp
 
 **Translate agent replies** is off by default. Enable it under **Settings → Message translation** and save. The node and conversation switches must also be on. The original streams immediately. On successful turn completion the node sends the final assistant message to the same translation provider, targeting Simplified Chinese regardless of the outgoing language. The provider can charge for these requests. Code blocks and recognized literals are masked. The node skips apparent Chinese replies, tool results, reasoning and interrupted turns. Detection is heuristic.
 
-Desktop and mobile display the translation by default. **View original** and **View translation** switch locally. Copy and quote use the displayed text. Failure leaves the original visible. A separate notification updates the reply without changing the turn status. Native history and model context retain the original. Saved translations remain available when the switch is off. Loading history never submits an API request.
+Desktop main and side chats and mobile display the translation by default. The translation icon next to Copy switches between **View original** and **View translation**. Copy and quote use the displayed text. Failure leaves the original visible. A separate notification updates the reply without changing the turn status. Native history and model context retain the original. Saved translations remain available when the switch is off. Loading history never submits an API request.
+
+## Agent questions
+
+**Translate agent replies** also translates structured questions from Codex, Claude SDK and pi, including Codex's asynchronous questions. Questions can be read and answered as soon as they arrive. The node batches headings, prompts, choice labels and descriptions into one request per question group. Code and recognized literals are masked. Secret fields, prefilled values, user answers, option previews and MCP elicitation forms are excluded.
+
+The question card switches to Simplified Chinese when the translation is ready. Use the translation icon beside **View context** to switch languages. Selected options, typed answers and the current page are preserved when the language changes. Answers use the original question identity and option labels. If the translation fails, the original question stays available. Reconnecting can restore a translated pending request, and the node saves translations for asynchronous questions with the message translation history.
 
 ## Delivery and history
 
@@ -50,3 +56,4 @@ Desktop and mobile display the translation by default. **View original** and **V
 4. Verify preview restoration, delayed generated titles, independent switches, rename during translation and cached titles after restart on desktop and mobile.
 5. Run `pnpm check`, `pnpm --filter @qn/server build` and `pnpm --filter @qn/mobile build:web`. Use local mock APIs for automation. Verify real providers and installed clients separately.
 6. Check the borderless translation settings in Chinese and English, including keyboard focus. Verify that a new node profile defaults to auto-detection, messages translate in both directions, and an existing fixed-language profile retains its selection.
+7. Verify question translation in desktop main and side chats and on mobile. Select an option before the translation arrives, switch languages and submit. Confirm the Agent receives the original values. Reconnect with a pending question and reopen a Codex chat with a saved asynchronous question. Verify failures still let the user answer.

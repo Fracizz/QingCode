@@ -33,6 +33,13 @@ export type UserInputQuestion = {
   localizedOptions?: boolean
 }
 
+export function questionTranslationTexts(questions: readonly UserInputQuestion[]): string[] {
+  return [...new Set(questions.flatMap(question => question.isSecret ? [] : [
+    question.header, question.question,
+    ...question.options.flatMap(option => [question.localizedOptions ? '' : option.label, option.description]),
+  ]).filter(text => text.trim()))]
+}
+
 type JsonRecord = Record<string, unknown>
 
 const asRecord = (value: unknown): JsonRecord | null =>

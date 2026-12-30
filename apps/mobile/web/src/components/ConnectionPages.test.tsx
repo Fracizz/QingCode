@@ -6,6 +6,7 @@ import * as browserQr from '../browserQr'
 import * as client from '../client'
 import { useApp } from '../store'
 import { useToasts } from '../toast'
+import { BrowserLoginForm } from './BrowserLoginForm'
 import { ConnectionFormPage, ConnectionsPage } from './ConnectionPages'
 
 const link = `qingcode-next://pair?v=1&host=192.168.1.2&port=38500&fp=${'a'.repeat(64)}&code=secret123&name=Work%20PC`
@@ -145,4 +146,16 @@ it('添加连接时粘贴 Hub 登录码会说明用法并清空凭据，Hub 配�
   expect(host.querySelector('input[type="password"]')).toBeNull()
   expect(host.textContent).toContain('仅可使用一次')
   expect(button('配对并保存')).toBeTruthy()
+})
+
+it('opens one-time pairing import only on a Hub browser host', async () => {
+  vi.stubGlobal('location', { hostname: 'w-' + 'a'.repeat(32) + '.relay.example.test' })
+  await act(() => root.render(<BrowserLoginForm needsRepair={false} loadError={null} />))
+  expect(host.querySelector('details')?.open).toBe(true)
+  expect(host.textContent).toContain('配对浏览器')
+  expect(host.textContent).not.toContain('配对密码')
+  vi.stubGlobal('location', { hostname: '192.168.1.1' })
+  await act(() => root.render(<BrowserLoginForm key="lan" needsRepair={false} loadError={null} />))
+  expect(host.querySelector('details')?.open).toBe(false)
+  expect(host.textContent).toContain('配对密码')
 })
