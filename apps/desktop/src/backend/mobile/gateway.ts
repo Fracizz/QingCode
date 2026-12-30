@@ -199,8 +199,7 @@ export class MobileGateway {
     return this.hub?.web ?? null
   }
 
-  // 公网隧道使用独立的回环监听。不能根据请求头或回环地址推断来源，
-  // 否则局域网密码、明文 HTTP 和浏览器入口会一并向公网开放。
+  // Keep Hub traffic on its own loopback listener, separate from LAN pairing.
   async openHubListener(certificate: MobileCertificate, device?: HubDevice): Promise<number> {
     if (this.hub?.fingerprint === certificate.fingerprint && this.hub.listener.port) {
       return this.hub.listener.port
@@ -215,7 +214,9 @@ export class MobileGateway {
     this.attachExtension(https)
     https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
     if (web?.context) https.addContext(new URL(web.status.origin).hostname, web.context)
-    const listener = new MobileGatewayListener(createHttpServer(), https, () => false)
+    const http = createHttpServer((req, res) => { void this.handle(req, res, 'hub') })
+    http.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
+    const listener = new MobileGatewayListener(http, https, () => !!web)
     try {
       await listener.listen(0, '127.0.0.1')
       if (!listener.port) throw new Error('Hub gateway unavailable')
@@ -240,10 +241,10 @@ export class MobileGateway {
     const hub = this.hub
     if (!hub) return
     this.hub = null
-    if (hub.web?.ready) {
-      this.events.closeBrowser(hub.web.origin)
-      this.downloads.closeOrigin(hub.web.origin)
-      this.workbench?.closeOrigin(hub.web.origin)
+    for (const origin of hub.web ? new Set([hub.web.origin, hub.web.httpOrigin, hub.web.proxyOrigin]) : []) {
+      this.events.closeBrowser(origin)
+      this.downloads.closeOrigin(origin)
+      this.workbench?.closeOrigin(origin)
     }
     this.hubCode = null
     this.clearIfIdle()
@@ -374,14 +375,21 @@ export class MobileGateway {
 
   private isHubBrowser(req: IncomingMessage): boolean {
     const web = this.hub?.web
-    return isHubRequest(req) && !!web?.ready &&
-      (req.socket as TLSSocket).servername === new URL(web.origin).hostname
+    if (!isHubRequest(req)) return false
+    const socket = req.socket as TLSSocket
+    return !socket.encrypted || (!!web && socket.servername === new URL(web.origin).hostname)
   }
 
   private webRequestOrigin(req: IncomingMessage, httpListener: boolean): string | null {
     if (isHubRequest(req)) {
       const web = this.hub?.web
-      return web && this.isHubBrowser(req) && webHostMatches(req, web.origin) ? web.origin : null
+      if (!web || !this.isHubBrowser(req)) return null
+      if ((req.socket as TLSSocket).encrypted) {
+        return web.origin.startsWith('https:') && webHostMatches(req, web.origin) ? web.origin : null
+      }
+      // A proxy preserves the device host and supplies the external scheme.
+      const origin = req.headers['x-forwarded-proto'] === 'https' ? web.proxyOrigin : web.httpOrigin
+      return webHostMatches(req, origin) ? origin : null
     }
     if (!httpListener) return webHostMatches(req, this.webOrigin) ? this.webOrigin : null
     const port = this.boundPort
@@ -433,7 +441,7 @@ export class MobileGateway {
     if ((path === '/web/events' || ticket) && req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
 
     const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
     if (this.webRequestOrigin(req, httpListener) !== origin) return sendError(res, 404, 'not_found', '手机网关路由不存在')
     // 标签页可能看到另一个标签页换发的 Cookie。旧会话的 RPC 不能借用新授权。
     const openingSession = path === '/web/session' && req.method === 'GET'
@@ -441,7 +449,7 @@ export class MobileGateway {
       req.resume()
       return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint, origin))
+    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint, origin, hub))
     if (path === '/web/session') {
       await this.options.devices.revoke(device.id)
       this.disconnectDevice(device.id)
@@ -473,12 +481,12 @@ export class MobileGateway {
       if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
       if (req.headers.origin !== origin) return reject(403)
       const token = readWebCookie(req, origin)
-      const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+      const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
       if (socket.destroyed) return
       if (this.webRequestOrigin(req, source === 'http') !== origin) return reject(404)
       // 浏览器的 WebSocket 不能带自定义请求头，设备 ID 放在查询参数里核对。
       if (!device || searchParams.get('device') !== device.id) return reject(401)
-      if (this.workbenchAccess(device, origin) !== 'ready') return reject(403)
+      if (this.workbenchAccess(device, origin, isHubRequest(req)) !== 'ready') return reject(403)
       const status = this.workbench.openSocket(req, socket, { deviceId: device.id, origin }, searchParams)
       if (status) reject(status)
     } catch {
@@ -486,9 +494,9 @@ export class MobileGateway {
     }
   }
 
-  private workbenchAccess(device: MobileDevice, origin: string): WorkbenchAccess {
+  private workbenchAccess(device: MobileDevice, origin: string, hub: boolean): WorkbenchAccess {
     if (!device.workbench) return 'denied'
-    return isSecureWebOrigin(origin) ? 'ready' : 'insecure'
+    return hub || isSecureWebOrigin(origin) ? 'ready' : 'insecure'
   }
 
   private async handleWorkbench(req: IncomingMessage, res: ServerResponse, path: string, origin: string): Promise<void> {
@@ -509,12 +517,12 @@ export class MobileGateway {
       return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
     }
     const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), undefined, true) : null
     if (!device || (!page && req.headers['x-qingcode-device'] !== device.id)) {
       req.resume()
       return page ? backToMobile() : sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (this.workbenchAccess(device, origin) !== 'ready') {
+    if (this.workbenchAccess(device, origin, isHubRequest(req)) !== 'ready') {
       req.resume()
       return page ? backToMobile() : sendError(res, 403, 'forbidden', '这台设备未获准使用完整工作台')
     }
@@ -531,14 +539,14 @@ export class MobileGateway {
     workbench.openEvents(res, owner, new URL(req.url ?? '/', 'http://localhost').searchParams)
   }
 
-  private webSession(device: MobileDevice, fingerprint: string, origin: string) {
+  private webSession(device: MobileDevice, fingerprint: string, origin: string, hub: boolean) {
     return {
       id: device.id,
       desktopName: this.options.desktopName,
       version: this.options.version,
       fingerprint,
       createdAt: device.pairedAt,
-      ...(this.workbench?.available ? { workbench: this.workbenchAccess(device, origin) } : {}),
+      ...(this.workbench?.available ? { workbench: this.workbenchAccess(device, origin, hub) } : {}),
     }
   }
 
@@ -605,8 +613,8 @@ export class MobileGateway {
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
     if (hub) this.hubCode = null
     this.failures.delete(ip)
-    const created = await this.options.devices.add({ name: body.deviceName, ip, now })
-    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin), { 'Set-Cookie': webCookie(created.token, origin) })
+    const created = await this.options.devices.add({ name: body.deviceName, ip, now, browser: !!origin })
+    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin, hub), { 'Set-Cookie': webCookie(created.token, origin) })
     return sendJson(res, 200, {
       token: created.token,
       desktopName: this.options.desktopName,

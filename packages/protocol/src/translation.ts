@@ -4,6 +4,7 @@ export const REPLY_TRANSLATION_METHOD = 'qingcode/replyTranslation'
 export const OUTGOING_TRANSLATION_METHOD = 'qingcode/outgoingTranslation'
 
 export const OUTGOING_TRANSLATION_TIMEOUT_MS = 12_000
+export const AUTO_TRANSLATION_LANGUAGE = 'auto-zh-en'
 
 export type TranslationConfig = {
   enabledAgents?: AgentKind[]
@@ -31,6 +32,7 @@ export type TranslationSettings = TranslationConfig & {
   skipNext: boolean
   hasKey: boolean
   canConfigure: boolean
+  supportsAutomaticLanguage?: boolean
   override: boolean | null
   active: boolean
   pending: boolean

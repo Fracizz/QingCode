@@ -222,6 +222,7 @@ export type MobileSettingsInput = {
   publicAddresses?: string[]
 }
 export type MobileDevice = {
+  browser?: boolean
   id: string
   name: string
   pairedAt: number
@@ -236,6 +237,7 @@ export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
 export type MobileRegenerateResult = { fingerprint: string }
 export type HubDevice = {
+  webHttp?: boolean
   user?: string
   id: string
   name: string
@@ -246,7 +248,7 @@ export type HubDevice = {
   lastSeenAt: number
   bytes: number
 }
-export type HubWebStatus = { origin: string; certFile: string; keyFile: string; ready: boolean }
+export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin: string }
 export type HubStatus = {
   web?: HubWebStatus
   endpoint?: string

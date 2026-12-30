@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { isAgentKind, isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationUpdate } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, isAgentKind, isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationUpdate } from '@qn/protocol'
 import { asRecord, scalarText, type Json } from '../agentV2'
 
 export class TranslationError extends Error {}
@@ -12,7 +12,8 @@ export type TranslationUsage = { tokens: number; chargedUsd?: number; goAllowanc
 
 export const defaults: TranslationUpdate = {
   enabledAgents: ['codex', 'claude', 'pi'],
-  baseUrl: OPENCODE_GO_BASE, model: 'deepseek-v4.1-flash', language: 'English', keepTitleLanguage: true, translateReplies: false, enabled: false,
+  baseUrl: OPENCODE_GO_BASE, model: 'deepseek-v4.1-flash', language: AUTO_TRANSLATION_LANGUAGE,
+  keepTitleLanguage: true, translateReplies: false, enabled: false,
 }
 
 export function configuration(p: Json, saved: TranslationUpdate): TranslationUpdate {
@@ -86,11 +87,16 @@ const testSession = randomUUID().replaceAll('-', '')
 
 export async function translate(config: TranslationUpdate, text: string, signal: AbortSignal,
   onUsage: (usage: TranslationUsage) => void, session = testSession, kind: 'message' | 'reply' | 'title' | ((language: string) => void) = 'message') {
-  const instruction = kind === 'title'
-    ? 'Translate this short conversation title to ' + config.language + '. Return one concise line.'
-    : kind === 'reply'
-      ? 'Translate this coding assistant reply to Simplified Chinese. Preserve Markdown formatting and link destinations.'
-      : 'Translate the user message to ' + config.language + ' for a coding assistant.'
+  let instruction: string
+  if (kind === 'title') {
+    instruction = 'Translate this short conversation title to ' + config.language + '. Return one concise line.'
+  } else if (kind === 'reply') {
+    instruction = 'Translate this coding assistant reply to Simplified Chinese. Preserve Markdown formatting and link destinations.'
+  } else if (config.language === AUTO_TRANSLATION_LANGUAGE) {
+    instruction = 'Detect the primary language of the user’s prose, ignoring protected placeholders. Translate Chinese to English and English to Simplified Chinese. If the primary language is something else or unclear, return the text unchanged.'
+  } else {
+    instruction = 'Translate the user message to ' + config.language + ' for a coding assistant.'
+  }
   const data = await request(config, config.baseUrl + '/chat/completions', signal, {
     model: config.model, stream: false,
     messages: [

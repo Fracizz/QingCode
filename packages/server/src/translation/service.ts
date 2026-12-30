@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { OUTGOING_TRANSLATION_TIMEOUT_MS, translationEnabledFor, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, OUTGOING_TRANSLATION_TIMEOUT_MS, translationEnabledFor, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { TranslationHistory, scopeKey, readJson, saveJson, type TranslationCall } from './history'
 import { configuration, defaults, models, nonNegativeNumber, translate, TranslationError, type TranslationUsage } from './provider'
@@ -125,8 +125,9 @@ export class TranslationService {
       const next = configuration(method === 'translation.models' ? { ...p, model: 'list' } : p, this.state.config ?? defaults)
       if (method === 'translation.models') return models(next)
       if (method === 'translation.test') {
-        // i18n-ignore: fixed Chinese translation sample
-        return translate(next, '检查登录页面，暂时不要修改代码。', AbortSignal.timeout(10000), this.usageRecorder())
+        const sample = next.language === 'Simplified Chinese' ? 'Check the login page. Do not modify the code yet.'
+          : '检查登录页面，暂时不要修改代码。' // i18n-ignore: fixed translation sample
+        return translate(next, sample, AbortSignal.timeout(10000), this.usageRecorder())
       }
       if (method !== 'translation.configure') throw new TranslationError('无效的翻译选项')
       this.update({ ...this.state, config: next })
@@ -135,7 +136,7 @@ export class TranslationService {
     const { config, overrides, requests, tokens, billing } = this.state
     const { apiKey, ...visible } = config ?? defaults
     const override = thread ? overrides[key] ?? null : null
-    return { ...visible, override, configured: !!config, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin,
+    return { ...visible, override, configured: !!config, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin, supportsAutomaticLanguage: true,
       active: this.active(agent, key), pending: this.pending.has(key), requests, tokens, billing }
   }
 
@@ -232,7 +233,7 @@ export class TranslationService {
         const result = await translate(config, masked.masked, controller.signal, this.usageRecorder(), key, detect)
         controller.signal.throwIfAborted()
         const sent = masked.restore(result)
-        if (sent === source.body) return params
+        if (sent === source.body || (config.language === AUTO_TRANSLATION_LANGUAGE && sent.trim() === source.body.trim())) return params
         row = { id, original: source.body, sent, model: config.model, language: config.language }
         this.history.put(key, row)
       }

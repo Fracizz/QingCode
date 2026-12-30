@@ -2,8 +2,10 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { OPENCODE_BASE, type TranslationSettings } from '@qn/protocol'
-import { TranslationAction, TranslationButton } from './Translation'
+import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, type TranslationSettings } from '@qn/protocol'
+import { addEnglishMessages, setLocale } from '@qn/codex-client'
+import sharedEnglish from '../../../../../../packages/codex-client/src/i18n/shared.en'
+import { TranslationAction, TranslationButton, translationLanguageLabel } from './Translation'
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
 afterEach(() => vi.unstubAllGlobals())
@@ -70,7 +72,7 @@ it('opens and copies the stored translation without another request', async () =
   try {
     act(() => root.render(<TranslationAction value={{ text: 'real prompt', language: 'English', model: 'm' }} copy={copy} />))
     const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="查看译文"]')!
-    const dialog = () => document.querySelector('[role="dialog"][aria-label="译文 · English"]')
+    const dialog = () => document.querySelector('[role="dialog"][aria-label="译文 · 英语"]')
     expect(trigger.textContent).toBe('')
     expect(dialog()).toBeNull()
     await act(async () => trigger.click())
@@ -86,6 +88,30 @@ it('opens and copies the stored translation without another request', async () =
   } finally {
     await act(() => root.unmount())
     host.remove()
+  }
+})
+
+it.each([
+  ['zh', '自动检测 · 中英互译', '发送时自动中英互译'],
+  ['en', 'Auto-detect · Chinese ↔ English', 'Automatically translate between Chinese and English on send'],
+] as const)('localizes the automatic mode label and composer action in %s', async (locale, language, action) => {
+  addEnglishMessages(sharedEnglish)
+  setLocale(locale)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const request = async () => ({ ...settings, active: true, language: AUTO_TRANSLATION_LANGUAGE })
+  try {
+    expect(translationLanguageLabel(AUTO_TRANSLATION_LANGUAGE)).toBe(language)
+    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId: 'sample' }}
+      request={request} subscribe={() => () => {}} dialog={body => <div>{body}</div>} />))
+    const trigger = host.querySelector('button')!
+    expect(trigger.getAttribute('aria-label')).toBe(action)
+    await act(async () => trigger.click())
+    expect(host.textContent).toContain(language)
+    expect(host.textContent).not.toContain(AUTO_TRANSLATION_LANGUAGE)
+  } finally {
+    await act(async () => root.unmount())
+    setLocale('zh')
   }
 })
 

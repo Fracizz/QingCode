@@ -1,4 +1,4 @@
-import { TranslationDetail, TranslationProgress } from '../../../../desktop/src/renderer/src/components/Translation'
+import { TranslationDetail, TranslationProgress, translationLanguageLabel } from '../../../../desktop/src/renderer/src/components/Translation'
 import { copyWithFeedback } from '../clipboard'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
@@ -276,7 +276,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           )}
         </div>
       )}
-      {translation && translationOpen && <Dialog title={t('译文 · {language}', { language: translation.language })}
+      {translation && translationOpen && <Dialog title={t('译文 · {language}', { language: translationLanguageLabel(translation.language) })}
         onClose={() => setTranslationOpen(false)}>
         <TranslationDetail value={translation} copy={(text, from) => copyWithFeedback(text, { from })} />
       </Dialog>}

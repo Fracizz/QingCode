@@ -1,7 +1,7 @@
 import { Check, Copy, Languages, LoaderCircle } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { t, translateMessage, translationEnabledFor, type ItemView } from '@qn/codex-client'
-import type { TranslationMethod, TranslationScope, TranslationSettings } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, type TranslationMethod, type TranslationScope, type TranslationSettings } from '@qn/protocol'
 import { PopoverContent, PopoverRoot, PopoverTrigger } from './primitives'
 import { ThinkingIndicator } from './ThinkingIndicator'
 import { TurnElapsed } from './TurnElapsed'
@@ -18,6 +18,13 @@ type Props = {
 }
 
 const action = 'qn-button-subtle flex items-center justify-center gap-1'
+
+export function translationLanguageLabel(language: string) {
+  if (language === AUTO_TRANSLATION_LANGUAGE) return t('自动检测 · 中英互译')
+  if (language === 'English') return t('英语')
+  if (language === 'Simplified Chinese') return t('简体中文')
+  return language
+}
 
 export function TranslationButton({ scope, request, subscribe, dialog, mobile, onConfigure }: Props) {
   const [settings, set] = useState<TranslationSettings>()
@@ -64,8 +71,11 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
     } finally { wait(undefined) }
   }
   const progress = (method: typeof busy) => busy === method && <LoaderCircle aria-hidden size={14} className="animate-spin" />
+  const automatic = settings.language === AUTO_TRANSLATION_LANGUAGE
+  const language = translationLanguageLabel(settings.language)
+  const enabledLabel = automatic ? t('发送时自动中英互译') : t('发送时翻译为{language}', { language })
   const label = settings.skipNext ? t('下一条发原文') : settings.pending ? t('正在翻译…') : settings.active
-    ? t('发送时翻译为{language}', { language: settings.language }) : t('消息翻译')
+    ? enabledLabel : t('消息翻译')
   const configure = settings.canConfigure && !mobile ? onConfigure : undefined
   const shortcut = configure && !scope.threadId ? configure : undefined
   return <>
@@ -75,11 +85,11 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       onClick={shortcut ?? (() => show(true))}>
       <Languages size={16} aria-hidden />
       {settings.skipNext && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-qn-warn forced-colors:outline" />}
-      {!mobile && settings.active && !settings.skipNext && <span className="max-w-16 truncate text-xs">{settings.language}</span>}
+      {!mobile && settings.active && !settings.skipNext && <span className="max-w-16 truncate text-xs">{automatic ? t('自动') : language}</span>}
     </button>
     {open && dialog(<div className="qn-translation flex min-w-0 flex-col gap-3 whitespace-normal text-sm text-qn-text">
       <p className="text-qn-muted">{t('开启后，节点会把新消息正文发给翻译服务。历史消息和附件不会随请求上传。')}</p>
-      <p className="break-all">{settings.model + ' · ' + settings.language}</p>
+      <p className="wrap-anywhere">{settings.model + ' · ' + language}</p>
       <p className="text-xs text-qn-muted">{t('节点已翻译 {count} 次，共 {tokens} tokens', { count: settings.requests, tokens: settings.tokens })}</p>
       {settings.pending && <button type="button" className={action} disabled={!!busy}
         onClick={() => void run('translation.cancel')}>{progress('translation.cancel')}{t('取消翻译')}</button>}
@@ -116,7 +126,7 @@ export function TranslationProgress({ since }: { since: number }) {
 
 export function TranslationAction({ value, copy }: DetailProps) {
   const label = t('查看译文')
-  const title = t('译文 · {language}', { language: value.language })
+  const title = t('译文 · {language}', { language: translationLanguageLabel(value.language) })
   return <PopoverRoot>
     <PopoverTrigger asChild>
       <IconButton label={label} tooltip={false} data-qn-tip={label} size="sm" className="data-[state=open]:bg-qn-hover">

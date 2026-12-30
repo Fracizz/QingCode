@@ -649,7 +649,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       {joined && (
         <Disclosure title={t('账户管理')}>
           {ready && (
-            <section className="space-y-2" aria-label={t('恢复码')}>
+            <section className="space-y-2 ps-5" aria-label={t('恢复码')}>
               <h3 className="text-ui font-medium text-qn-text">{t('恢复码')}</h3>
               <p className="text-ui-sm text-qn-muted">{t('账户里的电脑都损坏或丢失时，用它在新电脑上找回账户。平时添加电脑不需要它。持有恢复码的人可以访问全部设备，请离线保存。')}</p>
               {recovery ? (
@@ -667,7 +667,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                 onClick={() => void perform(async () => setRecovery((await call('account.recoveryCode')).code))}>{t('显示恢复码')}</button>}
             </section>
           )}
-          <section className="space-y-2" aria-label={t('退出账户')}>
+          <section className="space-y-2 ps-5" aria-label={t('退出账户')}>
             <p className="text-ui-sm text-qn-muted">
               {onlyComputer
                 ? t('这是账户里唯一的电脑。退出后没有保存恢复码的话，将无法再管理这个账户。')

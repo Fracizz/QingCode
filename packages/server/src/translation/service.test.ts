@@ -1,4 +1,4 @@
-import { OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, OPENCODE_BASE, OPENCODE_GO_BASE, OUTGOING_TRANSLATION_METHOD } from '@qn/protocol'
 import fs from 'node:fs'
 import { createServer } from 'node:http'
 import os from 'node:os'
@@ -20,7 +20,7 @@ const id = '19503c34-9026-4545-8319-45ca33fa8737'
 const scope = { threadId: 'thread', agent: 'codex' }
 const input = [{ type: 'text', text: '检查文件 src/index.ts', text_elements: [] }, { type: 'image', url: 'data:image/png;base64,abc' }]
 const send = { id: 1, method: 'turn/start', params: { threadId: scope.threadId, clientUserMessageId: id, input } }
-const config = { ...defaults, enabled: true, apiKey: 'test-key' }
+const config = { ...defaults, language: 'English', enabled: true, apiKey: 'test-key' }
 const messages: string[] = []
 const reply = (content: string, usage: Record<string, unknown> = {}) => Response.json({
   choices: [{ message: { content }, finish_reason: 'stop' }], usage: { total_tokens: 20, ...usage },
@@ -124,6 +124,48 @@ it('keeps translation off by default and bypasses controls, quotes and literal b
   expect(masked.masked).not.toContain('继续')
   expect(() => masked.restore('Bad')).toThrow()
   expect(masked.restore(masked.masked)).toBe('不要改「继续」按钮和 https://example.org')
+})
+
+it('defaults to automatic Chinese and English and keeps a saved fixed target across restarts', async () => {
+  expect(await service.request('translation.read', 'codex', scope, true)).toMatchObject({
+    enabled: false, language: AUTO_TRANSLATION_LANGUAGE, supportsAutomaticLanguage: true,
+  })
+  await service.request('translation.configure', 'codex', config, true)
+  service = new TranslationService(root)
+  expect(await service.request('translation.read', 'codex', scope, true)).toMatchObject({ language: 'English' })
+})
+
+it.each([
+  ['检查', 'Check'],
+  ['Check', '检查'],
+  ['  Vérifiez', '  Vérifiez'],
+])('uses automatic language detection for %s while protecting literals', async (original, translated) => {
+  await service.request('translation.configure', 'codex', { ...config, language: AUTO_TRANSLATION_LANGUAGE }, true)
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const [system, user] = JSON.parse(String(init.body)).messages
+    expect(system.content).toContain('Translate Chinese to English and English to Simplified Chinese')
+    expect(system.content).toContain('return the text unchanged')
+    expect(user.content).not.toContain('src/index.ts')
+    return reply(user.content.replace(original, translated))
+  })
+  vi.stubGlobal('fetch', fetch)
+  const params = { input: [{ type: 'text', text: `${original} src/index.ts` }] }
+  const result = await service.prepare('codex', { method: 'turn/start', threadId: scope.threadId, id }, params)
+  expect(result?.input).toEqual([{ type: 'text', text: `${translated} src/index.ts` }])
+  expect(fetch).toHaveBeenCalledOnce()
+  if (translated === original) expect(result).toBe(params)
+})
+
+it('tests a fixed Chinese target with an English sample', async () => {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const [system, user] = JSON.parse(String(init.body)).messages
+    expect(system.content).toContain('to Simplified Chinese')
+    expect(user.content).toContain('Check the login page')
+    return reply('检查登录页面')
+  })
+  vi.stubGlobal('fetch', fetch)
+  await expect(service.request('translation.test', 'codex', { ...config, language: 'Simplified Chinese' }, true)).resolves.toBe('检查登录页面')
+  expect(fetch).toHaveBeenCalledOnce()
 })
 
 it('rejects bad provider responses without submitting and allows a retry with the same id', async () => {

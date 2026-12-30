@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { agentLabel, getLocale, t, translateMessage } from '@qn/codex-client'
-import { isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationRequest, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { AUTO_TRANSLATION_LANGUAGE, isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationRequest, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
 import { AgentIcon } from '../../components/AgentIcon'
 import { SearchSelect } from '../../components/SearchSelect'
+import { translationLanguageLabel } from '../../components/Translation'
+import { Select } from '../../components/primitives'
 import { Spinner } from '../../components/ui'
 import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
@@ -16,6 +18,7 @@ type Action = 'translation.models' | 'translation.test' | 'translation.configure
 const scope = { agent: 'codex' } as const
 const width = 'sm:w-[min(58%,24rem)]'
 const button = 'qn-button-subtle inline-flex shrink-0 items-center gap-1.5'
+const inputClass = 'qn-input qn-translation-input'
 
 function request<M extends Action | 'translation.read'>(targetId: string, method: M, params: TranslationRequest[M]['params']) {
   return call('server.req', { targetId, method, params }) as Promise<TranslationRequest[M]['result']>
@@ -96,6 +99,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
   onSaved: (value: TranslationSettings) => void
 }) {
   const [edited, setEdited] = useState<TranslationUpdate>()
+  const [useCustomLanguage, setUseCustomLanguage] = useState<boolean>()
   const { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage = true } = settings
   const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, enabledAgents, keepTitleLanguage }
   const [models, setModels] = useState<string[]>()
@@ -104,6 +108,9 @@ function ProfileForm({ targetId, settings, onSaved }: {
   const [result, setResult] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const preset = isOpenCodeTranslation(draft.baseUrl)
+  const languages = settings.supportsAutomaticLanguage
+    ? [AUTO_TRANSLATION_LANGUAGE, 'English', 'Simplified Chinese'] : ['English', 'Simplified Chinese']
+  const customLanguage = useCustomLanguage ?? !languages.includes(draft.language)
   const keepKey = settings.hasKey && (draft.baseUrl === settings.baseUrl || (preset && isOpenCodeTranslation(settings.baseUrl)))
   const change = (patch: Partial<TranslationUpdate>) => {
     if ('baseUrl' in patch || 'apiKey' in patch) setModels(undefined)
@@ -132,6 +139,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
           : await request(targetId, action, { ...scope, ...draft })
         onSaved(saved)
         setEdited(undefined)
+        setUseCustomLanguage(undefined)
         setModels(undefined)
         setResult(clear ? t('已清除翻译配置，历史译文已保留。') : t('翻译设置已保存。'))
       }
@@ -189,11 +197,11 @@ function ProfileForm({ targetId, settings, onSaved }: {
     </SettingRow>}
     <BillingRow billing={settings.billing} requests={settings.requests} />
     {!preset && <SettingRow title="API Base URL" controlClassName={width}>
-      <input className="qn-input" aria-label="API Base URL" value={draft.baseUrl} placeholder="https://…/v1"
+      <input className={inputClass} aria-label="API Base URL" value={draft.baseUrl} placeholder="https://…/v1"
         onChange={e => change({ baseUrl: e.target.value, apiKey: undefined })} />
     </SettingRow>}
     <SettingRow title="API Key" description={t('密钥以明文保存在目标机的翻译配置文件中。请使用独立密钥。')} controlClassName={width}>
-      <input type="password" autoComplete="new-password" className="qn-input" aria-label="API Key"
+      <input type="password" autoComplete="new-password" className={inputClass} aria-label="API Key"
         placeholder={keepKey ? t('已配置，留空保留') : t('按服务商要求填写')}
         value={draft.apiKey ?? ''} onChange={e => change({ apiKey: e.target.value || undefined })} />
     </SettingRow>
@@ -202,14 +210,27 @@ function ProfileForm({ targetId, settings, onSaved }: {
         {models ? <SearchSelect defaultOpen label={t('翻译模型')} value={draft.model} disabled={!!busy}
           options={models.map(value => ({ value, label: value }))} onValueChange={model => change({ model })}
           searchLabel={t('搜索模型')} searchPlaceholder={t('搜索模型…')} emptyText={t('没有匹配的模型')}
-          contentClassName="min-w-64" /> : <input className="qn-input" aria-label={t('翻译模型')}
+          contentClassName="min-w-64" /> : <input className={inputClass} aria-label={t('翻译模型')}
           value={draft.model} onChange={e => change({ model: e.target.value })} />}
         {models ? <button type="button" className={button} onClick={() => setModels(undefined)}>{t('手动输入')}</button>
           : actionButton('translation.models', t('获取模型'))}
       </div>
     </SettingRow>
-    <SettingRow title={t('目标语言')} controlClassName={width}>
-      <input className="qn-input" aria-label={t('目标语言')} value={draft.language} onChange={e => change({ language: e.target.value })} />
+    <SettingRow title={t('目标语言')} controlClassName={width}
+      description={!settings.supportsAutomaticLanguage ? t('更新目标机服务后可使用自动中英互译。')
+        : draft.language === AUTO_TRANSLATION_LANGUAGE ? t('发送时，中文译成英语，英语译成简体中文。') : undefined}>
+      <div className="grid w-full gap-2">
+        <Select aria-label={t('目标语言')} value={customLanguage ? 'custom' : draft.language} disabled={!!busy}
+          options={[
+            ...languages.map(value => ({ value, label: translationLanguageLabel(value) })),
+            { value: 'custom', label: t('其他语言') },
+          ]} onValueChange={value => {
+            setUseCustomLanguage(value === 'custom')
+            change({ language: value === 'custom' ? '' : value })
+          }} />
+        {customLanguage && <input className={inputClass} aria-label={t('其他语言')}
+          value={draft.language} maxLength={48} onChange={e => change({ language: e.target.value })} />}
+      </div>
     </SettingRow>
     {edited && <p className="text-ui-sm text-qn-muted">{t('保存后，修改将对使用此目标机的所有设备生效。')}</p>}
     <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-qn-border pt-4">
