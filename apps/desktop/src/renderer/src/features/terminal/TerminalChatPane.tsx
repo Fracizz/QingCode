@@ -165,6 +165,8 @@ export function TerminalChatPane({
       unmountedKey.current = draftKey
     }
   }, [draftKey])
+  // Hidden panes stay mounted, so save on every change to keep the chat list mark in sync.
+  useEffect(() => { saveTerminalDraft(draftKey, storedTerminalDraft(draft)) }, [draftKey, draft])
   const setDraft = (change: (previous: TerminalChatDraft) => TerminalChatDraft) => {
     const previous = draftRef.current
     const next = change(previous)
@@ -229,9 +231,9 @@ export function TerminalChatPane({
   const nextId = useRef(0)
   const pane = useRef<HTMLDivElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const composerSubmit = useRef<(() => void) | null>(null)
   const beforePage = useRef<{ cursor?: string; reveal: () => void } | null>(null)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
-  const composerSubmit = useRef<(() => void) | null>(null)
   const chatWidth = useUi((s) => s.chatWidth)
   const width = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
   const showTurnDelivery = useSetting((settings) => settings.general.showTurnDelivery)

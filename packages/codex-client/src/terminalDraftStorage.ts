@@ -6,9 +6,45 @@ type StoredDraft = {
   annotations?: { quote: string; comment: string }[]
 }
 
+const PREFIX = 'qn.terminal.draft:'
+const listeners = new Set<() => void>()
+let unsent: Set<string> | undefined
+
+const hasContent = ({ text, files, annotations }: StoredDraft) => !!(text.trim() || files.length || annotations?.length)
+
+/** Scopes with unsent content. Read once from storage so drafts restored after a reload are included. */
+function unsentScopes(): Set<string> {
+  if (unsent) return unsent
+  unsent = new Set()
+  try {
+    for (let index = 0; index < sessionStorage.length; index++) {
+      const key = sessionStorage.key(index)
+      if (!key?.startsWith(PREFIX)) continue
+      const scope = key.slice(PREFIX.length)
+      const draft = loadTerminalDraft(scope)
+      if (draft && hasContent(draft)) unsent.add(scope)
+    }
+  } catch {
+    // Without storage access only drafts saved from now on are tracked.
+  }
+  return unsent
+}
+
+export function findTerminalDraft(match: (scope: string) => boolean): string | undefined {
+  for (const scope of unsentScopes()) if (match(scope)) return scope
+}
+
+export const hasTerminalDraft = (match: (scope: string) => boolean): boolean => findTerminalDraft(match) !== undefined
+
+/** Notifies when a draft appears or is cleared, not on every edit. */
+export function subscribeTerminalDrafts(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
 export function loadTerminalDraft(scope: string): StoredDraft | undefined {
   try {
-    const saved = sessionStorage.getItem('qn.terminal.draft:' + scope)
+    const saved = sessionStorage.getItem(PREFIX + scope)
     if (!saved) return
     const draft: StoredDraft = JSON.parse(saved)
     if (typeof draft?.text === 'string' && Array.isArray(draft.files) && draft.files.every((item) =>
@@ -21,7 +57,9 @@ export function loadTerminalDraft(scope: string): StoredDraft | undefined {
 }
 
 export function saveTerminalDraft(scope: string, draft: StoredDraft) {
-  const key = 'qn.terminal.draft:' + scope
+  const key = PREFIX + scope
+  const scopes = unsentScopes()
+  const filled = hasContent(draft)
   try {
     if (!draft.text && !draft.files.length && !draft.annotations?.length) sessionStorage.removeItem(key)
     else sessionStorage.setItem(key, JSON.stringify(draft))
@@ -29,4 +67,8 @@ export function saveTerminalDraft(scope: string, draft: StoredDraft) {
     // 避免恢复到上一次保存的旧内容。
     try { sessionStorage.removeItem(key) } catch { /* 当前窗口禁用存储。 */ }
   }
+  if (filled === scopes.has(scope)) return
+  if (filled) scopes.add(scope)
+  else scopes.delete(scope)
+  for (const listener of listeners) listener()
 }

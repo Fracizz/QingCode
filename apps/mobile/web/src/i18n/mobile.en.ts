@@ -437,6 +437,7 @@ export default {
   '置顶（仅此手机）': 'Pin (this phone)',
   '取消置顶（仅此手机）': 'Unpin (this phone)',
   '已置顶': 'Pinned',
+  '有未发送的草稿': 'Unsent draft',
   '打开中…': 'Opening…',
   '对话名称': 'Chat name',
   '{title} 的对话操作': 'Chat actions for {title}',

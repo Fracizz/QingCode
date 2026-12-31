@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDraftQuote, mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
 import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
@@ -14,6 +14,7 @@ import { takeHandoffDraft, useHandoff } from '../features/handoff/handoffStore'
 import { screenFiles, useImageSupport, type ImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
+import { draftExcerpt, publishMainDrafts, rememberNewChatAgent } from '../store/draftMarks'
 
 type Draft = {
   text: string
@@ -29,6 +30,9 @@ function hasDraft(draft: Draft): boolean {
   return !!(draft.text || draft.annotations.length || draft.attachments.length ||
     Object.values(draft.skills).some((skills) => skills?.length))
 }
+
+/** Whitespace alone is kept as a draft but is not worth marking in the chat list. */
+const hasUnsent = (draft: Draft) => hasDraft({ ...draft, text: draft.text.trim() })
 
 export function useChatDraft({ draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow, sideDraft }: {
   draftKey: string
@@ -46,6 +50,18 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const sendingDraftKeys = useRef(new Set<string>())
   const [startingTerminal, setStartingTerminal] = useState(false)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  // Only the main chat panel sends through sendAndFollow. Side chats keep their drafts in the store.
+  const isMain = !!sendAndFollow
+  useEffect(() => {
+    if (isMain) publishMainDrafts(Object.fromEntries(Object.entries(drafts).filter(([, draft]) => hasUnsent(draft))
+      .map(([key, draft]) => [key, draftExcerpt({ ...draft, skills: Object.values(draft.skills).flat() })])))
+  }, [isMain, drafts])
+  useEffect(() => {
+    if (isMain) return () => publishMainDrafts({})
+  }, [isMain])
+  useEffect(() => {
+    if (isMain && currentThreadId === null) rememberNewChatAgent(draftKey, currentAgent)
+  }, [isMain, currentThreadId, draftKey, currentAgent])
   const side = useCodex((state) => sideDraft ? state.sideChats[draftKey] : undefined)
   const localDraft = drafts[draftKey] ?? emptyDraft
   const draft = side?.draft ?? localDraft.text

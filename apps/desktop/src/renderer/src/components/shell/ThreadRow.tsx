@@ -20,6 +20,7 @@ import {
   GripVertical,
   MessageSquare,
   PanelRightOpen,
+  PenLine,
   Pencil,
   Pin,
   PinOff,
@@ -36,6 +37,7 @@ import { formatTime, terminalRowKey, threadKey, threadPreviewText, type ThreadSu
 import { formatRelative } from '../../lib/time'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { currentSideKey, isMainChat, pendingSendKey, runningSideKey, sideChatRunning, useCodex } from '../../store/codex'
+import { threadDraftExcerpt, useTerminalUnsent, useThreadUnsent } from '../../store/draftMarks'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
@@ -87,6 +89,37 @@ function ThreadStatusIcon({ status, label }: { status: ThreadRowStatus | 'idle';
   )
 }
 
+/** An idle row shows the unsent mark in its status slot. Other statuses keep the slot and the mark moves to the row end. */
+function RowStatus({ status, label, unsent }: { status: ThreadRowStatus | 'idle'; label: string; unsent: boolean }) {
+  return unsent && status === 'idle'
+    ? <UnsentMark className="size-(--qn-tree-icon-size) items-center justify-center" />
+    : <ThreadStatusIcon status={status} label={label} />
+}
+
+function UnsentMark({ className }: { className?: string }) {
+  const label = t('有未发送的草稿')
+  return (
+    <Tip label={label}>
+      <span role="img" aria-label={label} className={cn('flex shrink-0 text-qn-brand', className)}><PenLine size={13} aria-hidden /></span>
+    </Tip>
+  )
+}
+
+/** Project list row that opens the new chat page: an unsent new chat, or the hint shown when there are no chats. */
+export function NewChatRow({ unsent = false, onClick }: { unsent?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className={cn('flex min-h-(--qn-tree-row-height) w-full items-center gap-(--qn-tree-row-inset) rounded-lg py-px pr-2 text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight hover:bg-qn-hover hover:text-qn-text',
+        unsent ? 'pl-(--qn-tree-row-start) text-qn-text/80' : 'pl-(--qn-tree-title-start) text-qn-muted')}
+      onClick={onClick}
+    >
+      {unsent && <RowStatus status="idle" label="" unsent />}
+      <span className="min-w-0 truncate">{unsent ? t('新对话') : t('暂无对话，开始一个')}</span>
+    </button>
+  )
+}
+
 // 来源图标是行尾的次要信息：平时降低饱和度，悬停或当前行恢复原色。
 const ROW_AGENT_CLASS = 'saturate-50 group-hover/thread-row:saturate-100 group-has-[>button[aria-current]]/thread-row:saturate-100'
 // 行内操作（悬停、键盘聚焦、菜单打开）出现时让位的行尾元素。
@@ -130,12 +163,27 @@ function useThreadWorkspace(targetId: string, cwd?: string) {
   return useGitWorkspace(toolsKey(null, targetId), cwd, (path) => serverCall(targetId, 'git.workspaceInfo', { cwd: path }))
 }
 
-function ThreadPreview({ thread, status, statusLabel, sortable, workspace }: {
+/** Mounted when the preview opens, so the excerpt is read at that moment. */
+function DraftPreview({ owner }: { owner: Parameters<typeof threadDraftExcerpt>[0] }) {
+  const { text, side } = threadDraftExcerpt(owner)
+  return (
+    <span className="grid gap-1">
+      <span className="flex items-center gap-1.5 text-ui-xs text-qn-brand">
+        <PenLine size={13} className="shrink-0" aria-hidden />{side ? t('侧边对话有未发送的草稿') : t('有未发送的草稿')}
+      </span>
+      {text && <span className="line-clamp-3 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line">{text}</span>}
+    </span>
+  )
+}
+
+function ThreadPreview({ thread, status, statusLabel, sortable, draftOwner, workspace }: {
   workspace: GitWorkspaceInfo | null
   thread: ThreadSummary
   status: ThreadRowStatus | 'idle'
   statusLabel: string
   sortable: boolean
+  /** Set when the chat has an unsent draft. */
+  draftOwner?: Parameters<typeof threadDraftExcerpt>[0]
 }) {
   const preview = threadPreviewText(thread)
   const { createdAt, updatedAt } = thread
@@ -153,6 +201,7 @@ function ThreadPreview({ thread, status, statusLabel, sortable, workspace }: {
           </span>
         </span>
       </span>
+      {draftOwner && <DraftPreview owner={draftOwner} />}
       {workspace && <GitWorkspaceDetails info={workspace} />}
       {preview && (
         <span className="line-clamp-4 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
@@ -258,6 +307,7 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
   const launching = useTerminalLaunch(entry.termId) !== null
   const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
+  const unsent = useTerminalUnsent(targetId, entry.termId) && !current
   const [confirmClose, setConfirmClose] = useState(false)
   const open = (): void => {
     onActivate()
@@ -286,7 +336,7 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
       onClickCapture={sortProps?.onClickCapture}
       onClick={open}
     >
-      <ThreadStatusIcon status={launching ? 'opening' : status} label={launching ? t('正在启动终端对话') : statusLabel} />
+      <RowStatus status={launching ? 'opening' : status} label={launching ? t('正在启动终端对话') : statusLabel} unsent={unsent} />
       <Tip label={git.info ? <GitWorkspaceDetails info={git.info} /> : title} side="right" align="start">
         <button
           ref={git.ref}
@@ -312,6 +362,7 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
           <SquareX size={13} />
         </IconButton>
       </span>
+      {unsent && (launching || status !== 'idle') && <UnsentMark className={HIDE_ON_ROW_ACTIONS} />}
       <span role="img" className={cn('flex shrink-0 text-qn-ok', HIDE_ON_ROW_ACTIONS)} aria-label={t('正在终端中运行')} data-qn-tip={t('正在终端中运行，点击转到终端')}>
         <SquareTerminal size={12} aria-hidden />
       </span>
@@ -414,6 +465,10 @@ export const ThreadRow = memo(function ThreadRow({
   const showOpening = resuming || (openingChat && !current)
   const statusLabel = resuming ? t('正在启动终端对话') : showOpening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
+  // The open chat shows its own composer, so only the other rows are marked.
+  const draftOwner = { targetId, agent: thread.agent, threadId: thread.id, termId: terminalLink?.termId }
+  const unsent = useThreadUnsent(draftOwner) && !current
+  const trailingUnsent = unsent && (showOpening || status !== 'idle')
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
   const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))
   // 同一行最多一个转圈：主聊已在行首转圈时，侧聊只留面板图标。
@@ -632,10 +687,10 @@ export const ThreadRow = memo(function ThreadRow({
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
           >
-            <ThreadStatusIcon status={showOpening ? 'opening' : status} label={statusLabel} />
+            <RowStatus status={showOpening ? 'opening' : status} label={statusLabel} unsent={unsent} />
             {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
-              label={<ThreadPreview workspace={git.info} thread={thread} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
+              label={<ThreadPreview workspace={git.info} thread={thread} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} draftOwner={unsent ? draftOwner : undefined} />}
               side="right"
               align="start"
               className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"
@@ -695,6 +750,7 @@ export const ThreadRow = memo(function ThreadRow({
                 <Archive size={13} />
               </IconButton>
             </span>
+            {trailingUnsent && <UnsentMark className={HIDE_ON_ROW_ACTIONS} />}
             {forked && (
               <span role="img" className={cn('flex shrink-0 text-qn-muted', HIDE_ON_ROW_ACTIONS)} aria-label={t('聊天分支')}>
                 <GitBranch size={12} aria-hidden />
@@ -719,7 +775,7 @@ export const ThreadRow = memo(function ThreadRow({
             )}
             {/* 终端、分支标记只在有时出现，排在时间之前；时间紧挨 Agent 图标，各行右对齐成列。 */}
             {thread.updatedAt > 0 && (
-              <span className={cn(rowTimeClass(Boolean(forked || terminalLink || ranInTerminal)), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
+              <span className={cn(rowTimeClass(Boolean(trailingUnsent || forked || terminalLink || ranInTerminal)), current ? 'text-qn-muted' : 'text-qn-dim')} aria-hidden="true">
                 <RelativeTime at={thread.updatedAt} />
               </span>
             )}

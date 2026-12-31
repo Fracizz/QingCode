@@ -2,13 +2,13 @@ import { prepareHistory } from '../historyPreload'
 import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../../../../desktop/src/renderer/src/components/GitWorkspace'
 import { LaterPicker } from '../../../../desktop/src/renderer/src/components/LaterPicker'
 import { serverRpc as threadRequest } from '../client'
-import { laterAt, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
-import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
+import { hasTerminalDraft, laterAt, subscribeTerminalDrafts, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
+import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, PenLine, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
 import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
-import { formatListTime, friendlyError } from '../state'
+import { draftKey, formatListTime, friendlyError } from '../state'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { setThreadUnread } from '../threadRead'
@@ -150,6 +150,12 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
   const isUnread = status === 'unread' || (unread ?? thread.unread) === true
   // 运行中、待处理等状态会盖住未读标记，标了也看不出来，只在空闲时提供「标记为未读」。
   const canMarkUnread = terminal ? terminal.status?.state === 'done' && status === 'idle' : status === 'idle' || status === 'completed'
+  const chatUnsent = useApp((s) => !!desktopId && s.draftKeys.includes(draftKey(desktopId, thread.targetId, thread.projectId, thread.agent, thread.id,
+    s.connections.find(({ id }) => id === desktopId)?.fp ?? null)))
+  // Terminal chat drafts are stored under a scope ending with JSON of [terminal, session].
+  const terminalScope = terminal && ':' + JSON.stringify([terminal.termId, thread.id])
+  const terminalUnsent = useSyncExternalStore(subscribeTerminalDrafts, () => !!terminalScope && hasTerminalDraft((scope) => scope.endsWith(terminalScope)))
+  const unsent = (chatUnsent || terminalUnsent) && !selected
   const targetReady = useApp((s) => s.eventsConnected && s.targetStates[thread.targetId]?.state === 'ready')
   const preview = threadPreviewLine(thread.title, thread.preview)
   const { titleLine, previewLine, hidePreview } = useRepeatedPreview(thread.title, preview)
@@ -299,6 +305,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
                 <span className="qn-list-primary qn-thread-title" data-unread={isUnread || undefined}>
                   <span ref={titleLine} className="truncate">{thread.title}</span>
                   {preference?.pinned && <Pin size={13} className="inline shrink-0 text-qn-muted" aria-label={t('已置顶')} />}
+                  {unsent && <PenLine size={14} className="inline shrink-0 text-qn-brand" role="img" aria-hidden={false} aria-label={t('有未发送的草稿')} />}
                 </span>
                 <span className="qn-thread-time">{formatListTime(thread.updatedAt)}</span>
               </span>

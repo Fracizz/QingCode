@@ -18,6 +18,7 @@ import { currentChatKey, pendingSendKey, useCodex } from '../store/codex'
 import { threadListKey } from '../store/codexState'
 import { useDock } from '../store/dock'
 import { skillsKey, useSkills } from '../store/skills'
+import { useMainDrafts } from '../store/draftMarks'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { ChatPanel } from './ChatPanel'
@@ -1653,6 +1654,10 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
     await act(() => chat().openThread(threadId, agent))
     expect(chat().currentThreadId).toBe(threadId)
     expect(area().value).toBe('')
+    // The chat list learns which composers hold unsent content.
+    const newChat = `draft:${JSON.stringify([targetId, cwd])}`
+    expect([...useMainDrafts.getState().keys]).toEqual([newChat])
+    expect(useMainDrafts.getState().newChatAgents[newChat]).toBe(agent)
     await act(() => finishReading({ dataUrl, size: image.size }))
     await act(() => chat().startDraft(agent))
     expect(area().value).toBe(draft)
@@ -1679,10 +1684,12 @@ it('切回同一项目的新对话后恢复正文和切走期间读完的图片'
     expect(chat().currentThreadId).toBe('new-thread')
     await act(() => chat().startDraft(agent))
     expect(area().value).toBe('')
+    expect([...useMainDrafts.getState().keys]).toEqual([`draft:${JSON.stringify([targetId, '/other'])}`])
     await act(() => chat().setContext(targetId, '/other'))
     expect(area().value).toBe('别的项目草稿')
   } finally {
     await act(() => root.unmount())
+    expect(useMainDrafts.getState().keys.size).toBe(0)
     host.remove()
     rpc.dispose()
     transport.dispose()
@@ -2326,13 +2333,6 @@ it.each([null, 'existing-thread'])('发送纯文本后仍可继续输入（会�
   }
 })
 
-it('手输已加载的技能会发送 skill 输入，未知名称和路径保留在正文里', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-  const initialState = useCodex.getState()
-  const initialSkills = useSkills.getState()
-  const send = vi.fn<typeof initialState.send>().mockResolvedValue(true)
-  const targetId = 'local'
 it('划词批注点「发送」后连同草稿立即发出，并清空草稿', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -2396,6 +2396,13 @@ it('划词批注点「发送」后连同草稿立即发出，并清空草稿', a
   }
 })
 
+it('手输已加载的技能会发送 skill 输入，未知名称和路径保留在正文里', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initialState = useCodex.getState()
+  const initialSkills = useSkills.getState()
+  const send = vi.fn<typeof initialState.send>().mockResolvedValue(true)
+  const targetId = 'local'
   const cwd = '/work'
   const agent = 'codex'
   const key = sessionKey(targetId, agent)

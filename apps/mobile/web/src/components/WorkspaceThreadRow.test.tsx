@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { saveTerminalDraft } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -8,6 +9,7 @@ import * as client from '../client'
 import { useTerminalLaunch } from '../terminalLaunch'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
+import { draftKey } from '../state'
 import { ARCHIVE_ACTION_WIDTH } from '../threadSwipe'
 import { threadPreferenceKey, useWorkspace, type WorkspaceThread } from '../workspace'
 import { WorkspaceThreadRow } from './WorkspaceHome'
@@ -382,6 +384,48 @@ it('shows Git details only for linked worktrees and removes them on disconnect',
     })
     rpc.mockRestore()
     useApp.setState(app)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each(['codex', 'claude', 'pi'] as const)('marks the %s chat with an unsent chat or terminal draft unless it is open', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const terminals = useAgentTerminals.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const connection = { id: 'a', fp: 'f', name: 'A', desktopName: 'A', host: 'host', port: 1, createdAt: 0 }
+  const project = { id: 'p', targetId: 'remote', path: '/repo', name: 'P', lastOpenedAt: 0 }
+  const thread: WorkspaceThread = { id: 'chat', targetId: 'remote', projectId: 'p', agent, title: 'Chat', preview: '', cwd: '/repo', updatedAt: 0 }
+  const render = (selected = false) => act(() => root.render(<WorkspaceThreadRow thread={thread} project={project} selected={selected} onOpen={() => {}} />))
+  const mark = () => host.querySelector('[role="img"][aria-label="有未发送的草稿"]')
+  const scope = `any:1:${JSON.stringify(['term', thread.id])}`
+  try {
+    useApp.setState({ activeId: 'a', connections: [connection], draftKeys: [] })
+    await render()
+    expect(mark()).toBeNull()
+    await act(() => useApp.setState({ draftKeys: [draftKey('a', 'remote', 'p', agent, thread.id, 'f')] }))
+    expect(mark()).toBeTruthy()
+    await render(true)
+    expect(mark()).toBeNull()
+    await render()
+    await act(() => useApp.setState({ draftKeys: [] }))
+    expect(mark()).toBeNull()
+    await act(() => {
+      publishProjectTerminals('a', project, [{
+        termId: 'term', cwd: '/repo', shell: '/bin/sh', args: [], pid: 1, backend: 'python', supportsResize: false,
+        alive: true, lastSeq: 0, cols: 80, rows: 20, startedAt: 1, agent: { kind: agent, sessionId: thread.id },
+      }])
+      saveTerminalDraft(scope, { text: 'typed', files: [] })
+    })
+    expect(mark()).toBeTruthy()
+    await act(() => saveTerminalDraft(scope, { text: '', files: [] }))
+    expect(mark()).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    saveTerminalDraft(scope, { text: '', files: [] })
+    useApp.setState(app)
+    useAgentTerminals.setState(terminals)
     vi.unstubAllGlobals()
   }
 })

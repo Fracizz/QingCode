@@ -492,6 +492,8 @@ export default {
   '添加项目': 'Add project',
   '项目名称': 'Project name',
   '已置顶': 'Pinned',
+  '有未发送的草稿': 'Unsent draft',
+  '侧边对话有未发送的草稿': 'Unsent draft in side chat',
   '取消置顶': 'Unpin',
   '侧聊运行中，点击展开': 'Side chat running. Click to expand',
   '置顶': 'Pin',

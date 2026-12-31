@@ -19,6 +19,7 @@ import { applyThreadPrefs, mergePendingRows, type ThreadPrefs } from '../../lib/
 import { duplicateTitleSuffixes, terminalRowKey, threadKey, type ThreadSummary } from '../../lib/threads'
 import { pendingDraftFor, threadListFor, useCodex } from '../../store/codex'
 import { mixedProjectsOf, projectListOf, useProjects } from '../../store/projects'
+import { useNewChatDraft } from '../../store/draftMarks'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useUi, type ThreadListReveal } from '../../store/ui'
@@ -28,7 +29,7 @@ import { StatusDot } from '../StatusDot'
 import { targetDisplayName } from '../targetName'
 import { ErrorNote, IconButton, Spinner } from '../ui'
 import type { TargetActions } from './TargetSwitcher'
-import { LaunchingTerminalRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
+import { LaunchingTerminalRow, NewChatRow, PendingThreadRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 import { useSidebarSort, type SidebarSortProps } from './useSidebarSort'
 import { indexProjectActivity } from './projectActivity'
 import { revealRowCentered } from './revealScroll'
@@ -704,6 +705,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   const openError = useCodex((s) => active ? s.sessions[sessionKey(targetId, s.currentAgent)]?.openError ?? null : null)
   const refreshThreads = useCodex((s) => s.refreshThreads)
   const pendingDraft = useCodex((s) => pendingDraftFor(s, targetId, cwd))
+  const newChatDraft = useNewChatDraft(targetId, cwd, terminalExpanded)
   const launches = useProjectLaunches(targetId, cwd)
   const previewCount = useSettings((s) => s.settings.general.sessionPreviewCount)
   const [pages, setPages] = useState(0)
@@ -725,6 +727,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   [later, threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
   const deleteTitleSuffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
   const pending = [
+    ...(newChatDraft ? [{ unsent: newChatDraft }] : []),
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
     ...launches.map((launch) => ({ launch })),
   ]
@@ -742,7 +745,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   const shown: typeof sortable = []
   const shownPending: typeof pending = []
   for (const row of preview) {
-    if ('draft' in row || 'launch' in row) shownPending.push(row)
+    if ('unsent' in row || 'draft' in row || 'launch' in row) shownPending.push(row)
     else shown.push(row)
   }
   const orderKey = (row: (typeof sortable)[number]) => 'entry' in row ? row.key : threadKey(row.agent, row.id)
@@ -793,6 +796,14 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   return (
     <div ref={listRef} role="group" aria-label={t('{name}对话列表', { name: project.name })} tabIndex={-1} className="flex flex-col gap-0.5 pt-0.5 pb-1.5">
       {shownPending.map((row) => {
+        if ('unsent' in row) {
+          const agent = row.unsent?.agent
+          return <NewChatRow key="unsent" unsent onClick={() => {
+            // Go back to the draft itself; the regular new chat entry may start a terminal instead.
+            onActivate()
+            openDraft(agent)
+          }} />
+        }
         if ('draft' in row) return <PendingThreadRow key="draft" title={row.draft.title} />
         return <LaunchingTerminalRow key={`launch:${row.launch.id}`} launch={row.launch} />
       })}
@@ -804,13 +815,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
       )}
 
       {list && !threadsLoading && rows.length === 0 && !later.length && !threadsError && (
-        <button
-          type="button"
-          className="flex min-h-(--qn-tree-row-height) w-full items-center rounded-lg py-px pl-(--qn-tree-title-start) text-left font-(family-name:--qn-session-font-family) text-[length:var(--qn-session-font-size)] leading-tight text-qn-muted hover:bg-qn-hover hover:text-qn-text"
-          onClick={onNewDraft}
-        >
-          {t('暂无对话，开始一个')}
-        </button>
+        <NewChatRow onClick={onNewDraft} />
       )}
 
       {shown.map((row, index) => {

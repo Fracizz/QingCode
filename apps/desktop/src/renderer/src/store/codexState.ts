@@ -123,10 +123,10 @@ export function currentChatKey(state: CodexState): string {
   return JSON.stringify([state.currentTargetId, state.currentCwd, state.currentAgent, state.currentThreadId])
 }
 
-export function composerDraftKey(state: CodexState): string {
+export function composerDraftKey(state: Pick<CodexState, 'currentTargetId' | 'currentCwd' | 'currentThreadId'> & Partial<Pick<CodexState, 'currentAgent'>>): string {
   return state.currentThreadId === null
     ? `draft:${JSON.stringify([state.currentTargetId, state.currentCwd])}`
-    : currentChatKey(state)
+    : JSON.stringify([state.currentTargetId, state.currentCwd, state.currentAgent, state.currentThreadId])
 }
 
 /** 同一主聊的第一个侧聊沿用主聊键，其余在后面加换行和序号。JSON 会转义换行，不会与主聊键混淆。 */
@@ -167,6 +167,10 @@ export function showSideState(state: Pick<CodexState, 'sideChats' | 'activeSides
     if (side.open !== (key === sideKey)) sideChats[key] = { ...side, open: key === sideKey }
   }
   return { sideChats, activeSides: { ...state.activeSides, [ownerKey]: sideKey } }
+}
+
+export function isBlankDraft(side: Pick<SideChatState, 'draft' | 'attachments' | 'annotations' | 'skills'>): boolean {
+  return !side.draft.trim() && !side.attachments?.length && !side.annotations.length && !side.skills?.length
 }
 
 /** 还没写过内容的空白侧聊，可直接拿来用，不必另开。 */
