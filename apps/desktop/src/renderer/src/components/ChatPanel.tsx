@@ -41,7 +41,7 @@ import { skillsKey, useSkills } from '../store/skills'
 import { useTargets } from '../store/targets'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
-import { AnnotationBar } from './AnnotationBar'
+import { DraftQuotes } from './DraftQuotes'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
@@ -163,7 +163,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const respondUserInput = useCodex((s) => s.respondUserInput)
   const ensureOpen = useCodex((s) => s.ensureOpen)
   const refreshThreads = useCodex((s) => s.refreshThreads)
-  const openSideChat = useCodex((s) => s.openSideChat)
+  const addSideChat = useCodex((s) => s.addSideChat)
   const currentCwd = useCodex((s) => s.currentCwd)
   const statusCwd = useCodex((s) => s.currentTargetId && s.currentThreadId
     ? threadCwd(s, s.currentTargetId, s.currentAgent, s.currentThreadId) : s.currentCwd)
@@ -292,7 +292,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   } : undefined, [interrupted, messageChat, targetState, opened, openError, openingThread, sending, canContinue, compacting, approvals.length, sendAndFollow, questions.guard, resend])
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
-  const { draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation,
+  const { draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, editAnnotation, removeAnnotation,
     submit, submitToTerminal, startingTerminal, attach } = useChatDraft({
     draftKey, currentTargetId, currentThreadId, currentAgent, currentCwd, skillList, targets, sending, sendAndFollow,
   })
@@ -408,6 +408,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       : openingThread ? t('正在加载对话历史…') : null
   const picker = <AgentPicker targetId={currentTargetId} agent={currentAgent} locked={!isDraft || sending} />
   const targetStatus = <TargetStatusItems targetId={currentTargetId} project={project} cwd={statusCwd} active={visible} running={running} cliUpdates />
+  const draftQuotes = <DraftQuotes annotations={annotations} onEdit={editAnnotation} onRemove={removeAnnotation} />
   const showTargetNote = targetState !== 'ready' && !(targetState === 'idle' && isDraft && empty)
 
   return <>
@@ -428,11 +429,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
 
       <ChatReadingArea history={history} areaRef={messageArea} turns={currentThreadId ? flow : noFlow}
         layoutKey={JSON.stringify([chatWidth, draftKey])} contentWidthClassName={contentWidthClassName}
-        queued={queued} onAdd={addAnnotation}
+        queued={queued} onAdd={(quote, comment) => {
+          addAnnotation(quote, comment)
+          composerInput.current?.focus()
+        }}
         onSend={editing || confirmingCurrentThread || terminalLock ? undefined : () => composerSubmit.current?.()}
         onSide={currentThreadId && !confirmingCurrentThread ? (text, itemId) => {
           if (browserPreview) closeBrowserPreview()
-          openSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
+          addSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
         } : undefined}
         floatingTasks={showDeliveryCard ? null : backgroundTasks}
         overlay={showDeliveryCard && (subagents
@@ -518,6 +522,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         value={draft}
         onChange={setDraft}
         annotationCount={annotations.length}
+        context={draftQuotes}
         onProjectQuote={(quote, comment) => addAnnotation(quote, comment ?? '')}
         projectQuoteKey={draftKey}
         shortcuts={{ entries: shortcuts, sendBlocked: !!terminalBlocked, queued: false }}
@@ -579,6 +584,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         inputRef={composerInput}
         submitRef={composerSubmit}
         annotationCount={editing ? 0 : annotations.length}
+        context={!editing && draftQuotes}
         onProjectQuote={editing ? undefined : (quote, comment) => addAnnotation(quote, comment ?? '')}
         projectQuoteKey={draftKey}
         onQueuedEditFileReference={editing ? (reference) => {
@@ -635,7 +641,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           onSteer={scrollToBottom}
           contentWidthClassName={contentWidthClassName}
         />
-        {!editing && <AnnotationBar annotations={annotations} onRemove={removeAnnotation} contentWidthClassName={contentWidthClassName} />}
       {commandMessage && !activeCommand && (
         <FeedbackRow key={`command:${draftKey}`} message={commandMessage} className={`mx-auto w-full ${contentWidthClassName} px-4 py-1 text-ui text-qn-muted`} />
       )}

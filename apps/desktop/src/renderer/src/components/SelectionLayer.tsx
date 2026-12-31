@@ -72,6 +72,13 @@ export function SelectionLayer({
   const keys = SEND_KEY_BINDINGS[sendKey]
   const snapshot = active?.snapshot
   const commentRange = commenting ? snapshot?.range : undefined
+  // Read by document listeners, which must not be rebuilt on every keystroke.
+  const keepTyped = useRef(() => {})
+  useLayoutEffect(() => {
+    keepTyped.current = () => {
+      if (commenting && snapshot && comment.trim()) onAdd(snapshot.text, comment.trim())
+    }
+  })
 
   useLayoutEffect(() => {
     const registry = globalThis.CSS?.highlights
@@ -107,6 +114,7 @@ export function SelectionLayer({
       frame = 0
       const position = selectionPosition(root, snapshot, commenting)
       if (!position) {
+        keepTyped.current()
         dismiss(false)
         return
       }
@@ -121,7 +129,10 @@ export function SelectionLayer({
       if (frame === 0) frame = requestAnimationFrame(refresh)
     }
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button === 0 && !inToolbar(event.target)) dismiss(!event.shiftKey)
+      if (event.button !== 0 || inToolbar(event.target)) return
+      // Clicking away keeps a typed note in the draft. Only Cancel and Escape discard it.
+      keepTyped.current()
+      dismiss(!event.shiftKey)
     }
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing) dismiss()

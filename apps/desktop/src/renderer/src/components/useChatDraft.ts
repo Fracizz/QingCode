@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { addDraftQuote, mergeDraftInput, retainDraftAttachments, t, takeSkillTokens, translateMessage } from '@qn/codex-client'
 import type { AgentKind, Target } from '../../../shared/backendApi'
-import { buildAnnotatedMessage, type Annotation } from '../lib/annotations'
+import { buildAnnotatedMessage, type Annotation, type AnnotationEdit } from '../lib/annotations'
 import {
   attachmentsBlocking, buildUserInput, composeMessageText, imagePlaceholder, insertImagePlaceholders, insertInPlaceholderOrder, isImageFile,
   MAX_ATTACHMENTS, MAX_FILE_BYTES, removePlaceholder, stripAttachmentPlaceholders, uniqueImageName, type Attachment, type SkillRef,
@@ -108,6 +108,9 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
     const id = `annotation-${annotationCounter.current}`
     setAnnotations((prev) => addDraftQuote(prev, { id, quote, comment, screenshotId }))
   }
+
+  const editAnnotation = (id: string, change: AnnotationEdit) =>
+    setAnnotations((prev) => prev.map((item) => item.id === id ? { ...item, ...change } : item))
 
   const removeAnnotation = (id: string) => {
     const screenshotId = annotations.find((item) => item.id === id)?.screenshotId
@@ -246,7 +249,7 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   }, [handoffPending, draftKey])
 
   return {
-    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, removeAnnotation, submit, submitToTerminal, startingTerminal,
+    draft, annotations, skills, knownSkills, setDraft, setSkills, addAnnotation, addBrowserAnnotation, editAnnotation, removeAnnotation, submit, submitToTerminal, startingTerminal,
     attach,
   }
 }

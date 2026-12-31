@@ -2266,7 +2266,7 @@ it('侧聊发送时拼入编辑后的引用，保留提交期间新加的引用'
   store().openSideChat('原引用')
   store().addSideAnnotation('移除这条', '')
   const [original, removed] = side().annotations
-  store().editSideAnnotation(original!.id, '修改后\n第二行')
+  store().editSideAnnotation(original!.id, { quote: '修改后\n第二行' })
   store().removeSideAnnotation(removed!.id)
   store().setSideDraft('追问')
 

@@ -104,6 +104,37 @@ it('点击对话区外的空白会关闭评论工具条', async () => {
   expect(toolbar()).toBeNull()
 })
 
+it('keeps a typed note when the user clicks away or the source leaves the view, and discards it on Escape', async () => {
+  const typeNote = async () => {
+    document.getSelection()!.removeAllRanges()
+    await selectMessage()
+    await act(() => toolbar()!.querySelector('button')!.click())
+    const input = toolbar()!.querySelector('textarea')!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, ' 解释这里 ')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    return input
+  }
+  await typeNote()
+  await act(() => document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+  expect(toolbar()).toBeNull()
+  expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '解释这里')
+
+  await typeNote()
+  textTop = -50
+  host.firstElementChild!.dispatchEvent(new Event('scroll'))
+  await nextFrame()
+  expect(toolbar()).toBeNull()
+  expect(onAdd).toHaveBeenCalledTimes(2)
+
+  textTop = 100
+  const input = await typeNote()
+  await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  expect(toolbar()).toBeNull()
+  expect(onAdd).toHaveBeenCalledTimes(2)
+})
+
 it('批注可留空，按 Enter 只添加原文', async () => {
   await selectMessage()
   await act(() => toolbar()!.querySelector('button')!.click())

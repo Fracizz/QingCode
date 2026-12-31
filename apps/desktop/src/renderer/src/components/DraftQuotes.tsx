@@ -1,14 +1,14 @@
 import { ChevronDown, Quote, X } from 'lucide-react'
 import { t } from '@qn/codex-client'
-import { annotationExcerpt, type Annotation } from '../lib/annotations'
+import { annotationExcerpt, type Annotation, type AnnotationEdit } from '../lib/annotations'
 import { isReply, ReplyDraft } from './ReplyDraft'
 import { IconButton } from './ui'
 
-/** 侧聊输入框内的待发引用，普通侧聊和 Claude 终端侧聊共用。 */
-export function SideQuotes({ annotations, disabled = false, onEdit, onRemove }: {
+/** Quotes waiting inside the composer, shared by the main chat, side chats and Claude terminal chat. */
+export function DraftQuotes({ annotations, disabled = false, onEdit, onRemove }: {
   annotations: readonly Annotation[]
   disabled?: boolean
-  onEdit: (id: string, quote: string) => void
+  onEdit: (id: string, change: AnnotationEdit) => void
   onRemove: (id: string) => void
 }) {
   if (!annotations.length) return null
@@ -17,17 +17,17 @@ export function SideQuotes({ annotations, disabled = false, onEdit, onRemove }: 
       {annotations.map((annotation) => isReply(annotation) ? (
         <li key={annotation.id}><ReplyDraft annotation={annotation} disabled={disabled} className="bg-qn-panel" onRemove={() => onRemove(annotation.id)} /></li>
       ) : (
-        <SideQuote key={annotation.id} annotation={annotation} disabled={disabled}
-          onEdit={(quote) => onEdit(annotation.id, quote)} onRemove={() => onRemove(annotation.id)} />
+        <DraftQuote key={annotation.id} annotation={annotation} disabled={disabled}
+          onEdit={(change) => onEdit(annotation.id, change)} onRemove={() => onRemove(annotation.id)} />
       ))}
     </ul>
   )
 }
 
-function SideQuote({ annotation, disabled, onEdit, onRemove }: {
+function DraftQuote({ annotation, disabled, onEdit, onRemove }: {
   annotation: Annotation
   disabled: boolean
-  onEdit: (quote: string) => void
+  onEdit: (change: AnnotationEdit) => void
   onRemove: () => void
 }) {
   const excerpt = annotationExcerpt(annotation) || t('空引用')
@@ -37,18 +37,28 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
         <summary className="group/disclosure flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
           <Quote size={14} className="shrink-0" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
-          <span className="flex-1 truncate">{excerpt}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate">{excerpt}</span>
+            {annotation.comment && <span className="block truncate text-qn-text group-open:hidden">{annotation.comment}</span>}
+          </span>
           <ChevronDown size={14} className="ml-auto shrink-0 transition-transform group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
         </summary>
-        <div className="border-t border-qn-border p-2">
+        <div className="space-y-1.5 border-t border-qn-border p-2">
           <textarea
             aria-label={t('编辑引用文字')}
             className="qn-input qn-scroll block max-h-24 min-h-10 resize-none bg-qn-panel [field-sizing:content]"
             value={annotation.quote}
             disabled={disabled}
-            onChange={(event) => onEdit(event.target.value)}
+            onChange={(event) => onEdit({ quote: event.target.value })}
           />
-          {annotation.comment && <p className="mt-1.5 whitespace-pre-wrap text-ui text-qn-muted [overflow-wrap:anywhere]">{annotation.comment}</p>}
+          <textarea
+            aria-label={t('编辑批注')}
+            placeholder={t('添加批注（可选）…')}
+            className="qn-input qn-scroll block max-h-24 min-h-10 resize-none bg-qn-panel [field-sizing:content]"
+            value={annotation.comment}
+            disabled={disabled}
+            onChange={(event) => onEdit({ comment: event.target.value })}
+          />
         </div>
       </details>
       <IconButton label={t('移除引用 {excerpt}', { excerpt })} size="sm" tooltip={false} className="absolute top-1 right-1" disabled={disabled} onClick={onRemove}>

@@ -1,4 +1,4 @@
-import { t, type ItemView, type ThreadView } from '@qn/codex-client'
+import { type ItemView, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 
 export type Annotation = {
@@ -7,6 +7,8 @@ export type Annotation = {
   comment: string
   screenshotId?: string
 }
+
+export type AnnotationEdit = Partial<Pick<Annotation, 'quote' | 'comment'>>
 
 /** 引用逐行加 "> "，空行也保留，避免多行引用被 Markdown 合并。 */
 export function quoteBlock(quote: string): string {
@@ -36,10 +38,6 @@ export function buildAnnotatedMessage(annotations: readonly Annotation[], input:
   if (blocks.length === 0) return body
   const prefix = blocks.join('\n\n')
   return body ? `${prefix}\n\n${body}` : prefix
-}
-
-export function annotationLabel(count: number): string {
-  return count === 1 ? t('1 条注释') : t('{count} 条注释', { count })
 }
 
 export function annotationExcerpt(annotation: Annotation, limit = 120): string {

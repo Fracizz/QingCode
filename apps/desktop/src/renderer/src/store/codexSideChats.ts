@@ -13,7 +13,7 @@ import { threadKey } from '../lib/threads'
 import { transitionLayout } from '../lib/viewTransition'
 import { useModels } from './models'
 import {
-  activeSideKey, currentChatKey, currentSideChat, currentSideKey, currentThreads, isBlankSide, isOpeningChat, newSideChat, nextSideKey, parentAddress, pendingSendKey,
+  activeSideKey, currentChatKey, currentSideChat, currentSideKey, currentThreads, isBlankSide, isOpeningChat, isUnsentSide, newSideChat, nextSideKey, parentAddress, pendingSendKey,
   showSideState, sideKeysOf, sideOwnerKey, sidePromotionBlock,
   type ChatAddress, type CodexState, type CodexStore, type PendingSend, type SideChatState,
   type TargetSession,
@@ -273,14 +273,17 @@ export function createCodexSideChats({ get, set }: CodexStore, {
       showSide(key)
     },
 
-    addSideChat: () => {
+    addSideChat: (quote) => {
       const parent = sideParent()
       if (!parent) return
       const { chat, ownerKey, cwd } = parent
       restoreSavedSides(chat, ownerKey, cwd)
       const blank = sideKeysOf(get(), ownerKey).find((key) => isBlankSide(get().sideChats[key]!))
-      const key = blank ?? nextSideKey(get(), ownerKey)
-      if (!blank) set((state) => ({ sideChats: { ...state.sideChats, [key]: newSideChat(chat, cwd) } }))
+      const current = currentSideKey(get())
+      const unsent = quote?.trim() && get().sideChats[current] && isUnsentSide(get().sideChats[current]!) ? current : blank
+      const key = unsent ?? nextSideKey(get(), ownerKey)
+      if (!unsent) set((state) => ({ sideChats: { ...state.sideChats, [key]: newSideChat(chat, cwd) } }))
+      if (quote?.trim()) patchSide(key, { annotations: [...get().sideChats[key]!.annotations, sideAnnotation(quote)] })
       showSide(key)
     },
 
@@ -303,12 +306,12 @@ export function createCodexSideChats({ get, set }: CodexStore, {
         patchSide(currentSideKey(state), { annotations: addDraftQuote(side.annotations, sideAnnotation(quote, comment)) })
       }
     },
-    editSideAnnotation: (id, quote) => {
+    editSideAnnotation: (id, change) => {
       const state = get()
       const side = currentSideChat(state)
       if (side && !side.busy) {
         patchSide(currentSideKey(state), {
-          annotations: side.annotations.map((annotation) => annotation.id === id ? { ...annotation, quote } : annotation),
+          annotations: side.annotations.map((annotation) => annotation.id === id ? { ...annotation, ...change } : annotation),
         })
       }
     },

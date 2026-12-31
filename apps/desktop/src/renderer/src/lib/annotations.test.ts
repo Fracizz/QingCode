@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
   annotationExcerpt,
-  annotationLabel,
   buildAnnotatedMessage,
   quoteBlock,
   sideChatExcerpt,
@@ -42,8 +41,7 @@ describe('引用与注释拼接', () => {
     expect(buildAnnotatedMessage([quote('  ')], '')).toBe('')
   })
 
-  it('注释条文案与摘要', () => {
-    expect(annotationLabel(3)).toBe('3 条注释')
+  it('引用摘要', () => {
     expect(annotationExcerpt(quote('a\n  b'), 10)).toBe('a b')
     expect(annotationExcerpt(quote('abcdef'), 3)).toBe('abc…')
   })

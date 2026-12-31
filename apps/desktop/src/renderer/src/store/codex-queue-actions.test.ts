@@ -455,6 +455,21 @@ describe('排队消息操作', () => {
     expect(currentSideChat(store())).toMatchObject({ draft: '', open: true })
   })
 
+  it('adds quotes to the unsent side chat, and opens another once the current one has started', () => {
+    const store = useCodex.getState
+    store().addSideChat('第一段')
+    store().setSideDraft('还没发')
+    store().addSideChat('第二段')
+    expect(Object.keys(store().sideChats)).toHaveLength(1)
+    expect(currentSideChat(store())?.annotations.map(({ quote }) => quote)).toEqual(['第一段', '第二段'])
+    const [first] = Object.keys(store().sideChats)
+    useCodex.setState({ sideChats: { [first!]: { ...store().sideChats[first!]!, threadId: 'started' } } })
+    store().addSideChat('第三段')
+    expect(Object.keys(store().sideChats)).toHaveLength(2)
+    expect(store().sideChats[first!]).toMatchObject({ draft: '还没发', open: false })
+    expect(currentSideChat(store())).toMatchObject({ draft: '', open: true, annotations: [{ quote: '第三段' }] })
+  })
+
   it('首轮尚无可分支的历史且创建临时会话失败时保留排队消息', async () => {
     backend.send.mockImplementation((agent, request) => {
       receive(agent, { id: request.id, error: { code: -32602, message: '目标尚未保存对话历史' } })

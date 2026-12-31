@@ -50,7 +50,7 @@ import { ChatServiceButton } from './LocalServiceButton'
 import { SubagentAvatarsProvider, SubagentRpcContext } from './SubagentDetails'
 import { TurnErrorNote } from './TurnErrorNote'
 import { SideChatTabs, type SideChatCloseTarget, type SideChatTab } from './SideChatTabs'
-import { SideQuotes } from './SideQuotes'
+import { DraftQuotes } from './DraftQuotes'
 import { useReply } from './ReplyDraft'
 import { EmptyState, ErrorNote, IconButton, Modal } from './ui'
 import { useChatDraft } from './useChatDraft'
@@ -372,7 +372,10 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       )}
       <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
         floatingTasks={backgroundTasks}
-        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}
+        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={(quote, comment) => {
+          addSideAnnotation(quote, comment)
+          composerInput.current?.focus()
+        }}
         onSend={editing || side.expired || side.ending ? undefined : () => composerSubmit.current?.()}>
         {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
         {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
@@ -427,7 +430,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           inputRef={composerInput}
           submitRef={composerSubmit}
           annotationCount={editing ? 0 : annotationCount}
-          context={!editing && <SideQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
+          context={!editing && <DraftQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}
           onSend={(text, mode) => questions.guard(() => submit(text, mode), running && mode === 'queue')}
           continueAction={editing ? undefined : continueAction}

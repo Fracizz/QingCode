@@ -199,12 +199,9 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
       await act(() => button('添加到对话草稿').click())
     }
     const removeNote = async () => {
-      const disclosure = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')]
-        .find((item) => item.textContent?.includes('1 条注释'))
-      if (disclosure) await act(() => disclosure.click())
-      await act(() => button('删除注释').click())
+      await act(() => host.querySelector<HTMLButtonElement>('main [aria-label^="移除引用"]')!.click())
     }
-    const composer = () => host.querySelector<HTMLTextAreaElement>('main textarea')!
+    const composer = () => host.querySelector<HTMLTextAreaElement>('main .qn-composer-editor textarea')!
     const imagePreview = (name: string) => host.querySelector(`[aria-label="预览 ${name}"]`)
     let finishReading!: (image: { dataUrl: string; size: number }) => void
     readImage.mockImplementationOnce(() => new Promise((resolve) => { finishReading = resolve }))
@@ -229,7 +226,7 @@ it('网页批注在当前主对话草稿中管理截图，由用户发送', asyn
     expect(imagePreview('element-2.png')).toBeNull()
 
     await addNote('放大保存按钮')
-    expect(host.textContent).toContain('1 条注释')
+    expect(host.querySelector('main [aria-label="引用上下文"]')?.textContent).toContain('放大保存按钮')
     expect(imagePreview('element-2.png')).toBeTruthy()
     expect(send).not.toHaveBeenCalled()
     await act(() => composer().dispatchEvent(new KeyboardEvent('keydown', {

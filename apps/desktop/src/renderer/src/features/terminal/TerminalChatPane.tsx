@@ -18,8 +18,7 @@ import { PanelRightOpen, SlidersHorizontal, SquareTerminal } from 'lucide-react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
-import { AnnotationBar } from '../../components/AnnotationBar'
-import { SideQuotes } from '../../components/SideQuotes'
+import { DraftQuotes } from '../../components/DraftQuotes'
 import { useReply } from '../../components/ReplyDraft'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
@@ -888,8 +887,8 @@ export function TerminalChatPane({
           queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave && !editBlocked, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}
           value={editDraft?.text ?? draftText} annotationCount={editing ? 0 : annotations.filter(({ quote }) => quote.trim()).length}
-          context={compact && !editing && <SideQuotes annotations={annotations} onRemove={removeAnnotation} onEdit={(id, quote) => {
-            setDraft((current) => ({ ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, quote } : item) }))
+          context={!editing && <DraftQuotes annotations={annotations} onRemove={removeAnnotation} onEdit={(id, change) => {
+            setDraft((current) => ({ ...current, annotations: current.annotations?.map((item) => item.id === id ? { ...item, ...change } : item) }))
           }} />}
           onChange={(text) => updateComposerDraft((previous) => ({
             ...previous, text, attachments: retainDraftAttachments(previous.text, text, previous.attachments),
@@ -1004,7 +1003,6 @@ export function TerminalChatPane({
             </div>
           </div>
         </div>
-        {!compact && !editing && <AnnotationBar annotations={annotations} contentWidthClassName={width} onRemove={removeAnnotation} />}
       </ChatInputArea>
     </div>
     {canSide && <TerminalSideChatPanel owner={sideOwner} visible={visible}

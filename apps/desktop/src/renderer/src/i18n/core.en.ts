@@ -129,8 +129,6 @@ export default {
   '无法获取目标机 home 目录': 'Cannot get the home directory on the target',
   '附件上传中…': 'Uploading attachments…',
   '有附件上传失败，请移除后再发送': 'Some attachments failed to upload. Remove them before sending',
-  '1 条注释': '1 annotation',
-  '{count} 条注释': '{count} annotations',
 
   // 手机连接
   '已复制连接信息。含配对密码，请只发给自己': 'Connection info copied. It contains the pairing password, so send it only to yourself',

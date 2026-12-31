@@ -7,7 +7,7 @@ import { t, threadDisplayStatus } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import type { AccessAddress, AccessMemory, SessionAccessSelection } from '../features/access/accessModel'
 import { sessionKey, type AgentAvailability } from '../lib/agents'
-import type { Annotation } from '../lib/annotations'
+import type { Annotation, AnnotationEdit } from '../lib/annotations'
 import type { Attachment, SkillRef } from '../lib/attachments'
 import type { BackendCodexTransport } from '../lib/codexTransport'
 import type { ModelPrefs } from '../lib/models'
@@ -182,9 +182,14 @@ export function isBlankDraft(side: Pick<SideChatState, 'draft' | 'attachments' |
   return !side.draft.trim() && !side.attachments?.length && !side.annotations.length && !side.skills?.length
 }
 
+/** A side chat whose first message has not been sent, so it will still branch from the latest history. */
+export function isUnsentSide(side: SideChatState): boolean {
+  return !side.threadId && !side.busy && !side.ending && !side.initialSend
+}
+
 /** 还没写过内容的空白侧聊，可直接拿来用，不必另开。 */
 export function isBlankSide(side: SideChatState): boolean {
-  return !side.threadId && !side.busy && !side.ending && !side.initialSend && !side.draft.trim() &&
+  return isUnsentSide(side) && !side.draft.trim() &&
     !side.attachments?.length && !side.annotations.length
 }
 
@@ -401,11 +406,12 @@ export type CodexState = {
   /** 展开当前侧聊。threadId 指定接回哪个持久分支。 */
   openSideChat: (quote?: string, threadId?: string) => void
   /** 再开一个侧聊，已有空白侧聊时直接选中它。 */
-  addSideChat: () => void
+  /** Opens another side chat. A quote joins the current one while that is still unsent. */
+  addSideChat: (quote?: string) => void
   selectSideChat: (sideKey: string) => void
   toggleSideChat: () => void
   addSideAnnotation: (quote: string, comment: string) => void
-  editSideAnnotation: (id: string, quote: string) => void
+  editSideAnnotation: (id: string, change: AnnotationEdit) => void
   removeSideAnnotation: (id: string) => void
   restartSideChat: () => Promise<void>
   /** 把当前侧聊的持久分支切到主区继续，成功后侧聊卸下。 */
