@@ -221,7 +221,7 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
     'components/shell/MainHeader.tsx': 'button SessionStatusBadge IconButton ChatFindButton IconButton',
     'components/TargetStatusItems.tsx': 'StatusDot GitBranchBadge PullBadge TargetMetrics AgentCliUpdateStatus',
     'components/shell/Sidebar.tsx': 'SidebarNavItem SidebarNavItem SidebarNavItem AttentionButton IconButton IconButton IconButton IconButton SearchField Segmented WorkspaceSearchResults '
-      + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner '
+      + 'TargetSectionHeader ProjectTree TargetConnectError ProjectTreeStatus MixedProjectTree ErrorNote LegacyBanner HubMenu '
       + 'IconButton IconButton StatusDot IconButton HelpMenu button BrandMark BrandMark ResizeHandle Logo',
   }
   // 只负责布局、折叠、触发或加载动画的组件，以及由变量给出的图标，不单独占一项。

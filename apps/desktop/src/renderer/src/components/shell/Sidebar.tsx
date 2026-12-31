@@ -460,7 +460,7 @@ export function Sidebar({
         <LegacyBanner />
       </div>
 
-      {window.qn?.web?.hubDeviceId && <HubMenu id={window.qn.web.hubDeviceId} name={window.qn.web.desktopName} />}
+      {window.qn?.web?.hubDeviceId && <div className="shrink-0 px-2"><HubMenu id={window.qn.web.hubDeviceId} name={window.qn.web.desktopName} /></div>}
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
           {!isWebWorkbench() && <IconButton label={t('远程访问')} size="sm" onClick={onMobile}>

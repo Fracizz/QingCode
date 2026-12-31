@@ -3,6 +3,7 @@ import { hubChooser, hubView, loadHubMenu, openHubDevice, signOutHub, type HubMe
 import { Check, ChevronsUpDown, KeyRound, LogOut, Monitor, Shield } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator, MenuTrigger } from '../components/primitives'
+import { SidebarNavItem } from '../components/shell/SidebarNavItem'
 
 export function HubMenu({ id, name }: { id: string; name: string }) {
   const [open, setOpen] = useState(false)
@@ -22,12 +23,10 @@ export function HubMenu({ id, name }: { id: string; name: string }) {
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger asChild>
-        <button type="button" className="qn-press mx-2 flex shrink-0 items-center gap-2 rounded-lg px-2 py-2 text-ui text-qn-text hover:bg-qn-hover data-[state=open]:bg-qn-hover"
-          aria-label={t('切换电脑 · {name}', { name })}>
-          <Monitor size={16} aria-hidden className="shrink-0 text-qn-muted" />
-          <span className="min-w-0 flex-1 truncate text-left">{name}</span>
+        <SidebarNavItem icon={Monitor} label={name} aria-label={t('切换电脑 · {name}', { name })}
+          className="shrink-0 [&>span]:min-w-0 [&>span]:truncate">
           <ChevronsUpDown size={14} aria-hidden className="shrink-0 text-qn-muted" />
-        </button>
+        </SidebarNavItem>
       </MenuTrigger>
       <MenuContent side="top" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto">
         {error ? <MenuItem onSelect={() => location.assign(hubChooser)}>{t('返回 Hub 选择电脑')}</MenuItem>
