@@ -151,7 +151,7 @@ export function checkRpcWhitelist(method: unknown, params: unknown, agentOverrid
       if (!isRecord(args) || (args.mode !== 'cache' && args.mode !== 'detail')) {
         return { ok: false, code: 'invalid_params', message: 'Agent RPC 参数无效' }
       }
-    } else if (inner.startsWith('qingcode/')) {
+    } else if (inner.startsWith('qingcode/') && !isCodexThreadActionMethod(inner)) {
       const required = MOBILE_AGENT_METHODS.get(inner) ?? []
       if (!isRecord(args) || required.some((key) => typeof args[key] !== 'string' || !args[key])) {
         return { ok: false, code: 'invalid_params', message: '缺少对话或任务 ID' }

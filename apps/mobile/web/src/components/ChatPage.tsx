@@ -6,7 +6,7 @@ import { attentionScope, dismissQuestions, useAttention, useDismissedQuestions }
 import { Bot, Copy, Ellipsis, FileText, GitBranch, History, ListChecks, MessageCirclePlus, SquareTerminal } from 'lucide-react'
 import { useProjectTerminalSync, useTerminalThreadHibernated, useMarkTerminalSeen, useTerminalThreadLink } from '../agentTerminals'
 import { canContinueInTerminal, focusTerminal, launchTerminal } from '../terminalLaunch'
-import { submissionBubbleId, searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
+import { submissionBubbleId, searchAddress, AGENT_CAPABILITIES, availablePromptSuggestion, subagentProgressLabel, canSendAfterInterruption, changedStreamingReply, chatCommandsForAgent, chatCommandUnavailable, collectSubagents, currentTurnError, currentTurnErrorEntryKey, interruptedResend, inputHistory, interruptTurnIdOf, isActiveThread, isMissingPiExecutable, latestStoppedEntryKey, mergeSlashCommands, messageRevisionModes, messageRevisionNote, quietRetryAvailable, quietTurnDeadline, quietTurnLabel, readConversationMarkdown, readConversationStoragePath, resolveAccessMode, runningCommand, sessionAccessOptions, sessionStatus, sessionStatusLabels, slashCommandCache, subscribeToQuietTurn, threadDisplayStatus, turnStartMs, turnSteerBlock, userItemFromInput, type ChatCommandId, type ItemView, type SessionStatus, type ThreadView, type UserInput, t, translateMessage } from '@qn/codex-client'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { agentLabel, agentPlaceholder, mobileChatEnabled, sessionKey } from '../agents'
@@ -782,10 +782,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               revisionFor={revisionFor} forkAction={forkAction} />
           </SubagentAvatarsProvider>
         </ChatReadingArea>}
-        status={progress && <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
+        status={progress && <>
+          {waiting && activeTurn && quietRetryAvailable(view) && !terminalLink && !stopping && !sending &&
+            <QuietRetry key={JSON.stringify([chatKey, activeTurn.id])} turnId={activeTurn.id} />}
+          <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
           since={turnStartMs(activeTurn)}
           onOpen={progressSheet && (() => changeDockSheet(progressSheet))}
-          openLabel={progressSheet === 'subagents' ? t('子代理') : undefined} />}
+          openLabel={progressSheet === 'subagents' ? t('子代理') : undefined} /></>}
         queue={<QueuedMessages key={`queue:${chatKey}`} running={running} canSteer={canSteer} skills={skills} bubbleId={queueBubbleId} imageUnavailable={imageUnavailable} />}
         notices={<>
         {connection && selectedTargetId && selectedThreadId && eventsConnected && targetReady && !versionIncompatible &&
@@ -944,4 +947,21 @@ function withoutErrorEcho(items: readonly ItemView[], error: string | undefined,
   const last = items.at(-1)
   if (running || !error || last?.kind !== 'agent' || last.text.trim() !== error.trim()) return items
   return items.slice(0, -1)
+}
+
+function QuietRetry({ turnId }: { turnId: string }) {
+  const [mode, setMode] = useState<'retry' | 'fork' | null>(null)
+  return <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-1">
+    {mode ? <>
+      <span className="text-sm text-qn-muted">{t('停止当前轮次并重新发送？')}</span>
+      <button type="button" className="qn-button" onClick={() => setMode(null)}>{t('取消')}</button>
+      <button type="button" className="qn-button qn-button-primary" onClick={() => {
+        setMode(null)
+        void useApp.getState().retryQuietTurn(turnId, mode)
+      }}>{mode === 'fork' ? t('创建分支重试') : t('重新连接并重试')}</button>
+    </> : <>
+      <button type="button" className="qn-button" onClick={() => setMode('retry')}>{t('重新连接并重试')}</button>
+      <button type="button" className="qn-button" onClick={() => setMode('fork')}>{t('创建分支重试')}</button>
+    </>}
+  </div>
 }

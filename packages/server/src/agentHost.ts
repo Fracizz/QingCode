@@ -214,7 +214,11 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   protected canReleaseThread(id: string) {
-    return !this.ids.size && !this.runningThreads.has(id) && !this.pending.snapshot().some(({ msg }) =>
+    return !this.ids.size && this.threadIsIdle(id)
+  }
+
+  protected threadIsIdle(id: string) {
+    return !this.runningThreads.has(id) && !this.pending.snapshot().some(({ msg }) =>
       !isRecord(msg.params) || !msg.params.threadId || msg.params.threadId === id)
   }
 

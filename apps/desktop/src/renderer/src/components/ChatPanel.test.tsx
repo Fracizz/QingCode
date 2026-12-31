@@ -1946,8 +1946,8 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
   const transport = new BackendCodexTransport(targetId)
   const rpc = new CodexRpc(transport)
   const makeThread = (id: string): ThreadView => ({
-    id, status: 'running', activeTurnId: 'turn', pendingApprovals: [], items: [],
-    turns: [{ id: 'turn', observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null, itemIds: [] }],
+    id, status: 'running', activeTurnId: 'turn', pendingApprovals: [], items: [{ kind: 'user', id: 'ask', text: 'hello' }],
+    turns: [{ id: 'turn', observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null, itemIds: ['ask'] }],
   })
   useTargets.setState({ states: { [targetId]: { id: targetId, state: 'ready' } } })
   useCodex.setState({
@@ -1986,13 +1986,16 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
       <TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /><SideChat /></TooltipProvider>,
     ))
     expectProgress()
-    expect(host.textContent?.match(/已等待 1 分钟，尚未收到 Codex 输出/g)).toHaveLength(2)
+    expect(host.textContent?.match(/正在等待 Codex 首次响应/g)).toHaveLength(2)
+    expect(host.textContent?.match(/重新连接并重试/g)).toHaveLength(1)
+    expect(host.textContent?.match(/创建分支重试/g)).toHaveLength(1)
 
     await update((threadId) => ({ method: 'item/reasoning/summaryTextDelta', params: {
       threadId, turnId: 'turn', itemId: 'reasoning', summaryIndex: 0, delta: '分析请求',
     } }))
     expectProgress('正在思考…')
-    expect(host.textContent).not.toContain('尚未收到 Codex 输出')
+    expect(host.textContent).not.toContain('正在等待 Codex 首次响应')
+    expect(host.textContent).not.toContain('重新连接并重试')
 
     const setProgressAt = (lastProgressAtMs: number) => act(() => useCodex.setState((state) => {
       const session = state.sessions[key]!

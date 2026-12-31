@@ -1,6 +1,6 @@
 import {
   acceptOptimisticUser, addOptimisticUser, applyNotification, confirmedModelConfig, dropOptimisticUsers, inheritedModelPrefs,
-  interruptTurn, linkOptimisticUserToTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, sendInput, sendWithReceipt, sentModelPrefs,
+  interruptTurn, linkOptimisticUserToTurn, loadRecentThreadHistory, noteTurnConfig, openThreadHistory, reconnectForModelChange, sendInput, sendWithReceipt, sentModelPrefs,
   t, turnModelNote, type TurnOverrides, type UserInput,
 } from '@qn/codex-client'
 import { sessionKey } from '../lib/agents'
@@ -80,7 +80,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
 
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
-    onSubmit?: () => void, late?: (message: string) => void, skipTranslation = false,
+    onSubmit?: () => void, late?: (message: string) => void, skipTranslation = false, retryCurrent?: () => boolean,
   ) {
     const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
     if (quotaCheck) await quotaCheck
@@ -111,6 +111,16 @@ export function createCodexTurns({ get, set }: CodexStore, {
       const models = useModels.getState().lists[session.key]?.models ?? []
       const view = get().sessions[session.key]?.state.threads[threadId]
       const config = view?.lastTurnConfig ?? view?.savedConfig
+      const temporary = Object.values(get().sideChats).some(side => side.threadId === threadId && !side.forked && side.targetId === session.targetId)
+      const reconnect = !temporary && !retryCurrent && reconnectForModelChange(session.rpc, session.agent, view, models, overrides)
+      if (reconnect) await reconnect
+      if (reconnect || retryCurrent) {
+        const live = get().sessions[session.key]
+        if (!live?.opened || live.rpc !== session.rpc || live.openedConfig !== session.openedConfig ||
+            live.state.threads[threadId]?.status === 'running' || (retryCurrent && !retryCurrent())) {
+          throw new Error(t('对话已切换，请重新打开后发送'))
+        }
+      }
       const sent = sentModelPrefs(session.agent, models, overrides, config)
       const confirmed = confirmedModelConfig(sent, overrides, config)
       const modelNote = turnModelNote(session.agent, models, view, confirmed ?? {}, clientUserMessageId,
@@ -133,7 +143,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
           current?.status === 'idle' && current.items.some(item => item.id === clientUserMessageId && item.kind === 'user' && item.pending)
       }
       const insert = pendingUser.sendMode === 'insert'
-      const { turn, turnId } = await sendWithReceipt({ ...receipt, recoverUnsent }, () => access
+      const { turn, turnId } = await sendWithReceipt({ ...receipt, recoverUnsent: retryCurrent ? undefined : recoverUnsent }, () => access
         ? session.rpc.request('turn/start', {
           threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId, ...(insert && { qingcodeInsert: true }),
           ...(skipTranslation && { qingcodeSkipTranslation: true }),

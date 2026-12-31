@@ -79,6 +79,10 @@ export type ClientRequestMap = {
   'thread/goal/get': { params: ThreadGoalGetParams; result: ThreadGoalGetResponse }
   'thread/goal/set': { params: ThreadGoalSetParams; result: ThreadGoalSetResponse }
   'thread/goal/clear': { params: ThreadGoalClearParams; result: ThreadGoalClearResponse }
+  'qingcode/thread/recover': {
+    params: { threadId: string; mode: 'switch' | 'retry' | 'fork'; model?: string; turnId?: string }
+    result: { threadId: string; reconnected: boolean }
+  }
   'thread/unsubscribe': { params: ThreadUnsubscribeParams; result: ThreadUnsubscribeResponse }
   'thread/archive': { params: ThreadArchiveParams; result: ThreadArchiveResponse }
   'thread/unarchive': { params: ThreadUnarchiveParams; result: ThreadUnarchiveResponse }

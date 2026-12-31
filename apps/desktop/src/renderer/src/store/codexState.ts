@@ -358,6 +358,7 @@ export type CodexState = {
   /** 返回是否成功提交；失败时调用方要把输入框内容还回去。 */
   send: (text: string, options?: SendOptions) => Promise<boolean>
   /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
+  retryQuietTurn: (chat: ChatAddress, turnId: string, mode: 'retry' | 'fork', sideKey?: string) => Promise<boolean>
   sendRevision: (chat: ChatAddress, itemId: string, input: UserInput[], options?: { mode?: MessageRevisionMode; sideKey?: string }) => Promise<boolean>
   /** 读取轮次外仍在运行的后台任务（重新打开会话或重连后）。 */
   refreshBackgroundTasks: (chat: ChatAddress) => Promise<void>
@@ -410,7 +411,7 @@ export type CodexState = {
   deleteThread: (threadId: string, agent: AgentKind, options?: ThreadRemovalOptions) => Promise<boolean>
   /** 分叉出新会话并切换过去。 */
   /** lastTurnId：只分叉到该轮为止（含），用于"从这条回复分支"。 */
-  forkThread: (threadId: string, agent: AgentKind, lastTurnId?: string) => Promise<boolean>
+  forkThread: (threadId: string, agent: AgentKind, lastTurnId?: string, opened?: (id: string) => void) => Promise<boolean>
   clearError: () => void
   clearNotice: () => void
 }

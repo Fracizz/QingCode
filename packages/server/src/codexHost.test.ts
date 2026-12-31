@@ -88,6 +88,26 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
       code: -32600, message: 'Invalid request: unknown variant plugin/installed',
     } });
     if (method === 'config/mcpServer/reload') return send({ id, result: {} });
+    if (params?.threadId === 'recover') {
+      if (method === 'turn/start') {
+        const turn = { id: params.testId, status: 'inProgress' };
+        send({ method: 'turn/started', params: { threadId: 'recover', turn } });
+        return send({ id, result: { turn } });
+      }
+      writes.push(method);
+      if (method === 'turn/interrupt') {
+        send({ id, result: {} });
+        return setTimeout(() => send({ method: 'turn/completed', params: { threadId: 'recover',
+          turn: { id: params.turnId, status: params.turnId === 'race' ? 'completed' : 'interrupted' } } }), 20);
+      }
+      if (method === 'thread/unsubscribe') {
+        send({ id, result: { status: 'unsubscribed' } });
+        return setTimeout(() => send({ method: 'thread/closed', params: { threadId: 'recover' } }), 15);
+      }
+      if (method === 'thread/resume' && params.model === 'new' && params.excludeTurns) {
+        return send({ id, result: { thread: { id: 'recover' } } });
+      }
+    }
     if (method === 'test/writes') return send({ id, result: writes });
     if (params?.threadId === 'locked' && (method === 'thread/resume' || method === 'turn/start')) {
       writes.push(method);
@@ -312,6 +332,29 @@ function harness({ checkpoints, ...options }: {
   }
   return { host, request, messages, broadcasts, logs }
 }
+
+describe('Codex thread recovery', () => {
+  it.each(['switch', 'retry', 'fork', 'race'])('coordinates %s without generating a turn', async scenario => {
+    const { host, request, broadcasts } = harness()
+    const threadId = 'recover'
+    const mode = scenario === 'race' ? 'retry' : scenario
+    try {
+      await host.open({ codexPath: fakeCodex })
+      if (mode !== 'switch') await request('start', 'turn/start', { threadId, testId: scenario })
+      const params = { threadId, mode, model: 'new', ...(mode !== 'switch' && { turnId: scenario }) }
+      const recovery = request('recover', 'qingcode/thread/recover', params)
+      await expect(request('duplicate', 'qingcode/thread/recover', params)).resolves.toHaveProperty('error')
+      if (scenario === 'race') await expect(recovery).resolves.toHaveProperty('error')
+      else await expect(recovery).resolves.toMatchObject({ result: { threadId, reconnected: mode !== 'fork' } })
+      const expected = mode === 'switch' ? [] : ['turn/interrupt']
+      if (scenario === 'retry' || scenario === 'switch') expected.push('thread/unsubscribe', 'thread/resume')
+      expect(await request('count', 'test/writes')).toEqual({ id: 'count', result: expected })
+      expect(broadcasts.some(msg => msg.method === 'thread/closed')).toBe(false)
+    } finally {
+      host.shutdown()
+    }
+  })
+})
 
 describe('升级后等待旧 Codex 释放对话', () => {
   const params = { threadId: 'locked', excludeTurns: true }

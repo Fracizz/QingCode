@@ -35,7 +35,7 @@ export function subscribeToQuietTurn(deadline: number | undefined, callback: () 
 }
 
 export function quietTurnLabel(deadline: number | undefined): string | null {
-  return deadline !== undefined && Date.now() >= deadline ? t('已等待 1 分钟，尚未收到 Codex 输出') : null
+  return deadline !== undefined && Date.now() >= deadline ? t('正在等待 Codex 首次响应') : null
 }
 
 export type TurnStall = { since: number; deadline: number }

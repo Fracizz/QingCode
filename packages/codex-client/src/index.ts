@@ -22,6 +22,7 @@ export * from './contextUsage'
 export * from './contextBreakdown'
 export * from './conversation'
 export * from './turnDiagnostics'
+export * from './quietRecovery'
 export * from './conversationCopy'
 export { threadIdFrom } from './conversationPayload'
 // 手机端与渲染进程不能引入 @qn/protocol 入口（含 Node 代码），从这里转出纯逻辑模块。

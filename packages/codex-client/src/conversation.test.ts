@@ -287,7 +287,7 @@ it('仅在线且已确认开轮的 Codex 会在无输出时显示等待说明', 
     expect(quietTurnLabel(deadline)).toBeNull()
     expect(elapsed).not.toHaveBeenCalled()
     vi.advanceTimersByTime(1)
-    expect(quietTurnLabel(deadline)).toBe('已等待 1 分钟，尚未收到 Codex 输出')
+    expect(quietTurnLabel(deadline)).toBe('正在等待 Codex 首次响应')
     expect(elapsed).toHaveBeenCalledOnce()
     unsubscribe()
 

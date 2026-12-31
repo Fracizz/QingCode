@@ -413,7 +413,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** 返回 'local' 表示目标机不支持原生重命名，由调用方记在本机。 */
   renameConversation: (targetId: string, threadId: string, name: string, agent?: AgentKind) => Promise<'native' | 'local'>
   /** 默认从当前对话分支。字符串指定截止轮次，列表入口直接指定来源对话和项目。 */
-  forkConversation: (from?: string | { thread: DiscoveredThread; project: Project }) => Promise<boolean>
+  forkConversation: (from?: string | { thread: DiscoveredThread; project: Project }, onOpened?: (id: string) => void) => Promise<boolean>
   setDraftText: (text: string, images?: readonly DraftImage[]) => void
   setAccessMode: (mode: SessionAccessSelection) => void
   /** 读取当前会话轮次外仍在运行的后台任务（打开会话或重连后）。 */
@@ -3252,7 +3252,7 @@ export const useApp = create<AppState>((set, get, api) => {
       }
     },
 
-    forkConversation: async (from) => {
+    forkConversation: async (from, onOpened) => {
       const source = get()
       const row = typeof from === 'object' ? from : undefined
       const desktopId = source.activeId
@@ -3289,6 +3289,7 @@ export const useApp = create<AppState>((set, get, api) => {
         rememberBranchAccess(address, result.thread.id, get().sessions[session.key]?.state.threads[result.thread.id]?.items)
       }
       if (epoch === desktopConnection.desktopEpoch && get().selectedTargetId === targetId) void get().refreshThreads({ skipFailed: true })
+      if (opened && epoch === desktopConnection.desktopEpoch && get().selectedThreadId === result.thread.id) onOpened?.(result.thread.id)
       return opened
     },
 

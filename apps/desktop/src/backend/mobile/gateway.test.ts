@@ -442,6 +442,12 @@ describe('手机网关纯逻辑', () => {
     const send = (method: string, params?: unknown, agent = method === 'mcpServerStatus/list' ? 'codex' : 'claude') =>
       checkRpcWhitelist('codex.send', { targetId: 'local', agent,
         msg: { id: 'c1', method, params } })
+    const retry = { threadId: 't', turnId: 'turn', mode: 'retry' }
+    expect(send('qingcode/thread/recover', retry, 'codex').ok).toBe(true)
+    expect(send('qingcode/thread/recover', { ...retry, turnId: '' }, 'codex').ok).toBe(false)
+    expect(send('qingcode/thread/recover', { threadId: 't', mode: 'switch', model: 'new' }, 'codex').ok).toBe(true)
+    expect(send('qingcode/thread/recover', retry, 'claude').ok).toBe(false)
+    expect(send('qingcode/thread/recover', retry, 'pi').ok).toBe(false)
     expect(send('qingcode/backgroundTasks/list', { threadId: 't' }).ok).toBe(true)
     expect(send('qingcode/backgroundTasks/stop', { threadId: 't', taskId: 'build' }).ok).toBe(true)
     expect(send('qingcode/backgroundTasks/list', { threadId: 't' }, 'codex').ok).toBe(true)

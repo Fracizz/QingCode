@@ -123,7 +123,7 @@ async function terminal(client, fixture, cwd, kind, runtime, text, from) {
 async function run(agent, index, mode) {
   const home = fs.mkdtempSync(file(agent + '-'))
   const steering = mode === 'steer' || mode === 'retry-steer'
-  const lifecycle = steering || mode === 'stop'
+  const lifecycle = steering || mode === 'stop' || mode === 'recover'
   const wake = mode === 'wake'
   const fixture = await loopbackModel(wake ? [{ tool: { name: 'ScheduleWakeup', input: { delaySeconds: 60, reason: 'fixture', prompt: 'fixture' } } }]
     : mode.startsWith('retry') ? [{ error: 429 }] : [{ delay: lifecycle ? 1800 : 250 }])
@@ -170,6 +170,26 @@ async function run(agent, index, mode) {
     const { turn } = await start()
     if (lifecycle) {
       await wait('in flight', () => fixture.requests.some((r) => r.prompt.includes(text)))
+      if (mode === 'recover') {
+        const threadId = thread.id
+        const recover = params => client.call('qingcode/thread/recover', { threadId, ...params }, agent)
+        assert.deepEqual(await recover({ mode: 'retry', turnId: turn.id, model: 'gpt-5.4' }), { threadId, reconnected: true })
+        assert.equal(fixture.requests.filter(r => r.prompt.includes(text)).length, 1)
+        const send = async (model, label) => {
+          const result = await client.call('turn/start', { threadId, model, input: [{ type: 'text', text: label, text_elements: [] }] }, agent)
+          const end = await wait(label, () => client.frames.find(f => f.msg?.method === 'turn/completed' &&
+            f.msg.params.threadId === threadId && f.msg.params.turn.id === result.turn.id))
+          assert.equal(end.msg.params.turn.status, 'completed')
+          assert.equal(fixture.requests.filter(r => r.prompt.includes(label)).length, 1)
+        }
+        await send('gpt-5.4', 'QN_TEST_retried')
+        assert.deepEqual(await recover({ mode: 'switch', model: 'gpt-5.4-mini' }), { threadId, reconnected: true })
+        await send('gpt-5.4-mini', 'QN_TEST_switched')
+        assert.ok(fixture.requests.at(-1).prompt.includes('QN_TEST_retried'))
+        assert.deepEqual(fixture.blocked, [])
+        console.log('OK', agent, mode)
+        return
+      }
       if (steering) {
         if (mode === 'retry-steer') {
           await sleep(200)
@@ -247,10 +267,11 @@ try {
   const agents = ['codex', 'claude', 'pi']
   assert.ok(Number.isSafeInteger(repeat) && repeat > 0)
   assert.ok(process.argv.slice(2).every((agent) => agents.includes(agent)))
-  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer'].includes(scenario))
+  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer', 'recover'].includes(scenario))
   for (let i = 1; i <= repeat; i++) {
     for (const agent of agents) {
       if (process.argv.length > 2 && !process.argv.includes(agent)) continue
+      if (scenario === 'recover' && agent !== 'codex') continue
       await run(agent, i, scenario)
     }
   }

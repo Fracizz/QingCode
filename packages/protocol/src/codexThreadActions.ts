@@ -1,6 +1,7 @@
 import { hasOwn, isRecord } from './guards'
 
 export const CODEX_THREAD_ACTION_FIELDS = {
+  'qingcode/thread/recover': ['threadId', 'mode', 'model', 'turnId'],
   'thread/goal/get': ['threadId'],
   'thread/goal/set': ['threadId', 'origin', 'objective', 'status', 'tokenBudget'],
   'thread/goal/clear': ['threadId', 'origin'],
@@ -14,6 +15,11 @@ export function isCodexThreadActionMethod(method: string): method is CodexThread
 
 export function validCodexThreadActionParams(method: CodexThreadActionMethod, args: unknown): args is Record<string, unknown> {
   if (!isRecord(args) || typeof args.threadId !== 'string' || !args.threadId.trim()) return false
+  if (method === 'qingcode/thread/recover') {
+    if (args.model !== undefined && (typeof args.model !== 'string' || !args.model.trim())) return false
+    return args.mode === 'switch' ? !!args.model && args.turnId === undefined
+      : (args.mode === 'retry' || args.mode === 'fork') && typeof args.turnId === 'string' && !!args.turnId.trim()
+  }
   if (method === 'thread/goal/get') return true
   if (args.origin !== 'user') return false
   if (method === 'thread/goal/clear') return true

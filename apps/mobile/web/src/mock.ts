@@ -967,6 +967,17 @@ export class MockNativePort implements NativePort {
         recv({ method: 'item/completed', params: { threadId, turnId: active.id, item } })
         return
       }
+      case 'qingcode/thread/recover':
+        if (inner.mode !== 'switch') {
+          if (!active || active.id !== inner.turnId) {
+            recv({ id, error: { code: -32602, message: '当前轮次已变化' } })
+            return
+          }
+          active.status = 'interrupted'
+          recv({ method: 'turn/completed', params: { threadId, turn: active } })
+        }
+        recv({ id, result: { threadId, reconnected: inner.mode !== 'fork' } })
+        return
       case 'turn/interrupt':
         if (!active || active.id !== inner.turnId) {
           recv({ id, error: { code: -32602, message: '当前轮次已变化' } })
@@ -1052,6 +1063,7 @@ export class MockNativePort implements NativePort {
 
   /** 最近一次 turn/start 的参数（含 agent），供单测核对模型覆盖项。 */
   lastTurnParams: JsonRecord | null = null
+  holdNextReply = false
 
   private threadsFor(agent: AgentKind): JsonRecord[] {
     let list = this.threads.get(agent)
@@ -1089,6 +1101,7 @@ export class MockNativePort implements NativePort {
 
     recv({ id, result: { turn: { id: turnId, status: 'inProgress', items: [] } } })
     recv({ method: 'turn/started', params: { threadId, turnId, turn } })
+    if (this.holdNextReply) { this.holdNextReply = false; return }
     // 消息含"慢"时先跑一条命令再放慢流式输出，便于在浏览器里看运行中的界面。
     const slow = /慢|slow/i.test(userText)
     const step = slow ? 900 : 35

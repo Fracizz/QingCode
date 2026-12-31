@@ -524,7 +524,7 @@ export const useCodex = create<CodexState>((set, get) => {
 
     deleteThread: (threadId, agent, options) => removeThread(threadId, agent, 'delete', options),
 
-    forkThread: async (threadId, agent, lastTurnId) => {
+    forkThread: async (threadId, agent, lastTurnId, opened) => {
       const { currentTargetId: targetId, currentCwd: cwd } = get()
       const token = threadNavigationToken()
       const listed = currentThreads(get()).find((thread) => thread.id === threadId && thread.agent === agent)
@@ -540,7 +540,7 @@ export const useCodex = create<CodexState>((set, get) => {
         if (!boundary) throw new Error(t('请等待首轮对话结束后再创建分支'))
         return forkThread(session.rpc, threadId, boundary)
       })
-      if (!result || !targetId) return false
+      if (!result?.thread?.id || result.thread.id === threadId || !targetId) return false
       useThreadPrefs.getState().setForkedFrom(targetId, threadKey(agent, result.thread.id), threadId)
       set((state) => ({ access: inheritBranchAccess(state.access, { targetId, agent, threadId }, result.thread.id,
         useSettings.getState().settings.general.globalAccessModes) }))
@@ -555,6 +555,7 @@ export const useCodex = create<CodexState>((set, get) => {
       if (title && session) await setThreadName(session.rpc, result.thread.id, title).catch(() => undefined)
       if (token === threadNavigationToken()) {
         set({ currentThreadId: result.thread.id, currentAgent: agent, error: null, notice: t('已创建聊天分支') })
+        opened?.(result.thread.id)
       }
       void get().refreshThreads({ targetId, cwd })
       return true

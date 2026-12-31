@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { classifyJsonRpc, MAX_FRAME_BYTES, type AgentAuthStatus, type CodexPluginInventory } from '@qn/protocol'
+import { validCodexThreadActionParams, classifyJsonRpc, MAX_FRAME_BYTES, type AgentAuthStatus, type CodexPluginInventory } from '@qn/protocol'
 import {
   AgentHostError,
   agentConfigEnv,
@@ -46,7 +46,7 @@ type StartingTurn = {
 type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
 const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
-type ManagedMethod = 'thread/unsubscribe' | 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
+type ManagedMethod = 'thread/resume' | 'turn/interrupt' | 'thread/unsubscribe' | 'plugin/installed' | 'config/mcpServer/reload' | 'thread/turns/list' | 'account/read'
   | 'account/rateLimits/read' | 'account/rateLimitResetCredit/consume' | 'thread/sample' | 'thread/sample/cancel' | BackgroundTerminalMethod
 
 export interface CodexCommand {
@@ -125,6 +125,11 @@ export class CodexHost extends JsonRpcAgentHost {
   private readonly recentUpgrade?: () => boolean
   private readonly startingTurns = new Map<string, StartingTurn>()
   private readonly acknowledgedTurns = new Map<string, unknown>()
+  private readonly recovering = new Map<string, {
+    turnId?: string
+    stopped?: (interrupted: boolean) => void
+    closed?: (closed: boolean) => void
+  }>()
   private readonly pendingInterrupts = new Map<string, PendingInterrupt>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
@@ -734,8 +739,16 @@ export class CodexHost extends JsonRpcAgentHost {
       else if (msg.method === 'thread/goal/updated' || msg.method === 'thread/goal/cleared' ||
         msg.method === 'thread/closed' || msg.method === 'thread/deleted' || msg.method === 'thread/archived') this.activeGoals.delete(threadId)
     }
+    const recovery = typeof threadId === 'string' ? this.recovering.get(threadId) : undefined
+    if (msg.method === 'thread/closed' && recovery?.closed) {
+      // This is a transient close. Publishing it would expire persistent side chats.
+      recovery.closed(true)
+      return
+    }
     this.emit(msg)
     if (msg.method === 'turn/completed') {
+      const completed = asRecord(params?.turn)
+      if (recovery?.stopped && completed?.id === recovery.turnId) recovery.stopped(completed?.status === 'interrupted')
       const turnId = asRecord(params?.turn)?.id
       for (const [id, pending] of this.pendingInterrupts) {
         if (pending.threadId === threadId && pending.turnId === turnId) this.finishInterrupt(id, { result: {} })
@@ -787,6 +800,23 @@ export class CodexHost extends JsonRpcAgentHost {
       return null
     }
     if (typeof msg.id !== 'string') return msg
+    const thread = asRecord(msg.params)?.threadId
+    if (msg.method === 'qingcode/thread/recover') {
+      if (!validCodexThreadActionParams(msg.method, msg.params)) {
+        this.emit({ id: msg.id, error: { code: -32602, message: 'Invalid params' } })
+      } else {
+        void this.recoverThread(msg.id, msg.params)
+      }
+      return null
+    }
+    if (this.managedRequests.has(msg.id) && (msg.method === 'turn/interrupt' || msg.method === 'thread/resume')) {
+      return msg.method === 'thread/resume' ? this.prepareThreadOpen(msg) : msg
+    }
+    if (typeof thread === 'string' && this.recovering.has(thread) && !this.managedRequests.has(msg.id) &&
+        ['turn/start', 'turn/steer', 'thread/compact/start', 'thread/revert', 'thread/resume', 'thread/unsubscribe'].includes(String(msg.method))) {
+      this.emit({ id: msg.id, error: { code: -32000, message: '对话正在恢复，请稍后再试' } })
+      return null
+    }
     if (msg.method === 'turn/interrupt' && isRecord(msg.params) && typeof msg.params.threadId === 'string' &&
       typeof msg.params.turnId === 'string') {
       return this.prepareInterrupt(msg.id, msg, msg.params.threadId, msg.params.turnId)
@@ -812,7 +842,7 @@ export class CodexHost extends JsonRpcAgentHost {
           Object.keys(params).every(key => key === 'threadId' || key === 'excludeTurns')
           ? { params, deadline: Date.now() + 20_000, delay: 500 } : null)
       }
-      msg = this.withExtraDirsInstructions(msg)
+      msg = this.prepareThreadOpen(msg)
     }
     if (msg.method === 'skills/list' && isRecord(msg.params)) {
       const cwds = expandSkillCwds(msg.params.cwds, (cwd) => this.extraDirs?.dirsFor(cwd) ?? [])
@@ -860,6 +890,63 @@ export class CodexHost extends JsonRpcAgentHost {
     ) : undefined
     this.startingTurns.set(requestId, { threadId, completed: new Set(), suggestion })
     return { ...msg, params }
+  }
+
+  private async recoverThread(id: string, params: Record<string, unknown>) {
+    const threadId = params.threadId as string
+    const turnId = params.turnId as string | undefined
+    const child = this.child
+    const success = (reconnected: boolean) => this.emit({ id, result: { threadId, reconnected } })
+    const fail = (message: string) => this.emit({ id, error: { code: -32000, message } })
+    const busy = () => [...this.startingTurns.values()].some(t => t.threadId === threadId)
+    if (this.recovering.has(threadId) || busy()) return fail('对话正在恢复，请稍后再试')
+    const protectedThread = () => this.ephemeralThreads.has(threadId) || this.activeGoals.has(threadId) ||
+      this.terminals.snapshot().params.threads.some(t => t.threadId === threadId)
+    if (protectedThread()) return turnId ? fail('当前对话无法重连，请检查后台任务') : success(false)
+    const recovery: { turnId?: string; stopped?: (ok: boolean) => void; closed?: (ok: boolean) => void } = { turnId }
+    this.recovering.set(threadId, recovery)
+    let timer: NodeJS.Timeout | undefined
+    const wait = (event: 'stopped' | 'closed') => new Promise<boolean>(resolve => {
+      recovery[event] = resolve
+      clearTimeout(timer)
+      timer = setTimeout(() => resolve(false), INTERRUPT_TIMEOUT_MS).unref()
+    })
+    let closed = false
+    try {
+      if (turnId) {
+        if (this.acknowledgedTurns.get(turnId) !== threadId) return fail('当前轮次已变化，请核对对话后再试')
+        const stopped = wait('stopped')
+        await this.requestManaged('turn/interrupt', { threadId, turnId }, INTERRUPT_TIMEOUT_MS)
+        if (!await stopped) return fail('未确认当前一轮已停止，请检查对话后重试')
+      }
+      if (child !== this.child || !this.threadIsIdle(threadId) || protectedThread() || busy() ||
+          [...this.acknowledgedTurns.values()].includes(threadId)) return fail('当前轮次已变化，请核对对话后再试')
+      if (params.mode === 'fork') return success(false)
+      const unloaded = wait('closed')
+      const reply = asRecord(await this.requestManaged('thread/unsubscribe', { threadId }, 5000))
+      if (reply?.status !== 'notLoaded' && (reply?.status !== 'unsubscribed' || !await unloaded)) {
+        return fail('未确认对话已关闭，请重新打开对话')
+      }
+      closed = true
+      if (child !== this.child) throw new Error()
+      const result = asRecord(await this.requestManaged('thread/resume', {
+        threadId, excludeTurns: true, ...(params.model ? { model: params.model } : {}),
+      }, 12000))
+      const thread = asRecord(result?.thread)
+      if (thread?.id !== threadId || child !== this.child) throw new Error()
+      this.rememberThreadCwds(result)
+      this.readThreadAccess(result)
+      closed = false
+      if (asRecord(thread.status)?.type === 'active') return fail('当前轮次已变化，请核对对话后再试')
+      success(true)
+    } catch (error) {
+      if (closed) this.emit({ method: 'thread/closed', params: { threadId } })
+      if (!turnId && !closed && error instanceof AgentHostError && error.code === 'agent_method_unsupported') return success(false)
+      fail('恢复对话失败，请重新打开对话后重试')
+    } finally {
+      clearTimeout(timer)
+      if (this.recovering.get(threadId) === recovery) this.recovering.delete(threadId)
+    }
   }
 
   private prepareInterrupt(id: string, msg: Record<string, unknown>, threadId: string, turnId: string) {
@@ -930,6 +1017,15 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   /** 新开或恢复对话时告诉 Codex 附加目录在哪里；恢复请求不带 cwd 时用之前列表里记下的目录。 */
+  private prepareThreadOpen(msg: Record<string, unknown>): Record<string, unknown> {
+    const params = asRecord(msg.params)
+    if (!params || params.ephemeral === true) return this.withExtraDirsInstructions(msg)
+    // The default idle eviction delay is 60s. Scope this override to persistent
+    // threads opened by QingCode so an explicit unsubscribe can release the writer.
+    const config = { thread_unload_delay_secs: 0, ...asRecord(params.config) }
+    return this.withExtraDirsInstructions({ ...msg, params: { ...params, config } })
+  }
+
   private withExtraDirsInstructions(msg: Record<string, unknown>): Record<string, unknown> {
     if (!this.extraDirs || !isRecord(msg.params)) return msg
     const params = msg.params
@@ -985,6 +1081,11 @@ export class CodexHost extends JsonRpcAgentHost {
       pending.reject(new AgentHostError('agent_unavailable', 'Codex 已退出，请重新打开后重试'))
     }
     this.managedRequests.clear()
+    for (const recovery of this.recovering.values()) {
+      recovery.stopped?.(false)
+      recovery.closed?.(false)
+    }
+    this.recovering.clear()
     this.suggestions.clear()
     this.terminals.clear()
     this.activeGoals.clear()

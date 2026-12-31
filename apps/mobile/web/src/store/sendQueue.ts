@@ -3,7 +3,7 @@ import {
   codexQuotaResetDue, confirmedModelConfig, inheritedModelPrefs, interruptTurn, isActiveWriterError, isArchivedThreadError, isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected,
   dropOptimisticUsers, editQueuedMessage, forkLatestHistory, linkOptimisticUserToTurn, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, noteTurnConfig,
   messageRevisionModes, messageRevisionNote, moveQueuedMessage, openThreadHistory, parseAsyncQuestionReply, pendingSteerItem, planSteer,
-  readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sendWithReceipt, sentModelPrefs, startThread, startThreadCompaction,
+  prepareQuietRetry, reconnectForModelChange, readLatestEndedTurnId, revisionOutcomeUnconfirmed, sendInput, sendWithReceipt, sentModelPrefs, startThread, startThreadCompaction,
   STEER_ECHO_GRACE_MS, steerOutcome, steerTurn, t, translateMessage, turnModelNote, truncateThreadHistory,
   continuationMessageId, userItemFromInput,
   type AddedQueueAttachment, type ItemView, type MessageRevisionMode, type QueuedMessageSkill, type SendMode, type ServerNotification, type SessionAccessSelection, type Thread, type ThreadView, type TrackedSteer, type TurnOverrides, type UserInput,
@@ -29,6 +29,7 @@ import { createQueueRelay } from './queueRelay'
 export type QueuedThreadMode = 'start' | 'continue'
 
 export type SendActions = {
+  retryQuietTurn: (turnId: string, mode: 'retry' | 'fork') => Promise<boolean>
   compactConversation: (instructions?: string) => Promise<boolean>
   /** 修改后在原对话重发。中断且无法回退时追加新轮次。 */
   sendRevision: (itemId: string, text: string, attachments: UserInput[], mode?: MessageRevisionMode) => Promise<boolean>
@@ -436,7 +437,8 @@ export function createSendQueue({
 
   async function startMessageTurn(
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
-    { onSubmit, preview, queuedId, late, skipTranslation, insert }: {
+    { onSubmit, preview, queuedId, late, skipTranslation, insert, retryCurrent }: {
+      retryCurrent?: () => boolean
       insert?: boolean
       skipTranslation?: boolean
       onSubmit?: () => void; preview?: PendingUser; queuedId?: string; late?: (message: string) => void
@@ -470,6 +472,15 @@ export function createSendQueue({
     const models = get().models[session.key]?.models ?? []
     const view = opened?.state.threads[threadId]
     const config = view?.lastTurnConfig ?? view?.savedConfig
+    const reconnect = !retryCurrent && reconnectForModelChange(session.rpc, agent, view, models, overrides)
+    if (reconnect) await reconnect
+    if (reconnect || retryCurrent) {
+      const live = get().sessions[session.key]
+      if (!live?.opened || live.transport !== session.transport || live.linkInterrupted ||
+          live.state.threads[threadId]?.status === 'running' || (retryCurrent && !retryCurrent())) {
+        throw new Error(t('对话已切换，请重新打开后发送'))
+      }
+    }
     const sent = sentModelPrefs(agent, models, overrides, config)
     const confirmed = confirmedModelConfig(sent, overrides, config)
     const modelNote = turnModelNote(agent, models, view, confirmed ?? {}, clientUserMessageId,
@@ -773,6 +784,51 @@ export function createSendQueue({
   }
 
   const actions = {
+    retryQuietTurn: async (turnId, mode) => {
+      const initial = get()
+      const address = selectedSendAddress(initial)
+      if (!address || address.agent !== 'codex' || initial.sending || reconnecting()) return false
+      const { threadId, targetId, agent } = address
+      const key = sendKey(address)
+      const session = initial.sessions[sessionKey(targetId, agent)]
+      if (!session?.opened || submitting.has(key)) return false
+      const epoch = epochs.desktop
+      const navigation = epochs.navigation
+      const selected = (id: string) => {
+        const state = get()
+        const live = state.sessions[session.key]
+        return epoch === epochs.desktop && state.eventsConnected && live?.opened && !live.linkInterrupted &&
+          live.transport === session.transport && state.selectedThreadId === id && state.selectedTargetId === targetId &&
+          state.selectedAgent === agent ? live.state.threads[id] : undefined
+      }
+      const current = () => navigation === epochs.navigation ? selected(threadId) : undefined
+      if (!current()) return false
+      submitting.add(key)
+      set({ sending: true, error: null })
+      let destination = threadId
+      try {
+        const { input, overrides } = await prepareQuietRetry(session.rpc, threadId, turnId, mode, current)
+        if (mode === 'fork') {
+          let branch: string | undefined
+          await get().forkConversation(undefined, id => { branch = id })
+          if (!branch) return false
+          destination = branch
+        }
+        const valid = () => mode === 'fork' ? !!selected(destination) : current()?.turns?.at(-1)?.id === turnId
+        if (!valid()) return false
+        await startMessageTurn(session, { ...address, threadId: destination }, input, overrides, selectedAccessPreference(get()), { retryCurrent: valid })
+        return true
+      } catch (error) {
+        if (selected(destination)) set({ error: friendlyError(error, t('恢复对话失败，请重新打开对话后重试')) })
+        return false
+      } finally {
+        if (epoch === epochs.desktop) {
+          submitting.delete(key)
+          set({ sending: false })
+          void flushQueue(address)
+        }
+      }
+    },
     sendRevision: async (itemId, text, attachments, mode = 'revert') => {
       const initial = get()
       const address = selectedSendAddress(initial)
@@ -1727,6 +1783,7 @@ export function createSendQueue({
   return {
     actions: {
       ...actions,
+      retryQuietTurn: (...args) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.retryQuietTurn(...args), false)),
       sendRevision: (...args) => Promise.resolve(withLocalQueue(selectedSendAddress(get()), () => actions.sendRevision(...args), false)),
       send: (...args) => {
         const state = get()

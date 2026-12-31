@@ -60,6 +60,35 @@ describe('聊天发送方式', () => {
     notifyTurn('turn/started', 'active', 'inProgress')
   })
 
+  it.each(['retry', 'fork'] as const)('recovers the exact quiet turn once (%s)', async mode => {
+    useCodex.setState({ currentTargetId: targetId, currentThreadId: threadId, currentAgent: 'codex' })
+    receive('codex', { method: 'item/completed', params: { threadId, turnId: 'active', item: {
+      type: 'userMessage', id: 'ask', content: [{ type: 'text', text: 'original' }],
+    } } })
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61000)
+    const respond = backend.send.getMockImplementation()!
+    backend.send.mockImplementation((agent, msg) => {
+      if (msg.method === 'qingcode/thread/recover') {
+        notifyTurn('turn/completed', 'active', 'interrupted')
+        receive(agent, { id: msg.id, result: { threadId, reconnected: mode === 'retry' } })
+      } else if (msg.method === 'thread/fork') {
+        receive(agent, { id: msg.id, result: { thread: { id: 'branch', status: { type: 'idle' }, turns: [] } } })
+      } else respond(agent, msg)
+    })
+    try {
+      const retry = () => useCodex.getState().retryQuietTurn(chat, 'active', mode)
+      const result = retry()
+      expect(await retry()).toBe(false)
+      expect(await result, useCodex.getState().error ?? '').toBe(true)
+      expect(methods().filter(m => m === 'qingcode/thread/recover')).toHaveLength(1)
+      expect(calls().filter(([, m]) => m.method === 'turn/start').map(([, m]) => m.params)).toMatchObject([
+        { threadId: mode === 'retry' ? threadId : 'branch', input: [{ text: 'original' }] },
+      ])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('草稿预设的模型不可用时拦截首条发送，不创建对话', async () => {
     const { send } = useCodex.getState()
     const models = useModels.getState()

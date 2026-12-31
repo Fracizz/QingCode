@@ -52,7 +52,8 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFo
   )
 }
 
-export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, command, since }: {
+export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, command, since, onRetry }: {
+  onRetry?: (mode: 'retry' | 'fork') => void
   activity?: ThreadActivity; subagentLabel?: string; waitDeadline?: number; stalled?: string | null
   /** 正在运行的命令，压成一行。 */
   command?: string
@@ -65,6 +66,7 @@ export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, c
   const message = activity === 'input' ? t('等待输入…') : activity === 'pending' ? t('等待审批…') : stalled ?? waiting ?? subagentLabel
   const runningCommand = message === undefined ? command : undefined
   return (
+    <>
     <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
       <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
       {/* 只播报阶段变化，命令和每秒跳动的用时不进读屏。 */}
@@ -75,6 +77,13 @@ export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, c
         data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
       {since !== undefined && !paused && <TurnElapsed since={since} />}
     </div>
+    {waiting && onRetry && !paused && <div className="ml-6 flex flex-wrap gap-2 text-ui-sm">
+      <button type="button" className="qn-button-subtle qn-button-sm"
+        onClick={() => onRetry('retry')}>{t('重新连接并重试')}</button>
+      <button type="button" className="qn-button-subtle qn-button-sm"
+        onClick={() => onRetry('fork')}>{t('创建分支重试')}</button>
+    </div>}
+    </>
   )
 }
 

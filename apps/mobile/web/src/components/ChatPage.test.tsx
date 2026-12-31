@@ -1459,10 +1459,20 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message'], observedStartAtMs: Date.now() - 60_000,
         startedAtMs: null, durationMs: null }] })
     })
-    expect(progress()).toBe('已等待 1 分钟，尚未收到 Codex 输出')
+    expect(progress()).toBe('正在等待 Codex 首次响应')
+    const retryQuietTurn = vi.fn<typeof initial.retryQuietTurn>().mockResolvedValue(true)
+    const branch = () => Array.from(host.querySelectorAll('button')).find(b => b.textContent === '创建分支重试')!
+    await act(() => {
+      useApp.setState({ retryQuietTurn })
+      branch().click()
+    })
+    expect(retryQuietTurn).not.toHaveBeenCalled()
+    expect(host.textContent).toContain('停止当前轮次并重新发送？')
+    await act(() => branch().click())
+    expect(retryQuietTurn).toHaveBeenCalledWith('turn', 'fork')
     await act(() => setTurn({ ...thread, turns: [{ id: 'turn', itemIds: ['message', 'reply'],
       observedStartAtMs: Date.now() - 60_000, startedAtMs: null, durationMs: null }] }))
-    expect(progress()).not.toContain('尚未收到 Codex 输出')
+    expect(progress()).not.toContain('正在等待 Codex 首次响应')
     await act(() => setTurn({ ...thread, lastProgressAtMs: Date.now() - 6 * 60_000 }))
     expect(progress()).toBe('已 6 分钟没有新进展，可继续等待或停止本轮')
     const retryError = 'Reconnecting... 2/5\n429: {"message":"Rate limit exceeded","request_id":"req-123"}'

@@ -2,6 +2,9 @@
 // 对应 packages/server、packages/protocol 与桌面 backend / main / preload / shared 发出的提示，由展示端用 translateMessage 翻译。
 // 模板按整句匹配、固定文字长的优先：固定部分太短的句子按实际取值登记整句；嵌套组合另登记更长的组合模板。
 export default {
+  '对话正在恢复，请稍后再试': 'The conversation is reconnecting. Try again shortly.',
+  '当前对话无法重连，请检查后台任务': 'This conversation cannot reconnect. Check background tasks.',
+  '未确认对话已关闭，请重新打开对话': 'Conversation closure was not confirmed. Reopen the conversation.',
   'OpenCode 按量付费余额不足（HTTP 402）。有 Go 订阅请在设置中切换到 OpenCode Go。': 'Insufficient OpenCode credits (HTTP 402). If you have a Go subscription, select OpenCode Go in Settings.',
   'OpenCode Go 拒绝了请求（HTTP 402），请检查订阅和剩余额度。': 'OpenCode Go declined the request (HTTP 402). Check your subscription and remaining allowance.',
   '翻译服务要求付费（HTTP 402），请检查余额或订阅。': 'Payment required for translation (HTTP 402). Check your balance or subscription.',

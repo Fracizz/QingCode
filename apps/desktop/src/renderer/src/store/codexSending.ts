@@ -1,7 +1,7 @@
 import {
   acceptOptimisticUser, addOptimisticUser, agentPresetModelAvailable, AGENT_CAPABILITIES, canSendAfterInterruption, chatUnavailableMessage, claudeQuotaBlocked, clearDraftThread, codexQuotaBlocked, DRAFT_THREAD_ID, forkLatestHistory, isActiveThread,
   isMessageDeliveryUnconfirmed, isQueuedTranslationFailure, isSteerRejected, loadRecentThreadHistory, loadThread, markOptimisticUserFailed, moveOptimisticUsers, moveQueuedMessage,
-  editQueuedMessage, pendingSteerItem, planSteer, readLatestEndedTurnId,
+  editQueuedMessage, prepareQuietRetry, pendingSteerItem, planSteer, readLatestEndedTurnId,
   continuationMessageId, requestSubagents, sessionStatus,
   sendWithReceipt, setThreadName, startThread, startThreadCompaction, STEER_ECHO_GRACE_MS, steerOutcome, steerTurn,
   supportsSubagentRequests, t, userItemFromInput, withoutLeadingImages, type ServerNotification, type UserInput,
@@ -232,8 +232,57 @@ export function createCodexSending({ get, set }: CodexStore, {
     else if (!replacing.has(pendingSendKey(chat))) pausePending(chat, t('上一轮未完成，队列已暂停'), true)
   }
 
-  const actions: Pick<CodexState, 'send' | 'sendRevision' | 'removePendingSend' | 'movePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
+  const actions: Pick<CodexState, 'send' | 'retryQuietTurn' | 'sendRevision' | 'removePendingSend' | 'movePendingSend' | 'retryPendingSend' | 'holdPendingSend' |
     'editPendingSend' | 'steerPendingSend' | 'interruptPendingSend' | 'sendPendingInNewThread' | 'compactConversation'> = {
+    retryQuietTurn: async (chat, turnId, mode, sideKey) => {
+      const { agent, targetId, threadId } = chat
+      const key = pendingSendKey(chat)
+      const session = get().sessions[sessionKey(targetId, agent)]
+      const token = threadNavigationToken()
+      if (agent !== 'codex' || !session?.opened || get().sending || submitting.has(key)) return false
+      const current = () => {
+        const state = get()
+        const live = state.sessions[session.key]
+        const side = sideKey && state.sideChats[sideKey]
+        if (token !== threadNavigationToken() || !live?.opened || live.rpc !== session.rpc ||
+            live.openedConfig !== session.openedConfig || state.threadChanges.has(key) ||
+            (sideKey ? !side || !side.open || !side.forked || side.threadId !== threadId || side.expired ||
+              side.ending || side.restoring || side.busy || currentSideKey(state) !== sideKey
+              : !isMainChat(state, chat) || isOpeningChat(state, chat))) return
+        return live.state.threads[threadId]
+      }
+      flushDeltas(session.key)
+      if (!current()) return false
+      submitting.add(key)
+      set({ sending: true, error: null })
+      const pendingId = globalThis.crypto.randomUUID()
+      let destination = threadId
+      try {
+        const { input, overrides } = await prepareQuietRetry(session.rpc, threadId, turnId, mode, current)
+        if (mode === 'fork') {
+          let branch: string | undefined
+          await get().forkThread(threadId, agent, undefined, id => { branch = id })
+          if (!branch) return false
+          destination = branch
+        }
+        const valid = () => mode === 'fork'
+          ? isMainChat(get(), { ...chat, threadId: destination }) && !isOpeningChat(get(), { ...chat, threadId: destination })
+          : current()?.turns?.at(-1)?.id === turnId
+        if (!valid()) return false
+        await startTurn(session, destination, input, overrides, userItemFromInput(pendingId, input), undefined, undefined, false, valid)
+        return true
+      } catch (error) {
+        removePendingUser(session.key, [destination], pendingId)
+        const message = friendlyError(error, t('恢复对话失败，请重新打开对话后重试'))
+        if (sideKey && current()) patchSide(sideKey, { error: message })
+        else if (current() || isMainChat(get(), { ...chat, threadId: destination })) set({ error: message })
+        return false
+      } finally {
+        submitting.delete(key)
+        set({ sending: false })
+        void flushPending(chat)
+      }
+    },
     sendRevision: createCodexRevision({ get, set }, {
       sessions, threads, turns, patchSide, submitting, updatePending, nextQueueId: () => ++nextPendingId, flushPending,
     }),
