@@ -1,28 +1,56 @@
-# QingCode 官网
+# QingCode website
 
-[官网](https://qingcode.pages.dev/) 和 [原 Workers 地址](https://qingcode.waryaml.workers.dev/) 共用 `public/` 中的静态文件。官网独立发布，无需安装项目依赖或构建客户端。
+The [website](https://qingcode.pages.dev/) and the [original Workers address](https://qingcode.waryaml.workers.dev/) both serve the static files in `public/`. The site is published on its own. You don't need to install the project's dependencies or build the apps.
 
-## 本地预览
+## Languages
 
-从仓库根目录运行以下命令，然后打开 [本地首页](http://localhost:8080/)。
+| Address | Language |
+|---|---|
+| `/` | English. Also the default for search engines |
+| `/zh/` | Simplified Chinese |
+
+On a first visit, `/` sends browsers whose first language is Chinese to `/zh/`. This is the same rule the apps use, see the [i18n conventions](../../docs/i18n.md). Once a visitor uses the language link, `/` follows that choice. `/zh/` never redirects, so a shared Chinese link always opens in Chinese. To share the English page with someone who has a Chinese browser, use `/?lang=en`.
+
+## Change the site
+
+| File | Contents |
+|---|---|
+| `src/en.mjs`, `src/zh.mjs` | All text. Both files must have the same structure |
+| `src/render.mjs` | Page template shared by both languages |
+| `public/styles.css`, `public/app.js` | Styles and behavior, edited directly |
+| `public/404.html` | Page for unknown addresses. It picks the language in the browser |
+| `public/index.html`, `public/zh/index.html` | Generated. Don't edit them by hand |
+
+After any change to `src/`, `styles.css`, or `app.js`, run these commands from the repository root with Node.js 22.12 or later, then commit the generated pages. The first command also updates the version in the CSS and JavaScript addresses, so browsers don't keep old copies.
+
+```sh
+node apps/website/src/build.mjs
+pnpm exec vitest run apps/website
+```
+
+The tests check that the generated pages are current, both languages cover the same content, and links to site files, anchors, and repository documents exist. They also compare the Chinese Hub prompt with the text block in the [Cloudflare guide](../hub/cloudflare.md). When that prompt changes, update the English version in `src/en.mjs` too.
+
+To preview, run this command and open the [local home page](http://localhost:8080/). Opening the HTML files directly doesn't work because asset addresses start at the site root.
 
 ```sh
 python3 -m http.server 8080 --directory apps/website/public
 ```
 
-## 更新内容
+`app.js` reads the latest stable release and its packages from GitHub. If you change that logic, check that it still skips the offline and Hub server packages. When the API is unavailable, the download list links to the Releases page.
 
-- 在 `public/index.html` 中修改文案，在 `public/styles.css` 中调整布局。页面里的 Hub 提示词与 [Cloudflare 配置指南](../hub/cloudflare.md) 的文本代码块保持一致。
-- `public/app.js` 从 GitHub 读取最新稳定版和安装包。修改下载逻辑时，检查标准包是否排除了离线包与 Hub 服务端包。接口不可用时，下载列表仍可跳转到 Releases。
-- 更新界面预览时使用演示数据。按 [项目预览约定](../../AGENTS.md#开发与验收) 截图，把 WebP 文件放到 `public/assets/`。更换文件名时同步检查首页、分享图和脚本中的截图路径。
+## Screenshots and fonts
 
-## 发布
+Screenshots come from `docs/screenshots/` and use sample data. Convert each one to WebP at full size and at the smaller width, in both `public/assets/en/` and `public/assets/zh/`. Desktop files use the suffix `-1920` and phone files use `-800`. `og.jpg` in each folder is the 1200 × 630 link preview image.
 
-仅上传 `public/`。Wrangler 配置、登录信息和本地交接文档都应放在公开目录之外。发布前在已授权的环境中核对 Wrangler 账号。从仓库根目录分别执行以下两条命令，第一条更新 Pages 生产站，第二条更新原 Worker。
+Red Hat Display and Red Hat Text are served from `public/assets/fonts/` under the SIL Open Font License. Chinese text uses the visitor's system font.
+
+## Publish
+
+Upload only `public/`. Keep the Wrangler configuration, credentials, and local handoff notes outside it. Check the Wrangler account in an authorized environment first. Then run both commands from the repository root. The first updates the Pages production site, and the second updates the original Worker.
 
 ```sh
 npx wrangler@4 pages deploy apps/website/public --project-name qingcode --branch main
 npx wrangler@4 deploy --config apps/website/wrangler.jsonc
 ```
 
-`main` 是 Pages 项目配置的生产分支名。直接上传会使用本地文件，无需切换 Git 分支。发布后在两个地址检查截图切换与放大、各平台下载链接，以及 [Hub 提示词复制](https://qingcode.pages.dev/#hub)。
+`main` is the production branch name set in the Pages project. Direct uploads use your local files, so you don't need to switch Git branches. After publishing, check both addresses: the language redirect and link, enlarged screenshots, the download link for each platform, and [copying the Hub prompt](https://qingcode.pages.dev/#hub).

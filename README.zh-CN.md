@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="#下载源"><strong>下载</strong></a> ·
-  <a href="https://qingcode.pages.dev/">官网</a> ·
+  <a href="https://qingcode.pages.dev/zh/">官网</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
   <a href="./帮助文档.md">帮助文档</a> ·
