@@ -163,11 +163,11 @@
 
 项目仓库 https://github.com/Fracizz/QingCode
 先读 Hub 部署说明 https://github.com/Fracizz/QingCode/blob/master/apps/hub/README.md
-安装包下载 https://github.com/Fracizz/QingCode/releases/latest
+安装包优先从当地可信镜像下载，并按官方发行版的校验清单核对。镜像缺包时使用 https://github.com/Fracizz/QingCode/releases/latest
 Cloudflare 私网路由指南 https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/
 
-1. 检查常开的 Linux 主机，复用已有 Hub。若尚未安装，从 QingCode
-   官方 Releases 下载对应版本，用固定内网 IPv4 和 TCP 16003 部署。
+1. 检查常开的 Linux 主机，复用已有 Hub。若尚未安装，按上述来源选择
+   对应版本的 Hub 部署包，用固定内网 IPv4 和 TCP 16003 部署。
 2. 在 Chrome 中打开 dash.cloudflare.com，使用 Zero Trust 免费版。
    在 Hub 主机上运行 cloudflared，为 Hub 的内网 IP 添加 /32 私网路由。
 3. 允许我的邮箱注册设备，为手机配置 Traffic and DNS 模式，
@@ -217,7 +217,7 @@ Cloudflare 私网路由指南 https://developers.cloudflare.com/cloudflare-one/n
         <div>
           <h2>下载 QingCode</h2>
           <p><a class="text-link version" href="https://github.com/Fracizz/QingCode/releases/latest"><span id="version">v0.0.14</span> · 更新日志 <svg><use href="#out"/></svg></a></p>
-          <p>Android 版可连接已配对的电脑或同一账户下的在线设备。<br><a href="#hub">没有公网 IP？用 Cloudflare 免费连接 Hub</a><br>离线安装包和校验文件可在 <a href="https://github.com/Fracizz/QingCode/releases">GitHub Releases</a> 获取。</p>
+          <p>Android 版可连接已配对的电脑或同一账户下的在线设备。<br><a href="#hub">没有公网 IP？用 Cloudflare 免费连接 Hub</a><br>优先使用有同版本安装包的<a href="https://github.com/Fracizz/QingCode/blob/HEAD/README.zh-CN.md#下载源">当地可信镜像</a>。官方安装包与校验文件见 <a href="https://github.com/Fracizz/QingCode/releases">GitHub Releases</a>。</p>
         </div>
         <div class="downloads">
           <a data-download="win-x64" href="https://github.com/Fracizz/QingCode/releases/latest"><svg class="solid"><use href="#windows"/></svg><b>Windows</b><span>x64</span><small>.exe</small><svg><use href="#down"/></svg></a>

@@ -10,7 +10,7 @@
 <p align="center"><b>Run Codex, Claude Code, and pi on any of your machines. Pick up the same chat on your phone.</b></p>
 
 <p align="center">
-  <a href="https://github.com/Fracizz/QingCode/releases/latest"><strong>Download</strong></a> ·
+  <a href="#download-sources"><strong>Download</strong></a> ·
   <a href="https://qingcode.pages.dev/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#features">Features</a> ·
@@ -60,7 +60,7 @@ QingCode brings local and remote projects into one window. Your code and agents 
 
 ### 1. Download the desktop app
 
-Get the latest version from [GitHub Releases](https://github.com/Fracizz/QingCode/releases/latest).
+Use a [trusted mirror for your region](#download-sources) when it carries the latest stable installer for your platform.
 
 | Platform | File |
 |---|---|
@@ -70,11 +70,11 @@ Get the latest version from [GitHub Releases](https://github.com/Fracizz/QingCod
 | Linux x64 | `*-linux-x64.tar.gz`, then extract and run `qingcode` |
 | Android 8.0+ | `*-android.apk`, connects to a paired computer or an online device in your account |
 
-Choose the standard downloads above for most setups. If your computer is offline and your Windows x64 or Linux x64 (glibc) SSH host lacks Node.js, choose a file with `-offline` in its name from a stable GitHub release. Both editions work without installing Node.js on your computer. See [Install notes](#install-notes) for Gatekeeper, Ubuntu, and checksums.
+Choose the standard downloads above for most setups. If your computer is offline and your Windows x64 or Linux x64 (glibc) SSH host lacks Node.js, choose a file with `-offline` in its name from a stable release. Both editions work without installing Node.js on your computer. See [Install notes](#install-notes) for Gatekeeper, Ubuntu, and checksums.
 
 ### 2. Sign in to an agent
 
-Install at least one agent on the machine where your project lives, and sign in with its own program:
+Install at least one agent on the machine where your project lives, and sign in with its own program. For npm installs, prefer a trusted registry that serves that machine's network. In **Settings → Agents → Agent install source**, select **npm mirror** if npmmirror suits the target. New QingCode configurations start with the public npm registry, and the confirmation dialog shows the registry in use.
 
 | Agent | Sign in |
 |---|---|
@@ -139,11 +139,14 @@ Each target machine runs the same small QingCode server, which starts the offici
 
 You decide on approvals, either one by one or through the access mode you choose. QingCode uses only public interfaces, and its logs never contain tokens, passwords, or private keys. The [agent adapter rules](./docs/agent-adapters.md) (Chinese) set out the full terms.
 
+## Download sources
+
+Prefer a trusted release mirror on your local network or in your region. Choose the same release tag, platform, and edition. Verify the downloaded installer against `SHA256SUMS-<version>.txt` from the official release. If a mirror is unavailable, is behind, or lacks the file, use [GitHub Releases](https://github.com/Fracizz/QingCode/releases/latest). Builds configured with a Gitee mirror can offer Windows standard installers and Android APKs there. The official release page also carries macOS, Linux, offline, and Hub packages.
+
 ## Install notes
 
 - **macOS:** The packages are ad-hoc signed, so Gatekeeper may block the first launch.
 - **Ubuntu:** If your system restricts unprivileged user namespaces, add an AppArmor profile for the `qingcode` executable. See the [Ubuntu release notes](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions).
-- **Android:** The APK is available from [GitHub Releases](https://github.com/Fracizz/QingCode/releases).
 - **SSH hosts:** QingCode uses an existing Node.js 18 or later when available. Otherwise, the desktop app automatically sets up a private runtime in `~/.qingcode-next/runtimes/` on the host. It leaves your system Node, PATH, and shell configuration alone. Terminals, projects, and agents use your own development environment. The standard edition downloads the runtime on demand from the GitHub archive, falls back to nodejs.org if needed, and caches the verified file on your computer. The offline edition bundles the Windows x64 and Linux x64 (glibc) runtimes and handles other hosts the same way as the standard edition. Both editions reuse the same cache on the host. The host needs no internet access. For offline setup, put the exact official archive named in the connection message in `node-runtime/` under the desktop app’s data directory.
 - **Remote Server updates.** Builds with a release key check GitHub for stable Server updates when TLS access or an account node is enabled. A newer desktop app can also relay signed updates over TLS or Hub if the host cannot reach GitHub. The Server waits until idle and attempts to restore the previous version if startup fails. Older hosts need one local or SSH deployment of a build with the release key.
 - **Hub server:** Download `*-hub-linux-x64.tar.gz` or `*-hub-linux-arm64.tar.gz` and follow the [Hub deployment guide](./apps/hub/README.md) (Chinese).
@@ -154,9 +157,9 @@ You decide on approvals, either one by one or through the access mode you choose
 
 <br />
 
-Windows and Android check for updates at startup and every 6 hours by default. If an automatic check fails, QingCode retries once after 15 minutes. Settings show the last check, its result and the next scheduled check. You can turn off either check or change the interval under **Software update** in settings. If a configured release mirror has the same version, you can switch sources, even during the download. Updates install only after you confirm.
+Windows and Android check for updates at startup and every 6 hours by default. If an automatic check fails, QingCode retries once after 15 minutes. Settings show the last check, its result and the next scheduled check. You can turn off either check or change the interval under **Software update** in settings. When the update dialog offers a mirror that serves your network, select it before starting the download. You can switch sources during the download. Updates install only after you confirm.
 
-Stable builds receive stable updates. Beta builds can receive newer beta or stable releases. Windows updates keep your current edition. The offline edition receives only stable updates from GitHub. On macOS and Linux, download new versions from the release page.
+Stable builds receive stable updates. Beta builds can receive newer beta or stable releases. Windows updates keep your current edition. The offline edition receives only stable in-app updates from GitHub. On macOS and Linux, follow the [download source guide](#download-sources) to install a newer version.
 
 </details>
 
@@ -183,6 +186,8 @@ Found a bug or have an idea? [Open an issue](https://github.com/Fracizz/QingCode
 ## Build from source
 
 You need Node.js 22.12 or later and pnpm 11.
+
+For dependency downloads, use your network's trusted npm mirror when available. Set `pnpm_config_registry` to its URL in the build shell before running `pnpm install`. For the separate Electron binary download, set `ELECTRON_MIRROR` to a mirror URL that serves the requested Electron release. With those variables unset, the commands use the configured pnpm registry and Electron's official download source.
 
 ```bash
 git clone https://github.com/Fracizz/QingCode.git

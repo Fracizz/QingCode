@@ -95,7 +95,7 @@ python scripts/package_hub.py 0.0.7-beta.67 <输出目录> next-v0.0.7-beta.67
 
 ## Gitee 更新镜像
 
-Windows 标准版和 Android 默认检查 GitHub。可通过构建环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 配置附加发布镜像，值为 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。同一版本可从两处下载时，默认使用 GitHub。
+用户下载时优先选择提供同版本附件的当地可信镜像。GitHub 保留全量官方附件和校验清单。Windows 标准版和 Android 可通过构建环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 增加 Gitee 发布镜像，值为 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。同一版本有两个来源时，Windows 更新窗口默认选中 GitHub，可手动切换。Android 会为每个来源显示独立的下载按钮。
 
 `QingCode Gitee Mirror` 在设置镜像仓库变量后运行，使用 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。同一标签指向新提交后重新发布时，脚本先删除 Gitee 上由旧提交构建的发行版，再上传新附件。
 

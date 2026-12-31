@@ -10,7 +10,7 @@
 <p align="center"><b>在你的任何一台机器上运行 Codex、Claude Code 和 pi，离开电脑后用手机接着同一个对话。</b></p>
 
 <p align="center">
-  <a href="https://github.com/Fracizz/QingCode/releases/latest"><strong>下载</strong></a> ·
+  <a href="#下载源"><strong>下载</strong></a> ·
   <a href="https://qingcode.pages.dev/">官网</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#功能">功能</a> ·
@@ -60,7 +60,7 @@ QingCode 把本机和远程服务器上的项目放在同一个窗口里。代�
 
 ### 1. 下载桌面版
 
-在 [GitHub Releases](https://github.com/Fracizz/QingCode/releases/latest) 下载最新版本。
+优先从[当地可信发布镜像](#下载源)下载适合你平台的最新正式版。
 
 | 平台 | 文件 |
 |---|---|
@@ -70,11 +70,11 @@ QingCode 把本机和远程服务器上的项目放在同一个窗口里。代�
 | Linux x64 | `*-linux-x64.tar.gz`，解压后运行 `qingcode` |
 | Android 8.0+ | `*-android.apk`，可连接配对电脑或同一账户下的在线设备 |
 
-通常选表中的标准版。如果电脑无法联网，且要连接没有 Node.js 的 Windows x64 或 Linux x64（glibc）SSH 主机，请在 GitHub 正式版中选文件名带 `-offline` 的集成版。两种版本都无需在电脑上另装 Node.js。Gatekeeper、Ubuntu 和文件校验见[安装说明](#安装说明)。
+通常选表中的标准版。如果电脑无法联网，且要连接没有 Node.js 的 Windows x64 或 Linux x64（glibc）SSH 主机，请在正式版中选文件名带 `-offline` 的集成版。两种版本都无需在电脑上另装 Node.js。Gatekeeper、Ubuntu 和文件校验见[安装说明](#安装说明)。
 
 ### 2. 登录 Agent
 
-在项目所在的机器上至少安装一个 Agent，并用它自己的程序登录：
+在项目所在的机器上至少安装一个 Agent，并用它自己的程序登录。通过 npm 安装时，优先选择适合目标机网络的可信源。如果 npmmirror 适合目标机，可在「设置 → 智能体 → Agent 安装源」选择「npm 镜像」。QingCode 初始使用 npm 官方源，确认框会显示实际使用的源。
 
 | Agent | 登录方式 |
 |---|---|
@@ -139,11 +139,14 @@ flowchart LR
 
 审批由你决定，可以逐条处理，也可以通过访问模式预先设定。QingCode 只使用公开接口，日志不会输出 token、密码或私钥。具体条款见 [Agent 适配规范](./docs/agent-adapters.md)。
 
+## 下载源
+
+优先使用本地网络或所在地区的可信发布镜像。按相同的发行标签、平台和安装类型选择文件，并用官方发行版的 `SHA256SUMS-<版本>.txt` 校验。没有可用镜像、镜像未同步或缺少文件时，使用 [GitHub Releases](https://github.com/Fracizz/QingCode/releases/latest)。配置了 Gitee 镜像的构建可从该镜像获取 Windows 标准版和 Android APK。官方发布页还提供 macOS、Linux、集成版和 Hub 部署包。
+
 ## 安装说明
 
 - **macOS：** 安装包采用临时签名，首次打开时可能被 Gatekeeper 拦截。
 - **Ubuntu：** 如果系统限制非特权用户命名空间，需要为 `qingcode` 可执行文件配置 AppArmor 规则，见 [Ubuntu 说明](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions)。
-- **Android：** APK 可从 [GitHub 发布页](https://github.com/Fracizz/QingCode/releases)下载。
 - **SSH 主机：** 优先复用主机上的 Node.js 18 或更高版本。缺少时，电脑版自动准备 QingCode 专用运行时，仅写入远端用户的 `~/.qingcode-next/runtimes/`，不修改系统 Node、PATH 或 Shell 配置。终端、项目及 Agent 使用用户自己的开发环境。标准版由电脑按需从 GitHub 归档下载运行时，失败时改用 Node.js 官网，校验通过后缓存。集成版额外内置 Windows x64 和 Linux x64（glibc）运行时，其他平台与标准版相同。两种版本共用远端缓存，远端无需联网。完全离线时，可按连接提示把指定版本的官方压缩包原样放入电脑应用数据目录下的 `node-runtime/`。
 - **远端 Server 更新**　带发布公钥的 Server 启用 TLS 直连或账户节点后，会定期检查 GitHub 正式版。连接新版桌面端时也会检查更新。目标机无法联网时，桌面端可经 TLS 或 Hub 补传签名包。Server 在空闲时切换，启动失败会尝试恢复旧版。旧主机首次启用此功能需通过本机或 SSH 安装一次带公钥的版本。
 - **Hub 服务端：** 下载 `*-hub-linux-x64.tar.gz` 或 `*-hub-linux-arm64.tar.gz`，按 [Hub 部署说明](./apps/hub/README.md)操作。
@@ -154,9 +157,9 @@ flowchart LR
 
 <br />
 
-Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。设置中可查看上次检查时间、结果及下次检查时间。可在设置的「软件更新」中分别关闭或调整间隔。配置的发布镜像提供同一版本时，可切换下载来源，下载中也能改选。更新经你确认后才会安装。
+Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。设置中可查看上次检查时间、结果及下次检查时间。可在设置的「软件更新」中分别关闭或调整间隔。更新窗口提供适合当前网络的镜像时，优先选择该镜像，下载中也能改选。更新经你确认后才会安装。
 
-正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。Windows 应用内更新保留安装类型，集成版只从 GitHub 获取正式版更新。macOS 和 Linux 请从发布页下载新版。
+正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。Windows 应用内更新保留安装类型，集成版只从 GitHub 获取正式版更新。macOS 和 Linux 请按[下载源说明](#下载源)获取新版。
 
 </details>
 
@@ -186,6 +189,8 @@ Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小
 ## 从源码构建
 
 需要 Node.js 22.12 或更高版本，以及 pnpm 11。
+
+下载依赖时优先使用当前网络可用的可信 npm 镜像。在构建终端中将 `pnpm_config_registry` 设为镜像地址后，再执行 `pnpm install`。Electron 二进制单独下载，可将 `ELECTRON_MIRROR` 设为提供所需 Electron 版本的镜像地址。未设置这些变量时，命令使用 pnpm 已配置的 registry 和 Electron 官方下载源。
 
 ```bash
 git clone https://github.com/Fracizz/QingCode.git

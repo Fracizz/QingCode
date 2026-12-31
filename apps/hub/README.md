@@ -19,8 +19,9 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 端口占用和已有 Hub 数据。如有冲突或缺少信息，请先问我，不要覆盖已有服务或数据。
 
 先列出部署目录、网络变更和回退步骤，等我确认后再执行。
-从项目 GitHub Releases 选择匹配架构的 Linux Hub 包，优先使用 Docker Compose，
-持久化 hub-data，配置开机自启。检查服务状态、监听端口和公网连通性，
+优先从当地可信镜像下载匹配架构和版本的 Linux Hub 包，按官方校验清单验证。
+镜像缺包时从项目 GitHub Releases 下载。优先使用 Docker Compose，持久化
+hub-data，配置开机自启。检查服务状态、监听端口和公网连通性，
 说明哪些检查已通过，哪些需要我在外网验证或在云安全组中放行。
 
 最后给我一条可在服务器私有终端执行的命令，为普通用户 [用户名] 生成短登录码（新版加 -short，旧客户端保留原格式）。
@@ -36,7 +37,7 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 
 ## 构建
 
-每个发行版在 [GitHub Releases](https://github.com/Fracizz/QingCode/releases) 附带 Linux x64 和 arm64 部署包 `QingCode-Next-<版本>-hub-linux-<架构>.tar.gz`。包内有静态二进制 `hub`、本说明、Dockerfile 和两份 Compose 配置，解压后可在该目录直接运行下文的命令，无需安装 Go。
+每个发行版附带 Linux x64 和 arm64 部署包 `QingCode-Next-<版本>-hub-linux-<架构>.tar.gz`。优先使用提供同版本部署包的当地可信镜像，并用官方发行版的 `SHA256SUMS-<版本>.txt` 校验。镜像没有部署包时，从 [GitHub Releases](https://github.com/Fracizz/QingCode/releases) 下载。解压后的目录包含静态二进制 `hub`、本说明、Dockerfile 和两份 Compose 配置，可直接运行下文的命令，无需安装 Go。
 
 从源码构建时，使用 Go 1.24 或更新版本，在仓库的 `apps/hub` 目录运行以下命令。
 

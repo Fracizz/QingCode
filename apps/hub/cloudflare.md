@@ -8,11 +8,11 @@
 
 项目仓库 https://github.com/Fracizz/QingCode
 先读 Hub 部署说明 https://github.com/Fracizz/QingCode/blob/master/apps/hub/README.md
-安装包下载 https://github.com/Fracizz/QingCode/releases/latest
+安装包优先从当地可信镜像下载，并按官方发行版的校验清单核对。镜像缺包时使用 https://github.com/Fracizz/QingCode/releases/latest
 Cloudflare 私网路由指南 https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/private-net/cloudflared/connect-cidr/
 
-1. 检查常开的 Linux 主机，复用已有 Hub。若尚未安装，从 QingCode
-   官方 Releases 下载对应版本，用固定内网 IPv4 和 TCP 16003 部署。
+1. 检查常开的 Linux 主机，复用已有 Hub。若尚未安装，按上述来源选择
+   对应版本的 Hub 部署包，用固定内网 IPv4 和 TCP 16003 部署。
 2. 在 Chrome 中打开 dash.cloudflare.com，使用 Zero Trust 免费版。
    在 Hub 主机上运行 cloudflared，为 Hub 的内网 IP 添加 /32 私网路由。
 3. 允许我的邮箱注册设备，为手机配置 Traffic and DNS 模式，

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 依赖安装经 10.87（agent-cli-x peer windows-91295）中转：本机直连 npm/GitHub 不稳定。
+# Optional offline transfer for the Windows maintainer setup that has the windows-91295 peer.
+# For regular installs, use a source serving your network as described in README.md.
 # 流程：把各 package.json + 锁文件推到 10.87 → 在那里 pnpm install（本次专用 store）→
 # 打包 store 与锁文件取回 → 本机 --offline 安装；Electron 二进制同样在 10.87 下载后取回。
 # 结束后删除 10.87 上的全部临时文件（"剪切"到本机）。

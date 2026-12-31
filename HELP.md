@@ -291,7 +291,7 @@ On the machine that runs the agent, sign in with the official program, for examp
 
 ### SSH says the remote host needs Node 18 or later
 
-Install Node 18 or later on the remote host, or use an installer that bundles Node for that platform.
+Install Node 18 or later on the remote host. Prefer a trusted Node.js mirror on that host's network that carries the required version. If none is available, get the installer from Node.js. You can also use a QingCode installer that bundles Node for that platform. [Node.js downloads](https://nodejs.org/en/download)
 
 ### The SSH host fingerprint changed
 
