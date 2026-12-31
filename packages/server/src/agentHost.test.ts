@@ -1,5 +1,9 @@
 import { encodeFrame, MAX_FRAME_BYTES, type ServerMessage } from '@qn/protocol'
 import { expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { SendModeHistory } from './sendModeHistory'
 import { JsonRpcAgentHost, OVERSIZE_RESPONSE } from './agentHost'
 
 type Message = Record<string, unknown>
@@ -15,10 +19,11 @@ class FakeAgent extends JsonRpcAgentHost {
   exit() { this.emitExit({ code: 1, signal: null }) }
 }
 
-function harness(agent = 'codex') {
+function harness(agent = 'codex', sendModes?: SendModeHistory) {
   const replies: Array<{ clientId: number; msg: unknown }> = []
   const broadcastRecv = vi.fn()
   const host = new FakeAgent({
+    sendModes,
     send(clientId, frame: ServerMessage) {
       encodeFrame(frame)
       if (frame.t === 'codex.recv') replies.push({ clientId, msg: frame.msg })
@@ -209,4 +214,51 @@ it.each(['codex', 'claude', 'pi'])('%s 通知核对只返回序号，响应时�
   expect(host.notificationSnapshot().completed).toEqual([])
   host.exit()
   expect(host.notificationSnapshot().running).toEqual([])
+})
+
+it.each(['claude', 'codex', 'pi'])('keeps %s insert metadata outside prompts and restores it after restart', (agent) => {
+  const root = mkdtempSync(join(tmpdir(), 'qn-modes-'))
+  const open = () => harness(agent, new SendModeHistory(root, vi.fn()))
+  try {
+    const { host, broadcastRecv } = open()
+    const input = [{ type: 'text', text: 'same' }]
+    const params = { threadId: 'a', input, clientUserMessageId: 'client' }
+    host.handleClientMessage(1, { id: 1, method: 'turn/start', params: { ...params, qingcodeInsert: true } })
+    expect(host.sent[0]?.params).toEqual(params)
+    const item = { type: 'userMessage', id: 'native', content: input }
+    host.receive({ method: 'item/completed', params: { threadId: 'a', turnId: 'new', item: { ...item, clientId: 'client' } } })
+    expect(broadcastRecv.mock.calls[0]?.[1].params.item).toMatchObject({ ...item, sendMode: 'insert' })
+    const other = open()
+    other.host.handleClientMessage(2, { id: 2, method: 'thread/turns/list', params: { threadId: 'a' } })
+    other.host.receive({ id: other.host.sent[0]?.id, result: { data: [
+      { id: 'new', items: [{ ...item }, { ...item, id: 'unrelated' }] },
+    ] } })
+    expect(other.replies[0]?.msg).toMatchObject({ result: { data: [{ items: [
+      { ...item, sendMode: 'insert' }, { ...item, id: 'unrelated' },
+    ] }] } })
+    const history = other.replies[0]?.msg as { result: { data: { items: Message[] }[] } }
+    expect(history.result.data[0]?.items[1]).not.toHaveProperty('sendMode')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('binds Codex steering to its actual turn, clearing rejected intents on a normal retry', () => {
+  const root = mkdtempSync(join(tmpdir(), 'qn-steering-'))
+  try {
+    const { host, broadcastRecv } = harness('codex', new SendModeHistory(root, vi.fn()))
+    for (const id of ['one', 'two', 'three']) {
+      const params = { threadId: 'a', input: [], clientUserMessageId: id }
+      host.handleClientMessage(1, { id, method: 'turn/steer', params: { ...params, expectedTurnId: 'first' } })
+      if (id === 'three') {
+        host.receive({ id: host.sent.at(-1)?.id, error: { code: -32602, message: 'rejected' } })
+        host.handleClientMessage(1, { id: 'retry', method: 'turn/start', params })
+      }
+      const item = { type: 'userMessage', id: 'native-' + id, clientId: id, content: [] }
+      host.receive({ method: 'item/completed', params: { threadId: 'a', turnId: id === 'one' ? 'first' : 'second', item } })
+    }
+    expect(broadcastRecv.mock.calls.map(([, msg]) => msg.params.item.steering)).toEqual(['currentTurn', 'nextTurn', undefined])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

@@ -15,7 +15,7 @@
 
 The self-hosted Hub embeds an [owner console](../../apps/hub/README.md#管理后台) at `/admin/` on the management origin. Verify owner-only access, user creation and profile edits, credential and device isolation across deletion and recreation, device renaming and revocation, logout and restart with `go test -race -run TestAdmin ./...` from `apps/hub`. In the browser, check the empty state, filtering, pagination, one-time credential display and confirmation before deletion. The normal portal only shows the console shortcut to the owner.
 
-In a fresh browser profile, save the console password, reload and check autofill, then change the password and check the update prompt. Verify that declining storage still allows sign-in. Failed login, recovery code use and member resets must not trigger an explicit save of the admin credential.
+With a trusted HTTPS certificate, use fresh browser profiles to save the console password and the owner login code, then reload and check autofill for each. Change the console password and check the update prompt. Verify that declining storage still allows sign-in. Failed login and member resets must not trigger an explicit save of the admin credential.
 
 Test owner password setup and recovery, member isolation, profile retention and revocation with `go test -race -run 'TestAdmin|TestMemberPasswordRotation' ./...`. Verify a new custom password with the web portal, desktop and Android, including passwords shaped like generated credentials. Check the short account before sharing the first device. The native clients must verify the certificate before exchanging the password and persist only the resulting member credential.
 

@@ -1,6 +1,9 @@
 import { t } from '@qn/codex-client'
 import { create } from 'zustand'
 import {
+  accountSignedOut,
+  staleCodexAccount,
+  clearOpenCodeGoQuota,
   ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
   codexQuotaResetDue,
@@ -39,10 +42,14 @@ import { DEFAULT_AGENT, exitedAgentOf, parseSessionKey, sessionKey } from '../li
 import { prefsFor, useModels } from './models'
 import { useCodex } from './codex'
 
-export function piQuotaProvider(models: ReturnType<typeof useModels.getState>, targetId: string, threadId: string | null) {
+export function piAccountModel(models: ReturnType<typeof useModels.getState>, targetId: string, threadId: string | null) {
   const prefs = prefsFor(models, targetId, 'pi', threadId)
   const options = models.lists[sessionKey(targetId, 'pi')]?.models ?? []
-  return openCodeGoProvider(prefs.model ?? resolveModelSelection(options, prefs).model?.model)
+  return prefs.model ?? resolveModelSelection(options, prefs).model?.model
+}
+
+export function piQuotaProvider(models: ReturnType<typeof useModels.getState>, targetId: string, threadId: string | null) {
+  return openCodeGoProvider(piAccountModel(models, targetId, threadId))
 }
 
 export type TargetRateLimits = RateLimitEntry
@@ -62,6 +69,7 @@ type RateLimitsState = {
   /** 兑换一张 Codex 重置卡，只能在用户确认后调用；creditId 为 null 时由 Codex 选卡。 */
   consumeResetCredit: (targetId: string, creditId: string | null) => Promise<void>
   handleNotification: (targetId: string, agent: AgentKind, msg: unknown) => void
+  clearAccount: (targetId: string, agent: AgentKind, provider?: string) => void
   reset: (targetId: string, agent?: AgentKind) => void
 }
 
@@ -145,7 +153,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
   ): Promise<void> => {
     const key = sessionKey(targetId, agent)
     const session = useCodex.getState().sessions[key]
-    if (!session?.opened) return
+    if (!session?.opened || (agent === 'codex' && staleCodexAccount(session.rpc))) return
     if (agent === 'pi') {
       if (!refreshPolicy.allows(key, agent, reason, isVisible())) return
       const state = useCodex.getState()
@@ -192,11 +200,15 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
         // Codex 的账号与额度可以独立返回。
         const [limits, account] = await Promise.allSettled([
           session.rpc.request('account/rateLimits/read', {}),
-          session.rpc.request('account/read', {}),
+          session.rpc.request('account/read', { refreshToken: false }),
         ])
         if (!isCurrent()) return
         const unchanged = (get().byAgent[key]?.snapshot ?? null) === previous
         const snapshot = limits.status === 'fulfilled' && unchanged ? pickSnapshot(limits.value) : null
+        if (account.status === 'fulfilled' && accountSignedOut(account.value)) {
+          get().clearAccount(targetId, 'codex')
+          return
+        }
         const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
         const error =
           limits.status === 'rejected'
@@ -228,7 +240,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
     if (previous?.task) return previous.task
     const session = useCodex.getState().sessions[key]
     // 只由详情触发，沿用当前 Codex 会话和活动规则。
-    if (!session?.opened || session.opening || !refreshPolicy.allows(key, 'codex', reason, isVisible())) return
+    if (!session?.opened || staleCodexAccount(session.rpc) || session.opening || !refreshPolicy.allows(key, 'codex', reason, isVisible())) return
     const startedAt = Date.now()
     if (previous && startedAt - previous.startedAt < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
 
@@ -264,7 +276,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
   const consumeResetCredit = async (targetId: string, creditId: string | null): Promise<void> => {
     const key = sessionKey(targetId, 'codex')
     const session = useCodex.getState().sessions[key]
-    if (!session?.opened || get().byAgent[key]?.resetting) return
+    if (!session?.opened || staleCodexAccount(session.rpc) || get().byAgent[key]?.resetting) return
     patch(targetId, 'codex', { resetting: true, resetNotice: null })
     const resetNotice = await redeemResetCredit(session.rpc, targetId, creditId)
     patch(targetId, 'codex', { resetNotice })
@@ -421,6 +433,7 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
           if (snapshot) patch(targetId, agent, { snapshot, updatedAt: snapshot.observedAt ?? null, error: null })
           return
         }
+        if (staleCodexAccount(useCodex.getState().sessions[key]?.rpc)) return
         const prev = get().byAgent[key]?.snapshot ?? get().byTarget[targetId]?.snapshot ?? null
         const snapshot = applyRateLimitsUpdate(prev, msg)
         if (snapshot !== prev) patch(targetId, agent, { snapshot, updatedAt: Date.now(), error: null })
@@ -442,6 +455,24 @@ export const useRateLimits = create<RateLimitsState>((set, get) => {
       if (agent === 'codex' && refreshPolicy.observeLegacyTurn(sessionKey(targetId, agent), msg)) {
         void refresh(targetId, agent)
       }
+    },
+
+    clearAccount: (targetId, agent, provider) => {
+      const key = sessionKey(targetId, agent)
+      if (agent === 'pi') {
+        const rpc = useCodex.getState().sessions[key]?.rpc
+        if (rpc) clearOpenCodeGoQuota(rpc, provider)
+        return
+      }
+      const quotaReadings = { ...get().quotaReadings }
+      delete quotaReadings[currentQuotaReadingKey(targetId, agent)]
+      set({ quotaReadings })
+      saveQuotaCache(quotaReadings)
+      inFlight.delete(key)
+      if (agent === 'codex') cancelUsageRead(key)
+      patch(targetId, agent, { ...emptyTarget(), costByThread: get().byAgent[key]?.costByThread ?? {},
+        usage: undefined, usageLoading: false, usageError: null, usageUpdatedAt: undefined,
+        resetCredits: undefined, resetNotice: null, resetting: false })
     },
 
     reset: (targetId, agent) => {

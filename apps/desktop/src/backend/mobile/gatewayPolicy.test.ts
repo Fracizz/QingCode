@@ -24,9 +24,9 @@ it('向手机同步远程目标启用状态，切换状态由电脑处理', () =
 })
 
 it('手机可以按目标读取 ccusage 报表，导入和移除仅限桌面', () => {
-  const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, refresh: true, configDir: '/other', timeZone: 'Asia/Shanghai' }
+  const params = { targetId: 'remote', agent: 'pi', text: '{}', preferLive: true, refresh: true, configDir: '/other', timeZone: 'Etc/GMT-8' }
   expect(checkRpcWhitelist('usageReports.list', params).ok).toBe(true)
-  expect(forwardRpcParams({ params }, 'usageReports.list')).toEqual({ targetId: 'remote', preferLive: true, agent: 'pi', refresh: true, timeZone: 'Asia/Shanghai' })
+  expect(forwardRpcParams({ params }, 'usageReports.list')).toEqual({ targetId: 'remote', preferLive: true, agent: 'pi', refresh: true, timeZone: 'Etc/GMT-8' })
   expect(checkRpcWhitelist('usageReports.read', params).ok).toBe(false)
   expect(checkRpcWhitelist('usageReports.import', params).ok).toBe(false)
   expect(checkRpcWhitelist('usageReports.remove', params).ok).toBe(false)

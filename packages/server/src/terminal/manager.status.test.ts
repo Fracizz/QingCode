@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WorkspaceContext } from '../workspace/registry'
 import type { PtyBackendImpl, PtyExit, PtyProcess, PtySpawnOptions } from './backend'
 import type { OpenRequest } from './logic'
+import { SendModeHistory } from '../sendModeHistory'
 import { TerminalManager } from './manager'
 import { PROGRAM_STATUS_QUERY_REPLY } from './programStatus'
 import type { TermActivityEvt, TermUrlEvt } from './types'
@@ -1801,6 +1802,41 @@ describe('Claude 状态 Hook', () => {
     expect(after.queueTurn).toBe(result === '完成' ? turn : undefined)
     expect(after.queuePendingTurn).toBeUndefined()
     manager.shutdown()
+  })
+
+  it.each(['insert', 'steer'] as const)('persists terminal %s only after matching the hook and transcript', async (mode) => {
+    const sessionId = '79f01ea0-0ec4-416c-8692-803ff6c76c92'
+    const { manager, handlers } = hookManager({ sessionId })
+    const dir = await mkdtemp(path.join(tmpdir(), 'qn-terminal-insert-'))
+    try {
+      manager.sendModes = new SendModeHistory(dir, vi.fn())
+      const project = path.join(dir, 'projects', '-work')
+      await mkdir(project, { recursive: true })
+      const { termId } = await manager.open(req({ agent: { kind: 'claude' }, env: { CLAUDE_CONFIG_DIR: dir } }), makeCtx(1).ctx)
+      const binding = { termId, sessionId }
+      const send = { ...binding, sendId: 'replace' }
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId })
+      ptys[0]!.emitData('\x1b]0;◐ hi\x07')
+      const page = await manager.chatRead(binding)
+      if (mode === 'insert') {
+        manager.chatInput({ ...send, revision: page.revision, action: 'insert' })
+        ptys[0]!.emitData('\x1b]0;✳ hi\x07')
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      const { revision } = await manager.chatRead(binding)
+      const paste = manager.chatInput({ ...send, revision, action: mode === 'insert' ? 'paste' : 'steer', text: 'fix first' })
+      await manager.submitChatInput({ ...send, revision: paste.revision, action: 'submit' })
+      const entry = { type: 'user', sessionId, uuid: 'prompt-1', timestamp: new Date(clock + 5).toISOString(), message: { content: 'fix first' } }
+      await writeFile(path.join(project, sessionId + '.jsonl'), JSON.stringify(entry) + '\n')
+      expect((await manager.chatRead(binding)).entries[0]).not.toHaveProperty('sendMode')
+      handlers[0]!({ name: 'UserPromptSubmit', sessionId })
+      expect((await manager.chatRead(binding)).entries[0]).toMatchObject({ id: 'prompt-1', sendMode: mode })
+      manager.sendModes = new SendModeHistory(dir, vi.fn())
+      expect((await manager.chatRead(binding)).entries[0]).toMatchObject({ id: 'prompt-1', sendMode: mode })
+    } finally {
+      manager.shutdown()
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('终端聊天只把快照绑定到已由 Hook 确认且正文匹配的用户消息', async () => {

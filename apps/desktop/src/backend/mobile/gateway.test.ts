@@ -487,6 +487,8 @@ describe('手机网关纯逻辑', () => {
       const call = body(method)
       expect(checkRpcWhitelist(call.method, call.params)).toMatchObject({ ok: false, code: 'forbidden' })
     }
+    expect(forwardRpcParams(body('account/read', { refreshToken: false }), 'codex.send'))
+      .toMatchObject({ msg: { params: { refreshToken: false } } })
     const read = body('account/read', { refreshToken: true })
     expect(checkRpcWhitelist(read.method, read.params, 'pi')).toMatchObject({ ok: false, code: 'forbidden' })
     expect(forwardRpcParams(read, 'codex.send')).toMatchObject({ msg: { params: {} } })
@@ -538,9 +540,10 @@ describe('手机网关纯逻辑', () => {
   })
 
   it('preserves the single-message translation opt-out when applying mobile access overrides', () => {
-    const params = { threadId: 'thread', input: [], qingcodeSkipTranslation: true }
+    const params = { threadId: 'thread', input: [], qingcodeSkipTranslation: true, qingcodeInsert: true }
     const turn = { targetId: 'local', agent: 'codex', accessMode: 'auto', msg: { id: 'turn', method: 'turn/start', params } }
     expect(mobileTurnParams(turn)).toHaveProperty('msg.params.qingcodeSkipTranslation', true)
+    expect(mobileTurnParams(turn)).toHaveProperty('msg.params.qingcodeInsert', true)
   })
 
   it('按本轮 Agent 核对继承档位，两者不同时省略旧版的统一档位', () => {
@@ -606,11 +609,11 @@ describe('手机网关纯逻辑', () => {
 
   it('允许手机手动重查认证，运行路径以电脑设置为准', () => {
     const request = { targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true,
+      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true, details: true,
     } }
     expect(checkRpcWhitelist('server.req', request).ok).toBe(true)
     expect(injectAgentPath(request, APP_SETTINGS)).toEqual({ targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', force: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
+      agent: 'claude', force: true, details: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
     } })
   })
 
@@ -736,7 +739,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
 
     // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。
-    for (const [header, name] of [['%E5%B0%8F%E7%B1%B3%2014', '小米 14'], ['%E5%B0', '小米 14'], [undefined, '小米 14']] as const) {
+    for (const [header, name] of [['%E6%B5%8B%E8%AF%95%2014', '测试 14'], ['%E5%B0', '测试 14'], [undefined, '测试 14']] as const) {
       const named = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token,
         header ? { 'X-QingCode-Device-Name': header } : {})
       expect(named.status).toBe(200)

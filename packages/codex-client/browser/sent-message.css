@@ -1,4 +1,26 @@
 @layer components {
+  .qn-send-mode {
+    --mode-tone: var(--color-qn-brand, var(--color-qn-accent));
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 7px;
+    border: 1px solid color-mix(in srgb, var(--mode-tone) 28%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--mode-tone) 10%, transparent);
+    color: color-mix(in srgb, var(--mode-tone) 75%, var(--color-qn-text));
+    font-size: 12px;
+    line-height: 1;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: default;
+    user-select: none;
+  }
+
+  .qn-send-mode[data-mode="insert"] { --mode-tone: var(--color-qn-warn); }
+  .qn-send-mode:focus-visible { outline: 2px solid var(--mode-tone); outline-offset: 2px; }
+
   .qn-sent-context + *,
   .qn-sent-text + .qn-sent-context {
     margin-block-start: 0.5rem;

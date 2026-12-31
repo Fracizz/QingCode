@@ -78,7 +78,7 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
   const key = sessionKey('local', 'codex')
   const transport = new BackendCodexTransport('local', 'codex', { onRecv: () => () => {}, send: async () => {} })
   const rpc = new CodexRpc(transport)
-  const skill = { name: 'emop-backfill', path: '/other/.agents/skills/emop-backfill/SKILL.md' }
+  const skill = { name: 'data-backfill', path: '/other/.agents/skills/data-backfill/SKILL.md' }
   const request = vi.spyOn(rpc, 'request').mockImplementation(async (method) => ({
     data: method === 'skills/list' ? [{ cwd: '/other', skills: [skill] }] : [],
   }))
@@ -150,24 +150,24 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     const press = (key: string) => act(() => {
       prompt.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
     })
-    const skillOption = () => option('/emop-backfill')
+    const skillOption = () => option('/data-backfill')
     await act(() => prompt.focus())
-    await enter(prompt, '检查进展 /emop')
+    await enter(prompt, '检查进展 /data')
     expect(request).toHaveBeenCalledWith('skills/list', { cwds: ['/other'], forceReload: true })
     expect(skillOption()).toBeDefined()
     expect(document.activeElement).toBe(prompt)
     await press('Escape')
     expect(skillOption()).toBeUndefined()
     expect(dialog()).not.toBeNull()
-    await enter(prompt, '检查进展 /emop-')
+    await enter(prompt, '检查进展 /data-')
     await press('Enter')
-    expect(prompt.value).toBe('检查进展 /emop-backfill ')
+    expect(prompt.value).toBe('检查进展 /data-backfill ')
     expect(prompt.selectionStart).toBe(prompt.value.length)
     expect(skillOption()).toBeUndefined()
-    await enter(prompt, '/emop')
+    await enter(prompt, '/data')
     await act(() => skillOption()!.click())
-    expect(prompt.value).toBe('/emop-backfill ')
-    await enter(prompt, '/emop-backfill 检查进展')
+    expect(prompt.value).toBe('/data-backfill ')
+    await enter(prompt, '/data-backfill 检查进展')
     const time = dialog().querySelector<HTMLInputElement>('input[placeholder="HH:MM"]')!
     expect(time.value).toBe('09:00')
     await enter(time, '24:00')
@@ -180,7 +180,7 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(document.querySelector('[role="option"]')?.textContent).toContain('系统时区')
     await enter(zoneSearch, 'UTC+9')
     expect(option('Asia/Tokyo')).toBeDefined()
-    expect(option('Asia/Shanghai')).toBeUndefined()
+    expect(option('Asia/Singapore')).toBeUndefined()
     await enter(zoneSearch, 'tokyo')
     await choose('Asia/Tokyo')
     expect(trigger('时区').textContent).toBe('Asia/Tokyo')
@@ -205,12 +205,12 @@ it('新任务按项目选择已有对话，明确提示保存缺项和失败原�
     expect(call).toHaveBeenCalledWith('server.req', expect.objectContaining({
       targetId: 'local', method: 'schedule.upsert',
       params: expect.objectContaining({
-        cwd: '/other', threadId: '/other', prompt: '/emop-backfill 检查进展', skills: [skill], enabled: false,
+        cwd: '/other', threadId: '/other', prompt: '/data-backfill 检查进展', skills: [skill], enabled: false,
         cadence: expect.objectContaining({ time: '23:59' }),
       }),
     }))
     expect(feedback.textContent).toContain('定时任务保存失败')
-    expect(prompt.value).toBe('/emop-backfill 检查进展')
+    expect(prompt.value).toBe('/data-backfill 检查进展')
     expect(save.disabled).toBe(false)
     rejectSave = false
     await enter(prompt, '检查进展')

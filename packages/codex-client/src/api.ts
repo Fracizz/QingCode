@@ -571,12 +571,13 @@ export function sendInput(
   overrides: TurnOverrides = {},
   clientUserMessageId?: string,
   skipTranslation = false,
+  insert = false,
 ): Promise<TurnStartResponse> {
   const extra: TurnOverrides = {}
   if (overrides.model) extra.model = overrides.model
   if (overrides.effort) extra.effort = overrides.effort
   if (overrides.serviceTier !== undefined) extra.serviceTier = overrides.serviceTier
-  return rpc.request('turn/start', { threadId, input, ...extra, ...(skipTranslation && { qingcodeSkipTranslation: true }), ...(clientUserMessageId ? { clientUserMessageId } : {}) })
+  return rpc.request('turn/start', { threadId, input, ...extra, ...(insert && { qingcodeInsert: true }), ...(skipTranslation && { qingcodeSkipTranslation: true }), ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
 export function steerTurn(

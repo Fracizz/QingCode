@@ -722,7 +722,7 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 桌面主聊和侧聊在长对�
 
 it.each([
   ['claude', '主聊'], ['codex', '主聊'], ['pi', '主聊'], ['codex', '侧聊'],
-] as const)('%s %s 在消息操作栏显示引导等待图标，回显后结束等待', async (agent, panel) => {
+] as const)('%s %s 在气泡上方显示引导进度，回显后保留标签', async (agent, panel) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -762,9 +762,9 @@ it.each([
     expect(bubble?.querySelector('button[aria-label="打开附件 note.txt"]')).toBeTruthy()
     const status = bubble?.querySelector<HTMLElement>('[role="status"]')!
     const actions = bubble?.querySelector('button[aria-label="复制消息"]')?.parentElement
-    expect(status.parentElement).toBe(actions)
+    expect(status.dataset.mode).toBe('steer')
     expect(actions?.previousElementSibling?.textContent).toContain('补充要求')
-    expect(status.querySelector('.sr-only')?.textContent).toBe('等待读取引导…')
+    expect(status.textContent).toBe('引导中…')
     expect(status.querySelector('svg')?.getAttribute('class')).toContain('animate-')
     await act(() => {
       status.dispatchEvent(new MouseEvent('pointermove', { bubbles: true }))
@@ -780,8 +780,8 @@ it.each([
     await act(() => useCodex.setState({ sessions: { [key]: { ...session, state } } }))
     expect(host.querySelectorAll('[data-turn-anchor="steer"]')).toHaveLength(1)
     expect(host.querySelector('[data-turn-anchor="steer"]')?.textContent).toContain('补充要求')
-    expect(host.textContent).not.toContain('等待读取引导…')
-    expect(document.body.querySelector('[role="tooltip"]')).toBeNull()
+    expect(host.querySelector('.qn-send-mode')?.textContent).toBe('引导')
+    expect(document.body.querySelector('[role="tooltip"]')?.textContent).toBe('已补充到正在执行的任务中。')
   } finally {
     await act(() => root.unmount())
     rpc.dispose()

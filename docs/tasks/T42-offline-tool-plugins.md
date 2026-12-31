@@ -36,7 +36,7 @@ ccusage pi daily --json --offline --no-cost > pi-usage.json
 
 桌面标题栏、桌面主聊与侧聊、手机对话及「目标与额度」的用量详情支持 Claude、Codex 和 pi。打开详情读取当前目标与 Agent 的报表，手动刷新重新查询。实时结果显示「来源 ccusage」，导入结果标注为导入报表。Claude 和 Codex 的订阅额度各自显示原来源，pi 提供历史用量入口。
 
-两端查看 Claude 或 pi 的历史用量时，如果插件状态确认目标没有可用的 ccusage，提示优先安装，并在提示内给出「安装 ccusage」按钮。点击后电脑后端按目标平台下载包并安装：先取 Gitee 镜像，失败再取 GitHub 的 `plugin-ccusage-<版本>` Release，校验文件、压缩包与包内可执行文件的 SHA-256，且包内哈希必须与应用内置清单（`packages/protocol/src/pluginCatalog.ts`）一致，之后沿用手动安装的目标自检与原子切换。清单没有登记的平台不显示自动结果，提示改为手动导入。手机经已配对电脑的 `plugins.installCcusage` 触发，只能指定目标，工具和下载源固定。纯直连目标由主机管理员处理。已有的导入报表可继续查看。插件状态不可读取时沿用原报表流程。
+两端查看 Claude 或 pi 的历史用量时，如果插件状态确认目标没有可用的 ccusage，提示优先安装，并在提示内给出「安装 ccusage」按钮。点击后电脑后端按目标平台下载包并安装：有配置时优先尝试发布镜像，也可从 GitHub 的 `plugin-ccusage-<版本>` Release，校验文件、压缩包与包内可执行文件的 SHA-256，且包内哈希必须与应用内置清单（`packages/protocol/src/pluginCatalog.ts`）一致，之后沿用手动安装的目标自检与原子切换。清单没有登记的平台不显示自动结果，提示改为手动导入。手机经已配对电脑的 `plugins.installCcusage` 触发，只能指定目标，工具和下载源固定。纯直连目标由主机管理员处理。已有的导入报表可继续查看。插件状态不可读取时沿用原报表流程。
 
 发布新的 ccusage 版本或验收新平台后，把 `scripts/plugin-sources.json` 的版本与 `verified` 同步到 `pluginCatalog.ts`，并登记该平台包内可执行文件的 SHA-256。
 

@@ -8,7 +8,7 @@ export type AgentInstallSource = 'official' | 'china'
 
 export const AGENT_INSTALL_SOURCES: readonly AgentInstallSource[] = ['official', 'china']
 
-/** official 为 npm 官方源；china 为 npmmirror 同步镜像，包内容与官方一致。 */
+/** The mirror uses npmmirror. Its source ID is part of the stored settings and RPC contract. */
 export const AGENT_INSTALL_REGISTRIES: Readonly<Record<AgentInstallSource, string>> = {
   official: 'https://registry.npmjs.org/',
   china: 'https://registry.npmmirror.com/',

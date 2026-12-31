@@ -6,6 +6,15 @@ import { terminalActiveTurn, terminalChatTimeline } from './terminalChat'
 import { terminalTranscriptItems } from './terminalTranscript'
 
 describe('Claude 终端聊天条目', () => {
+  it('keeps send mode metadata with text and image messages', () => {
+    expect(terminalTranscriptItems([
+      { kind: 'user', id: 'a', text: 'ordinary' },
+      { kind: 'user', id: 'b', text: 'more', imageCount: 1, images: ['b.png'], steering: 'currentTurn' },
+      { kind: 'user', id: 'c', text: 'replace', sendMode: 'insert' },
+      { kind: 'user', id: 'd', text: 'next', sendMode: 'steer' },
+    ])).toMatchObject([{ id: 'a' }, { id: 'b', steering: 'currentTurn' }, { id: 'c', sendMode: 'insert' }, { id: 'd', steering: 'nextTurn' }])
+  })
+
   it('翻页补齐提问时间后显示本轮耗时，忽略缺失或倒序时间及中间回复', () => {
     const user = { kind: 'user', id: 'user', text: '看看', sentAt: 1000 } as const
     const thinking = { kind: 'thinking', id: 'think', text: '先看看' } as const

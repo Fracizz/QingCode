@@ -234,12 +234,13 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
   const day = { date: '2026-12-01', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
   const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
-  const live = { source: 'ccusage', readAt: Date.now(), timeZone: 'Asia/Shanghai', daily: [
+  const live = { source: 'ccusage', readAt: Date.now(), timeZone: 'Etc/GMT-8', daily: [
     { ...day, date: '2026-11-18', totalTokens: 20, inputTokens: 20 }, day,
   ] }
   const request = vi.mocked(call)
   useSettingsDialog.setState({ open: true, section: 'general' })
-  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
+  request.mockResolvedValueOnce({ status: 'loggedIn', email: 'demo@example.test' })
+    .mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'system' })
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'missing' })
   const host = document.body.appendChild(document.createElement('div'))
@@ -247,15 +248,16 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   try {
     await act(() => root.render(<SettingsPage />))
     expect(request).not.toHaveBeenCalled()
-    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '用量与额度')!
+    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '账户与额度')!
     await act(() => usage.click())
     expect(usage.getAttribute('aria-current')).toBe('page')
     expect(host.querySelector('[aria-label="目标机"]')?.textContent).toBe('本机')
     expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude', timeZone: expect.any(String) })
     const history = host.querySelector('[aria-label="目标机历史用量"]')
+    expect(host.textContent).toContain('d***@example.test')
     expect(history?.textContent).toContain('来源 ccusage')
     expect(history?.textContent).toContain('读取时间')
-    expect(history?.textContent).toContain('统计时区Asia/Shanghai')
+    expect(history?.textContent).toContain('统计时区Etc/GMT-8')
     expect(host.textContent).toContain('50tokens')
     expect(request).not.toHaveBeenCalledWith('plugins.status', expect.anything())
     const range = [...history!.querySelectorAll('button')].find((button) => button.textContent === '近 15 天')!
@@ -432,17 +434,17 @@ it('shows translation progress in its action and opens fetched models outside th
     expect(fetch.querySelector('.animate-spin')).toBeTruthy()
     expect(find('测试翻译').querySelector('.animate-spin')).toBeNull()
     expect(host.querySelectorAll('.animate-spin')).toHaveLength(1)
-    await act(async () => resolve(['old', 'hy4']))
+    await act(async () => resolve(['old', 'test-model']))
     const options = document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')
     expect(options).toHaveLength(2)
     expect(host.contains(options[0]!)).toBe(false)
     await act(() => options[1]!.click())
     await act(() => find('手动输入').click())
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('hy4')
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('test-model')
     await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="消息翻译总开关"]')!.click())
     expect(find('保存')).toBeUndefined()
     expect(rpc).toHaveBeenLastCalledWith('server.req', {
-      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'hy4', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),
+      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'test-model', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),
     })
     expect(host.textContent).toContain('翻译设置已生效')
 

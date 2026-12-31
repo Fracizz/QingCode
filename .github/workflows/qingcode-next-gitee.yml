@@ -1,4 +1,4 @@
-name: QingCode Next Gitee Mirror
+name: QingCode Gitee Mirror
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Next release tag to mirror
+        description: QingCode release tag to mirror (next-v…)
         required: true
         type: string
 
@@ -21,11 +21,11 @@ concurrency:
 
 jobs:
   mirror:
-    if: github.repository == 'Fracizz/QingCode'
+    if: github.repository == 'Fracizz/QingCode' && vars.QINGCODE_GITEE_RELEASE_REPOSITORY != ''
     runs-on: windows-2025
     timeout-minutes: 45
     env:
-      QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY || 'FrancizTest_admin/qing-code' }}
+      QINGCODE_GITEE_RELEASE_REPOSITORY: ${{ vars.QINGCODE_GITEE_RELEASE_REPOSITORY }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

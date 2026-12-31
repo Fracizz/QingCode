@@ -181,7 +181,7 @@ function OfflineToolCard({ target, targetName, ready, catalogRevision, installat
           </IconButton>
         </div>
         <p className="text-ui-sm text-qn-muted">
-          {isRg ? t('加速目标机上的文件名和内容搜索。') : t('读取目标机的历史用量，报表在「用量与额度」中查看。')}
+          {isRg ? t('加速目标机上的文件名和内容搜索。') : t('读取目标机的历史用量，报表在「账户与额度」中查看。')}
         </p>
       </header>
       <ErrorNote message={error && (!error.id || error.id === id) ? error.message : null} onClose={() => setError(undefined)} />

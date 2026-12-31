@@ -36,7 +36,7 @@
 
 验收目标是用户选择一个 Edge 或 Chrome 配置文件并确认后，在 QingCode 右侧浏览器直接打开仍处于登录状态的开发站点。测试使用回环站点及临时配置文件。
 
-- Windows 10.87 上的 Edge 158 和 Chrome 158 各自在重启后恢复了测试站点的登录态。实机的 Ego 0.6.4.28 命令帮助列出 Edge 和 Chrome 作为导入源，导入后的配置由 Ego 管理。公开帮助未提供导入到另一个应用的目标选项。 [Ego Windows 导入说明](https://lite.ego.app/document/en/docs/windows/quick-start)
+- Windows 10.87 上的 Edge 158 和 Chrome 158 各自在重启后恢复了测试站点的登录态。对照工具的命令帮助列出 Edge 和 Chrome 作为导入源，导入后的配置由该工具管理。
 - Linux 上用 Electron 45.5.0 的 `WebContentsView` 验证了临时会话隔离，以及应用自有的持久会话在进程重启后恢复登录。Windows 上的独立 Electron 探针在启动阶段返回 `4294967295`，未进入页面校验。 [Electron 会话接口](https://www.electronjs.org/docs/latest/api/session)
 
 尚未找到受支持的方式将 Edge 或 Chrome 已有会话导入当前内置视图，端到端验收未通过。下一轮需先确认能向内置视图写入浏览器迁移结果的公开接口，或评估自带迁移能力的可嵌入浏览器组件。

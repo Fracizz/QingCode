@@ -19,8 +19,8 @@ describe('定时任务的时间文案', () => {
     expect(at('2026-12-16T23:55:00Z')).toBe('今天 23:55')
     expect(at('2026-12-15T09:00:00Z')).toBe('昨天 09:00')
     expect(at('2026-12-17T00:00:00Z')).toBe('明天 00:00')
-    // 同一时刻在上海已经跨天。
-    expect(at('2026-12-16T16:30:00Z', 'Asia/Shanghai')).toBe('明天 00:30')
+    // The same instant is already on the next day in UTC+08:00.
+    expect(at('2026-12-16T16:30:00Z', 'Etc/GMT-8')).toBe('明天 00:30')
     expect(at('2026-12-21T09:00:00Z')).toBe('周一 09:00')
     const far = Date.parse('2026-12-24T09:00:00Z')
     expect(describeTime(far, 'UTC', now)).toBe(formatTime(far, 'UTC'))
@@ -74,7 +74,7 @@ describe('定时任务需处理判定', () => {
 it('仅本次计划对应的成功记录归入已完成，重新安排再取消不沿用历史结果', () => {
   const lastRun = { ...run('succeeded'), scheduledAt: Date.parse('2026-12-25T16:05:00Z') }
   const once = task({ enabled: false, lastRun,
-    cadence: { frequency: 'once', date: '2026-12-26', time: '00:05', timeZone: 'Asia/Shanghai' } })
+    cadence: { frequency: 'once', date: '2026-12-26', time: '00:05', timeZone: 'Etc/GMT-8' } })
   expect(matchesStatus(once, 'completed')).toBe(true)
   expect(matchesStatus(once, 'paused')).toBe(false)
   const cancelled = { ...once, cadence: { ...once.cadence!, time: '00:06' } }

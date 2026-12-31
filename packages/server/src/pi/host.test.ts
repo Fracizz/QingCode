@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
 import type { AgentHostHub } from '../agentHost'
+import { SendModeHistory } from '../sendModeHistory'
 import { createPiHost } from './host'
 import { PI_REVERT_COMMAND } from './historyRevert'
 import { PiRpcProcess, type PiExitInfo, type PiRpcOptions, type RpcRecord } from './rpc'
@@ -119,6 +120,7 @@ function harness(sessions: PiSessionInfo[] = [], stateDir?: string, idleTimeoutM
   const evts: { name: string; payload: Record<string, unknown> }[] = []
   const logs: string[] = []
   const hub: AgentHostHub = {
+    sendModes: stateDir ? new SendModeHistory(stateDir, vi.fn()) : undefined,
     checkpoints,
     send: (clientId, msg) => sent.push({ clientId, msg }),
     broadcastRecv: (seq, msg) => broadcasts.push({ seq, msg: msg as RpcRecord }),
@@ -387,7 +389,7 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     const echoes = () => broadcasts.filter(({ msg }) => msg.method === 'item/completed')
     try {
       await host.open({})
-      request(1, 'turn/start', { input: [{ type: 'text', text: '第一条' }] })
+      request(1, 'turn/start', { input: [{ type: 'text', text: '第一条' }], clientUserMessageId: 'inserted', qingcodeInsert: true })
       await flush()
       const turnId = (responseFor(sent, 1)?.result as { turn: { id: string } }).turn.id
       rpc().emit({ type: 'message_start', message: initial })
@@ -412,7 +414,7 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
       restarted.host.handleClientMessage(1, { id: 4, method: 'thread/read', params: { threadId } })
       await flush()
       expect(responseFor(restarted.sent, 4)?.result).toMatchObject({ thread: { turns: [{ items: [
-        { type: 'userMessage' }, { clientId: 'steered-image', steering: 'currentTurn' },
+        { type: 'userMessage', clientId: 'inserted', sendMode: 'insert' }, { clientId: 'steered-image', steering: 'currentTurn' },
       ] }] } })
     } finally {
       host.shutdown()

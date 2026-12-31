@@ -5,7 +5,7 @@ const repositoryPattern = /^\w[\w.-]*\/\w[\w.-]*$/
 const configuredRepository = typeof __QN_GITEE_RELEASE_REPOSITORY__ === 'string'
   ? __QN_GITEE_RELEASE_REPOSITORY__.trim() : ''
 export const giteeReleaseRepository = repositoryPattern.test(configuredRepository)
-  ? configuredRepository : 'FrancizTest_admin/qing-code'
+  ? configuredRepository : ''
 
 export type UpdateSource = 'GitHub' | 'Gitee'
 export type UpdatePlatform = 'windows' | 'windows-offline' | 'android'
@@ -27,11 +27,6 @@ export const appReleasePages: ReadonlyArray<{ source: UpdateSource; url: string 
   { source: 'GitHub', url: `${githubRepositoryUrl}/releases` },
   ...(giteeReleaseRepository ? [{ source: 'Gitee' as const, url: `https://gitee.com/${giteeReleaseRepository}/releases` }] : []),
 ]
-
-export function orderUpdateSources<T extends { source: UpdateSource }>(items: readonly T[], locale: 'zh' | 'en'): T[] {
-  const preferred = locale === 'zh' ? 'Gitee' : 'GitHub'
-  return [...items].sort((a, b) => Number(b.source === preferred) - Number(a.source === preferred))
-}
 
 type Repository = { source: UpdateSource; slug: string }
 type ReadMetadata = (url: string) => Promise<unknown>

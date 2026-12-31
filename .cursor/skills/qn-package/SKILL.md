@@ -1,9 +1,9 @@
 ---
 name: qn-package
-description: Build beta (BT) or stable releases for the current QingCode Next project. Used for packaging, making releases, building BT, building stable releases, and requests for Windows installers or Android APKs. By default, builds both platforms and retrieves the verified artifacts to the local machine.
+description: Build beta (BT) or stable releases for the current QingCode project. Used for packaging, making releases, building BT, building stable releases, and requests for Windows installers or Android APKs. By default, builds both platforms and retrieves the verified artifacts to the local machine.
 ---
 
-# QingCode Next Packaging
+# QingCode Packaging
 
 Run `python scripts/qn-package.py` from the current repository root. By default, builds the same version's Windows x64 NSIS installer and Android APK in parallel on `windows-91295` (10.87). Uses the existing toolchain, incrementing the beta sequence number based on the highest historical number. Archives after all selected platforms succeed and are verified. The default all target also compiles Linux x64 and arm64 QingCode Hub deployment packages locally with Go from the same commit, and writes them into the same checksum manifest as the installers and APKs. The transfer directory is `D:/Code/QingCode-next/release/.qn-transfers`, accessed via `qn-transfer:` of agent-cli-x. The build machine keeps the two most recent versions by artifact time, while cleaning up old version archives, desktop build output, expired transfer directories, and incomplete transfer directories older than one day. It also cleans up packaging directories under the old download directory that meet the same conditions. After retrieval, verifies SHA-256 again, and places the artifacts and `SHA256SUMS-<version>.txt` into `release/` at the repository root; the local machine also keeps only the two most recent versions.
 

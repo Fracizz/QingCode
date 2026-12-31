@@ -1,3 +1,5 @@
+import { AccountEmail } from '../../../../desktop/src/renderer/src/components/AccountCard'
+import { MobileAccount } from './MobileAccount'
 import { useMobilePreferences } from '../mobilePreferences'
 import {
   AGENT_CAPABILITIES,
@@ -154,6 +156,7 @@ function ClaudeQuotaDetails({ targetId, snapshot, available, reportAvailable, sh
 
   return (
     <div className="qn-quota">
+      <MobileAccount targetId={targetId} agent="claude" ready={reportAvailable} revision={usage.revision} />
       <div className="qn-quota-head">
         {label && <h3 className="qn-quota-title">{label}</h3>}
         <Button className="qn-quota-refresh" disabled={(!available && !(showUsage && reportAvailable)) || loading} onClick={() => void refresh()}>
@@ -286,6 +289,7 @@ function PiUsageDetails({ targetId, available }: { targetId: string; available: 
   const go = usePiQuota(targetId, available, usage.revision)
   return (
     <div className="qn-quota">
+      <MobileAccount targetId={targetId} agent="pi" ready={available} revision={usage.revision} />
       <div className="qn-quota-head">
         <Button className="qn-quota-refresh" disabled={!available} onClick={usage.refresh}>{t('刷新')}</Button>
       </div>
@@ -399,7 +403,6 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
     return () => clearInterval(timer)
   }, [])
 
-  const account = entry?.account ?? null
   const level = severity(snapshot)
   const tightest = tightestPercent(snapshot)
   const loading = entry?.loading || session?.opening
@@ -419,6 +422,7 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
 
   return (
     <div className="qn-quota">
+      <MobileAccount targetId={targetId} agent="codex" ready={reportAvailable} revision={usage.revision} />
       <div className="qn-quota-head">
         {label && <h3 className="qn-quota-title">{label}</h3>}
         {tightest !== null && (
@@ -454,15 +458,6 @@ export function RateLimitDetails({ targetId, available, reportAvailable = availa
         ? <AccountUsageSummary key={targetId} targetId={targetId} available={available} now={now} />
         : <UsageHistorySection report={usage.report} loading={usage.loading} installHint={usage.installHint} />)}
       <div className="qn-quota-foot">
-        {account ? (
-          <>
-            <div>{t('账号：{value}', { value: account.email ?? account.type })}</div>
-            <div>{t('套餐：{value}', { value: account.planType ?? '—' })}</div>
-            {account.workspaceName && <div className="break-words">{t('工作区：{value}', { value: account.workspaceName })}</div>}
-          </>
-        ) : (
-          <div>{t('账号信息不可用')}</div>
-        )}
         <div>{cached ? formatCachedQuotaTime(cached.updatedAt) : t('最后更新：{time}', {
           time: entry?.updatedAt ? new Date(entry.updatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—',
         })}</div>
@@ -555,7 +550,7 @@ export function ResetCreditsSummary({ targetId, available, now }: { targetId: st
                 <div>{resetCreditExpiry(pending.credit.expiresAt, now)}</div>
               </>
               : <div>{t('由 Codex 选择下一张可用的卡。')}</div>}
-            {entry?.account?.email && <div className="break-all">{t('账号：{value}', { value: entry.account.email })}</div>}
+            {entry?.account?.email && <div className="break-all"><AccountEmail key={entry.account.email} email={entry.account.email} /></div>}
           </div>
           <Button variant="primary" className="mt-3 w-full" disabled={disabled}
             onClick={() => {

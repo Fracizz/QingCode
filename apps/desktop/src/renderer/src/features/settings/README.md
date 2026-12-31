@@ -92,8 +92,8 @@ type AppSettingsPatch = {
 
 - 软件更新并入关于页，由 `UpdateSettings` 渲染手动检查按钮和自动检查开关。搜索时只显示命中的设置行。
 - 侧栏和命令面板的「远程访问」入口打开设置页的远程访问分类。该分类直接渲染 `MobileSettings` 表单，修改后通过「保存设置」提交。
-- 关于页写明「QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
-- 登录说明是静态文案。Codex 使用 `codex login`。Claude 在目标机上的官方 `claude` 中运行 `/login`。pi 在官方程序中完成提供方配置，且标注「pi 不经审批直接执行工具」。设置页不读取凭据或提供登录入口。
+- 关于页写明「QingCode 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号」（合规 §5），并给出开源组件占位。
+- Agent settings retain the official login instructions and the pi tool approval warning. Account and quota requests display fields using `agent.authStatus` with `details: true`. Email is masked until clicked. Login and logout open a temporary target terminal. The user enters the command and completes the official flow. Closing the terminal rechecks status. Settings never read credentials or submit authentication commands.
 
 ## 假设
 

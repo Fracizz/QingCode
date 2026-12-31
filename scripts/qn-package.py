@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在 Windows 构建 QingCode Next，把校验后的安装包和 APK 取回当前项目，并附上本机编译的 Hub 部署包。"""
+"""在 Windows 构建 QingCode，把校验后的安装包和 APK 取回当前项目，并附上本机编译的 Hub 部署包。"""
 
 import argparse
 import base64

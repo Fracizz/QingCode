@@ -29,6 +29,7 @@ export class AgentStream {
 }
 
 export interface AgentHostHub {
+  sendModes?: import('./sendModeHistory').SendModeHistory
   translation?: import('./translation/service').TranslationService
   stream?: AgentStream
   namespace?: string
@@ -351,10 +352,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         }
         outgoing = { method: 'thread/turns/list', params: { threadId, limit: 1, cursor: null, sortDirection: 'desc', itemsView: 'summary' } }
       }
+      let insert = false
       let skipTranslation = false
-      // A retry can opt out for just this submission. Never pass QingCode control fields to the Agent.
-      if (method === 'turn/start' && isRecord(outgoing.params) && 'qingcodeSkipTranslation' in outgoing.params) {
-        const { qingcodeSkipTranslation, ...params } = outgoing.params
+      // Keep QingCode delivery and translation metadata out of the native request.
+      if (method === 'turn/start' && isRecord(outgoing.params) && ('qingcodeSkipTranslation' in outgoing.params || 'qingcodeInsert' in outgoing.params)) {
+        const { qingcodeSkipTranslation, qingcodeInsert, ...params } = outgoing.params
+        insert = qingcodeInsert === true
         skipTranslation = qingcodeSkipTranslation === true
         outgoing = { ...outgoing, params }
       }
@@ -374,7 +377,11 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         } } })
         return
       }
-      const translation: TranslationCall | undefined = this.hub.translation &&
+      if ((method === 'turn/start' || method === 'turn/steer') && typeof threadId === 'string' && typeof userId === 'string') {
+        this.hub.sendModes?.track(this.eventName, threadId, userId, insert,
+          this.eventName === 'codex' && method === 'turn/steer' && typeof params?.expectedTurnId === 'string' ? params.expectedTurnId : undefined)
+      }
+      const translation: TranslationCall | undefined = (this.hub.translation || this.hub.sendModes) &&
         (method.startsWith('thread/') || method === 'turn/start' || method === 'turn/steer')
         ? { method, threadId: typeof threadId === 'string' ? threadId : '',
           id: typeof userId === 'string' ? userId : undefined, ephemeral: params?.ephemeral === true,
@@ -505,6 +512,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const call = forwarded.translation ?? (forwarded.historyThreadId
         ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
       if (call && !msg.error) {
+        this.hub.sendModes?.response(this.eventName, call, result)
         try { this.hub.translation?.response(this.eventName, call, result, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be loaded', 'warn') }
       }
@@ -539,6 +547,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       if (msg.method === 'item/started' || msg.method === 'item/completed' ||
         msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' || msg.method === 'thread/deleted' ||
         msg.method === 'thread/name/updated') {
+        this.hub.sendModes?.notification(this.eventName, msg)
         try { this.hub.translation?.notification(this.eventName, msg, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be updated', 'warn') }
       }

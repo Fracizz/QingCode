@@ -42,7 +42,7 @@ const effortPrompt = (level: string) => [
   '❯ /effort', '  ⎿  Set effort level to ' + level + ' (this session',
   '     only): Balanced approach', ...prompt(),
 ]
-const model = 'deepseek-v4-flash[1m]'
+const model = 'instruct-v4-flash[1m]'
 const modelPrompt = ['❯ /model opus', '  ⎿  Set model to ' + model + ' and saved as your default for new sessions', ...prompt()]
 const effortStatusPrompt = ['❯ /effort status', '  ⎿  Current effort level: low (Quick,',
   '     straightforward implementation with minimal overhead)', ...prompt()]
@@ -122,7 +122,7 @@ describe('Claude CLI 原生选择区', () => {
     expect(terminalModelResult(modelPrompt, '/model opus')).toEqual({ model, changed: true })
     expect(terminalModelResult(['❯ /model opus', ' ⎿  Kept model as ' + model, ...prompt()], '/model opus')).toEqual({ model, changed: false })
     expect(terminalModelResult(['❯ /model opus', ' ⎿  Set model to Opus 5.5 and saved as', '  your default for new sessions', ...prompt()], '/model opus')?.model).toBe('Opus 5.5')
-    expect(terminalModelResult(['❯ /model opus', ' ⎿  Set model to deepseek-v4-', '  flash[1m]', ...prompt()], '/model opus')).toBeUndefined()
+    expect(terminalModelResult(['❯ /model opus', ' ⎿  Set model to instruct-v4-', '  flash[1m]', ...prompt()], '/model opus')).toBeUndefined()
     expect(terminalModelResult([...modelPrompt, ...effortPrompt('high')], '/model opus')).toBeUndefined()
     expect(terminalEffortResult(effortPrompt('medium'))).toBe('medium')
     expect(terminalEffortStatus(effortStatusPrompt)).toBe('low')

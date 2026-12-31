@@ -231,12 +231,14 @@ export class MobileTerminals {
         this.declarePrewarm(invoke, req, project, deviceId)
         return { terminals: await listTerminals() }
       case 'mobile.term.open': {
-        const agent = parseAgent(project.params.agent)
+        const account = parseAgent(project.params.accountTerminal)
+        const agent = account ? undefined : parseAgent(project.params.agent)
         return req('term.open', {
           termId: `${prefix}${randomUUID().replace(/-/g, '')}`,
           cwd: project.root,
           cols,
           rows,
+          ...(account ? { accountTerminal: { kind: account.kind, runtime: await this.agentRuntime(invoke, project.targetId, account.kind) } } : {}),
           ...(agent ? { agent: { ...agent, runtime: await this.agentRuntime(invoke, project.targetId, agent.kind) } } : {}),
         })
       }

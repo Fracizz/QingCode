@@ -1,3 +1,4 @@
+import { SendModeBadge } from '../../../../desktop/src/renderer/src/components/SendModeBadge'
 import { TranslationToggle, useTranslationView } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
 import { TranslationProgress } from '../../../../desktop/src/renderer/src/components/Translation'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
@@ -174,12 +175,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   return (
     <div className="qn-user-message">
       <div className="flex flex-col items-end">
-      {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
-      {item.pendingSteer && !submission?.stopWaiting && item.translatingSince === undefined ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
-        <LoadingIcon size={12} className="motion-reduce:animate-none" />{t('等待读取引导…')}
-      </span> : item.steering && <span className="mb-1 text-xs text-qn-muted">
-        {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
-      </span>}
+      <SendModeBadge item={item} mobile waiting={!!submission?.stopWaiting} />
       {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
       <div className="qn-user-bubble" data-send-error={item.sendError} onContextMenu={(event) => {
         if (window.getSelection()?.toString().trim()) return
@@ -254,7 +250,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
               <LoadingIcon size={12} />{t('等待确认…')}
             </span>
             <Button variant="ghost" className="qn-user-action" onClick={submission.stopWaiting}>{t('停止等待')}</Button>
-          </> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
+          </> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : submission && !item.pendingSteer && !item.sendMode && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}

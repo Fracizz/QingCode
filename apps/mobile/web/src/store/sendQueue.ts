@@ -436,7 +436,8 @@ export function createSendQueue({
 
   async function startMessageTurn(
     session: AgentSession, address: SendAddress, input: UserInput[], overrides: TurnOverrides, selection?: SessionAccessSelection,
-    { onSubmit, preview, queuedId, late, skipTranslation }: {
+    { onSubmit, preview, queuedId, late, skipTranslation, insert }: {
+      insert?: boolean
       skipTranslation?: boolean
       onSubmit?: () => void; preview?: PendingUser; queuedId?: string; late?: (message: string) => void
     } = {},
@@ -457,12 +458,13 @@ export function createSendQueue({
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       throw new Error('暂不支持当前访问模式，请升级后重试')
     }
-    if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, access)) {
+    if (!mobileTurnFits(targetId, agent, threadId, input, overrides, undefined, access, insert)) {
       // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
       throw new Error('消息和附件合计超过 1 MiB，请移除部分内容后再发送')
     }
     rememberLocalThread(address, input)
-    const pendingUser = preview ?? userItemFromInput(queuedId ?? makeId(), input)
+    const user = preview ?? userItemFromInput(queuedId ?? makeId(), input)
+    const pendingUser = insert ? { ...user, sendMode: 'insert' as const } : user
     const clientUserMessageId = pendingUser.id
     // 与上一轮相比换了模型或强度时，在本轮消息前留一行提示（参考 Codex）。
     const models = get().models[session.key]?.models ?? []
@@ -473,14 +475,14 @@ export function createSendQueue({
     const modelNote = turnModelNote(agent, models, view, confirmed ?? {}, clientUserMessageId,
       (config) => triggerLabel(resolveSelection(models, { ...EMPTY_PREFS, model: config.model, effort: config.effort })))
     const params = { threadId, input, clientUserMessageId, model: overrides.model || undefined, effort: overrides.effort || undefined,
-      serviceTier: overrides.serviceTier, mobileAccessMode: access, ...(skipTranslation && { qingcodeSkipTranslation: true }) }
+      serviceTier: overrides.serviceTier, mobileAccessMode: access, ...(insert && { qingcodeInsert: true }), ...(skipTranslation && { qingcodeSkipTranslation: true }) }
     patchSession(session.key, (value) => ({ ...value, state: addOptimisticUser(value.state, threadId, pendingUser) }), session)
     onSubmit?.()
     let result
     try {
       const receipt = delivery(session, address, clientUserMessageId, queuedId ? lateQueue(address, queuedId) : late)
       result = await sendWithReceipt(receipt, () => accessMode === 'default' && inheritAccess === undefined
-        ? sendInput(session.rpc, threadId, input, overrides, clientUserMessageId, skipTranslation)
+        ? sendInput(session.rpc, threadId, input, overrides, clientUserMessageId, skipTranslation, insert)
         : session.rpc.request('turn/start', params))
     } catch (err) {
       // 排队消息和修订失败在原队列反馈；直接发送的气泡交由调用方标记。
@@ -694,14 +696,16 @@ export function createSendQueue({
     if (epoch === epochs.desktop && inBackground()) void relay.handOffQueue(address)
   }
 
-  async function interruptAndWait(session: AgentSession, threadId: string, turnId: string): Promise<void> {
+  async function interruptAndWait(session: AgentSession, threadId: string, turnId: string): Promise<boolean> {
     let unsubscribe = () => {}
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    let interrupted = false
     const finished = new Promise<boolean>((resolve) => {
       unsubscribe = session.rpc.onNotification((note) => {
         if (note.method !== 'turn/completed' || note.params?.threadId !== threadId || note.params.turn?.id !== turnId) return
-        stopped = note.params.turn.status === 'interrupted' || note.params.turn.status === 'completed'
+        interrupted = note.params.turn.status === 'interrupted'
+        stopped = interrupted || note.params.turn.status === 'completed'
         resolve(stopped)
       })
       timer = setTimeout(() => resolve(false), 30_000)
@@ -714,6 +718,7 @@ export function createSendQueue({
         if (!stopped) throw err
       }
       if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查对话后重试'))
+      return interrupted
     } finally {
       clearTimeout(timer)
       unsubscribe()
@@ -990,7 +995,8 @@ export function createSendQueue({
           return false
         }
         if (!mobileTurnFits(targetId, agent, initial.selectedThreadId, input, overrides,
-          plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection, address ?? undefined))) {
+          plan?.route === 'steer' ? plan.turnId : undefined, mobileTurnAccess(initial, agent, accessSelection, address ?? undefined),
+          mode === 'immediate' && view?.status === 'running')) {
           set({ error: t('消息和附件合计超过 1 MiB，请移除部分内容后再发送') })
           return false
         }
@@ -1087,7 +1093,8 @@ export function createSendQueue({
       }
       if (initial.sending || (queueKey && submitting.has(queueKey))) return false
       hideDraft()
-      setPreview(plan?.route === 'steer' && !isQuestionAnswer ? pendingSteerItem(agent, pendingUser.id, input) : pendingUser)
+      setPreview(plan?.route === 'steer' && !isQuestionAnswer ? pendingSteerItem(agent, pendingUser.id, input)
+        : mode === 'immediate' && view?.status === 'running' ? { ...pendingUser, sendMode: 'insert' } : pendingUser)
       set({ sending: true, error: null })
       if (queueKey) submitting.add(queueKey)
       // 引导本身结果未确认时不动队列；改走普通发送后，失败时与普通发送一样暂停队列。
@@ -1206,13 +1213,14 @@ export function createSendQueue({
           // 轮次刚结束，继续按普通消息发送。
           startingTurn = true
         }
+        let inserted = false
         if (current?.status === 'running') {
           if (mode !== 'immediate') return await enqueue(address, sentDraftKey)
           try {
             const turnId = current.activeTurnId
             if (!turnId) throw new Error(t('暂未收到当前轮次，请稍后重试'))
             replacing.add(queueKey)
-            await interruptAndWait(session, threadId, turnId)
+            inserted = await interruptAndWait(session, threadId, turnId)
             if (epoch !== epochs.desktop) return false
             if (navigation !== epochs.navigation) throw new Error(t('对话已切换，请重新打开后发送'))
             if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
@@ -1226,7 +1234,7 @@ export function createSendQueue({
             return await enqueue(address, sentDraftKey, '打断未成功，消息已保留在队列')
           }
         }
-        await startMessageTurn(session, address, input, overrides, accessSelection, { onSubmit, preview: pendingUser, late })
+        await startMessageTurn(session, address, input, overrides, accessSelection, { onSubmit, preview: pendingUser, late, insert: inserted })
         finishDraft(true)
         if (epoch !== epochs.desktop) return true
         if (answerQueueId) void dropQueuedSend(queueKey, answerQueueId)
@@ -1467,7 +1475,7 @@ export function createSendQueue({
       }
       const input = queuedInput(agent, item)
       const mode = accessPreference(state, address) ?? item.accessMode
-      if (!mobileTurnFits(targetId, agent, threadId, input, item.overrides, undefined, mobileTurnAccess(state, agent, mode, address))) {
+      if (!mobileTurnFits(targetId, agent, threadId, input, item.overrides, undefined, mobileTurnAccess(state, agent, mode, address), true)) {
         set({ error: t('消息和附件合计超过 1 MiB，请重新编辑后再发送') })
         return false
       }
@@ -1485,7 +1493,7 @@ export function createSendQueue({
           await resumeCodexConversation(session, threadId)
           if (epoch !== epochs.desktop) return false
         }
-        await interruptAndWait(session, threadId, turnId)
+        const insert = await interruptAndWait(session, threadId, turnId)
         if (epoch !== epochs.desktop) return false
         replacing.delete(key)
         if (get().sessions[session.key]?.state.threads[threadId]?.status === 'running') {
@@ -1493,7 +1501,7 @@ export function createSendQueue({
           throw new Error('对话已开始另一轮，请检查后再发送')
         }
         stopped = true
-        await startMessageTurn(session, address, input, item.overrides, mode, { queuedId: item.id })
+        await startMessageTurn(session, address, input, item.overrides, mode, { queuedId: item.id, insert })
         if (epoch === epochs.desktop) void dropQueuedSend(key, id)
         return true
       } catch (err) {

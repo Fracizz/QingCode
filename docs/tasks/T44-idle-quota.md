@@ -12,10 +12,17 @@ Claude 的桌面主聊、侧聊、Android 和手机网页共用目标机读数�
 
 验收覆盖三个 Agent 的能力边界、桌面主聊和侧聊、Android 和手机网页、活动与空闲、窗口重置、跨客户端去重、旧 daemon/网关降级和旧 Claude CLI。
 
-Desktop Settings → Usage and quota uses the same host and Agent selection for subscription quota and ccusage history. Check that remaining percentages and reset times appear above the report, that Refresh quota works independently of Refresh report, and that switching host or Agent shows only its own data. Codex and Claude can display the last saved reading offline. Pi shows quota for an open bridge with an OpenCode Go model.
+Desktop Settings → Account and quota uses the same host and Agent selection for subscription quota and ccusage history. Check that remaining percentages and reset times appear above the report, that Refresh quota works independently of Refresh report, and that switching host or Agent shows only its own data. Codex and Claude can display the last saved reading offline. Pi shows quota for an open bridge with an OpenCode Go model.
 
 用仅含每周窗口的 Claude `/usage` 报告验证五小时读数不会丢失。待五小时重置后，详情仍显示每周额度，并在五小时行提示暂无数据。结构化报告按窗口名识别 `session`、`weekly_all`，兼容 `five_hour`、`seven_day`。`/usage` 或 SDK 已明确上报使用率但未提供重置时间时，按读数时间最多显示 15 分钟，已知的重置时间更早时按该时间失效。
 
 核对桌面「设置 → 通用」和手机「应用设置 → 对话」的默认档位、上下限及重开后的设置。连续活动时，用定时检查、活动事件和前台切换触发自动刷新，确认共用一次查询。活动结束满 15 分钟后继续显示最后一次读数。验证手机连接唤醒仍按原节奏运行。
 
 pi 的 OpenCode Go 额度仅在打开用量详情和手动刷新时读取。核对桌面主聊、侧聊和手机按当前模型选择提供方，重复打开时合并同一目标机同一提供方的在途请求。验证 5 小时、每周、每月已用与剩余比例、重置时间、认证失败、缺少窗口及切换到其他提供方后撤下旧读数。不得显示密钥或原始响应。详见[适配规范 §4](../agent-adapters.md#4-用量限额与并发)。
+
+## Account acceptance
+
+- Open desktop settings, main and side chat details, mobile Web and Android usage details. Check the selected target and Agent. For pi, verify the selected provider or enter a provider ID when no model supplies one.
+- Use synthetic accounts to verify that email starts masked, toggles on click or tap and returns to masked on a scope change. Omit unavailable fields. An unknown status must not count as a logout.
+- Open both account actions. Verify that no login, logout or credential input is sent automatically. Close the temporary terminal and recheck the official status. Verify fallback instructions on an older target or when mobile has no suitable project.
+- Confirm that sign-out clears saved quota and ignores late results. When Codex reports a different running account, ignore that process's quota until the accounts match or the user confirms an idle restart. Keep historical ccusage reports independent.

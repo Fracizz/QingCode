@@ -1,4 +1,8 @@
 const el = id => document.getElementById(id)
+const loginForm = el('login')
+const loginCode = el('code')
+const loginError = el('loginError')
+const adminUsername = el('adminUsername')
 const modal = el('modal')
 const pageSize = 10
 const columns = {
@@ -38,10 +42,11 @@ function signedOut() {
   el('keyword').value = ''
   for (const value of document.querySelectorAll('.metrics strong, #listTitle, #notice')) value.textContent = ''
   el('console').hidden = true
+  loginCode.value = ''
+  if (!loginForm.isConnected) el('welcome').append(loginForm)
   el('welcome').hidden = false
-  el('loginError').textContent = ''
-  el('code').value = ''
-  el('code').focus()
+  loginError.textContent = ''
+  loginCode.focus()
 }
 
 async function api(path, body = {}) {
@@ -67,13 +72,13 @@ async function api(path, body = {}) {
 async function run(task) {
   if (busy) return
   busy = true
-  el('modalError').textContent = el('notice').textContent = el('loginError').textContent = ''
+  el('modalError').textContent = el('notice').textContent = loginError.textContent = ''
   el('notice').className = ''
   document.body.setAttribute('aria-busy', 'true')
   try {
     await task()
   } catch (error) {
-    const output = el(modal.open ? 'modalError' : el('console').hidden ? 'loginError' : 'notice')
+    const output = modal.open ? el('modalError') : el('console').hidden ? loginError : el('notice')
     output.className = 'danger'
     output.textContent = error instanceof TypeError ? '网络异常，请核对操作结果后重试。' : error.message
   } finally {
@@ -270,10 +275,10 @@ function passwordField(label, required = true, current = false) {
 
 // The console shares an origin with the member portal. Use a stable owner
 // label for the browser only, never as an authentication parameter.
-async function offerAdminPassword(password) {
-  if (password.trim().startsWith('qnhub://') || !window.PasswordCredential || !navigator.credentials?.store) return
+async function offerAdminCredential(password) {
+  if (!window.PasswordCredential || !navigator.credentials?.store) return
   try {
-    const id = el('adminUsername').defaultValue
+    const id = adminUsername.defaultValue
     await navigator.credentials.store(new PasswordCredential({ id, password }))
   } catch {
     // The browser may decline storage. Form-based autofill still works.
@@ -281,7 +286,7 @@ async function offerAdminPassword(password) {
 }
 
 function changePassword(member) {
-  const username = el('adminUsername').cloneNode()
+  const username = adminUsername.cloneNode()
   username.id = 'changeUsername'
   if (member) username.value = account(member.user)
   const current = passwordField('当前密码或管理员登录码', true, true)
@@ -306,8 +311,8 @@ function changePassword(member) {
     if (password === current.lastChild.value) throw new Error('新密码与当前密码相同。')
     await api('password', { current: current.lastChild.value, password })
     signedOut()
-    void offerAdminPassword(password)
-    el('loginError').textContent = '管理员密码已更新，请重新登录。'
+    void offerAdminCredential(password)
+    loginError.textContent = '管理员密码已更新，请重新登录。'
   })
 }
 
@@ -348,17 +353,19 @@ async function saved(message) {
   el('notice').textContent = message
 }
 
-el('login').onsubmit = event => {
+loginForm.onsubmit = event => {
   event.preventDefault()
   run(async () => {
-    const code = el('code').value
+    const code = loginCode.value
     session = (await api('login', { code })).session
     await refresh()
     switchView('users')
+    void offerAdminCredential(code)
+    // Removing the submitted form signals success to form-based password managers.
+    loginForm.remove()
+    loginCode.value = ''
     el('welcome').hidden = true
-    el('code').value = ''
     el('console').hidden = false
-    void offerAdminPassword(code)
   })
 }
 el('logout').onclick = () => run(async () => {

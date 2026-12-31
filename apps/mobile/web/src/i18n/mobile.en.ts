@@ -865,6 +865,7 @@ export default {
   '排队消息正文': 'Queued message text',
   '无法保存修改，请检查消息大小或手机存储后重试。': 'Couldn’t save. Check the message size or phone storage and try again.',
   '插入': 'Insert',
+  '引导 · 下一轮': 'Steer · next turn',
   '新对话开始': 'Start in new chat',
   '新对话继续': 'Continue in new chat',
   '移到新对话并直接发送': 'Moves it to a new chat and sends it',

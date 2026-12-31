@@ -1,5 +1,5 @@
 import {
-  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, getLocale, readLocalePreference, saveLocalePreference, t, type LocalePreference,
+  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, readLocalePreference, saveLocalePreference, t, updateSourceLabel, type LocalePreference,
   MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../packages/protocol/src/appUpdates'
+import { appReleasePages, githubRepositoryUrl } from '../../../../../packages/protocol/src/appUpdates'
 import {
   browserPushUnavailable, browserWakeLockAvailable, browserWakeLockEnabled, readBrowserPushSettings,
   setBrowserPushEnabled, setBrowserWakeLock, type BrowserPushSettings,
@@ -303,7 +303,7 @@ function TelemetrySettings() {
 
   return (
     <SettingGroup title={t('软件更新')}
-      footnote={t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
+      footnote={t('检查时会从 GitHub 和已配置的发布镜像获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。')}>
       <div className="qn-setting-row" aria-live="polite">
         <RowIcon icon={Info} />
         <RowText title={t('检查记录')} hint={<span className="whitespace-pre-line">{status}</span>} />
@@ -629,10 +629,10 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </button>
           )}
-          {orderUpdateSources(appReleasePages, getLocale()).map(({ source, url }) => (
+          {appReleasePages.map(({ source, url }) => (
             <a key={source} className="qn-setting-row qn-setting-link" href={url} target={native ? undefined : '_blank'} rel="noreferrer">
               <RowIcon icon={Download} />
-              <RowText title={t('从 {source} 下载', { source })} />
+              <RowText title={t('从 {source} 下载', { source: updateSourceLabel(source) })} />
               <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
             </a>
           ))}

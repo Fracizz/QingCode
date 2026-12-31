@@ -4,6 +4,11 @@ import { AUTO_INSTALL_PLUGINS, offlinePluginAssetName } from '@qn/protocol'
 import { afterEach, expect, it, vi } from 'vitest'
 import { downloadPluginPackage } from './pluginDownload'
 
+vi.mock(import('../../../../packages/protocol/src/appUpdates'), async (importOriginal) => ({
+  ...await importOriginal(),
+  giteeReleaseRepository: 'example/qingcode',
+}))
+
 const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex')
 const { version } = AUTO_INSTALL_PLUGINS.ccusage
 const pinned = AUTO_INSTALL_PLUGINS.ccusage.binarySha256 as Record<string, string>

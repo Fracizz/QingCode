@@ -395,7 +395,7 @@ export function terminalActiveTurn(items: readonly ItemView[]): { startMs?: numb
 export type TerminalForkPoint = { replyId: string; at?: string }
 
 /** 新一轮从用户消息开始，引导和回答属于当前轮。 */
-const startsTurn = (item: ItemView) => item.kind === 'user' && !item.steering && !item.answeredQuestions?.length
+const startsTurn = (item: ItemView) => item.kind === 'user' && item.steering !== 'currentTurn' && !item.answeredQuestions?.length
 
 /** 每轮最后一条完成的回复都可创建分支。目标不支持指定位置时只保留最近一条，避免从旧回复分支却带上之后的内容。 */
 export function terminalForkPoints(state: TerminalChatState | null): TerminalForkPoint[] {
@@ -468,7 +468,7 @@ function pendingReply(reply: TerminalChatReadResult['liveReply'], items: readonl
   if (!text) return
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index]!
-    if (item.kind === 'user' && !item.steering && !item.answeredQuestions?.length) break
+    if (item.kind === 'user' && item.steering !== 'currentTurn' && !item.answeredQuestions?.length) break
     if (item.kind === 'agent' && item.text.trim().startsWith(text)) return
   }
   return reply
@@ -1416,7 +1416,7 @@ export function createTerminalChat(
         if (result === 'accepted' || result === 'verified' || result === 'queued') {
           if (result === 'queued' && submission && observed === submissionCheck) {
             confirmedSteers = [...confirmedSteers, { check, afterId: state.items.at(-1)?.id,
-              item: { ...submission.item, pending: false, sendError: undefined } }]
+              item: { ...submission.item, pending: false, pendingSteer: true, sendError: undefined } }]
             submission = submissionCheck = undefined
           } else if (submission && observed === submissionCheck && (submission.item.sendError || submission.item.pending)) {
             // 已确认提交：气泡不再显示发送中或未确认，等转录回显换成真实记录。
@@ -2445,6 +2445,7 @@ export function createTerminalChat(
     // 技能与普通消息一样立即显示待发送气泡。其他命令不进入对话记录，仍由输入框显示进度。
     const message = !stop && !permission && (!command || skill)
       ? { kind: 'user' as const, id: 'terminal-send-' + sendId, text: text.trim(), sentAt: Date.now(),
+        ...(live ? { sendMode: live } : {}),
         images: images.length ? imagePreviews ?? images : undefined,
         ...(images.length > 1 ? { imageNames: images.map((path) => basename(path) || path) } : {}), pending: true }
       : undefined

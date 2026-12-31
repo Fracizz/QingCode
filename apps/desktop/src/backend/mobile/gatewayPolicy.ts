@@ -18,7 +18,7 @@ const hasOwn = (value: object, key: string): boolean =>
 
 const THREAD = ['threadId']
 const PAGE = ['threadId', 'cursor', 'limit', 'sortDirection', 'itemsView']
-const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clientUserMessageId', 'qingcodeSkipTranslation']
+const TURN_START = ['threadId', 'input', 'model', 'effort', 'serviceTier', 'clientUserMessageId', 'qingcodeSkipTranslation', 'qingcodeInsert']
 
 // 只转发手机实际构造的字段。运行配置、Agent 权限和认证参数不可由原始 RPC 指定。
 const MOBILE_AGENT_METHODS = new Map<string, readonly string[]>([
@@ -290,6 +290,7 @@ export function injectAgentPath(serverReqParams: unknown, settings: unknown): un
   if (!isRecord(serverReqParams) || (serverReqParams.method !== 'codex.open' && serverReqParams.method !== 'agent.authStatus')) return serverReqParams
   const raw = isRecord(serverReqParams.params) ? serverReqParams.params : {}
   const inner = serverReqParams.method === 'agent.authStatus' ? pickFields(raw, ['agent', 'provider']) : { ...raw }
+  if (serverReqParams.method === 'agent.authStatus' && raw.details === true) inner.details = true
   if (serverReqParams.method === 'agent.authStatus' && raw.force === true) inner.force = true
   for (const key of ['codexPath', 'claudePath', 'piPath', 'codexHome', 'claudeConfigDir', 'codexPromptSuggestions', 'codexBackgroundTasks', 'claudeSdk']) delete inner[key]
   const agent: AgentKind = isAgentKind(inner.agent) ? inner.agent : 'codex'
@@ -326,6 +327,9 @@ export function forwardRpcParams(body: JsonRecord, method: string): unknown {
       const fields = MOBILE_AGENT_METHODS.get(next.msg.method)
       const msg = pickFields(next.msg, ['jsonrpc', 'id', 'method'])
       if (fields && isRecord(next.msg.params)) msg.params = pickFields(next.msg.params, fields)
+      if (next.msg.method === 'account/read' && isRecord(next.msg.params) && next.msg.params.refreshToken === false) {
+        msg.params = { refreshToken: false }
+      }
       next.msg = msg
     }
     return next
@@ -375,6 +379,7 @@ export function mobileTurnParams(params: unknown, settings?: unknown, forceDefau
       method: 'turn/start',
       params: {
         threadId, input, ...(forceDefault ? null : access),
+        ...(params.msg.params.qingcodeInsert === true ? { qingcodeInsert: true } : {}),
         ...(params.msg.params.qingcodeSkipTranslation === true ? { qingcodeSkipTranslation: true } : {}),
         ...(typeof clientUserMessageId === 'string' ? { clientUserMessageId } : {}),
         ...(typeof model === 'string' ? { model } : {}),

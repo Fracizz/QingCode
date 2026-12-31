@@ -99,7 +99,13 @@ export function replaceItem(
   const tail = items.length - 1
   const index = items[tail]?.id === id ? tail : items.findIndex((item) => item.id === id)
   const existing = index >= 0 ? items[index] : undefined
-  const candidate = existing ? update(existing) : create()
+  let candidate = existing ? update(existing) : create()
+  // Older daemons may echo the exact client ID without retaining the mode.
+  if (existing?.kind === 'user' && candidate.kind === 'user' && !candidate.pending &&
+      !candidate.steering && !candidate.sendMode && candidate.clientId === existing.id) {
+    const mode = existing.pendingSteer ? 'steer' : existing.sendMode
+    if (mode) candidate = { ...candidate, sendMode: mode }
+  }
   // 旧版回显没有 clientId，只为首次出现的条目匹配本地占位。
   if (index < 0 && candidate.kind === 'user' && !candidate.clientId && !candidate.pending) {
     const pendingIndex = pendingUserIndex(items, candidate)
@@ -230,6 +236,7 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
         ...(translated ? { translation: displayOutgoingTranslation({ text: wire, language: scalarText(tr.language), model: scalarText(tr.model) }) } : {}),
         ...(clientId ? { clientId } : {}),
         ...(steering ? { steering } : {}),
+        ...(item.sendMode === 'insert' || item.sendMode === 'steer' ? { sendMode: item.sendMode } : {}),
         ...(inputExtras.length ? { inputExtras } : {}),
         ...(sentAt != null && sentAt > 0 ? { sentAt } : {}),
       }

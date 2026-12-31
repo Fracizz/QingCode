@@ -1,4 +1,4 @@
-# QingCode Next 产品定位与方向
+# QingCode 产品定位与方向
 
 > 2026-11-27 起草，依据 `next` @ `6e1da69e` 的代码，以及 Paseo、Orca 公开 README 和源码对照。竞品功能以其 README 为准，未逐项实测。任务状态见[路线图](roadmap.md)。
 
@@ -6,7 +6,7 @@
 
 三者底子相同：一个 daemon 驱动官方 Agent CLI，桌面与手机作为客户端连接。差异在定位上：Paseo、Orca 是并行 Agent 开发环境，QingCode 目前是在任意机器上远程驾驶对话、把对话跑稳。
 
-| 维度 | QingCode Next | Paseo | Orca |
+| 维度 | QingCode | Paseo | Orca |
 |---|---|---|---|
 | Agent | Codex、Claude、pi，接入较深 | 十余种，统一接口 | 任意 CLI 跑在终端里，Claude、Codex 有原生聊天界面 |
 | 对话协议 | 统一为 Codex app-server v2，Codex 原样转发 | 自有协议 | 聊天与原生终端可互相切换 |

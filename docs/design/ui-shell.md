@@ -1,4 +1,4 @@
-# QingCode Next 桌面端 UI 设计规范 v2
+# QingCode 桌面端 UI 设计规范 v2
 
 > 状态：v2（2026-11-25），2026-11-27 补充核心规范。替代 v1 外壳骨架方案。协议与业务以 `docs/mvp.md` 为准，本文只管界面结构、视觉语言与组件约定。
 > **参考优先级：Codex 桌面版 > Orca > t3code > 旧版 QingCode。**

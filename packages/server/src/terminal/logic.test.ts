@@ -35,6 +35,14 @@ function codeOf(fn: () => unknown): string | undefined {
 }
 
 describe('参数校验', () => {
+  it('keeps account terminals separate from conversation resume requests', () => {
+    const request = parseOpenParams({
+      cwd: '/repo', accountTerminal: { kind: 'pi' }, agent: { kind: 'claude', from: 'previous' },
+    }, 'linux')
+    expect(request.accountTerminal).toEqual({ kind: 'pi' })
+    expect(request.agent).toBeUndefined()
+  })
+
   it('termId 只接受安全字符', () => {
     expect(parseTermId('t-abc_1.2:3', 'x')).toBe('t-abc_1.2:3')
     expect(codeOf(() => parseTermId('', 'x'))).toBe('params')

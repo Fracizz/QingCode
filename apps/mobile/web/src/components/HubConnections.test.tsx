@@ -291,7 +291,7 @@ it('正在用的和在线的排在前面，Hub 用户只显示一次，同名的
 })
 
 it('同一电脑的账户和配对登记只计一次，保留当前线路，可单独撤销另一条共享', async () => {
-  const node = { ...laptop, name: 'COM-XF', online: true, bytes: 2048 }
+  const node = { ...laptop, name: 'Dev-PC', online: true, bytes: 2048 }
   const paired: Connection = {
     id: 'paired', name: '公司电脑', desktopName: node.name, linkedNode: 'work',
     fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,

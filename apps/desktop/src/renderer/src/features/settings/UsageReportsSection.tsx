@@ -13,6 +13,7 @@ import {
   type ImportedUsageReports,
 } from '@qn/codex-client'
 import { isAgentKind } from '@qn/protocol'
+import { DesktopAccount } from '../../components/DesktopAccount'
 import { TargetUsageSummary } from '../../components/AccountUsageSummary'
 import { AccountQuota, OpenCodeGoQuotaDetails, usePiQuota, useQuotaEntry } from '../../components/AgentQuota'
 import { CcusageInstallHint } from '../../components/CcusageInstallHint'
@@ -136,6 +137,7 @@ function TargetQuotaPanel({ targetId, ready, agent }: { targetId: string; ready:
           <RefreshIcon size={12} loading={busy} /> {t('刷新额度')}
         </button>
       </div>
+      <DesktopAccount targetId={targetId} agent={agent} />
       {openError && <p role="status" className="text-ui-sm text-qn-danger">{openError}</p>}
       {agent !== 'pi' ? <AccountQuota agent={agent} entry={entry} now={now} empty={empty} />
         : go ? <OpenCodeGoQuotaDetails go={go} now={now} />

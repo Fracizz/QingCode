@@ -156,7 +156,7 @@ describe('聊天发送方式', () => {
     const items = () => useCodex.getState().sessions[sessionKey(targetId, 'codex')]?.state.threads[threadId]?.items
     expect(useCodex.getState().sendingMessage).toMatchObject({
       key: pendingSendKey(chat),
-      preview: { kind: 'user', text: '优先发送', pending: true },
+      preview: { kind: 'user', text: '优先发送', pending: true, sendMode: 'insert' },
     })
     await vi.waitFor(() => expect(methods()).toEqual(['turn/interrupt']))
     receive('codex', {
@@ -167,6 +167,7 @@ describe('聊天发送方式', () => {
     await vi.waitFor(() => expect(items()).toMatchObject([{ kind: 'agent', text: '旧轮次的回复' }]))
     notifyTurn('turn/completed', 'active', 'interrupted')
     expect(await immediate).toBe(true)
+    expect(calls()[1]![1].params).toHaveProperty('qingcodeInsert', true)
     expect(items()).toMatchObject([{ kind: 'agent', text: '旧轮次的回复' }, { kind: 'user', text: '优先发送' }])
     expect(useCodex.getState().sendingMessage).toBeNull()
     expect(methods()).toEqual(['turn/interrupt', 'turn/start'])
@@ -174,6 +175,7 @@ describe('聊天发送方式', () => {
     notifyTurn('turn/completed', calls().find(([, request]) => request.method === 'turn/start')![1].id, 'completed')
     await vi.waitFor(() => expect(pending()).toEqual([]))
     expect(methods()).toEqual(['turn/interrupt', 'turn/start', 'turn/start'])
+    expect(calls()[2]![1].params).not.toHaveProperty('qingcodeInsert')
   })
 
   it.each(['codex', 'claude', 'pi'] as const)('keeps %s queue ownership until receipt and exposes the exact bubble ID', async agent => {
@@ -478,6 +480,7 @@ describe('聊天发送方式', () => {
     })
     expect(await useCodex.getState().send('优先修正', { ...chat, mode: 'immediate' })).toBe(true)
     expect(methods()).toEqual(['turn/interrupt', 'turn/start'])
+    expect(calls()[1]![1].params).not.toHaveProperty('qingcodeInsert')
     expect(pending()).toEqual([])
   })
 

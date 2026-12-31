@@ -124,17 +124,17 @@ it('pi 的同名候选模型显示提供方，并按完整 ID 选择', async () 
   const original = useModels.getState()
   const host = document.createElement('div')
   const root = createRoot(host)
-  const standard = 'opencode/deepseek-v4.1-flash'
-  const go = 'opencode-go/deepseek-v4.1-flash'
+  const standard = 'opencode/instruct-v4.1-flash'
+  const go = 'opencode-go/instruct-v4.1-flash'
   session.rpc.request.mockResolvedValueOnce({ data: [
-    { model: standard, displayName: 'DeepSeek V4.1 Flash', isDefault: true },
-    { model: go, displayName: 'DeepSeek V4.1 Flash' },
+    { model: standard, displayName: 'Instruct V4.1 Flash', isDefault: true },
+    { model: go, displayName: 'Instruct V4.1 Flash' },
   ] })
   try {
     await act(() => root.render(<ModelPicker targetId="local" agent="pi" threadId="pi-thread" open />))
     const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')]
     expect(options.map((option) => option.textContent)).toEqual([
-      'opencode / DeepSeek V4.1 Flash', 'opencode-go / DeepSeek V4.1 Flash',
+      'opencode / Instruct V4.1 Flash', 'opencode-go / Instruct V4.1 Flash',
     ])
     await act(() => options[1]?.click())
     expect(overridesFor('local', 'pi', 'pi-thread').model).toBe(go)

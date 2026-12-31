@@ -30,6 +30,7 @@ export type {
   DiskUsage,
   NotificationSnapshot,
   AgentAuthStatus,
+  AgentAccountDetails,
   BackgroundTask,
   BackgroundTaskSnapshot,
   WakeupSummary,

@@ -1735,7 +1735,7 @@ describe('模拟网关全链路', () => {
       await vi.waitFor(() => expect(view()?.items).toContainEqual(expect.objectContaining({ text: '排队一（已编辑）', images: [png] })))
       await vi.waitFor(() => expect(queue().map((message) => message.text)).toEqual(['排队二']))
       await expect(state().send('立即跟进', [], false, 'immediate')).resolves.toBe(true)
-      expect(texts()).toContain('立即跟进')
+      expect(view()?.items).toContainEqual(expect.objectContaining({ text: '立即跟进', sendMode: 'insert' }))
       expect(queue()[0]?.error).toBeUndefined()
       expect(turnMethods()).toEqual(['turn/start', 'turn/steer', 'turn/start', 'turn/interrupt', 'turn/start'])
 

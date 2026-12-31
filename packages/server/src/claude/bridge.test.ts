@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { SendModeHistory } from '../sendModeHistory'
 import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
@@ -335,6 +336,7 @@ function harness(options: {
   const events: Harness['events'] = []
   const queries: FakeQuery[] = []
   const hub: AgentHostHub = {
+    sendModes: options.stateDir ? new SendModeHistory(options.stateDir, vi.fn()) : undefined,
     send: (clientId, msg) => sent.push({ clientId, msg }),
     broadcastRecv: (seq, msg) => recv.push({ seq, msg }),
     broadcastEvt: (name, payload) => events.push({ name, payload }),
@@ -812,7 +814,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     const notifications = (method: string) => h.recv.filter(({ msg }) => msg.method === method).map(({ msg }) => msg.params as Json)
     try {
       await h.bridge.open({})
-      request(h, 'start-steer-test', 'turn/start', { threadId, input: input('开始'), clientUserMessageId: first })
+      request(h, 'start-steer-test', 'turn/start', { threadId, input: input('开始'), clientUserMessageId: first, qingcodeInsert: true })
       const turnId = ((await response(h, 'start-steer-test')).result as { turn: { id: string } }).turn.id
       const query = h.queries[0]!
       expect(query.options?.extraArgs).toMatchObject({ 'replay-user-messages': null })
@@ -872,7 +874,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       await restarted.bridge.open({})
       request(restarted, 'steer-history', 'thread/read', { threadId })
       expect((await response(restarted, 'steer-history')).result).toMatchObject({ thread: { turns: [
-        { items: [{ id: first }, { id: same, steering: 'currentTurn' }] },
+        { items: [{ id: first, sendMode: 'insert' }, { id: same, steering: 'currentTurn' }] },
         { items: [{ id: next, steering: 'nextTurn' }] },
       ] } })
     } finally {

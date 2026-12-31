@@ -89,6 +89,7 @@ export type ItemView =
       clientId?: string
       /** The submitted version of the message, including quoted context and attachment references. */
       translation?: OutgoingMessageTranslation & { answeredQuestions?: AnsweredQuestion[] }
+      sendMode?: 'steer' | 'insert'
       steering?: 'currentTurn' | 'nextTurn'
       text: string
       answeredQuestions?: AnsweredQuestion[]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { agentTerminalArgs } from '@qn/protocol'
-import { parseAgentLaunch, planAgentLaunch, quotePosix, quotePowerShell, type AgentLaunchDeps } from './agentLaunch'
+import { parseAgentLaunch, planAccountTerminal, planAgentLaunch, quotePosix, quotePowerShell, type AgentLaunchDeps } from './agentLaunch'
 import { buildEnv } from './logic'
 
 function deps(overrides: Partial<AgentLaunchDeps> = {}): AgentLaunchDeps {
@@ -230,5 +230,15 @@ describe('对话转终端：fork 在 Windows / POSIX 都只用官方参数', () 
         expect(command).toContain(launch.from)
       }
     }
+  })
+})
+
+it('account terminals on Windows launch only the configured CLI or an interactive PowerShell', () => {
+  const windows = deps({ platform: 'win32', resolveExecutable: (kind) => 'D:\\Agent tools\\' + kind + '.exe' })
+  expect(planAccountTerminal({ kind: 'codex' }, windows)).toMatchObject({
+    args: ['-NoLogo'], accountCommand: "& 'D:\\Agent tools\\codex.exe'",
+  })
+  expect(planAccountTerminal({ kind: 'claude' }, windows)).toMatchObject({
+    args: ['-NoLogo', '-Command', "& 'D:\\Agent tools\\claude.exe'"], accountCommand: '/',
   })
 })

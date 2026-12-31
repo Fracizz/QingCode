@@ -4,7 +4,7 @@
 
 - 手机解锁或恢复网络后会补齐当前对话里遗漏的消息和回复。发送请求确认未转发时，间隔一秒再试一次。
 - 「立即发送」显示进度，提交前可以移除待发消息。送达结果待核对时保留队列。
-- 中文界面优先显示已配置的 Gitee 更新源。Windows 支持从 Gitee 下载分片并校验合并后的安装包。
+- 中文界面优先显示已配置的 发布镜像。Windows 支持从发布镜像下载分片并校验合并后的安装包。
 
 ## English
 
@@ -12,4 +12,4 @@
 
 - The phone fills in missed messages and replies in the current conversation after unlocking or reconnecting. A send retries after one second when the gateway confirms it did not forward the request.
 - Send now shows progress. You can remove a queued message before submission. Messages with uncertain delivery remain in the queue for review.
-- The Chinese interface lists a configured Gitee update source first. Windows can download split Gitee attachments and verify the reassembled installer.
+- The Chinese interface lists a configured release mirror update source first. Windows can download split release mirror attachments and verify the reassembled installer.

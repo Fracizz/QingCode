@@ -7,7 +7,7 @@
 
 ## 0. 一句话
 
-**QingCode Next 驱动用户在目标机上安装并预先完成认证的官方 Agent（Claude、Codex 或 pi）。** 不碰凭据、不冒充官方客户端、不调用私有接口、不替用户做决定、不帮任何人绕过限额。
+**QingCode 驱动用户在目标机上安装并预先完成认证的官方 Agent（Claude、Codex 或 pi）。** 不碰凭据、不冒充官方客户端、不调用私有接口、不替用户做决定、不帮任何人绕过限额。
 
 ## 1. 红线（违反任一条不得合入）
 
@@ -92,7 +92,7 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 
 ### 3.1 客户端身份
 
-- Codex 由 daemon 为每条 stdio 连接发送一次 `initialize` 和 `initialized`。`clientInfo` 使用 QingCode 自己的名称 `qingcode-next`、标题 `QingCode Next` 和固定版本 `0.0.0`。SSH 部署仍用 Server 的真实构建版本。客户端不得再发 `initialize`。
+- Codex 由 daemon 为每条 stdio 连接发送一次 `initialize` 和 `initialized`。`clientInfo` 使用 QingCode 自己的名称 `qingcode-next`、标题 `QingCode` 和固定版本 `0.0.0`。SSH 部署仍用 Server 的真实构建版本。客户端不得再发 `initialize`。
 - 默认**不声明** `capabilities.experimentalApi`。确需实验接口时：单独评审、注明方法名与官方说明、在 `codex.open` 结果里暴露开关，默认关。
 - Codex 下一条提示词建议可按目标显式启用，默认关闭。在 0.172.0 及以上使用官方公开的 [`thread/sample` 和 `thread/sample/cancel`](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/v2/thread_sample.rs)。用户开启后随进程初始化协商 `experimentalApi`，在 `codex.open.capabilities.promptSuggestions` 回传实际可用性。采样只随用户消息完成的成功轮次触发一次，继承当前提供方并计入其额度。官方采样不执行工具调用，建议只供用户填入草稿。超时、新一轮开始或会话结束时取消，无自动重试。
 - Codex 后台任务默认开启，可在电脑的「设置 → 智能体」按目标关闭，重启 Codex 后生效，手机沿用电脑的选择。Codex 0.172.0 及以上协商 `experimentalApi` 后使用官方 [`thread/backgroundTerminals/list` 和 `thread/backgroundTerminals/terminate`](https://developers.openai.com/codex/app-server#clean-background-terminals)。`codex.open.capabilities.backgroundTasks` 回传当前进程能力。daemon 读取现有会话的后台终端并同步任务快照，用户点按后按官方进程标识逐项停止。版本过旧或列表接口不可用时隐藏任务入口。官方回报未终止且任务仍在列表中时提示停止失败。pi 的[官方 RPC](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/rpc-commands.md)没有对应的后台任务列表与逐项停止接口。
@@ -105,7 +105,8 @@ SDK 模式下，电脑为该目标的 `codex.open` 显式传入 `claudeSdk: true
 
 - **用户在开始对话前按官方方式为目标机上的 Agent 完成认证**。Codex 用 `codex login`，或通过 app-server 的 `account/login/start` 在官方页面完成自用登录，见 §3.3。用户在官方 `claude` 中运行 `/login`，在官方 `pi` 中完成提供方配置。
 - Claude 登录、登出、切换账号、提供方鉴权配置和凭据维护，由用户在目标机上按官方方式操作。桥接层启动用户指定的官方 CLI，既有登录状态和认证优先级由 CLI 自己处理。用户可指定现有 `CLAUDE_CONFIG_DIR`，QingCode 仅把目录路径交给 CLI。见 [Claude Code 认证说明](https://code.claude.com/docs/en/authentication#authentication-precedence)。
-- **允许通过官方接口只读查询 Claude 认证状态**。`claude auth status --json` 用于判断是否已认证及认证方式，`query.accountInfo()` 可用于 §4 的订阅额度适用性判断。只使用必要的非敏感字段，例如登录状态、认证方式和订阅类型。丢弃邮箱、组织等无关字段，禁止缓存、转发或记录官方接口的原始输出。
+- **允许通过官方接口只读查询 Claude 认证状态**。`claude auth status --json` 用于判断是否已认证及认证方式，`query.accountInfo()` 可用于 §4 的订阅额度适用性判断。Only the explicit account view may request the email, organization name and subscription type reported by Claude.ai alongside sign-in status and method. Discard all other fields. Never cache, forward or log raw CLI output.
+- Account actions open a separate, temporary target terminal with the configured executable and configuration directory. The user types the displayed command in the shell for Codex or in the official interactive CLI for Claude and pi. QingCode sends no login or logout command, accepts no credentials in the account UI, starts no OAuth flow and never inspects authentication files. The terminal uses ordinary interactive input and output without chat parsing, session restoration or automatic command submission. Closing it triggers a fresh status check.
 - **QingCode 各层均禁止代办 Claude 用户的认证变更**。禁止代发登录或登出命令、发起 OAuth、主动设置或切换凭据来源、刷新或撤销 token，以及读写、复制或删除鉴权配置和凭据。官方公开接口同样受此限制。
 - 界面可以提示用户在目标机的官方程序中完成认证，也可以提示会话启动或运行时已返回的认证错误。安装检测仅依赖可执行文件或 `--version`。斜杠命令入口不得提供或转发 Claude 登录、登出及其他用户鉴权操作。
 - 进程环境：原样继承用户环境即可；**不得注入**用户未配置的凭据变量（`ANTHROPIC_API_KEY`、`OPENAI_API_KEY`、`CODEX_API_KEY`、`CLAUDE_CODE_OAUTH_TOKEN`、`ANTHROPIC_BASE_URL` 等），也不得把一个目标的环境变量带到另一个目标。
@@ -138,7 +139,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Codex 额度使用官方 `account/rateLimits/read` 与 `account/rateLimits/updated`。Claude 接收已有 SDK 会话的限额事件和[官方 CLI 状态栏](https://code.claude.com/docs/en/statusline)上报的五小时和每周窗口，按配置目录缓存并推送；缺少读数时显示暂无数据。Claude 读取已有上报不启动进程。pi 原生 RPC 提供会话用量。每个会话的 `get_session_stats` 至少间隔 2 分钟，间隔内合并补读，本轮用量仍随事件上报。
 - 对已打开的 pi 桥，当前模型提供方为 `opencode`、`opencode-go` 或 `opencode-go-zen` 时，用户打开用量详情、手动刷新或界面可见且目标 Pi 活跃时按设定间隔可查询 [OpenCode Go 用量接口](https://github.com/anomalyco/opencode/pull/16513)。目标机用 [pi 1.6+ 的官方命令](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands) `auth print-api-key --provider <id> --offline`，由 [curl 8.3+](https://curl.se/docs/manpage.html#--variable) 直接继承输出句柄，从标准输入构造 Bearer 请求头，只向 `https://opencode.ai/zen/go/v1/usage` 发 GET。禁用 curl 配置和重定向。QingCode 不读取凭据流、认证文件或子进程错误输出，参数和日志不含密钥。只向客户端返回窗口已用百分比、限额状态、重置时间或错误类别。不同时尝试多个提供方。
 - Claude 终端聊天的上下文百分比与 CLI 状态栏一致（分母是[自动压缩窗口](https://code.claude.com/docs/en/statusline#context-window-fields)）。`qn-server claude-statusline` 除额度外按会话 ID 转发 `context_window` 的输入 token、百分比和窗口大小，daemon 据此反推自动压缩窗口，只更新已绑定该会话的终端。未转发时按模型默认值估算。不读取可能含鉴权配置的 `settings.json`，用户在其中或用 `/autocompact` 设置的窗口只能由状态栏得知。
-- 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。桌面「设置 → 用量与额度」和手机「用量 → 主机」展示目标机的文件历史统计。用户打开 Claude、Codex 或 pi 的用量详情、打开报表或刷新时可以运行固定的 `daily --json --offline --no-cost` 查询，使用已校验的查看设备 IANA 时区进行分日。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
+- 目标机历史用量可读取用户已安装的 [ccusage](https://ccusage.com/guide/cli-options) 逐日 JSON。桌面「设置 → 账户与额度」和手机「用量 → 主机」展示目标机的文件历史统计。用户打开 Claude、Codex 或 pi 的用量详情、打开报表或刷新时可以运行固定的 `daily --json --offline --no-cost` 查询，使用已校验的查看设备 IANA 时区进行分日。QingCode 仅接收汇总计数，子进程使用限定环境、独立空配置和超时，Agent 的认证与订阅额度仍走上述官方接口。查询不可用时展示已有的手动报表。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表)。
 - 账号总用量只读 Codex `account/usage/read`（不带 `threadId`，取 `summary` 与 `dailyUsageBuckets`）。该方法见 [Codex 0.172.0 官方 app-server 协议](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/app-server-protocol/src/protocol/common.rs#L1423-L1437)及其 `generate-ts` 稳定面生成物（`vendor/codex-protocol/ts/v2/GetAccountTokenUsage*.ts`），不需要 `experimentalApi`。截至 2026-11-27，官方 app-server README 未单列此方法（`account/rateLimits/read` 同样未单列），依据为官方生成的 schema。只在 Codex 会话已打开且用户打开额度详情或点刷新时读取，同一客户端对同一目标至少间隔 2 分钟，不为此启动 Agent（R9）。Claude、pi 没有对应的官方接口，不提供总用量。
 - Codex `account/sendAddCreditsNudgeEmail` 等有副作用的账户方法：只能由用户显式点击触发，带确认框，禁止自动调用。`account/rateLimitResetCredit/consume` 默认同样只由用户点击触发，唯一例外是用户新建的「使用重置卡」定时任务：默认不启用，每次保存任务都要用户逐次勾选确认；只在任务启用时，对剩余有效期不足 1 分钟的卡按卡 ID 兑换一次，带由卡 ID 推导的幂等键，结果未知时用同一键重试到过期为止。额度耗尽不触发自动兑换。见 [T58](tasks/T58-quota-warmup.md)。
 - Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，距上次额度请求至少 5 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。已启用的「使用重置卡」任务由目标机读取卡片过期时间，不要求界面可见，可为此启动 Codex 但不开会话：保存或启用后、卡片过期前 1 分钟各读一次，其余时间每天一次；读取失败每小时重试，仅在过期前 1 分钟内缩短为 5 秒。实施与验收见 [T44](tasks/T44-idle-quota.md)。
@@ -151,7 +152,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - 允许：在 Agent 选择器/菜单中显示 "Codex"、"Claude"；"由 Claude 驱动"、"运行本机的 Claude Code"、"使用 Codex CLI" 这类**说明性**文字。
 - 禁止：产品名、功能名、Logo 中含 "Claude Code"/"Anthropic"/"OpenAI"/"Codex"；仿制 Claude Code 的 ASCII Logo 或终端视觉；暗示官方合作或背书。
 - Agent 图标用中性图形或厂商允许的标识方式，不直接使用厂商 Logo 作为自家按钮主视觉。
-- 关于页需写明：QingCode Next 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号。
+- 关于页需写明：QingCode 是第三方客户端，与 OpenAI、Anthropic 无隶属关系；所有用量计入用户自己的账号。
 
 ## 6. 审批与权限
 
@@ -172,7 +173,8 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Codex 优先复用相同配置的现有 app-server，调用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state) 并设置 `refreshToken: false`，其余情况运行 [`codex login status`](https://learn.chatgpt.com/docs/developer-commands?surface=cli#codex-login)。pi 1.6.0 及以上按指定提供方运行 [`pi auth check --provider <id> --json --no-refresh --offline`](https://github.com/earendil-works/pi/blob/v1.6.1/packages/coding-agent/docs/cli.md#authentication-commands)。
 - Codex 换号检查仅供本机和 SSH 管理。常驻 app-server 初始化后用 [`account/read`](https://learn.chatgpt.com/docs/app-server#1-check-auth-state)（`refreshToken: false`）取得账号标识，只在进程内保留规范化邮箱的摘要或 API key 模式。展开 Codex 设置、打开用量详情、在这些界面刷新或窗口重新获得焦点时，用同一程序和配置目录短暂启动独立 app-server 做同样的只读查询。缺少邮箱、未登录或检测失败时不推断换号。用户点击重启后再次核对进程和账号变化，仅空闲时按原配置重启。
 - Claude 2.1.268 及以上通过官方 `claude auth status --json` 只读查询认证状态，按 §3.2 处理结果。见 [认证检测代码](../packages/server/src/workspace/agents/authStatus.ts)。
-- 认证检测不开会话、不发 prompt、不主动刷新 token。daemon 只返回状态枚举和适用的缓存剩余时间，CLI 原始输出不进日志。认证状态表示目标机上官方程序可见的配置。超时或不支持时显示「无法确认认证状态」。TLS 直连仅支持目标的默认程序和配置，自定义路径或目录须经本机 IPC 或 SSH。
+- 认证检测不开会话、不发 prompt、不主动刷新 token。默认只返回状态枚举和适用的缓存剩余时间，CLI 原始输出不进日志。认证状态表示目标机上官方程序可见的配置。超时或不支持时显示「无法确认认证状态」。TLS 直连仅支持目标的默认程序和配置，自定义路径或目录须经本机 IPC 或 SSH。
+- The account view requests `agent.authStatus` with `details: true`. It bypasses the status cache. Only status is reusable by ordinary probes. Codex shares a short-lived `account/read` probe with the account change check, always with `refreshToken: false`. Return only the available display fields (method, email, plan, organization or workspace) and an optional running-account mismatch flag. Pi reports provider status and method only. Never infer an email from a key, provider or session.
 - 子进程：stdio 管道、不经 shell（Windows `.cmd` 例外需转义，已实现）；daemon 退出时结束子进程；Claude 终端会话走 PTY，终端空闲休眠沿用终端策略。
 - 版本固定：Agent SDK 版本、vendor schema 对应的 codex 版本写在 mvp 与本文 §8；升级时同步更新 schema 生成物与映射表并回归 e2e。
 

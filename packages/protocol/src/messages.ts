@@ -29,6 +29,16 @@ export type NotificationSnapshot = {
   questionPending?: boolean
 }
 
+/** Display fields only, never raw CLI output or credentials. */
+export type AgentAccountDetails = {
+  status: AgentAuthStatus
+  method?: string
+  email?: string
+  plan?: string
+  organization?: string
+  outOfSync?: boolean
+}
+
 export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
 export const AGENT_AUTH_STATUS_MAX_AGE_MS = 60_000
 
@@ -212,9 +222,9 @@ export interface ServerMethods extends TranslationRequest, PreviewMethods, Works
     result: { stoppedPids?: number[]; pid?: number }
   }
   'agent.authStatus': {
-    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true; details?: true }
     /** 复用目标机缓存时附带剩余毫秒数，避免客户端重新计算完整有效期。 */
-    result: { status: AgentAuthStatus; cacheForMs?: number }
+    result: AgentAccountDetails & { cacheForMs?: number }
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }

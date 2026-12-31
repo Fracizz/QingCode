@@ -1,3 +1,5 @@
+import { t } from '../../protocol/src/i18n'
+
 // The v2 suffix is public routing metadata, never a substitute for TLS trust.
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const routePrefix = 'qn.hub.pin.v2.'
@@ -71,14 +73,14 @@ export async function resolveHubLogin(code: string, pin: string, lookup: Lookup,
   if (!match) return code
   const [, user, suffix = '', password] = match
   const address = parseHubRoute(suffix)
-  if (!address) throw new Error('Hub 短账号校验失败，请检查账号。')
+  if (!address) throw new Error(t('Hub 短账号校验失败，请检查账号。'))
   if (presetRoute(preset) === suffix) return user + '@' + preset + ':' + password
   let fingerprint = pin.trim().toLowerCase().replace(/[:\s]/g, '') || cachedPin(suffix)
   if (!fingerprint) {
     // No credentials go to the system trust probe.
     fingerprint = (await lookup(address)).fingerprint
   }
-  if (!hexPin.test(fingerprint)) throw new Error('请填写完整的 SHA-256 证书指纹。')
+  if (!hexPin.test(fingerprint)) throw new Error(t('请填写完整的 SHA-256 证书指纹。'))
   const rawPin = String.fromCharCode(...fingerprint.match(/../g)!.map(pair => parseInt(pair, 16)))
   const profile = encode(String.fromCharCode(address.port >> 8, address.port & 255) + rawPin + address.host)
   return user + '@' + profile + ':' + password

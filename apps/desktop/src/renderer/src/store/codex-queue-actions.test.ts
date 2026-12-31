@@ -113,7 +113,7 @@ describe('排队消息操作', () => {
     await send('插队', chat)
     expect(await interruptPendingSend(chat, pending()[1]!.id)).toBe(true)
     expect(methods()).toEqual(['turn/interrupt', 'turn/start'])
-    expect(calls()[1]?.params.input).toMatchObject([{ type: 'text', text: '插队' }])
+    expect(calls()[1]?.params).toMatchObject({ qingcodeInsert: true, input: [{ type: 'text', text: '插队' }] })
     expect(pending().map((item) => [item.text, item.error])).toEqual([['第一条', undefined]])
   })
 

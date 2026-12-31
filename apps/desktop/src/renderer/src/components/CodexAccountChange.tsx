@@ -14,7 +14,7 @@ function check(targetId: string, confirm?: string) {
 }
 
 /** 只在打开用量或设置时检查，旧服务和无法辨认的账号不提示重启。 */
-export function CodexAccountChange({ targetId, revision }: { targetId: string; revision: number }) {
+export function CodexAccountChange({ targetId, revision, onRestart }: { targetId: string; revision: number; onRestart?: () => void }) {
   const connection = useTargets((state) => state.states[targetId])
   const kind = useTargets((state) => state.targets.find((target) => target.id === targetId)?.kind)
   const allowed = connection?.state === 'ready' && (kind === 'local' || kind === 'ssh')
@@ -61,6 +61,7 @@ export function CodexAccountChange({ targetId, revision }: { targetId: string; r
         return
       }
       setMessage(t('Codex 已重启'))
+      onRestart?.()
       if (opened && await codex.ensureOpen(targetId, 'codex')) {
         await useRateLimits.getState().refresh(targetId, 'codex', 'manual')
       }

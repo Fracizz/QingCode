@@ -380,6 +380,8 @@ export type TermOpenParams = {
   backend?: TermBackendPreference
   /** 终端对话模式：在登录 Shell 里启动该 Agent 的官方交互式 CLI，退出后留在 Shell；忽略 shell/args */
   agent?: TermAgentLaunch
+  /** Dedicated interactive CLI or shell. The user enters every auth command. */
+  accountTerminal?: Pick<TermAgentLaunch, 'kind' | 'runtime'>
 }
 
 export type TermExitInfo = {
@@ -461,7 +463,7 @@ export type TermChatQueueSummary = { sessionId: string; items: number; scheduled
 /* 对话列表发现终端时只传关联与展示字段，不下发启动参数、进程信息或终端输出里的地址。 */
 export type TerminalThreadInfo = Pick<TermInfo, 'termId' | 'agent' | 'cwd' | 'startedAt' | 'alive' | 'exit' | 'busy' | 'status' | 'terminalChat'>
 
-export type TermOpenResult = TermInfo & { created: boolean }
+export type TermOpenResult = TermInfo & { created: boolean; accountCommand?: string }
 
 /** 声明某项目希望保持的预热终端；空集合表示清除该目录的预热。 */
 export type TermPrewarmParams = {

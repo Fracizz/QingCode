@@ -14,6 +14,8 @@ const state = vi.hoisted(() => ({
   rateLimits: {} as Record<string, RateLimitEntry>,
   claudeRateLimits: {} as Record<string, ClaudeRateLimitSnapshot>,
   quotaReadings: {} as Record<string, QuotaReading>,
+  models: {},
+  modelPrefs: {},
   agentSettings: null as MobileAgentSettings | null,
   sessions: {} as Record<string, { opened: boolean }>,
   ensureOpen: vi.fn(),
@@ -295,7 +297,8 @@ describe('手机目标额度展示', () => {
     const report = { source: 'ccusage', readAt: Date.now(), daily: [daily] }
     const rpc = vi.fn().mockResolvedValueOnce({ [agent]: report })
       .mockResolvedValueOnce({ [agent]: { ...report, daily: [{ ...daily, totalTokens: 87 }] } })
-    setGateway({ rpc } as unknown as Gateway)
+    setGateway({ rpc: (conn: Connection, method: string, params: unknown) =>
+      method === 'server.req' ? Promise.resolve({ status: 'configured' }) : rpc(conn, method, params) } as unknown as Gateway)
     const host = document.createElement('div')
     const root = createRoot(host)
     try {
@@ -327,7 +330,8 @@ describe('手机目标额度展示', () => {
     let failReport!: (reason: Error) => void
     const pendingReport = new Promise<never>((_, reject) => { failReport = reject })
     const rpc = vi.fn().mockReturnValueOnce(pendingReport).mockResolvedValue({})
-    setGateway({ rpc } as unknown as Gateway)
+    setGateway({ rpc: (conn: Connection, method: string, params: unknown) =>
+      method === 'server.req' ? Promise.resolve({ status: 'configured' }) : rpc(conn, method, params) } as unknown as Gateway)
     state.activeId = desktop.id
     state.connections = [desktop]
     const host = document.createElement('div')

@@ -249,7 +249,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
         options={[{ value: 'preset', label: 'OpenCode' }, { value: 'custom', label: t('自定义接口') }]}
         onChange={value => {
           if ((value === 'preset') === preset) return
-          change({ baseUrl: value === 'preset' ? OPENCODE_GO_BASE : '', model: value === 'preset' ? 'deepseek-v4.1-flash' : '', apiKey: undefined })
+          change({ baseUrl: value === 'preset' ? OPENCODE_GO_BASE : '', model: '', apiKey: undefined })
         }} />
     </SettingRow>
     {preset && <SettingRow title={t('计费方式')} controlClassName={width}>

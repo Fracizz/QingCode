@@ -332,7 +332,9 @@ export function createCodexSending({ get, set }: CodexStore, {
       const pendingUser = userItemFromInput(options?.continuation ? continuationMessageId(messageId) : messageId, input)
       const pendingSteer = plan?.route === 'steer' ? pendingSteerItem(agent, pendingUser.id, input) : undefined
       // 准备连接或等待上一轮中断时，旧轮次的回显不能替换这条新消息。
-      const preview = threadId ? pendingSteer ?? pendingUser : undefined
+      const insertPreview = mode === 'immediate' && initialView?.status === 'running'
+        ? { ...pendingUser, sendMode: 'insert' as const } : undefined
+      const preview = threadId ? pendingSteer ?? insertPreview ?? pendingUser : undefined
       // 新会话要等 Agent 启动和 thread/start 返回才有 id，冷启动可能数秒；先给侧栏一个占位行。
       const draft: PendingDraftThread | undefined = !threadId && !options?.sideKey
         ? { targetId, cwd: context.currentCwd, agent, title: trimmed.split('\n')[0]?.trim() || t('未命名对话') }
@@ -484,6 +486,7 @@ export function createCodexSending({ get, set }: CodexStore, {
           }
           // 轮次刚结束，继续按普通消息发送。
         }
+        let inserted = false
         if (view?.status === 'running') {
           if (mode !== 'immediate' && chat) {
             rollback()
@@ -493,7 +496,7 @@ export function createCodexSending({ get, set }: CodexStore, {
             const turnId = view.activeTurnId
             if (!turnId) throw new Error(t('暂未收到当前轮次，请稍后重试'))
             if (chatKey) replacing.add(chatKey)
-            await interruptAndWait(session, threadId, turnId)
+            inserted = await interruptAndWait(session, threadId, turnId)
             if (chatKey) replacing.delete(chatKey)
             if (get().sessions[key]?.state.threads[threadId]?.status === 'running') {
               throw new Error(t('对话已开始另一轮，请检查后再发送'))
@@ -505,8 +508,9 @@ export function createCodexSending({ get, set }: CodexStore, {
             return enqueue(chat, t('打断未成功，消息已保留在队列'))
           }
         }
-        commitPreview(threadId)
-        await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true }, late)
+        const outgoing = inserted ? { ...pendingUser, sendMode: 'insert' as const } : pendingUser
+        commitPreview(threadId, outgoing)
+        await startTurn(session, threadId, input, overrides, outgoing, () => { submitted = true }, late)
         return true
       } catch (err) {
         const id = threadId ?? DRAFT_THREAD_ID
@@ -652,7 +656,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       markSending(chat, id, pendingUser.id)
       let stopped = false
       try {
-        await interruptAndWait(session, chat.threadId, turnId)
+        if (await interruptAndWait(session, chat.threadId, turnId)) pendingUser.sendMode = 'insert'
         replacing.delete(key)
         if (get().sessions[session.key]?.state.threads[chat.threadId]?.status === 'running') {
           throw new Error(t('对话已开始另一轮，请检查后再发送'))

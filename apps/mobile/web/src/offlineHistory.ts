@@ -74,8 +74,8 @@ function cachedThread(value: unknown, id: string): value is ThreadView {
 function offlineItem(item: ItemView): ItemView | undefined {
   const { id } = item
   if (item.kind === 'user' && !item.pending && !item.pendingSteer && !item.sendError) {
-    const { sentAt, steering } = item
-    return { kind: 'user', id, text: shorten(item.text), sentAt, steering }
+    const { sentAt, steering, sendMode } = item
+    return { kind: 'user', id, text: shorten(item.text), sentAt, steering, sendMode }
   }
   if (item.kind === 'agent') {
     const { completedAtMs, review } = item

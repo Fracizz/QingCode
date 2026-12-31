@@ -486,7 +486,7 @@ export class PiHost extends JsonRpcAgentHost {
       this.metas.set(id, branch)
       const branchSession = this.sessionFor(id, branch)
       branchSession.userItemIds = new Map(source.userItemIds)
-      if ([...branchSession.userItemIds.values()].some((identity) => identity?.steering || identity?.translated)) this.persistSteers(branchSession)
+      if ([...branchSession.userItemIds.values()].some((identity) => identity?.steering || identity?.inserted || identity?.translated)) this.persistSteers(branchSession)
       const messages = params.excludeTurns === true ? [] : await readPiMessages(rpc)
       const thread = messagesToThread(branch, messages, branchSession.userItemIds).thread
       this.notify({ method: 'thread/started', params: { thread } })
@@ -623,7 +623,8 @@ export class PiHost extends JsonRpcAgentHost {
       session.turnId = turnId
       delete session.promptSuggestion
       const translated = clientId && this.hub.translation?.history.hasTranslation(scopeKey('pi', threadId), clientId)
-      session.pendingUserItem = { id: userItemId, clientId,
+      const inserted = clientId && this.hub.sendModes?.inserting('pi', threadId, clientId)
+      session.pendingUserItem = { id: userItemId, clientId, ...(inserted ? { inserted: true } : {}),
         ...(checkpoint ? { checkpoint: true } : {}), ...(translated ? { translated: true } : {}) }
       session.state = emptyMapState()
       session.state.items[userItemId] = userItem
@@ -1266,12 +1267,12 @@ export class PiHost extends JsonRpcAgentHost {
     const key = String(timestamp)
     const previous = session.userItemIds.get(key)
     session.userItemIds.set(key, previous === undefined ? identity : null)
-    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint || identity.translated || previous?.translated) this.persistSteers(session)
+    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint || identity.translated || previous?.translated || identity.inserted || previous?.inserted) this.persistSteers(session)
   }
 
   private persistSteers(session: PiSession): void {
     if (session.meta.ephemeral) return
-    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint || identity?.translated ? [[key, identity] as const] : [])
+    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint || identity?.translated || identity?.inserted ? [[key, identity] as const] : [])
     this.steerHistory.write(session.meta.id, entries)
   }
 

@@ -95,11 +95,11 @@ python scripts/package_hub.py 0.0.7-beta.67 <输出目录> next-v0.0.7-beta.67
 
 ## Gitee 更新镜像
 
-Windows 标准版和 Android 默认检查 [QingCode 的 Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)。构建其他镜像时，用环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定其 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。中文界面在同一个版本可从两处下载时，优先展示 Gitee。
+Windows 标准版和 Android 默认检查 GitHub。可通过构建环境变量 `QINGCODE_GITEE_RELEASE_REPOSITORY` 配置附加发布镜像，值为 `owner/repo`。GitHub Actions 使用同名仓库变量。本地用 `scripts/qn-package.py` 打包时，它会把该配置传给 Windows 构建机。同一版本可从两处下载时，默认使用 GitHub。
 
-`QingCode Next Gitee Mirror` 使用既有的 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。同一标签指向新提交后重新发布时，脚本先删除 Gitee 上由旧提交构建的发行版，再上传新附件。
+`QingCode Gitee Mirror` 在设置镜像仓库变量后运行，使用 `GITEE_TOKEN` 仓库密钥。流水线等到 GitHub 发行版公开、Windows 和 Android 附件齐全，而且 Gitee 上的发行标签与 GitHub 一致后，再上传附件和双语升级说明。Windows 安装包超过单附件大小时会切成分片，客户端校验合并后的文件。两个发布源使用同一份安装包。同一标签指向新提交后重新发布时，脚本先删除 Gitee 上由旧提交构建的发行版，再上传新附件。
 
-Gitee 的 1 GB 配额由仓库和发行版附件共用。镜像和插件上传前按 900 MB 发行版附件预算计算本次需要的空间，断点续传只预留缺少的文件。空间不足时，从最旧的 QingCode Next 版本开始，只清理在 GitHub 同标签有公开备份的镜像附件，保留最新一个完整正式版和 Beta、发行说明、Git 标签、插件及旧版 QingCode 附件。历史安装包可从 GitHub 下载。若预计清理后空间仍不足，脚本会报出差额并在删除前停止。Gitee 仍可能因为仓库其他附件用尽公共配额而拒绝上传。
+Gitee 的 1 GB 配额由仓库和发行版附件共用。镜像和插件上传前按 900 MB 发行版附件预算计算本次需要的空间，断点续传只预留缺少的文件。空间不足时，从最旧的 `next-v*` 发行版开始，只清理在 GitHub 同标签有公开备份的镜像附件，保留最新一个完整正式版和 Beta、发行说明、Git 标签、插件及旧版 QingCode 附件。历史安装包可从 GitHub 下载。若预计清理后空间仍不足，脚本会报出差额并在删除前停止。Gitee 仍可能因为仓库其他附件用尽公共配额而拒绝上传。
 
 手动补发需要 Node.js 24 或以上。用 `QINGCODE_GITEE_RELEASE_REPOSITORY` 指定镜像，用 `GITEE_ACCESS_TOKEN` 提供发布令牌，可用 `GH_TOKEN` 查询 GitHub 公开备份以提高 API 额度。手动上传与镜像工作流错开执行。
 

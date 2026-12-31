@@ -1,3 +1,4 @@
+import { SendModeHistory } from './sendModeHistory'
 import { TranslationService } from './translation/service'
 import { ContentSearch } from './contentSearch'
 import { LaterStore } from './laterStore'
@@ -213,6 +214,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   cleanExpiredFiles(false)
   const dailyCleanup = setInterval(() => cleanExpiredFiles(true), 24 * 60 * 60_000)
   dailyCleanup.unref()
+  const sendModes = new SendModeHistory(paths.stateDir, message => logger.warn(message))
+  terminalManager().sendModes = sendModes
   terminalManager().checkpoints = checkpoints
   const worktreeHandlers = createWorktreeHandlers(paths.stateDir, () => hasActiveWork(), (root) => checkpoints.remove(root))
   const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...checkpoints.handlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
@@ -279,7 +282,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const agentRuntimes: Partial<Record<AgentKind, ScheduleRuntime>> = {}
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
-    checkpoints, translation, replay: replay[agent],
+    checkpoints, translation, sendModes, replay: replay[agent],
     lostTurn: (threadId) => unfinished.lost(agent, threadId),
     rejectedTurn: (threadId, turnId, snapshot) => {
       if (agent === 'claude') limitEvents.rejected(agent, threadId, turnId, snapshot)
@@ -1094,6 +1097,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     later.close()
     terminalManager().onThreadReturn = undefined
     clearInterval(dailyCleanup)
+    terminalManager().sendModes = undefined
     terminalManager().checkpoints = undefined
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()

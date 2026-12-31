@@ -209,8 +209,11 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     await pending
     return { ok: true, result: { codex: report } }
   })
+  const respond = (request: { method: string }) => request.method === 'server.req'
+    ? Promise.resolve({ ok: true, result: { status: 'loggedIn', method: 'ChatGPT', email: 'mobile@example.test' } })
+    : rpc(request)
   if (platform === 'Web') {
-    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => Response.json(await rpc(JSON.parse(String(init.body)))))
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => Response.json(await respond(JSON.parse(String(init.body)))))
     setGateway(new BrowserGateway(new URL('https://example.invalid')))
   } else {
     const hub = new NativeCallbacks()
@@ -218,7 +221,7 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
       request(json) {
         const { id, method, params } = JSON.parse(json)
         if (method !== 'rpc') throw new Error(method)
-        void rpc(params).then((result) => hub.deliver(JSON.stringify({ id, ok: true, result })))
+        void respond(params).then((result) => hub.deliver(JSON.stringify({ id, ok: true, result })))
         return '{"queued":true}'
       },
     }, hub)))
@@ -251,7 +254,14 @@ it.each(['Web', 'Android'])('%s 本机详情按查看时区读取主机报表，
     expect(host.textContent).not.toContain('2919.47万')
     await act(() => finish())
     const card = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
-    expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量', '账号'])
+    expect([...card.querySelectorAll('h2')].map((node) => node.textContent)).toEqual(['额度', '目标机历史用量'])
+    const email = card.querySelector<HTMLButtonElement>('button[aria-label="显示邮箱"]')!
+    expect(email.textContent).toBe('m***@example.test')
+    expect(card.innerHTML).not.toContain('mobile@example.test')
+    await act(() => email.click())
+    expect(email.textContent).toBe('mobile@example.test')
+    await act(() => email.click())
+    expect(email.textContent).toBe('m***@example.test')
     expect([...card.querySelectorAll('.qn-usage-stat-today')].map((node) => node.textContent))
       .toEqual(['目标机今日用量3.52亿tokens'])
     const metadata = card.querySelector('.qn-usage-metadata')!
@@ -354,9 +364,9 @@ it.each([
     expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual(['Codex'])
     expect(cards.map((card) => [...card.querySelectorAll('.qn-agent-tag')].map((node) => node.textContent))).toEqual([['Codex']])
     const codexCard = host.querySelector('.qn-usage-card[aria-label="Codex"]')!
-    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('账号总用量'), t('账号')])
+    expect([...codexCard.querySelectorAll('h2')].map((node) => node.textContent)).toEqual([t('额度'), t('账号总用量')])
     expect([...codexCard.querySelectorAll('.qn-usage-error')].map((node) => node.textContent)).toEqual([quotaHint, usageHint])
-    expect(codexCard.querySelector('.qn-usage-empty-text')?.textContent).toBe(t('账号信息不可用'))
+    expect(codexCard.querySelector('h3')?.textContent).toBe(t('账户'))
     await selectUsageAgent(host, 'Claude')
     const claudeCard = host.querySelector('.qn-usage-card[aria-label="Claude"]')!
     expect([...claudeCard.querySelectorAll('.qn-usage-window-label')].map((node) => node.textContent)).toEqual([t('5 小时'), t('每周')])

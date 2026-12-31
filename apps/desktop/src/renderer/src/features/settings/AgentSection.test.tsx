@@ -176,7 +176,7 @@ it('未安装时可选安装源并一键安装，自动解析不到时保存安�
     await act(() => button(row, '安装').click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('npm install --global @anthropic-ai/claude-code@latest --registry=https://registry.npmjs.org/')
-    await act(() => button(dialog, '中国镜像').click())
+    await act(() => button(dialog, 'npm 镜像').click())
     expect(update).toHaveBeenCalledWith({ general: { agentInstallSource: 'china' } })
     expect(call).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'agent.install' }))
 

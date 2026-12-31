@@ -58,6 +58,8 @@
 }
 
 /* 共用的搜索结果、问答面板和排队卡片在桌面源码中，手机构建也需要生成其中的工具类。 */
+@source "../../../desktop/src/renderer/src/components/AccountCard.tsx";
+@source "../../../desktop/src/renderer/src/components/AccountTerminal.tsx";
 @source "../../../desktop/src/renderer/src/components/ContentResults.tsx";
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";

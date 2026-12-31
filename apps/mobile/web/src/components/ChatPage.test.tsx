@@ -1160,14 +1160,17 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 引导在对话内显示加载�
       root.render(<ChatPage />)
     })
     expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('补充要求')
-    expect(host.querySelector('[role="status"] svg.qn-spin')?.parentElement?.textContent).toBe('等待读取引导…')
+    expect(host.querySelector('.qn-send-mode [role="status"]')?.textContent).toBe('引导中…')
     const received = applyNotification(pending, { method: 'item/completed',
       params: { threadId: address.threadId, turnId, item, completedAtMs: Date.now() } })
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: received } } }))
     expect(received.threads[address.threadId]?.activeTurnId).toBe(turnId)
-    expect(host.textContent).not.toContain('等待读取引导…')
+    expect(host.textContent).not.toContain('引导中…')
     expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
-    if (agent !== 'codex') expect(host.textContent).toContain('引导 · 已在本轮读取')
+    const badge = host.querySelector<HTMLButtonElement>('.qn-send-mode')!
+    expect(badge.textContent).toBe('引导')
+    await act(() => badge.click())
+    expect(host.textContent).toContain('已补充到正在执行的任务中。')
   } finally {
     await act(() => root.unmount())
     rpc.dispose()

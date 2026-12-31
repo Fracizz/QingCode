@@ -15,15 +15,15 @@ it('区分同名的 OpenCode 与 OpenCode Go 模型，并按提供方完整 ID �
   const methods = ['showModal', 'close'] as const
   for (const method of methods) Object.defineProperty(dialog, method, { configurable: true, value: vi.fn() })
   const initial = useApp.getState()
-  const paid = 'opencode/deepseek-v4.1-flash'
-  const go = 'opencode-go/deepseek-v4.1-flash'
+  const paid = 'opencode/instruct-v4.1-flash'
+  const go = 'opencode-go/instruct-v4.1-flash'
   const setModelPrefs = vi.fn()
   useApp.setState({
     selectedThreadId: null, selectedLocalDraftId: null, eventsConnected: false, sessions: {},
     agentSettings: null,
     models: { 'pi:local': { models: toModelOptions([
-      { model: paid, displayName: 'DeepSeek V4.1 Flash' },
-      { model: go, displayName: 'DeepSeek V4.1 Flash', isDefault: true },
+      { model: paid, displayName: 'Instruct V4.1 Flash' },
+      { model: go, displayName: 'Instruct V4.1 Flash', isDefault: true },
     ], 'pi'), loading: false, error: null } },
     modelPrefs: { pi: { model: paid, effort: null, serviceTier: null } },
     setModelPrefs,
@@ -33,10 +33,10 @@ it('区分同名的 OpenCode 与 OpenCode Go 模型，并按提供方完整 ID �
   try {
     await act(() => root.render(<ModelPicker targetId="local" agent="pi" open />))
     const trigger = host.querySelector<HTMLButtonElement>('[aria-label="选择模型与推理强度"]')!
-    expect(trigger.title).toBe('opencode / DeepSeek V4.1 Flash')
+    expect(trigger.title).toBe('opencode / Instruct V4.1 Flash')
     const options = [...host.querySelectorAll<HTMLButtonElement>('[role="option"]')]
     expect(options.map((option) => option.textContent)).toEqual([
-      'opencode / DeepSeek V4.1 Flash', 'opencode-go / DeepSeek V4.1 Flash',
+      'opencode / Instruct V4.1 Flash', 'opencode-go / Instruct V4.1 Flash',
     ])
     expect(options[0]?.getAttribute('aria-selected')).toBe('true')
     await act(() => options[1]?.click())

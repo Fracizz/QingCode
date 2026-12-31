@@ -99,7 +99,7 @@ async function main() {
       release = undefined
     }
     release ??= await request('/releases', { json: {
-      tag_name: tag, name: `QingCode Next ${version}`, body: notes,
+      tag_name: tag, name: `QingCode ${version}`, body: notes,
       prerelease: version.includes('-beta.'), target_commitish: revision,
     } })
     if (!validRelease(release)) throw new Error('Invalid Gitee release response')

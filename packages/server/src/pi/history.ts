@@ -166,14 +166,14 @@ export interface HistoryResult {
   items: V2Item[]
 }
 
-export type UserMessageIdentity = { id: string; clientId: string | null; steering?: SteerPlacement; checkpoint?: true; translated?: true }
+export type UserMessageIdentity = { id: string; clientId: string | null; steering?: SteerPlacement; checkpoint?: true; translated?: true; inserted?: true }
 
 export function parsePiSteer(value: unknown): UserMessageIdentity | undefined {
   const entry = asRecord(value)
   // pi 重载后按下标重建轮次。只有原生时间戳和用户消息一一对应时，才复用开场消息 ID。
-  if ((entry?.checkpoint === true || entry?.translated === true) && typeof entry.id === 'string' && entry.id.endsWith('-user')) {
+  if ((entry?.checkpoint === true || entry?.translated === true || entry?.inserted === true) && typeof entry.id === 'string' && entry.id.endsWith('-user')) {
     return { id: entry.id, clientId: scalarText(entry.clientId) || null,
-      ...(entry.checkpoint === true ? { checkpoint: true } : {}), ...(entry.translated === true ? { translated: true } : {}) }
+      ...(entry.inserted === true ? { inserted: true } : {}), ...(entry.checkpoint === true ? { checkpoint: true } : {}), ...(entry.translated === true ? { translated: true } : {}) }
   }
   if (isSteerPlacement(entry?.steering) && typeof entry.id === 'string') {
     return { id: entry.id, clientId: scalarText(entry.clientId) || null, steering: entry.steering }
@@ -228,6 +228,7 @@ export function messagesToThread(
     }
     if (role === 'user') {
       const item = userMessageContentItem(identity?.id ?? `${current.id}-user`, echo, identity?.clientId)
+      if (identity?.inserted) item.sendMode = 'insert'
       if (identity?.steering) item.steering = identity.steering
       recordItem(state, item)
       current.itemIds.push(scalarText(item.id))

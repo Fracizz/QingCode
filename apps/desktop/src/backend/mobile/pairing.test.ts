@@ -170,8 +170,8 @@ describe('DeviceStore', () => {
     })
     // 旧记录沿用原名，手机上报机型后更新并持久化。
     expect(await store.authenticate(token, '10.0.0.1', 2100)).toMatchObject({ name: '手机 A' })
-    expect(await store.authenticate(token, '10.0.0.1', 2200, { name: 'Xiaomi 14' })).toMatchObject({ id: device.id, name: 'Xiaomi 14' })
-    expect(await new DeviceStore(file).list()).toMatchObject([{ name: 'Xiaomi 14' }])
+    expect(await store.authenticate(token, '10.0.0.1', 2200, { name: 'Example Phone 14' })).toMatchObject({ id: device.id, name: 'Example Phone 14' })
+    expect(await new DeviceStore(file).list()).toMatchObject([{ name: 'Example Phone 14' }])
     expect(await store.authenticate('c'.repeat(64), '10.0.0.1', 3000)).toBeNull()
     expect(await store.touch(device.id, '10.0.0.2', 4000)).toBe(true)
     expect(await store.revoke(device.id)).toBe(true)

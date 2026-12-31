@@ -55,14 +55,14 @@ const args = process.argv.slice(2)
 if (args.slice(0, 6).join(' ') !== 'claude daily --json --offline --no-cost --config') process.exit(1)
 if (fs.readFileSync(args[6], 'utf8') !== '{}' || process.env.ANTHROPIC_API_KEY) process.exit(2)
 if (process.env.CLAUDE_CONFIG_DIR !== ${JSON.stringify(dir)} || process.env.CCUSAGE_TELEMETRY_DISABLED !== '1') process.exit(3)
-if (args.slice(7).join(' ') !== '--timezone Asia/Shanghai') process.exit(4)
+if (args.slice(7).join(' ') !== '--timezone Etc/GMT-8') process.exit(4)
 if (require('node:os').tmpdir() !== require('node:path').dirname(args[6])) process.exit(5)
 console.log(${JSON.stringify(JSON.stringify({ daily: [{ ...day, unretained: 'ignored' }] }))})
 `, { mode: 0o700 })
     vi.stubEnv('PATH', `${dir}${delimiter}${process.env.PATH ?? ''}`)
     vi.stubEnv('ANTHROPIC_API_KEY', 'test-not-forwarded')
-    await expect(createManagedCcusageReader(createCcusagePlugin(dir), dir)('claude', dir, false, 'Asia/Shanghai')).resolves.toEqual({
-      source: 'ccusage', readAt: expect.any(Number), daily: [day], timeZone: 'Asia/Shanghai',
+    await expect(createManagedCcusageReader(createCcusagePlugin(dir), dir)('claude', dir, false, 'Etc/GMT-8')).resolves.toEqual({
+      source: 'ccusage', readAt: expect.any(Number), daily: [day], timeZone: 'Etc/GMT-8',
     })
   } finally {
     vi.unstubAllEnvs()
@@ -79,10 +79,10 @@ it('合并同一来源的读取请求，隔离 Agent、配置目录和统计时�
   await reader('codex', '/main')
   await reader('codex', '/other')
   await reader('pi')
-  await reader('codex', '/main', false, 'Asia/Shanghai')
-  await reader('codex', '/main', false, 'Asia/Shanghai')
+  await reader('codex', '/main', false, 'Etc/GMT-8')
+  await reader('codex', '/main', false, 'Etc/GMT-8')
   expect(run.mock.calls).toEqual([
-    ['codex', '/main', undefined], ['codex', '/other', undefined], ['pi', undefined, undefined], ['codex', '/main', 'Asia/Shanghai'],
+    ['codex', '/main', undefined], ['codex', '/other', undefined], ['pi', undefined, undefined], ['codex', '/main', 'Etc/GMT-8'],
   ])
 })
 

@@ -12,7 +12,7 @@ export type TranslationUsage = { tokens: number; chargedUsd?: number; goAllowanc
 
 export const defaults: TranslationUpdate = {
   enabledAgents: ['codex', 'claude', 'pi'],
-  baseUrl: OPENCODE_GO_BASE, model: 'deepseek-v4.1-flash', language: AUTO_TRANSLATION_LANGUAGE,
+  baseUrl: OPENCODE_GO_BASE, model: '', language: AUTO_TRANSLATION_LANGUAGE,
   keepTitleLanguage: true, translateReplies: false, replyMode: 'auto', enabled: false,
 }
 

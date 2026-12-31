@@ -211,6 +211,26 @@ export function planAgentLaunch(launch: TermAgentLaunch, deps: AgentLaunchDeps, 
   return { shell, args: ['-l', '-c', line], env: configEnv, info, ...(effort ? { effort } : {}) }
 }
 
+/** No session flags, hooks, prompt, login command or credential handling. */
+export function planAccountTerminal({ kind, runtime = {} }: TermAgentLaunch, deps: AgentLaunchDeps) {
+  const executable = deps.resolveExecutable(kind, runtime) ?? kind
+  const windows = deps.platform === 'win32'
+  const shell = windows ? windowsPowerShell(deps.env) : deps.defaultShell
+  const command = windows ? '& ' + quotePowerShell(executable) : quotePosix(executable)
+  const env: Record<string, string> = {}
+  if (kind === 'codex') {
+    if (runtime.codexHome) Object.assign(env, agentConfigEnv({}, 'CODEX_HOME', runtime.codexHome, deps.platform))
+    return { shell, args: windows ? ['-NoLogo'] : ['-l'], env, accountCommand: command }
+  }
+  if (kind === 'claude' && runtime.claudeConfigDir) {
+    Object.assign(env, agentConfigEnv({}, 'CLAUDE_CONFIG_DIR', runtime.claudeConfigDir, deps.platform))
+  }
+  const node = deps.nodeDir?.(executable)
+  const prefix = node ? 'env PATH=' + quotePosix(node) + ':"$PATH" ' : ''
+  const args = windows ? ['-NoLogo', '-Command', command] : ['-l', '-c', 'exec ' + prefix + command]
+  return { shell, args, env, accountCommand: '/' }
+}
+
 function isFile(file: string): boolean {
   try {
     fs.accessSync(file, fs.constants.X_OK)

@@ -136,7 +136,7 @@ async function installLinux(host: AutostartHost, target: AutostartTarget, script
   if ((await host.run('systemctl', ['--user', 'show-environment'])).code === 0) {
     writeFile(names.unit, [
       '[Unit]',
-      'Description=QingCode Next node',
+      'Description=QingCode node',
       '',
       '[Service]',
       'Type=oneshot',

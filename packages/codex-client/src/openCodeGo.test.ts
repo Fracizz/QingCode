@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { openCodeGoProvider, openCodeGoView, refreshOpenCodeGoQuota, requestOpenCodeGoQuota, watchOpenCodeGoQuota } from './openCodeGo'
+import { clearOpenCodeGoQuota, openCodeGoProvider, openCodeGoView, refreshOpenCodeGoQuota, requestOpenCodeGoQuota, watchOpenCodeGoQuota } from './openCodeGo'
 import { CodexRpcError } from './rpc'
 
 it('只匹配完整的 pi 提供方 ID，不根据模型名或前缀匹配', () => {
@@ -39,4 +39,15 @@ it('详情关闭时可刷新，打开后复用新读数，手动刷新不受自�
   } finally {
     vi.useRealTimers()
   }
+})
+
+it('ignores old provider replies after logout', async () => {
+  const rpc = { request: vi.fn().mockResolvedValue({ windows: [] }) }
+  const update = vi.fn()
+  const stop = watchOpenCodeGoQuota(rpc, 'opencode-go', null, update)
+  const pending = refreshOpenCodeGoQuota(rpc, 'opencode-go', 0)
+  clearOpenCodeGoQuota(rpc, 'opencode-go')
+  await pending
+  expect(update).toHaveBeenCalledExactlyOnceWith(null)
+  stop()
 })

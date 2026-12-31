@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { RateLimitSnapshot, RateLimitWindow } from './codex-types'
 import {
+  accountReadErrorText,
   applyRateLimitsUpdate,
   claudeHasWindows,
   claudeQuotaBlocked,
@@ -452,4 +453,12 @@ it('重置卡随额度缓存，额度推送不覆盖已读到的卡，旧缓存�
   expect(nextQuotaReading(pushed, { resetCredits: null })).toMatchObject({ updatedAt: 2, resetCredits: null })
   expect(nextQuotaReading(pushed, {})).toBeNull()
   expect(parseQuotaReadings({ a: { snapshot, updatedAt: 1 } }).a).not.toHaveProperty('resetCredits')
+})
+
+it('distinguishes Codex subscription and usage sign-in prompts from model authentication', () => {
+  expect(accountReadErrorText('codex account authentication required to read rate limits'))
+    .toBe('登录 Codex 账户后可查看订阅额度。')
+  expect(accountReadErrorText('Codex account authentication required to read token usage.'))
+    .toBe('登录 Codex 账户后可查看总用量。')
+  expect(accountReadErrorText('quota unavailable')).toBe('quota unavailable')
 })

@@ -1,8 +1,8 @@
-import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
+import { getLocale, readUpdateChecks, scheduleUpdateChecks, t, updateSourceLabel, type UpdateTrigger } from '@qn/codex-client'
 import { Check, Download, RotateCw } from 'lucide-react'
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
-import { orderUpdateSources, type AppUpdate, type UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
+import type { AppUpdate, UpdateSource } from '../../../../../../../packages/protocol/src/appUpdates'
 import type { AppUpdateDownloadProgress, AppUpdateInstallStage } from '../../../../shared/appUpdates'
 import { LoadingIcon } from '../../components/LoadingIcon'
 import { Logo } from '../../components/shell/Logo'
@@ -141,9 +141,9 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const progress = downloading && phase.progress.stage === 'downloading' ? phase.progress : undefined
   const percent = progress?.total ? Math.floor(progress.received * 100 / progress.total) : undefined
   const status = installing ? (phase.stage === 'verifying' ? t('正在检查安装包…') : t('正在准备安装更新…'))
-    : downloading ? (progress ? t('正在从 {source} 下载', { source: phase.source }) : t('正在校验安装包…'))
+    : downloading ? (progress ? t('正在从 {source} 下载', { source: updateSourceLabel(phase.source) }) : t('正在校验安装包…'))
     : installerReady ? t('安装包已校验，可以安装') : undefined
-  const sources = update ? orderUpdateSources(update.assets, getLocale()) : []
+  const sources = update?.assets ?? []
   const selected = sources.find((asset) => asset.source === chosenSource) ?? sources[0]
   const alternatives = !cancelling && progress && downloading ? sources.filter((asset) => asset.source !== phase.source) : []
   const notes = update?.notes[locale] ?? update?.notes[locale === 'zh' ? 'en' : 'zh']
@@ -186,12 +186,12 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
               <div className="mr-auto flex items-center gap-2 text-ui-sm text-qn-muted">
                 {t('下载来源')}
                 <Segmented ariaLabel={t('下载来源')} value={selected.source}
-                  options={sources.map(({ source }) => ({ value: source, label: source }))} onChange={setChosenSource} />
+                  options={sources.map(({ source }) => ({ value: source, label: updateSourceLabel(source) }))} onChange={setChosenSource} />
               </div>
             )}
             {alternatives.map((asset) => (
               <button key={asset.source} type="button" className="qn-button-subtle qn-button-quiet -ml-3 mr-auto" onClick={() => void download(asset.source)}>
-                {t('改从 {source} 下载', { source: asset.source })}
+                {t('改从 {source} 下载', { source: updateSourceLabel(asset.source) })}
               </button>
             ))}
             {progress && (

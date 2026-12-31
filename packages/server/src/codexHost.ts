@@ -132,8 +132,9 @@ export class CodexHost extends JsonRpcAgentHost {
   private managedRequestId = 0
   private codexHome: string | undefined
   private configuredPath: string | undefined
+  private onInitialAccount?: (raw: unknown) => void
   private initialAccount?: Promise<string | undefined>
-  private checkingAccount?: Promise<string | undefined>
+  private checkingAccount?: Promise<unknown>
   private accountChange?: { identity: string; confirmation: string }
   private openQueue: Promise<unknown> = Promise.resolve()
   private replacingChild = false
@@ -171,12 +172,16 @@ export class CodexHost extends JsonRpcAgentHost {
     return { ...this.currentRuntime, codexPromptSuggestions: this.experimentalSuggestions, codexBackgroundTasks: this.experimentalBackgroundTerminals }
   }
 
-  /** 常驻进程可能仍持有旧登录态。用同一程序和目录短暂握手，不连接客户端或启动会话。 */
-  private async freshAccount(): Promise<string | undefined> {
+  // A single short-lived probe serves the display and the idle restart check.
+  // Keep only the normal host's identity digest once the in-flight read settles.
+  private async probeAccount(options: AgentOpenOptions): Promise<unknown> {
     const probe = new CodexHost({ send() {}, broadcastRecv() {}, broadcastEvt() {}, log() {} })
+    let result: unknown
+    probe.onInitialAccount = (raw) => { result = raw }
     try {
-      await probe.open(this.currentRuntime)
-      return await probe.initialAccount
+      await probe.open(options)
+      await probe.initialAccount
+      return result
     } catch {
       return undefined
     } finally {
@@ -184,13 +189,29 @@ export class CodexHost extends JsonRpcAgentHost {
     }
   }
 
+  private async freshAccount() {
+    const check = this.checkingAccount ??= this.probeAccount(this.currentRuntime)
+    const raw = await check
+    if (this.checkingAccount === check) this.checkingAccount = undefined
+    return raw
+  }
+
+  async readDisplayAccount(executable: string | undefined, directory: string | undefined) {
+    if (this.configuredPath !== executable || this.codexHome !== directory) {
+      return { raw: await this.probeAccount({ codexPath: executable, codexHome: directory }) }
+    }
+    const child = this.child
+    const raw = await this.freshAccount()
+    const previous = await this.initialAccount
+    const current = codexAccountIdentity(raw)
+    return { raw, outOfSync: !!(child && child === this.child && previous && current && previous !== current) }
+  }
+
   async checkAccount() {
     const child = this.child
     const initial = await this.initialAccount
     if (!initial || !child || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
-    const check = this.checkingAccount ??= this.freshAccount()
-    const identity = await check
-    if (this.checkingAccount === check) this.checkingAccount = undefined
+    const identity = codexAccountIdentity(await this.freshAccount())
     if (!identity || this.child !== child || this.replacingChild || this.shuttingDown) return { state: 'unknown' } as const
     if (identity === initial) {
       this.accountChange = undefined
@@ -637,7 +658,10 @@ export class CodexHost extends JsonRpcAgentHost {
       this.initializeResult = msg.result ?? null
       this.sendToAgent({ method: 'initialized' })
       this.initialAccount = this.requestManaged('account/read', { refreshToken: false }, 3_000)
-        .then(codexAccountIdentity, () => undefined)
+        .then((raw) => {
+          this.onInitialAccount?.(raw)
+          return codexAccountIdentity(raw)
+        }, () => undefined)
       init.resolve()
       return
     }

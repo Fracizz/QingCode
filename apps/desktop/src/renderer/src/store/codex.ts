@@ -59,7 +59,7 @@ export const useCodex = create<CodexState>((set, get) => {
     onThreadUnarchived, threadNavigationToken, invalidateThreadNavigation } = threads
   const sides = createCodexSideChats({ get, set }, {
     sessions, submitting,
-    interruptAndWait: (session, threadId, turnId, mode) => sending.interruptAndWait(session, threadId, turnId, mode),
+    interruptAndWait: async (session, threadId, turnId, mode) => { await sending.interruptAndWait(session, threadId, turnId, mode) },
     updatePending: (chat, update) => sending.updatePending(chat, update),
     pausePending: (chat, error) => sending.pausePending(chat, error),
     inheritThreadPrefs: (source, threadId) => sending.inheritThreadPrefs(source, threadId),

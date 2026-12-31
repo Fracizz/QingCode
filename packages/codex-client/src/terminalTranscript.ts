@@ -91,19 +91,21 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
           for (const item of pending) item.status = 'interrupted'
           pending.length = 0
         }
+        const mode = entry.steering ? { steering: entry.steering } : entry.sendMode === 'steer'
+          ? { steering: 'nextTurn' as const } : entry.sendMode ? { sendMode: entry.sendMode } : {}
         const count = entry.imageCount ?? 0
         // CLI 会在粘贴的正文前后补空行。去掉首尾空行后，开头的引用才能与主聊一样显示为引用卡片。
         const body = withoutTerminalImageMarkers(entry.text, count).replace(/^(?:[^\S\r\n]*\r?\n)+/u, '').trimEnd()
         // 保留附图说明供两端 UserMessage 还原文件名、缩略图与行内预览入口。
         if (count && entry.images?.length === count) {
-          items.push({ kind: 'user', id: entry.id, text: body, images: entry.images,
+          items.push({ kind: 'user', id: entry.id, text: body, ...mode, images: entry.images,
             ...(entry.imageNames?.length === count ? { imageNames: entry.imageNames } : {}), sentAt: entry.sentAt })
           break
         }
         const text = count
           ? [stripUserAttachmentNotes(body), t('图片附件（{count}）', { count })].filter(Boolean).join('\n\n')
           : body
-        if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt, ...(entry.steering ? { steering: entry.steering } : {}) })
+        if (text) items.push({ kind: 'user', id: entry.id, text, sentAt: entry.sentAt, ...mode })
         break
       }
       case 'assistant':

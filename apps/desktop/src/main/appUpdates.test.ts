@@ -72,10 +72,9 @@ it.each(['standard', 'offline'])('%s 启动检查只读取对应安装类型，�
     expect(await concurrent).toMatchObject({ version })
     expect(mocks.request.mock.calls.map(([request]) => request.url)).toEqual([
       'https://api.github.com/repos/Fracizz/QingCode/releases?per_page=100',
-      ...(variant === 'offline' ? [] : ['https://gitee.com/api/v5/repos/FrancizTest_admin/qing-code/releases?per_page=100']),
     ])
     expect(await invoke('updates:check')).toMatchObject({ version })
-    expect(mocks.request).toHaveBeenCalledTimes(variant === 'offline' ? 2 : 4)
+    expect(mocks.request).toHaveBeenCalledTimes(2)
     if (variant === 'standard') {
       const previous = invoke('updates:check', false)
       const switched = invoke('updates:check', true)

@@ -336,7 +336,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
 
 export const AGENT_INSTALL_SOURCE_OPTIONS: ReadonlyArray<{ value: AgentInstallSource; label: string }> = [
   { value: 'official', label: t('官方源') },
-  { value: 'china', label: t('中国镜像') },
+  { value: 'china', label: t('npm 镜像') },
 ]
 
 export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
@@ -429,7 +429,7 @@ const ALL_SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = ([
   { id: 'translation', label: t('消息翻译（beta）'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '回复翻译方式', '手动翻译', '按需翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
-  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 订阅额度和历史用量'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
+  { id: 'usage', label: t('账户与额度'), description: t('目标机的 Agent 账户、订阅额度和历史用量'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('从这台电脑连接本机和远程主机，管理启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'mobile', label: t('远程访问'), description: t('让手机和其他设备访问这台电脑：我的设备、QingCode Hub 与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
@@ -572,7 +572,7 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     id: 'agentInstallSource',
     section: 'agents',
     title: t('Agent 安装源'),
-    description: t('未安装的 Agent 可在下方目标中点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。'),
+    description: t('未安装的 Agent 可在下方目标中点击安装，使用目标机上的 npm。npm 镜像为 npmmirror 同步源。'),
     keywords: ['安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', 'install source'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
@@ -681,7 +681,7 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     id: 'subscription-quota',
     section: 'usage',
     title: t('订阅额度'),
-    keywords: ['账号额度', '配额', '剩余额度', '重置时间', 'subscription', 'quota', 'rate limits'], // i18n-ignore: bilingual search
+    keywords: ['账户', '账号', '登录', '登出', '邮箱', 'account', 'login', 'logout', 'email', 'sign in', 'sign out', '账号额度', '配额', '剩余额度', '重置时间', 'subscription', 'quota', 'rate limits'], // i18n-ignore: bilingual search
   },
   {
     id: 'ccusage-reports',
@@ -720,7 +720,7 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     id: 'softwareUpdate',
     section: 'about',
     title: t('软件更新'),
-    description: t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
+    description: t('检查时会从 GitHub 和已配置的发布镜像获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
     keywords: ['检查更新', '手动检查', '上次检查', '下次检查', '检查结果', 'check for updates'], // i18n-ignore: 双语搜索关键词
   },
   {

@@ -1,3 +1,4 @@
+import { SendModeBadge } from './SendModeBadge'
 import { TranslationToggle, useTranslationView } from './ReplyTranslation'
 import { TranslationProgress } from './Translation'
 import { FindQuote } from './ChatFind'
@@ -161,8 +162,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const canSave = Boolean(!editNote?.blocked && onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
   // 中断可能早于正文回显，已受理的普通消息仍保留占位供合并。引导要等实际读取。
-  const pendingLabel = item.pendingSteer ? t('等待读取引导…')
-    : item.pending && !item.accepted && !item.sendError ? t('正在发送…') : undefined
+  const pendingLabel = item.pending && !item.pendingSteer && !item.sendMode && !item.accepted && !item.sendError
+    ? t('正在发送…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
@@ -238,9 +239,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
 
   return (
     <div className="group/msg flex flex-col items-end gap-1">
-      {!item.pendingSteer && item.steering && <span className="text-ui-sm text-qn-muted">
-        {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
-      </span>}
+      <SendModeBadge item={item} waiting={!!stopWaiting} />
       {!editing && visible.length > 0 && (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           <ImagePreviewGroup>

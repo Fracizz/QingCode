@@ -32,7 +32,7 @@ export default {
   '安装失败 · {error}': 'Installation failed · {error}',
   '安装成功 {success} 个，失败 {failed} 个': 'Installed on {success} target(s), failed on {failed}',
   '加速目标机上的文件名和内容搜索。': 'Speed up filename and content search on the target.',
-  '读取目标机的历史用量，报表在「用量与额度」中查看。': 'Reads usage history on the target. See reports in Usage and quota.',
+  '读取目标机的历史用量，报表在「账户与额度」中查看。': 'Reads usage history on the target. See reports in Account and quota.',
   '清除 {platform} 离线包': 'Clear offline package for {platform}',
   '正在检测 rg…': 'Checking rg…',
   '刷新 {tool} 状态': 'Refresh {tool} status',

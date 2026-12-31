@@ -22,7 +22,7 @@ const id = '19503c34-9026-4545-8319-45ca33fa8737'
 const scope = { threadId: 'thread', agent: 'codex' }
 const input = [{ type: 'text', text: '检查文件 src/index.ts', text_elements: [] }, { type: 'image', url: 'data:image/png;base64,abc' }]
 const send = { id: 1, method: 'turn/start', params: { threadId: scope.threadId, clientUserMessageId: id, input } }
-const config = { ...defaults, language: 'English', enabled: true, apiKey: 'test-key' }
+const config = { ...defaults, model: 'test-model', language: 'English', enabled: true, apiKey: 'test-key' }
 const messages: string[] = []
 const reply = (content: string, usage: Record<string, unknown> = {}) => Response.json({
   choices: [{ message: { content }, finish_reason: 'stop' }], usage: { total_tokens: 20, ...usage },
@@ -322,7 +322,7 @@ it('uses the workspace catalog and never reuses a saved key for a different serv
   expect(await service.request('translation.models', 'codex', { ...defaults, baseUrl: OPENCODE_BASE }, true)).toEqual(['m'])
   expect(fetch).toHaveBeenCalledWith('https://opencode.ai/inference/v1/models', expect.objectContaining({ headers: { Authorization: 'Bearer test-key' } }))
   await expect(service.request('translation.configure', 'codex', defaults, false)).rejects.toThrow()
-  expect(configuration({ ...defaults, baseUrl: 'https://example.com/v1' }, config).apiKey).toBeUndefined()
+  expect(configuration({ ...config, apiKey: undefined, baseUrl: 'https://example.com/v1' }, config).apiKey).toBeUndefined()
 })
 
 it('ignores the reply language option saved by previous versions', async () => {
@@ -444,14 +444,14 @@ it('applies the master switch before thread overrides and preserves preferences 
 
 it('uses Go subscription models and stable session headers without changing existing paid profiles', async () => {
   const paid = { ...config, baseUrl: OPENCODE_BASE }
-  const go = { ...defaults, baseUrl: OPENCODE_GO_BASE, enabled: true }
+  const go = { ...defaults, model: 'test-model', enabled: true }
   await service.request('translation.configure', 'codex', paid, true)
   service = new TranslationService(root)
   expect(await service.request('translation.read', 'codex', scope, true)).toMatchObject({ baseUrl: OPENCODE_BASE })
-  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ id: 'hy4' }] }))
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json({ data: [{ id: 'test-model' }] }))
     .mockImplementation(async () => reply('Check'))
   vi.stubGlobal('fetch', fetch)
-  expect(await service.request('translation.models', 'codex', go, true)).toEqual(['hy4'])
+  expect(await service.request('translation.models', 'codex', go, true)).toEqual(['test-model'])
   expect(fetch.mock.calls[0]![0]).toBe('https://opencode.ai/inference/go/v1/models')
   await service.request('translation.configure', 'codex', go, true)
   for (const [i, threadId] of ['one', 'one', 'two'].entries()) {

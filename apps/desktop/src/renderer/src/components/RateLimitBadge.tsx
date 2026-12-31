@@ -22,7 +22,7 @@ import { AccountUsageSummary, TargetUsageSummary } from './AccountUsageSummary'
 import { AgentIcon } from './AgentIcon'
 import { AccountQuota, OpenCodeGoQuotaDetails, percentClass, usePiQuota, useQuotaEntry, type DisplayQuotaEntry } from './AgentQuota'
 import { CcusageInstallHint } from './CcusageInstallHint'
-import { CodexAccountChange } from './CodexAccountChange'
+import { DesktopAccount } from './DesktopAccount'
 import { RefreshIcon } from './LoadingIcon'
 import { ProgressRing } from './ProgressRing'
 import { ResetCredits } from './ResetCredits'
@@ -115,11 +115,11 @@ function Body({
       </div>
 
       <div className={`space-y-4 ${popoverTitleId ? 'qn-scroll min-h-0 overflow-y-auto overscroll-contain px-4 pb-4' : ''}`}>
+        <DesktopAccount targetId={targetId} agent={agent} threadId={threadId} revision={reportRevision} />
         {agent === 'claude' ? (
           <AccountQuota agent="claude" entry={entry} now={now} />
         ) : agent === 'codex' && (
           <div className="space-y-4">
-            {AGENT_CAPABILITIES[agent].accountSync && <CodexAccountChange targetId={targetId} revision={reportRevision} />}
             <AccountQuota agent="codex" entry={entry} now={now} title={t('额度')}>
               <ResetCredits key={targetId} targetId={targetId} entry={entry} opened={opened} now={now} />
             </AccountQuota>
@@ -128,27 +128,6 @@ function Body({
             {!report && (reportLoading
               ? <p role="status" className="text-ui-sm text-qn-muted">{t('正在处理用量报表…')}</p>
               : <AccountUsageSummary entry={entry} opened={opened} now={now} />)}
-            {entry?.account && (
-              <section className="space-y-2" aria-label={t('账号')}>
-                <h3 className="font-semibold">{t('账号')}</h3>
-                <dl className="divide-y divide-qn-border rounded-lg bg-qn-inset px-3 text-ui-sm">
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="shrink-0 text-qn-muted">{t('账号')}</dt>
-                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.email ?? entry.account.type}</dd>
-                  </div>
-                  <div className="flex justify-between gap-3 py-2">
-                    <dt className="shrink-0 text-qn-muted">{t('套餐')}</dt>
-                    <dd className="min-w-0 text-right wrap-anywhere">{entry.account.planType ?? t('未知')}</dd>
-                  </div>
-                  {entry.account.workspaceName && (
-                    <div className="flex justify-between gap-3 py-2">
-                      <dt className="shrink-0 text-qn-muted">{t('工作区')}</dt>
-                      <dd className="min-w-0 text-right wrap-anywhere">{entry.account.workspaceName}</dd>
-                    </div>
-                  )}
-                </dl>
-              </section>
-            )}
           </div>
         )}
         {go && <OpenCodeGoQuotaDetails go={go} now={now} />}
