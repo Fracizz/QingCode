@@ -66,13 +66,14 @@ describe('qn 端到端（真实 daemon）', () => {
 
     await connectDesktop()
     // daemon 拉起的子进程（这里用运行配置代替 Agent）继承到的 qn 环境。
+    // A script task runs node directly. A command task uses a login shell, whose profile may put other directories first in PATH.
     const dump = path.join(root, 'dump-env.cjs')
     fs.writeFileSync(dump, `const keys = Object.keys(process.env).filter((k) => k.startsWith('QN_') || k.toUpperCase() === 'PATH')
 console.log('ENV' + JSON.stringify(Object.fromEntries(keys.map((k) => [k, process.env[k]]))))
 console.log('\\x1b[32mdone\\x1b[0m')
 `)
     const started = await desktop.request('run.start', {
-      cwd: root, label: 'dump', task: { type: 'command', target: `"${process.execPath}" "${dump}"` },
+      cwd: root, label: 'dump', task: { type: 'script', target: dump },
     }) as { runId: string }
     runId = started.runId
     const output = await until(async () => {

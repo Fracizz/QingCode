@@ -16,7 +16,7 @@ const asset = fileURLToPath(new URL('../../../apps/desktop/build/node-runtime/' 
 const supported = process.platform === 'linux' && process.arch === 'x64' && existsSync(asset) &&
   !!(process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime
 
-it.runIf(supported)('旧 Node 离线时经桌面分块补传，校验可执行文件并复用私有缓存', async () => {
+it.runIf(supported)('旧 Node 离线时经桌面分块补传，校验可执行文件并复用私有缓存', async ({ skip }) => {
   const dir = await mkdtemp(join(tmpdir(), 'qn-private-'))
   const paths = resolvePaths(join(dir, 'target'))
   const pathBefore = process.env.PATH
@@ -65,6 +65,10 @@ it.runIf(supported)('旧 Node 离线时经桌面分块补传，校验可执行�
     expect(await runtime.verifyProgram(program)).toBe(true)
     await writeFile(program, 'changed')
     expect(await runtime.verifyProgram(program)).toBe(false)
+  } catch (error) {
+    // The pinned Node links against libatomic, which minimal Linux installs do not include.
+    if (/libatomic\.so\.1: cannot open shared object file/.test(String(error))) skip('libatomic.so.1 is not installed')
+    throw error
   } finally {
     vi.unstubAllGlobals()
     await rm(dir, { recursive: true, force: true })

@@ -90,14 +90,14 @@ it('还没有配对手机时给出三步引导，随保存设置、显示二维�
   const current = () => guide()?.querySelector('[aria-current="step"]')?.textContent
   try {
     await act(async () => root.render(<TooltipProvider><MobileSettings /></TooltipProvider>))
-    expect(current()).toContain('粘贴登录码')
+    expect(current()).toContain('使用账号和密码登录 Hub')
     await openDirect(host)
     expect(current()).toContain('保存设置')
     // 直连和 Hub 的配对信息不通用，要说明并能互相切换。
     const click = (label: string) => act(async () => Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === label)!.click())
     expect(host.textContent).toContain('直连适合手机和电脑在同一 Wi-Fi')
     await click('改用 QingCode Hub')
-    expect(current()).toContain('粘贴登录码')
+    expect(current()).toContain('使用账号和密码登录 Hub')
     await click('添加手机')
     await click('改用直连')
     expect(current()).toContain('保存设置')
