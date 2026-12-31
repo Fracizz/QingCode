@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react'
-import { parseAccountInvite, t, translateMessage } from '@qn/codex-client'
+import { hubServer, rememberHub, resolveHubLogin, parseAccountInvite, t, translateMessage } from '@qn/codex-client'
 import { Copy, ExternalLink, FolderPlus, Laptop, MonitorSmartphone, Pencil, Power, RefreshCw, Server, Smartphone, Trash2 } from 'lucide-react'
 import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, HubDevice, HubPairingInfo, MobileDevice } from '../../../shared/backendApi'
@@ -142,6 +142,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     setInviteNotice('joined')
   }, [invite, status, knownMembers])
 
+  useEffect(() => rememberHub(hub.status), [hub.status])
   const hubAddress = hub.status?.address
   useEffect(() => setPairing(null), [hubAddress])
 
@@ -220,7 +221,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   }
 
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
-  function submitCode(code: string) {
+  function submitCode(code: string, fingerprint = '') {
     void perform(async () => {
       if (!code.startsWith('qnhub://') && !/^[a-z][a-z0-9_-]{0,39}@/.test(code)) {
         const next = await call('account.join', { code, autostart: true })
@@ -230,7 +231,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         await openSource(from ? next.machines.find((machine) => machine.fingerprint === from) : undefined)
         return
       }
-      hub.setStatus(await call('mobile.hubLogin', { code }))
+      const resolved = await resolveHubLogin(code, fingerprint, address => call('mobile.hubCertificate', address), hubServer())
+      hub.setStatus(await call('mobile.hubLogin', { code: resolved }))
       setGuiding(true)
       if (status && status.state !== 'none') return
       // Hub 已经登录成功，自动创建账户失败时只提示，可以手动创建。
@@ -362,7 +364,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
   const loginForm = (hint: string) => (
     <div className="space-y-2">
-      <CodeForm key="login" label={t('Hub 账号')} hint={hint} hubLogin placeholder={t('用户名')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
+      <CodeForm key="login" label={t('Hub 账号')} hint={hint} hubLogin placeholder={t('用户名或短账号')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-qn-muted">
         {t('还没有账号？请联系 Hub 管理员或自行部署。')}
         <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"

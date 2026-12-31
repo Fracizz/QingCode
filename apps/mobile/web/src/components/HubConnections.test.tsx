@@ -87,17 +87,19 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
-it('signs in with just the web username and password on a configured Hub', async () => {
+it.each([false, true])('signs in with the same password (preset %s)', async (preset) => {
   const native = mockHub(false)
-  const profile = 'a'.repeat(60)
-  vi.stubGlobal('__QN_HUB_SERVER__', profile)
+  const profile = Buffer.concat([Buffer.from([62, 131]), Buffer.alloc(32, 171), Buffer.from('127.0.0.1')]).toString('base64url')
+  if (preset) vi.stubGlobal('__QN_HUB_SERVER__', profile)
   await act(() => root.render(<ConnectionsPage />))
   await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   const inputs = dialog.querySelectorAll('input')
   expect([...inputs].map((input) => input.type)).toEqual(['text', 'password'])
-  for (const [index, value] of ['alice', 'b'.repeat(22)].entries()) {
-    const input = inputs[index]!
+  const values = [preset ? 'alice' : 'alice@2fwAAAT6DB', 'b'.repeat(22)]
+  if (!preset) values.push('ab'.repeat(32))
+  for (const [index, value] of values.entries()) {
+    const input = dialog.querySelectorAll('input')[index]!
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
       input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -127,7 +129,8 @@ it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，�
   expect(dialog.textContent).toContain('在线')
   expect(dialog.textContent).toContain('离线')
   expect(dialog.textContent).toContain('1 KiB')
-  expect(dialog.textContent).toContain(endpoint)
+  expect(dialog.textContent).toContain('team@2ywBxCkTAP')
+  expect(dialog.textContent).not.toContain(endpoint)
   expect(dialog.textContent).not.toContain('qnhub.invalid')
 
   await act(() => button('刷新 Hub 设备', dialog).click())
@@ -275,7 +278,7 @@ it('正在用的和在线的排在前面，Hub 用户只显示一次，同名的
   await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   expect([...dialog.querySelectorAll('li h3')].map((item) => item.textContent)).toEqual(['Work PC（配对）', 'Work PC', 'Laptop'])
-  expect(dialog.textContent!.match(/@team/g)).toHaveLength(1)
+  expect(dialog.textContent!.match(/team@2ywBxCkTAP/g)).toHaveLength(1)
   expect(dialog.textContent).toContain('共 3 台设备 · 2 台在线')
 })
 

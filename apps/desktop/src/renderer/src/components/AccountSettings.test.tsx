@@ -648,16 +648,18 @@ it('opens both Hub views without legacy browser pairing or a second desktop gran
   }
 })
 
-it.each([false, true])('routes a member login to the shared portal (preset %s)', async (preset) => {
-  if (preset) vi.stubGlobal('__QN_HUB_SERVER__', 'a'.repeat(60))
+it.each(['preset', 'v1', 'v2'])('routes a member login to the shared portal (%s)', async (mode) => {
+  const profile = Buffer.concat([Buffer.from([62, 131]), Buffer.alloc(32, 171), Buffer.from('127.0.0.1')]).toString('base64url')
+  if (mode === 'preset') vi.stubGlobal('__QN_HUB_SERVER__', profile)
   hub = signedOut
   account = none
   others['mobile.hubLogin'] = () => { hub = { ...sharing, endpoint: '127.0.0.1:16003' }; return hub }
   others['account.autoCreate'] = () => { account = ready; return { result: 'created' } }
   hubDevices = [{ ...webDevice, portal: true }]
   await render()
-  const name = 'alice@' + 'a'.repeat(60)
-  await type(host.querySelector('input')!, preset ? 'alice' : name)
+  const name = 'alice@' + profile
+  await type(host.querySelector('input')!, mode === 'v2' ? 'alice@2fwAAAT6DB' : mode === 'preset' ? 'alice' : name)
+  if (mode === 'v2') await type(host.querySelectorAll('input')[2]!, 'ab'.repeat(32))
   await type(host.querySelectorAll('input')[1]!, 'a'.repeat(22))
   await click('继续')
   expect(calls('mobile.hubLogin')).toEqual([{ code: name + ':' + 'a'.repeat(22) }])

@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react'
-import { t, translateMessage } from '@qn/codex-client'
+import { hubAccountLabel, t, translateMessage } from '@qn/codex-client'
 import { Copy, Link2 } from 'lucide-react'
 import type { HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
 import { SwitchField } from '../features/settings/fields'
@@ -64,6 +64,8 @@ export function useHub(busy: boolean, refreshId: number) {
 export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
   status: HubStatus; devices: HubDevice[]; busy: boolean; onEnabled: (enabled: boolean) => void; onLogout: () => void
 }) {
+  const member = devices[0]?.user
+  const label = hubAccountLabel(status.endpoint, devices.every(device => device.user === member) ? member : undefined)
   const online = status.enabled && status.address && devices.some((device) => device.id === status.deviceId && device.online)
   const connection = online ? 'online' : status.connection
   return (
@@ -71,7 +73,7 @@ export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
       <div className="flex flex-wrap items-center gap-2 text-ui">
         <Link2 size={16} className="shrink-0 text-qn-accent" aria-hidden />
         <span>QingCode Hub</span>
-        <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{status.endpoint}</span>
+        <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{label}</span>
         <button className="qn-button-subtle qn-button-sm shrink-0" type="button" disabled={busy} onClick={onLogout}>{t('退出登录')}</button>
       </div>
       <SwitchField label={t('通过 Hub 共享这台电脑')} checked={status.enabled} disabled={busy} onChange={onEnabled}

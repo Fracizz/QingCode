@@ -1,8 +1,14 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
   '使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码。': 'Use your web username and password. You can also paste a legacy login code in the account field.',
-  '此安装包未预设 Hub，请使用管理员提供的登录码。': 'This build has no preset Hub. Use the login code from your administrator.',
+  '请使用管理员提供的短账号或旧登录码。': 'Use the short account or legacy login code from your administrator.',
   '用户名': 'Username',
+  '用户名或短账号': 'Username or short account',
+  '自签名证书 · 首次连接': 'Self-signed certificate · first connection',
+  '管理员提供的 SHA-256 证书指纹': 'SHA-256 certificate fingerprint from the administrator',
+  'Hub 短账号校验失败，请检查账号。': 'Invalid Hub account. Check your short account.',
+  '请填写完整的 SHA-256 证书指纹。': 'Enter the full SHA-256 certificate fingerprint.',
+  '无法验证 Hub 证书。自签名证书请填写管理员提供的完整指纹。': 'Could not verify the Hub certificate. For self-signed certificates, enter the full fingerprint from the administrator.',
   'Hub 账号': 'Hub account',
   '账号或完整登录码': 'Account or full login code',
   'Hub 密码': 'Hub password',

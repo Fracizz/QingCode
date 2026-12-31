@@ -20,7 +20,7 @@ func listUsers(dir string) ([]string, error) {
 	return names, nil
 }
 
-func createLoginFile(dir, host, port, user, path string, compact bool) error {
+func createLoginFile(dir, host, port, user, path string, compact, v2 bool) error {
 	if path == "" || host == "" || parsePort(port) == 0 {
 		return errors.New("请指定 --host、有效端口和 --out")
 	}
@@ -33,7 +33,7 @@ func createLoginFile(dir, host, port, user, path string, compact bool) error {
 		return err
 	}
 	var code string
-	if compact {
+	if compact || v2 {
 		code, id.account, err = newShortLogin(user, hubLogin{host: host, port: port, fingerprint: id.fingerprint})
 	} else {
 		id.account, err = token()
@@ -41,6 +41,12 @@ func createLoginFile(dir, host, port, user, path string, compact bool) error {
 	}
 	if err != nil {
 		return err
+	}
+	if v2 {
+		code, err = routeFile(code)
+		if err != nil {
+			return err
+		}
 	}
 	// 先确保登录码已经落盘，再发布摘要。写盘失败不应留下无法登录的新用户。
 	if err := writeLoginFile(path, code); err != nil {

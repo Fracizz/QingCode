@@ -52,18 +52,7 @@ func readLogin(path string) (string, error) {
 	if err != nil || len(raw) > 2048 {
 		return "", errors.New("登录码读取失败或超过 2048 字节")
 	}
-	value := strings.TrimSpace(string(raw))
-	if user, password, pair := strings.Cut(value, "\n"); pair && userName.MatchString(strings.TrimSuffix(user, "\r")) {
-		account := strings.TrimSuffix(user, "\r") + "@" + os.Getenv("QINGCODE_HUB_SERVER")
-		if _, _, err := parseAccount(account); err != nil {
-			return "", errors.New("两行账号密码文件需要预设 QINGCODE_HUB_SERVER")
-		}
-		if len(password) != 22 || passwordKey(strings.TrimSuffix(user, "\r"), password) == "" {
-			return "", errors.New("无效的 Hub 密码")
-		}
-		return account + ":" + password, nil
-	}
-	return value, nil
+	return readMemberPair(strings.TrimSpace(string(raw)))
 }
 
 func parseLogin(code string) (hubLogin, error) {
@@ -108,9 +97,19 @@ func parseLogin(code string) (hubLogin, error) {
 func (l hubLogin) address() string { return net.JoinHostPort(l.host, l.port) }
 
 func (l hubLogin) request(method, path string, body []byte, result any) error {
+	tlsConfig := pinned(l.host, l.fingerprint)
+	if l.fingerprint == "" {
+		// A two-line v2 file can use a matching preset or normal PKI.
+		profile, _, err := parseAccount("member@" + os.Getenv("QINGCODE_HUB_SERVER"))
+		if err == nil && profile.fingerprint != "" && profile.address() == l.address() {
+			tlsConfig = pinned(l.host, profile.fingerprint)
+		} else {
+			tlsConfig = &tls.Config{ServerName: l.host, MinVersion: tls.VersionTLS12}
+		}
+	}
 	client := http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     &http.Transport{TLSClientConfig: pinned(l.host, l.fingerprint), DisableKeepAlives: true},
+		Transport:     &http.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	req, err := http.NewRequest(method, "https://"+l.address()+path, bytes.NewReader(body))

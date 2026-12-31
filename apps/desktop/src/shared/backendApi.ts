@@ -575,6 +575,7 @@ export interface BackendMethods {
   'mobile.setDeviceWorkbench': { params: { id: string; enabled: boolean }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
   'mobile.hubStatus': { params: void; result: HubStatus }
+  'mobile.hubCertificate': { params: { host: string; port: number }; result: { fingerprint: string } }
   'mobile.hubLogin': { params: { code: string }; result: HubStatus }
   'mobile.hubDevices': { params: void; result: HubDevice[] }
   'mobile.hubSetEnabled': { params: { enabled: boolean }; result: HubStatus }

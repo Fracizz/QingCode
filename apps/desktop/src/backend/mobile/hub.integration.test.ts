@@ -8,7 +8,8 @@ import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
-import { hubSignIn } from '@qn/codex-client'
+import { trustedHubCertificate } from './hubClient'
+import { hubRoute, hubSignIn, resolveHubLogin } from '@qn/codex-client'
 import { generate } from 'selfsigned'
 import { expect, it, vi } from 'vitest'
 import { certificateFingerprint } from './cert'
@@ -305,8 +306,14 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
       await stop(issue)
     }
     const supplemental = (await readFile(extra, 'utf8')).trim()
-    const nativeLogin = hubSignIn('alice', supplemental.split(':')[1]!, account!.split('@')[1])
-    await vi.waitFor(() => second.hub.login(nativeLogin.code), { timeout: 8500, interval: 500 })
+    const short = 'alice@' + hubRoute('127.0.0.1', port)
+    const pin = Buffer.from(account!.split('@')[1]!, 'base64url').subarray(2, 34).toString('hex')
+    const nativeLogin = hubSignIn(short, supplemental.split(':')[1]!, '')
+    const probe = ({ host, port }: { host: string; port: number }) => trustedHubCertificate(host, port)
+    await expect(resolveHubLogin(nativeLogin.code, '', probe)).rejects.toThrow('证书')
+    const resolvedLogin = await resolveHubLogin(nativeLogin.code, pin, probe)
+    expect(resolvedLogin === supplemental).toBe(true)
+    await vi.waitFor(() => second.hub.login(resolvedLogin), { timeout: 8500, interval: 500 })
     await Promise.all([first.hub.setEnabled(true), second.hub.setEnabled(true), other.hub.setEnabled(true)])
     await vi.waitFor(async () => {
       expect((await first.hub.devices()).filter(d => d.online)).toHaveLength(2)
@@ -325,7 +332,8 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     await json(await call('hub/devices'), 401)
     await json(await call('hub/login', { account: 'bob', password }), 401)
     await json(await call('hub/login', { account, password }, { Origin: 'https://other.example' }), 403)
-    const login = await call('hub/login', { account, password, remember: true })
+    await json(await call('hub/login', { account: 'alice@' + hubRoute('127.0.0.2', port), password }), 401)
+    const login = await call('hub/login', { account: short, password, remember: true })
     await json(login)
     const header = login.headers['set-cookie']![0]!
     expect(header.includes('Max-Age=2592000') && header.includes('HttpOnly') && header.includes('Secure')).toBe(true)

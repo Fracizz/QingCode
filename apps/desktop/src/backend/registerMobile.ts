@@ -1,3 +1,4 @@
+import { trustedHubCertificate } from './mobile/hubClient'
 import { backendConfig } from './config'
 import type { HubService } from './mobile/hubService'
 import type { AccountPairings } from './account/core'
@@ -85,6 +86,7 @@ export function registerMobileMethods(
   const currentStartup = ready.then(() => current.start()).catch(() => undefined)
   startup = currentStartup
   router.register('mobile.hubStatus', () => currentStartup.then(() => ({ ...current.hub.status(), web: current.hubWeb() ?? undefined })))
+  router.register('mobile.hubCertificate', ({ host, port }) => trustedHubCertificate(host, port))
   router.register('mobile.hubLogin', (params) => currentStartup.then(() => current.hub.login(params?.code)))
   router.register('mobile.hubDevices', () => currentStartup.then(() => current.hub.devices()))
   router.register('mobile.hubSetEnabled', (params) => currentStartup.then(() => current.hub.setEnabled(params?.enabled)))

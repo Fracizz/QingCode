@@ -199,7 +199,7 @@ func (h *hub) portalLogin(w http.ResponseWriter, r *http.Request, old string) {
 			code += ":" + input.Password
 		}
 		l, err := parseLogin(code)
-		if err != nil || !strings.EqualFold(l.host, h.cfg.host) || l.fingerprint != h.fingerprint || l.port != strconv.Itoa(h.controlPort()) {
+		if err != nil || !strings.EqualFold(l.host, h.cfg.host) || (l.fingerprint != "" && l.fingerprint != h.fingerprint) || l.port != strconv.Itoa(h.controlPort()) {
 			sendError(w, 401, "invalid login")
 			return
 		}

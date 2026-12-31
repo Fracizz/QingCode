@@ -4,7 +4,13 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.security.MessageDigest;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.net.URL;
 import java.util.HashSet;
 import java.util.Set;
@@ -26,6 +32,33 @@ final class NativeHub {
 
   NativeHub(SecureStorage storage) {
     this.storage = storage;
+  }
+
+  // First use without an administrator pin. Verify the system trust chain
+  // and IP SAN before handing back the public leaf fingerprint.
+  static JSONObject trustedCertificate(String host, int port) throws BridgeException {
+    if (port < 1 || port > 65535 || !host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") || !HubLogin.validHost(host)) {
+      throw new BridgeException("bad_request", "Hub 短账号校验失败，请检查账号。");
+    }
+    try (Socket tcp = new Socket()) {
+      tcp.connect(new InetSocketAddress(host, port), 8000);
+      tcp.setSoTimeout(8000);
+      SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+      try (SSLSocket tls = (SSLSocket) factory.createSocket(tcp, host, port, true)) {
+        SSLParameters parameters = tls.getSSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        tls.setSSLParameters(parameters);
+        tls.startHandshake();
+        byte[] cert = tls.getSession().getPeerCertificates()[0].getEncoded();
+        StringBuilder pin = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(cert)) {
+          pin.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
+        }
+        return new JSONObject().put("fingerprint", pin.toString());
+      }
+    } catch (Exception failure) {
+      throw new BridgeException("fingerprint", "无法验证 Hub 证书。自签名证书请填写管理员提供的完整指纹。");
+    }
   }
 
   JSONObject login(Object code) throws Exception {
@@ -183,7 +216,7 @@ final class NativeHub {
 
   private static JSONObject session(HubLogin login) throws JSONException {
     JSONObject result = new JSONObject();
-    if (login != null) result.put("endpoint", login.endpoint());
+    if (login != null) result.put("endpoint", login.endpoint()).put("hubFingerprint", login.fingerprint);
     return result;
   }
 

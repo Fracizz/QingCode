@@ -1,5 +1,5 @@
-import { getLocale, hubSignIn, t } from '@qn/codex-client'
-import { RefreshCw } from 'lucide-react'
+import { getLocale, hubAccountLabel, hubServer, hubSignIn, rememberHub, resolveHubLogin, t } from '@qn/codex-client'
+import { ChevronDown, RefreshCw } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useAccount } from '../accountState'
 import { callDevice } from '../client'
@@ -12,7 +12,7 @@ import { formatBytes } from '../viewer'
 import { AccountRequest } from './AccountRequest'
 import { Badge, Button, Dialog, Field, Loading, Note } from './ui'
 
-type HubStatus = { endpoint?: string }
+type HubStatus = { endpoint?: string; hubFingerprint?: string }
 
 /** 今年内省去年份，窄屏上状态和传输量仍能排在一行。 */
 function lastSeenLabel(at: number): string {
@@ -33,7 +33,8 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   const [devices, setDevices] = useState<HubDevice[] | null>(null)
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
-  const { code: loginCode, legacy, needsServer } = hubSignIn(code, password)
+  const [fingerprint, setFingerprint] = useState('')
+  const { code: loginCode, legacy, needsServer, invalidRoute, offerPin } = hubSignIn(code, password)
   const [error, setError] = useState<string | null>(null)
   const [refreshId, setRefreshId] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -50,6 +51,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
       try {
         const next = await callDevice<HubStatus>('hub.status', {})
         if (disposed) return
+        rememberHub(next)
         setStatus(next)
         const list = next.endpoint ? (await callDevice<{ devices: HubDevice[] }>('hub.devices', {})).devices : null
         if (!disposed) setDevices(list)
@@ -96,7 +98,12 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
       return
     }
     void perform(async () => {
-      setStatus(await callDevice<HubStatus>('hub.login', { code: loginCode }))
+      const resolved = await resolveHubLogin(loginCode, fingerprint,
+        address => callDevice<{ fingerprint: string }>('hub.certificate', address), hubServer())
+      const next = await callDevice<HubStatus>('hub.login', { code: resolved })
+      rememberHub(next)
+      setStatus(next)
+      setFingerprint('')
       setCode('')
       setPassword('')
       setSignedInNow(true)
@@ -125,7 +132,8 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   const user = rows[0]?.primary.device.user
   const sharedUser = user && rows.every(({ primary }) => primary.device.user === user) ? user : undefined
   const online = rows.filter(({ primary }) => primary.active || primary.device.online).length
-  const summary = [sharedUser && `@${sharedUser}`, rows.length > 0 && t('共 {count} 台设备', { count: rows.length }),
+  const label = hubAccountLabel(status?.endpoint, sharedUser)
+  const summary = [label === status?.endpoint && sharedUser && `@${sharedUser}`, rows.length > 0 && t('共 {count} 台设备', { count: rows.length }),
     online > 0 && t('{count} 台在线', { count: online })].filter(Boolean).join(' · ')
 
   function renderRoute({ device, connection, active, viaHub }: HubRoute, name: string, row?: HubRow) {
@@ -203,14 +211,24 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
             <p className="mb-3 text-sm text-qn-muted">{t('登录后可申请加入你的账户，直接使用所有设备，也可以查看和撤销电脑的 Hub 共享。电脑就在手边时，扫配对二维码也能加入，不用登录。')}</p>
             <Field label={t('Hub 账号')} hint={t('使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码。')}>
               <input className="qn-input" type={legacy ? 'password' : 'text'} autoComplete={legacy ? 'off' : 'username'} autoCapitalize="off" autoCorrect="off"
-                spellCheck={false} placeholder={t('用户名')} maxLength={2048} value={code} disabled={pending}
-                onChange={(event) => { setCode(event.target.value); setPassword('') }} />
+                spellCheck={false} placeholder={t('用户名或短账号')} maxLength={2048} value={code} disabled={pending}
+                onChange={(event) => { setCode(event.target.value); setPassword(''); setFingerprint('') }} />
             </Field>
-            {needsServer && <Note message={t('此安装包未预设 Hub，请使用管理员提供的登录码。')} />}
+            {invalidRoute && <Note message={t('Hub 短账号校验失败，请检查账号。')} />}
+            {needsServer && <Note message={t('请使用管理员提供的短账号或旧登录码。')} />}
             {!legacy && <Field label={t('Hub 密码')}>
               <input className="qn-input" type="password" autoComplete="current-password" value={password}
                 disabled={pending} onChange={(event) => setPassword(event.target.value)} />
             </Field>}
+            {offerPin && <details className="my-3">
+              <summary className="flex cursor-default list-none items-center gap-1 text-sm text-qn-muted [&::-webkit-details-marker]:hidden">
+                <ChevronDown size={16} aria-hidden />{t('自签名证书 · 首次连接')}
+              </summary>
+              <Field label={t('管理员提供的 SHA-256 证书指纹')}>
+                <input className="qn-input" autoCapitalize="off" autoComplete="off" autoCorrect="off" spellCheck={false}
+                  maxLength={128} value={fingerprint} disabled={pending} onChange={event => setFingerprint(event.target.value)} />
+              </Field>
+            </details>}
             <Button type="submit" variant="primary" className="qn-button-cta w-full" disabled={pending || !loginCode}>
               {busy ? t('正在登录…') : t('登录')}
             </Button>
@@ -220,7 +238,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
           <>
             <div className="flex items-center gap-1">
               <div className="min-w-0 flex-1">
-                <p className="qn-mono break-all text-sm">{status.endpoint}</p>
+                <p className="qn-mono break-all text-sm">{label}</p>
                 <p className="text-xs text-qn-muted">{summary || t('已登录')}</p>
               </div>
               <Button variant="ghost" className="qn-header-icon qn-hub-icon" aria-label={t('刷新 Hub 设备')} disabled={pending} onClick={refresh}>

@@ -26,6 +26,9 @@ func parseAccount(account string) (hubLogin, string, error) {
 	if !ok || !userName.MatchString(user) || len(encoded) > 400 || strings.ContainsAny(encoded, "\r\n") {
 		return hubLogin{}, "", invalid
 	}
+	if l, ok := parseRoute(encoded); ok {
+		return l, user, nil
+	}
 	data, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	if err != nil || len(data) <= 34 {
 		return hubLogin{}, "", invalid

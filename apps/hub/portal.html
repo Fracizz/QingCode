@@ -94,13 +94,14 @@ nav{margin:18px 0}nav button{flex:1}.row{border-top:1px solid var(--color-qn-bor
 <h1>登录 Hub</h1>
 <p>使用 Hub 账号和密码登录。旧登录码可粘贴到账号栏。</p>
 <label for="account">账号</label>
-<input id="account" type="text" placeholder="用户名" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="2048" required>
+<input id="account" type="text" placeholder="用户名或短账号" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="2048" required>
 <div id="passwordRow">
 <label for="password">密码</label>
 <input id="password" type="password" placeholder="Hub 密码" autocomplete="current-password" maxlength="43" required>
 </div>
 <button type="button" id="remember" aria-pressed="false">记住登录 · 30 天</button>
 <button class="primary" type="submit">登录</button>
+<button type="button" id="switchHub" hidden>前往账号所属 Hub 重新登录</button>
 </form>
 <div id="chooser" hidden>
 <h1>选择电脑</h1>

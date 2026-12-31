@@ -158,6 +158,10 @@ func (h *hub) enrollPassword(scope, user, original string) {
 // Re-running after interruption can collect the private result but cannot
 // silently replace an existing password.
 func addMemberPassword(dir, user, out string) error {
+	return issueMemberPassword(dir, user, out, false)
+}
+
+func issueMemberPassword(dir, user, out string, v2 bool) error {
 	if out == "" {
 		return errors.New("请指定 --out")
 	}
@@ -205,6 +209,12 @@ func addMemberPassword(dir, user, out string) error {
 	record := readPasswords(dir, map[string]string{scope: user})
 	if err != nil || record[digestKey(l.key)].Scope != scope {
 		return errors.New("附加密码与原账号不匹配")
+	}
+	if v2 {
+		value, err = routeFile(value)
+		if err != nil {
+			return err
+		}
 	}
 	if err = writeLoginFile(out, value); err != nil {
 		return err

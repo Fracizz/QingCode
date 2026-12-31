@@ -91,7 +91,50 @@ byId('logout').onclick = () => run(async () => {
   showLogin()
 })
 remember.onclick = () => remember.setAttribute('aria-pressed', String(remember.getAttribute('aria-pressed') !== 'true'))
+// Check the destination locally before posting a password. A switch is
+// always explicit and never includes form data, cookies or URL credentials.
+const switchHub = byId('switchHub')
+function checkDestination(value) {
+  const mismatch = new Error('该账号属于其他 Hub。密码未发送，请前往对应 Hub 登录。')
+  const checkLegacy = (host, port) => {
+    const address = host.includes(':') && !host.startsWith('[') ? '[' + host + ']' : host
+    if (address.toLowerCase() !== location.hostname || Number(port) !== Number(location.port || '443')) throw mismatch
+  }
+  if (value.startsWith('qnhub://login?')) {
+    const params = new URLSearchParams(value.slice('qnhub://login?'.length))
+    return checkLegacy(params.get('host') || '', params.get('port'))
+  }
+  if (!value.includes('@')) return
+  const suffix = value.split(':', 1)[0].split('@')[1] || ''
+  if (suffix.length >= 47) {
+    let bytes
+    try { bytes = atob(suffix.replaceAll('-', '+').replaceAll('_', '/')) } catch { throw mismatch }
+    return checkLegacy(bytes.slice(34), bytes.charCodeAt(0) * 256 + bytes.charCodeAt(1))
+  }
+  const invalid = new Error('Hub 短账号校验失败，请检查账号。')
+  if (!/^2[A-Za-z0-9_-]{9}$/.test(suffix)) throw invalid
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
+  const payload = suffix.slice(1, 9)
+  let check = 2
+  for (const c of payload) check = (check * 33 + alphabet.indexOf(c)) % 64
+  if (suffix[9] !== alphabet[check]) throw invalid
+  const bytes = atob(payload.replaceAll('-', '+').replaceAll('_', '/'))
+  const ip = Array.from(bytes.slice(0, 4), c => c.charCodeAt(0)).join('.')
+  const port = bytes.charCodeAt(4) * 256 + bytes.charCodeAt(5)
+  if (!port) throw invalid
+  const target = new URL('https://' + ip + ':' + port + '/web/')
+  if (target.origin === location.origin) return
+  if (desktop) target.searchParams.set('view', 'desktop')
+  switchHub.hidden = false
+  switchHub.onclick = () => {
+    account.value = password.value = ''
+    location.replace(target.href)
+  }
+  throw mismatch
+}
 account.oninput = () => {
+  switchHub.hidden = true
+  switchHub.onclick = null
   const full = account.value.includes(':')
   account.type = full ? 'password' : 'text'
   byId('passwordRow').hidden = full
@@ -101,6 +144,7 @@ account.oninput = () => {
 byId('login').onsubmit = event => {
   event.preventDefault()
   run(async () => {
+    checkDestination(account.value.trim())
     await api('login', { account: account.value.trim(), password: password.value, remember: remember.getAttribute('aria-pressed') === 'true' })
     account.value = password.value = ''
     account.oninput()

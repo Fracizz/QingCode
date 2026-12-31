@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { Agent, request } from 'node:http'
 import { connect as connectTcp, isIP, isIPv4 } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { TLSSocket } from 'node:tls'
+import { connect as connectTls, getCACertificates, TLSSocket } from 'node:tls'
 import type { HubDevice } from '../../shared/backendApi'
 import { FingerprintMismatchError, openPinnedTls } from '../directTarget'
 import { formatAddress, isValidHost, parsePort } from './link'
@@ -34,6 +34,31 @@ function record(value: unknown): Record<string, unknown> {
 
 export function isHubKey(key: unknown): key is string {
   return typeof key === 'string' && KEY.test(key)
+}
+
+// Authenticate the IPv4 SAN with the system roots before constructing the
+// existing pinned login. The TLS probe does not send HTTP or any credentials.
+export async function trustedHubCertificate(host: string, port: number): Promise<{ fingerprint: string }> {
+  if (typeof host !== 'string' || !isIPv4(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new HubError('Hub 短账号校验失败，请检查账号。')
+  }
+  return new Promise((resolve, reject) => {
+    const ca = [...getCACertificates('default'), ...getCACertificates('system')]
+    const socket = connectTls({ host, port, ca, rejectUnauthorized: true })
+    const fail = () => {
+      socket.destroy()
+      reject(new HubError('无法验证 Hub 证书。自签名证书请填写管理员提供的完整指纹。'))
+    }
+    socket.setTimeout(REQUEST_TIMEOUT, fail)
+    socket.once('error', fail)
+    socket.once('close', () => { if (!socket.authorized) fail() })
+    socket.once('secureConnect', () => {
+      const raw = socket.getPeerCertificate().raw
+      if (!socket.authorized || !raw) return fail()
+      resolve({ fingerprint: createHash('sha256').update(raw).digest('hex') })
+      socket.destroy()
+    })
+  })
 }
 
 export function parseHubLoginCode(input: unknown): HubCredentials {

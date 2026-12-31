@@ -213,6 +213,14 @@ Open `https://<Hub host>:<management port>/web/` (default port 16003). The deskt
 
 The Hub terminates browser TLS and proxies web traffic through the existing desktop tunnel. Use a trusted Hub and trusted desktops. The login file encodes the address reversibly. A numeric address is still visible in the URL and network connection. Use a DNS hostname for a human-readable URL.
 
+### Portable IPv4 accounts (v2)
+
+For IPv4, `hubctl users create` defaults to a private file containing the account, password and public SHA-256 certificate fingerprint on separate lines. Use `--legacy` for older clients or `--short` for the original pinned compact format. Hostnames and IPv6 keep their existing formats. To convert an existing pinned member login without rotating credentials, run `hubctl convert --login-file FILE --v2 --out NEW_FILE`. For an existing member without a recoverable password, `users add-password` also accepts `--v2`.
+
+Enter the first two lines on Windows, Android or the web. Native clients first check a matching preset or saved pin. For a new self-signed Hub, expand the first-connection section and paste the full fingerprint supplied by the administrator over a trusted channel. Otherwise the client verifies the IP certificate with the platform trust store before pinning the leaf and sending credentials. A saved pin applies to one address and port. The browser checks the destination before posting the password. Switching opens a clean HTTPS page for a fresh login.
+
+The suffix after `@` is `2`, eight unpadded base64url characters encoding the four IPv4 octets and two big-endian port bytes, then one check character. Starting at 2, update the check index for each payload character as `(33 * index + base64urlValue) % 64`. This detects typing mistakes. It provides no secrecy or TLS authentication. An address or port change requires a new suffix. Use `hubctl identify --account USER@SUFFIX` to decode offline and `hubctl whoami --login-file FILE` to verify online. Two-line files require a matching preset or a system-trusted IP certificate.
+
 ### One username and password
 
 Private Windows and Android builds can use the same username and password as the web portal. Set `QINGCODE_HUB_SERVER` for `scripts/qn-package.py` to just the encoded endpoint between the `@` and `:` in a compact member file. This public profile includes the host, port and certificate pin. It is recoverable from either package. Never include credentials in the profile or commit a deployment profile. Generic builds still accept portable login codes.
@@ -221,7 +229,7 @@ With that environment variable set, `hubctl identify --account alice` resolves t
 
 ### Compact credentials and account identification
 
-Use a new private output file. The default format is still compatible with old clients. Add `--short` for a compact member account. Set `SHORT_ACCOUNT` to the part before the colon, without the password.
+Use a new private output file. Add `--short` to issue the original compact member login with its embedded certificate pin. Set `SHORT_ACCOUNT` to the part before the colon, without the password.
 
 ```sh
 hubctl users create alice --data /var/lib/qingcode-hub --host hub.example.com --port 16003 --short --out ./private/alice.txt
