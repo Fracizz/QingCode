@@ -1,7 +1,7 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ChartNoAxesGantt, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
+import { ChartNoAxesGantt, CircleX, FileText, Layers, Lightbulb, ListChecks, Minimize2, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
+import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, isCompactionItem, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -202,8 +202,16 @@ function MessageContent({ item, attachmentContext, availableSkills, onReply, onF
       return <TurnStartContext.Provider value={undefined}><SubagentDetails item={item} Markdown={ReplyMarkdown}
         renderItem={(child) => <MessageItem key={child.id} item={child} />} /></TurnStartContext.Provider>
     case 'other':
-      if (item.type === 'contextCompaction') {
-        return <p role="status" className="text-ui text-qn-muted">{item.summary}</p>
+      if (isCompactionItem(item)) {
+        const Icon = item.status === 'failed' ? CircleX : Minimize2
+        const tokens = compactionTokensLabel(item)
+        return (
+          <div role="status" className="flex min-h-7 items-center gap-2 text-ui text-qn-muted">
+            <span className="shrink-0">{isRunning(item.status ?? '') ? <LoadingIcon size={14} /> : <Icon size={14} aria-hidden />}</span>
+            <span className="min-w-0 truncate">{translateMessage(item.summary)}</span>
+            {tokens && <span className="shrink-0 text-ui-sm tabular-nums">{tokens}</span>}
+          </div>
+        )
       }
       if (item.plan) {
         return (

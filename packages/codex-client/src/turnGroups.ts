@@ -1,5 +1,6 @@
 import { t, translateMessage } from '../../protocol/src/i18n'
 import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
+import { isCompactionItem } from './compaction'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { formatDuration, isTimedItem } from './stepTiming'
 import { isContinuePrompt } from './turnPoints'
@@ -63,9 +64,10 @@ export type TurnEntry =
 export function includeWorkSummary(
   timeline: readonly { kind: string; key: string; reply?: { id: string } }[], start: number,
 ): number {
-  const previous = timeline[start - 1]
+  // Compaction rows can sit between the summary and its reply.
+  const work = timeline.findLastIndex((entry, index) => index < start && entry.kind === 'work')
   const first = timeline[start]
-  return previous?.kind === 'work' && first && previous.reply?.id === first.key ? start - 1 : start
+  return work >= 0 && first && timeline[work]!.reply?.id === first.key ? work : start
 }
 
 export function isEmptyReasoning(item: ItemView): boolean {
@@ -241,11 +243,14 @@ export function groupTurns(
       return
     }
     const matching = matchingTurns(segment, turnsByItem)
+    // Compaction rows stay visible after the steps collapse, without splitting the turn duration.
+    const visibleSteps = process.filter((item) => !isCompactionItem(item))
+    const compactions = process.filter(isCompactionItem)
     const work: Extract<TurnEntry, { kind: 'work' }> = {
       kind: 'work',
-      key: `work-${process[0]!.id}`,
+      key: `work-${visibleSteps[0]!.id}`,
       durationMs: turnDuration(matching),
-      entries: groupFlow(process),
+      entries: groupFlow(visibleSteps),
       ...(tokenSpeed && { tokenSpeed }),
       ...(reply ? { reply } : {}),
     }
@@ -263,7 +268,7 @@ export function groupTurns(
       }
       turnWork = work
     }
-    out.push(work)
+    out.push(work, ...groupFlow(compactions))
     if (finalIndex >= 0) out.push(...groupFlow(rest.slice(finalIndex)))
   }
   // 主对话在页头集中展示子代理，保留它们在时间线中的位置以定位停止提示。
@@ -292,7 +297,7 @@ export function groupTurns(
         out.push(entry)
         continue
       }
-      if (entry.item.kind === 'other' && entry.item.type === 'contextCompaction') {
+      if (isCompactionItem(entry.item)) {
         const user = itemsInSegment[0]
         const insideUserTurn = user?.kind === 'user' && turns?.some((turn) =>
           turn.itemIds.includes(user.id) && turn.itemIds.includes(entry.item.id))
@@ -355,7 +360,7 @@ function turnDuration(matching: ReadonlySet<TurnMeta>): number | null {
 }
 
 const isTool = (item: ItemView): boolean =>
-  item.kind === 'command' || item.kind === 'fileChange' || item.kind === 'reasoning' || item.kind === 'other'
+  item.kind === 'command' || item.kind === 'fileChange' || item.kind === 'reasoning' || (item.kind === 'other' && !isCompactionItem(item))
 
 /** 至少 2 个连续工具条目才分组；单个工具条目保持原样，免得多点一次才能看到。 */
 export function groupFlow(items: ItemView[]): FlowEntry[] {

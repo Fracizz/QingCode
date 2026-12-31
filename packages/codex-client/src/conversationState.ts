@@ -128,6 +128,8 @@ export type ItemView =
   | { kind: 'backgroundTask'; id: string; taskId?: string; runId?: string; status: 'completed' | 'failed' | 'stopped' | 'event' | 'message'; summary: string; result: string }
   /** plan 仅退出计划模式的工具条目带有：待批准的完整计划。 */
   | { kind: 'other'; id: string; type: string; summary: string; status?: string; plan?: string;
+    /** Context size around a compaction. Only contextCompaction items have it. */
+    compaction?: { before?: number; after?: number }
     /** target 是操作的对象，例如读取的文件或搜索的内容。 */
     toolDetails?: { name: string; result: string; target?: string } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */

@@ -162,6 +162,7 @@ Claude 按目标机选择终端、终端聊天或 SDK，未保存选择时使用
 | 复制排队消息的编辑内容 | 用输入框的文本选择与复制 | 在「重新编辑排队消息」弹层的「取消」左边点按「复制」，将当前正文写入剪贴板并继续编辑 | 手机复制保留换行、技能名和正文中的附件引用。排队中的原消息在保存时才更新 |
 | 重新编辑排队消息时添加附件 | 主聊、侧聊和 Claude 终端聊天可粘贴、拖入或选择图片和文件 | 手机网页可粘贴、拖入或选择图片，Claude 终端聊天还可粘贴或拖入文件。Android App 使用相册选图 | 沿用各端输入框的模型能力、大小限制和上传方式。读图或上传期间不能保存。取消编辑保留原消息，保存或取消均不改动主草稿 |
 | 排队消息中的图片 | 主聊和侧聊在原输入框显示图片缩略图和行内引用 | 编辑弹层使用同样的图片缩略图和行内引用 | 两端均可点击预览或移除已排队的图片。保存后更新图文对应关系，取消时保留原消息及图片。每张图都按顺序被引用时正文不附加附图编号，仅在部分引用或顺序不一致时附加。Claude 终端聊天始终不附加：图片另存时文件名与正文引用一致，每张图都被引用时按引用顺序提交，历史记录按图片文件名还原引用。本机目标直接使用原文件，同名时按引用顺序对应 |
+| Context compaction row | Automatic and manual compactions show one row each in the message flow, such as `上下文已压缩 (382K → 33.7K token)`. Rows stay visible after the turn collapses into its work summary | Same | Progress, failure and interruption use the same row. Token counts appear only when both sizes are known, see [Agent capabilities](agent-capabilities.md) |
 | 压缩命令样式 | 用量弹窗的按钮只显示操作名称，压缩排队条目只显示等宽圆角的 `/compact` | 同左 | 排队条目根据压缩操作标记显示命令样式 |
 | 压缩保留重点 | 用量弹窗可填写压缩时保留的重点，适用于 Claude SDK 对话和 pi | 同左。输入框与「压缩对话」并排固定在弹层底部，数据较多时只滚动上方数据区 | 目标服务为旧版时不显示输入框 |
 | Claude SDK 审批选项 | Claude 标明不可长期允许的操作不显示「本对话允许」 | 同左 | 已对齐 |

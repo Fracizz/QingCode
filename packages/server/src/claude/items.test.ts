@@ -586,3 +586,38 @@ describe('纯函数杂项', () => {
     expect(state.nextItem).toBe(0)
   })
 })
+
+describe('context compaction', () => {
+  const status = (fields: Json) => ({ type: 'system', subtype: 'status', ...fields })
+  const boundary = (pre: number, post?: number) => ({ type: 'system', subtype: 'compact_boundary', uuid: `b-${pre}`,
+    compact_metadata: { trigger: 'auto', pre_tokens: pre, ...(post ? { post_tokens: post } : {}) } })
+  const run = (messages: unknown[], options = {}) => {
+    let state = emptyMapState()
+    const notifications = messages.flatMap((message) => {
+      const mapped = mapSdkMessage(message, ctx, state, options)
+      state = mapped.state
+      return mapped.notifications
+    })
+    return { state, items: notifications.filter((n) => n.method.startsWith('item/')).map((n) => [n.method, n.params.item]) }
+  }
+
+  it('gives every automatic compaction in a turn its own row and token counts', () => {
+    const { items } = run([
+      status({ status: 'compacting' }), boundary(381_518, 33_676), status({ status: null, compact_result: 'success' }),
+      // The summary message that follows must not add a second row.
+      { type: 'user', uuid: 'summary', isCompactSummary: true, message: { role: 'user', content: 'summary' } },
+      status({ status: 'compacting' }), boundary(370_000),
+    ])
+    expect(items).toEqual([
+      ['item/started', { type: 'contextCompaction', id: 'turn-1-compact', status: 'inProgress' }],
+      ['item/completed', { type: 'contextCompaction', id: 'turn-1-compact', status: 'completed', tokensBefore: 381_518, tokensAfter: 33_676 }],
+      ['item/started', { type: 'contextCompaction', id: 'turn-1-compact-2', status: 'inProgress' }],
+      ['item/completed', { type: 'contextCompaction', id: 'turn-1-compact-2', status: 'completed' }],
+    ])
+  })
+
+  it.each([[{}, 'failed'], [{ interrupted: true }, 'interrupted']])('does not report a failed compaction as done (%o)', (options, expected) => {
+    const { items } = run([status({ status: 'compacting' }), status({ status: null, compact_result: 'failed' })], options)
+    expect(items.at(-1)).toMatchObject(['item/completed', { status: expected }])
+  })
+})

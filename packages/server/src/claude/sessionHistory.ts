@@ -188,9 +188,13 @@ export async function readClaudeThread(
     // 进行中的轮次由实时条目提供：历史按另一套 ID 解析同样的内容，混在一起客户端会显示两遍。
     const liveStart = session.turnId
       ? messages.findIndex((message) => session.liveMessageIds.has(scalarText(asRecord(message)?.uuid))) : -1
+    // After a compaction inside the running turn, the saved summary repeats the live row.
+    const liveCompacted = !!session.turnId && Object.values(session.state.items).some((item) =>
+      item.type === 'contextCompaction' && item.status === 'completed')
     const history = sessionMessagesToThread({ ...session.meta, nativeId: session.nativeId },
       (liveStart < 0 ? messages : messages.slice(0, liveStart))
-        .filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid))),
+        .filter((message) => !session.pendingSteers.has(scalarText(asRecord(message)?.uuid)) &&
+          !(liveCompacted && asRecord(message)?.isCompactSummary === true)),
       {}, session.state.taskNotifications.deliveryIds, session.steerHistory)
     // 续用的会话从历史认回已有任务，之后只带 ID 的 TaskUpdate 才能对上。
     if (!session.turnId && session.state.plan.tasks.size === 0) session.state = { ...session.state, plan: history.plan }

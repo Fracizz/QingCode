@@ -475,7 +475,12 @@ function lineEntries(line: TranscriptLine, sessionId: string, page: TranscriptPa
     if (reading !== undefined) page.tokenUsage = reading
   }
   const id = identifier(row.uuid) ?? `offset:${line.start}`
-  if (row.type === 'system' && row.subtype === 'compact_boundary') return [{ id, kind: 'compaction' }]
+  if (row.type === 'system' && row.subtype === 'compact_boundary') {
+    const metadata = record(row.compactMetadata)
+    const before = Number(metadata?.preTokens)
+    const after = Number(metadata?.postTokens)
+    return [{ id, kind: 'compaction', ...(before > 0 && after > 0 ? { tokens: { before, after } } : {}) }]
+  }
   if (AGENT_CAPABILITIES.claude.terminalChatRecap && row.type === 'system' && row.subtype === 'away_summary' && !row.agentId) {
     // 只剥离 CLI 固定的提示和标题，正文提及 /config 时原样显示。
     const text = string(row.content)?.trim().replace(/^Recap:\s*/iu, '')

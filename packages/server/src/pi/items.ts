@@ -8,6 +8,7 @@ import {
   asRecord,
   buildTurn,
   commandExecutionItem,
+  compactionItem,
   deltaNotification,
   dynamicToolCallItem,
   fileChangeItem,
@@ -559,6 +560,13 @@ function mapMessageEnd(msg: Json, ctx: MapContext, state: MapState, out: V2Notif
   }
 }
 
+/** compaction_end carries no result when the compaction failed or was aborted. */
+export function piCompactionItem(id: string, event: Json): V2Item {
+  const result = asRecord(event.result)
+  const status = event.aborted === true ? 'interrupted' : result ? 'completed' : 'failed'
+  return compactionItem(id, status, result?.tokensBefore, result?.estimatedTokensAfter)
+}
+
 /** 一条真实 pi 事件 → v2 通知；未知事件类型忽略，不猜测语义。 */
 export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState): MapResult {
   const state = cloneState(inputState)
@@ -619,6 +627,20 @@ export function mapPiEvent(event: unknown, ctx: MapContext, inputState: MapState
       const status = aborted ? 'interrupted' : error ? 'failed' : 'completed'
       out.push(...finishTurnNotifications(ctx, state, status, error))
       return { notifications: out, state, turnEnd: { status, error } }
+    }
+    case 'compaction_start': {
+      const item = compactionItem(`${ctx.turnId}-compact-${++state.nextItem}`, 'inProgress')
+      recordItem(state, item)
+      out.push(itemStarted(ctx, item))
+      break
+    }
+    case 'compaction_end': {
+      const pending = state.order.map((id) => state.items[id])
+        .findLast((item) => item?.type === 'contextCompaction' && item.status === 'inProgress')
+      const item = piCompactionItem(scalarText(pending?.id) || `${ctx.turnId}-compact-${++state.nextItem}`, msg)
+      recordItem(state, item)
+      out.push(itemCompleted(ctx, item))
+      break
     }
     case 'auto_retry_end':
       if (msg.success === true) state.assistantError = null

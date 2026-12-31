@@ -5,6 +5,7 @@ import { OUTGOING_TRANSLATION_METHOD, parseQuestionTranslation, QUESTION_TRANSLA
 import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
 import { displayOutgoingTranslation } from './asyncQuestions'
+import { contextTokens, isCompactionItem, trackCompactionUsage } from './compaction'
 import { resolveServerRequest } from './conversationApprovals'
 import {
   addSummaryPart, appendFileChangeOutput, appendSummaryText, fileChanges, finalizeItems,
@@ -386,6 +387,10 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const rawItem = params.item
       const streaming = scalarText(asRecord(rawItem)?.status) !== 'completed'
       const started = itemViewFromRaw(rawItem, 0, streaming, optionalNumber(params.startedAtMs))
+      if (isCompactionItem(started) && !started.compaction) {
+        const before = contextTokens(ownThread(s, threadIdFrom(params))?.tokenUsage)
+        if (before) started.compaction = { before }
+      }
       return withItem(
         s,
         params,
@@ -526,6 +531,7 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const sessionUsage = asRecord(stats?.sessionUsage)
       return withThread(s, id, (thread) => ({
         ...thread,
+        items: trackCompactionUsage(thread.items, params.tokenUsage),
         tokenUsage: sessionUsage && !stats?.last ? thread.tokenUsage : params.tokenUsage ?? thread.tokenUsage,
         ...(sessionUsage ? { sessionUsage } : {}),
       }))

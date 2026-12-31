@@ -163,7 +163,8 @@ export function terminalTranscriptItems(entries: readonly TerminalTranscriptEntr
         })
         break
       case 'compaction':
-        items.push({ kind: 'other', id: entry.id, type: 'contextCompaction', summary: t('已压缩对话上下文'), status: 'completed' })
+        items.push({ kind: 'other', id: entry.id, type: 'contextCompaction', summary: t('上下文已压缩'), status: 'completed',
+          ...(entry.tokens ? { compaction: entry.tokens } : {}) })
         break
       case 'interruption':
         for (const item of pending) item.status = 'interrupted'

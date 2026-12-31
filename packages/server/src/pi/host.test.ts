@@ -1466,7 +1466,7 @@ describe('PiHost 非 prompt 发起的运行', () => {
     h.host.shutdown()
   })
 
-  it('空闲期间的非运行事件不开轮次', async () => {
+  it('空闲期间的非运行事件不开轮次，自动压缩仍显示', async () => {
     const h = await running()
     await h.load()
     const custom = { role: 'custom', customType: 'note', content: '提示', display: true }
@@ -1476,7 +1476,8 @@ describe('PiHost 非 prompt 发起的运行', () => {
       { type: 'message_end', message: { ...custom, display: false } },
       { type: 'queue_update', steering: [], followUp: [] },
       { type: 'compaction_start', reason: 'threshold' },
-      { type: 'compaction_end', reason: 'threshold', aborted: false },
+      { type: 'compaction_end', reason: 'threshold', aborted: false, result: { tokensBefore: 150_000, estimatedTokensAfter: 32_000 } },
+      { type: 'compaction_end', reason: 'threshold', aborted: false, errorMessage: '失败' },
       { type: 'entry_appended', entry: {} },
       { type: 'extension_error', error: '坏了' },
       { type: 'agent_end', messages: [], willRetry: false },
@@ -1484,6 +1485,7 @@ describe('PiHost 非 prompt 发起的运行', () => {
     ]) h.rpc().emit(event)
     expect(h.broadcasts.map(({ msg }) => msg)).toMatchObject([
       { method: 'item/completed', params: { item: { type: 'piCustomMessage', text: '提示' } } },
+      { method: 'item/completed', params: { item: { type: 'contextCompaction', status: 'completed', tokensBefore: 150_000, tokensAfter: 32_000 } } },
     ])
     expect(h.host.activeTurns).toBe(0)
     h.host.shutdown()

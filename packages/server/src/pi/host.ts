@@ -20,6 +20,7 @@ import {
   asRecord,
   buildTurn,
   finite,
+  compactionItem,
   itemCompleted,
   isRecord,
   nowSeconds,
@@ -45,6 +46,7 @@ import {
   emptyMapState,
   finishTurnNotifications,
   mapPiEvent,
+  piCompactionItem,
   piCustomMessage,
   piContextTokenUsage,
   piSessionTokenUsage,
@@ -918,6 +920,8 @@ export class PiHost extends JsonRpcAgentHost {
       void rpc.command('compact', customInstructions ? { customInstructions } : {}, 5 * 60_000).then((response) => {
         if (session.turnId !== turnId) return
         const error = response.success === true ? null : scalarText(response.error) || 'pi 未完成上下文压缩'
+        const result = asRecord(response.data)
+        if (!error) session.state.items[item.id] = compactionItem(item.id, 'inProgress', result?.tokensBefore, result?.estimatedTokensAfter)
         this.finishTurn(session, error ? 'failed' : 'completed', error)
         if (!error) this.reportContextUsage(session, turnId, null)
         // 压缩期间开始的运行在压缩轮结束后接上。
@@ -1134,6 +1138,12 @@ export class PiHost extends JsonRpcAgentHost {
       }
       // 运行开始前 pi 可能先压缩上下文，顺延空闲计时。
       if (event.type === 'compaction_start' || event.type === 'compaction_end') this.touch(session)
+      if (event.type === 'compaction_end' && asRecord(event.result) && !session.meta.id.startsWith(PENDING_PREFIX)) {
+        this.historyPages.clear(session.meta.id)
+        this.historyMessages.clear(session.meta.id)
+        this.notify(itemCompleted({ threadId: session.meta.id, turnId: '', cwd: session.meta.cwd },
+          piCompactionItem(`pi-compact-${randomUUID()}`, event)))
+      }
       if (event.type === 'agent_settled') this.flushContextUsage(session)
       return
     }

@@ -1,7 +1,7 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
-import { Check, ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Terminal, Workflow } from 'lucide-react'
+import { ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Minimize2, Terminal, Workflow } from 'lucide-react'
 import { outputSpeedLabel } from '@qn/codex-client'
-import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { ReplyTranslation } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
@@ -228,8 +228,12 @@ export function MessageItem({
       if (item.type === 'contextCompaction') {
         const busy = item.status === 'inProgress'
         if (busy && !active) return null
-        const Icon = item.status === 'failed' ? CircleX : item.status === 'interrupted' ? Terminal : Check
-        return <div className="qn-thinking" role="status">{busy ? <LoadingIcon /> : <Icon size={14} aria-hidden />}{translateMessage(item.summary)}</div>
+        const Icon = item.status === 'failed' ? CircleX : item.status === 'interrupted' ? Terminal : Minimize2
+        const tokens = compactionTokensLabel(item)
+        return <div className="qn-thinking" role="status">{busy ? <LoadingIcon /> : <Icon size={14} aria-hidden />}
+          <span className="min-w-0">{translateMessage(item.summary)}</span>
+          {tokens && <span className="shrink-0 text-xs tabular-nums">{tokens}</span>}
+        </div>
       }
       // 提交的计划：审批结束后仍能在对话里回看全文。
       if (item.plan) {

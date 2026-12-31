@@ -1032,3 +1032,23 @@ it('屏外沙箱图片挂载时不请求，进入视口时只请求缩略图', a
     vi.unstubAllGlobals()
   }
 })
+
+it('shows a context compaction with its token counts and distinguishes progress and failure', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const base = { kind: 'other', id: 'compact', type: 'contextCompaction', compaction: { before: 381_518, after: 33_676 } } as const
+  const row = async (summary: string, status: string) => {
+    await act(() => root.render(<MessageItem item={{ ...base, summary, status }} active />))
+    const element = host.querySelector('[role="status"]')
+    return [element?.textContent, !!element?.querySelector('.lucide-minimize-2')]
+  }
+  try {
+    expect(await row('上下文已压缩', 'completed')).toEqual(['上下文已压缩(382K → 33.7K token)', true])
+    expect(await row('正在压缩对话…', 'inProgress')).toEqual(['正在压缩对话…', false])
+    expect(await row('对话压缩失败', 'failed')).toEqual(['对话压缩失败', false])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

@@ -385,3 +385,20 @@ describe('用量与历史', () => {
     expect(thread.source).toEqual({ custom: 'pi-rpc' })
   })
 })
+
+it('maps automatic compactions inside a turn, including failed and aborted ones', () => {
+  const start = { type: 'compaction_start', reason: 'threshold' }
+  const end = (fields: Record<string, unknown>) => ({ type: 'compaction_end', reason: 'threshold', aborted: false, willRetry: false, ...fields })
+  const { notes } = replay([
+    start, end({ result: { summary: 's', tokensBefore: 150_000, estimatedTokensAfter: 32_000 } }),
+    start, end({ errorMessage: 'too long' }),
+    start, end({ aborted: true }),
+  ])
+  expect(notes.map((n) => n.method)).toEqual(Array.from({ length: 3 }, () => ['item/started', 'item/completed']).flat())
+  const items = notes.map((n) => n.params.item as { id: string })
+  expect(items.filter((_, index) => index % 2)).toMatchObject([
+    { type: 'contextCompaction', status: 'completed', tokensBefore: 150_000, tokensAfter: 32_000 },
+    { status: 'failed' }, { status: 'interrupted' },
+  ])
+  expect(new Set(items.map(({ id }) => id)).size).toBe(3)
+})

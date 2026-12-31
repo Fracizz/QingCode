@@ -203,7 +203,7 @@ describe('Claude 终端聊天条目', () => {
       { id: 'result', kind: 'toolResult', toolId: 'edit', text: 'done',
         change: { path: 'after', kind: 'update', diff: 'real', authoritativeDiff: true } },
       { id: 'generic-result', kind: 'toolResult', toolId: 'generic', text: 'file missing', failed: true },
-      { id: 'compact', kind: 'compaction' },
+      { id: 'compact', kind: 'compaction', tokens: { before: 381_518, after: 33_676 } },
       { id: 'pending', kind: 'tool', toolId: 'pending', name: 'Bash', command: 'sleep 2' },
       { id: 'marker', kind: 'interruption' },
     ]
@@ -211,7 +211,7 @@ describe('Claude 终端聊天条目', () => {
       { kind: 'fileChange', id: 'file', status: 'completed',
         changes: [{ path: 'after', kind: 'update', diff: 'real', authoritativeDiff: true }] },
       { kind: 'other', id: 'generic', status: 'failed', toolDetails: { name: 'Read', result: 'file missing' } },
-      { kind: 'other', id: 'compact', type: 'contextCompaction', status: 'completed' },
+      { kind: 'other', id: 'compact', type: 'contextCompaction', status: 'completed', compaction: { before: 381_518, after: 33_676 } },
       { kind: 'command', id: 'pending', status: 'interrupted' },
       { kind: 'notice', id: 'marker', text: '本轮已中断', persistent: true },
     ])

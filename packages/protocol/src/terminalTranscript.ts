@@ -72,7 +72,9 @@ export type TerminalTranscriptEntry = { id: string } & (
     }
   | { kind: 'modelSwitch'; model: string }
   | { kind: 'effortSwitch'; effort: string }
-  | { kind: 'compaction' | 'interruption' }
+  /** Context size around the compaction. Older CLIs and daemons omit it. */
+  | { kind: 'compaction'; tokens?: { before: number; after: number } }
+  | { kind: 'interruption' }
   /** CLI 在 API 失败时写入的合成回复（以 API Error 开头）。 */
   | { kind: 'apiError'; text: string }
 )

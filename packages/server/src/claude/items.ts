@@ -12,6 +12,7 @@ import {
   itemCompleted,
   itemStarted,
   notification,
+  compactionItem,
   reasoningItem,
   scalarText,
   userMessageContentItem,
@@ -215,14 +216,27 @@ function mapTaskNotification(
   out.push(itemCompleted({ ...ctx, turnId }, item))
 }
 
+function pendingCompaction(state: MapState): V2Item | undefined {
+  return state.order.map((id) => state.items[id]).findLast((item) => item?.type === 'contextCompaction' && item.status === 'inProgress')
+}
+
+/** A long turn can compact more than once, and each compaction keeps its own row. */
+function nextCompactionId(ctx: MapContext, state: MapState): string {
+  const count = state.order.filter((id) => state.items[id]?.type === 'contextCompaction').length
+  return `${ctx.turnId}-compact${count ? `-${count + 1}` : ''}`
+}
+
 /** 非用户输入的记录用现成的卡片和提示展示；沿用消息 UUID，实时与历史指向同一条目。 */
 function mapInjected(message: Json, ctx: MapContext, state: MapState, out: V2Notification[]): boolean {
   const peer = peerMessage(message)
   if (!peer && message.isCompactSummary !== true) return false
+  // The live boundary event already produced this row.
+  if (!peer && state.order.some((id) => ctx.turnId && id.startsWith(`${ctx.turnId}-compact`))) return true
+  const compacted = asRecord(message.compactMetadata)
   const id = scalarText(message.uuid) || newItemId(ctx, state, peer ? 'peer' : 'compact')
   const item: V2Item = peer
     ? { type: 'backgroundTaskNotification', id, status: 'message', summary: peer.sender, result: peer.body }
-    : { type: 'contextCompaction', id, status: 'completed' }
+    : compactionItem(id, 'completed', compacted?.preTokens, compacted?.postTokens)
   recordItem(state, item)
   out.push(itemCompleted(ctx, item))
   return true
@@ -661,13 +675,19 @@ function mapMessage(
         out.push(itemCompleted(ctx, item))
         break
       }
-      const id = `${ctx.turnId}-compact`
-      if (msg.subtype === 'status' && msg.status === 'compacting' && !state.items[id]) {
-        const item = { type: 'contextCompaction', id, status: 'inProgress' }
+      const pending = pendingCompaction(state)
+      if (msg.subtype === 'status' && msg.status === 'compacting' && !pending) {
+        const item = compactionItem(nextCompactionId(ctx, state), 'inProgress')
         recordItem(state, item)
         out.push(itemStarted(ctx, item))
+      } else if (msg.subtype === 'status' && msg.compact_result === 'failed' && pending) {
+        const item = { ...pending, status: options.interrupted ? 'interrupted' : 'failed' }
+        recordItem(state, item)
+        out.push(itemCompleted(ctx, item))
       } else if (msg.subtype === 'compact_boundary') {
-        const item = { type: 'contextCompaction', id, status: 'completed' }
+        const metadata = asRecord(msg.compact_metadata)
+        const item = compactionItem(scalarText(pending?.id) || nextCompactionId(ctx, state), 'completed',
+          metadata?.pre_tokens, metadata?.post_tokens)
         recordItem(state, item)
         out.push(itemCompleted(ctx, item))
       }
@@ -675,8 +695,8 @@ function mapMessage(
     }
     case 'result': {
       const { status, error } = turnOutcome(msg, options.interrupted)
-      const compaction = state.items[`${ctx.turnId}-compact`]
-      if (status === 'interrupted' && compaction?.status === 'inProgress') {
+      const compaction = pendingCompaction(state)
+      if (status === 'interrupted' && compaction) {
         const interrupted = { ...compaction, status }
         recordItem(state, interrupted)
         out.push(itemCompleted(ctx, interrupted))

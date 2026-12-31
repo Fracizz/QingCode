@@ -49,6 +49,7 @@ import type { ClaudeAgentsSkills } from './agentsSkills'
 import { commandMetadata, skillMetadata, SkillsCatalog, terminalSkillEntries } from './skills'
 import type { ProjectExtraDirs } from '../projectDirs'
 import { createTerminalVersionProbe } from '../terminal/agentVersion'
+import { withCompactionTokens } from './compactionTokens'
 import { isolatedClaudeSessionReader, type ClaudeSessionReader, type IsolatedClaudeSessionReader } from './sessionReader'
 import { listClaudeThreads, readClaudeThread, type ClaudeHistorySession } from './sessionHistory'
 import { ClaudeStatusLine, statusLineProfile } from './statusLine'
@@ -1083,7 +1084,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     const messages = await scope.historyMessages.read(
       meta.id,
       () => this.historyRevision(session),
-      () => this.sessionReader(scope).getSessionMessages(nativeId, { dir: meta.cwd }),
+      // historyRevision has already resolved the session file by the time this runs.
+      async () => withCompactionTokens(await this.sessionReader(scope).getSessionMessages(nativeId, { dir: meta.cwd }), session.historyFile),
     )
     if (scope.sessions.get(meta.id) !== session) throw new AgentRpcError(-32602, '在 Claude 历史中找不到所选轮次')
     if (!historyCut) return messages

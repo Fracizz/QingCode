@@ -1,5 +1,6 @@
 import type { Thread } from './codex-types'
 import type { ThreadHistoryCursor, ThreadHistoryPage } from './api'
+import { isCompactionItem } from './compaction'
 import { itemViewFromRaw, mergeItemView, mergeSubagentHistory } from './conversationItems'
 import { arrayOf, asRecord, idValue, optionalNumber, parsePiExtensionUi, scalarText } from './conversationPayload'
 import { emptyState, ownThread, statusFromActivity, turnMeta, withThread, type ConversationState, type ItemView, type LoadableThread, type ThreadView } from './conversationState'
@@ -35,6 +36,12 @@ function withRecordedChanges(item: ItemView, seen: ItemView | undefined): ItemVi
   if (item.kind !== 'fileChange' || seen?.kind !== 'fileChange') return item
   const changes = new Map(seen.changes.flatMap((change) => change.authoritativeDiff ? [[change.path, change]] : []))
   return changes.size ? { ...item, changes: item.changes.map((change) => changes.get(change.path) ?? change) } : item
+}
+
+/** Codex history has no token counts, so keep the ones derived while this chat was open. */
+function withRecordedCompaction(item: ItemView, seen: ItemView | undefined): ItemView {
+  return isCompactionItem(item) && !item.compaction && seen?.kind === 'other' && seen.compaction
+    ? { ...item, compaction: seen.compaction } : item
 }
 
 export function loadThread(s: ConversationState, thread: LoadableThread): ConversationState {
@@ -89,7 +96,7 @@ function readHistory(s: ConversationState, thread: LoadableThread, openers?: Map
       // 历史里进行中的轮次只有最后一条可能还在输出，否则已完成的回复会一直挂着流式光标。
       const read = itemViewFromRaw(rawItem, index, streaming && index === rawItems.length - 1, timestamp)
       const seen = recorded.get(read.id)
-      const candidate = withRecordedChanges(withStepTiming(read, seen), seen)
+      const candidate = withRecordedCompaction(withRecordedChanges(withStepTiming(read, seen), seen), seen)
       if (candidate.kind === 'agent' && candidate.completedAtMs === undefined) {
         const recorded = replyTimes.get(candidate.id)
         if (recorded !== undefined) {

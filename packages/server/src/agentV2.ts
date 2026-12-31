@@ -127,6 +127,16 @@ export function agentMessageItem(id: string, value: string, model?: unknown): V2
   }
 }
 
+/** Token counts are attached only when the Agent reported both sides of the compaction. */
+export function compactionItem(id: string, status: string, before?: unknown, after?: unknown): V2Item {
+  const tokensBefore = finite(before)
+  const tokensAfter = finite(after)
+  return {
+    type: 'contextCompaction', id, status,
+    ...(tokensBefore !== null && tokensBefore > 0 && tokensAfter !== null && tokensAfter > 0 ? { tokensBefore, tokensAfter } : {}),
+  }
+}
+
 export function reasoningItem(id: string, value: string): V2Item {
   return {
     type: 'reasoning',

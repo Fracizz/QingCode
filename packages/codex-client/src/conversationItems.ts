@@ -3,6 +3,7 @@ import { t } from '../../protocol/src/i18n'
 import { toolTarget } from '../../protocol/src/toolTarget'
 import { parseQuestionTranslation } from '../../protocol/src/translation'
 import type { UserInput } from './codex-types'
+import { isCompactionItem, reportedCompaction } from './compaction'
 import { displayOutgoingTranslation, formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
   arrayOf, asRecord, commandText, idValue, optionalNumber, positive, safeStringify, scalarText, userMessageClientId,
@@ -298,12 +299,14 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
         status: status === 'failed' || status === 'stopped' || status === 'event' || status === 'message' ? status : 'completed',
         summary: scalarText(item.summary), result: scalarText(item.result),
       }
-    case 'contextCompaction':
+    case 'contextCompaction': {
+      const compaction = reportedCompaction(item)
       return {
-        kind: 'other', id, type, status,
+        kind: 'other', id, type, status, ...(compaction ? { compaction } : {}),
         summary: status === 'failed' ? t('对话压缩失败') : status === 'interrupted' ? t('对话压缩已中断')
-          : streaming ? t('正在压缩对话…') : t('已压缩对话上下文'),
+          : streaming ? t('正在压缩对话…') : t('上下文已压缩'),
       }
+    }
     default: {
       const subagent = describeSubagentItem(item, id)
       if (subagent) return subagent
@@ -415,6 +418,11 @@ function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
     }
   }
   if (existing.kind === 'other' && candidate.kind === 'other') {
+    // The label follows the status, so the longer text is not the more complete one.
+    if (isCompactionItem(candidate)) {
+      const compaction = candidate.compaction ?? existing.compaction
+      return compaction ? { ...candidate, compaction } : candidate
+    }
     const plan = candidate.plan || existing.plan
     const toolDetails = candidate.toolDetails && {
       ...existing.toolDetails,

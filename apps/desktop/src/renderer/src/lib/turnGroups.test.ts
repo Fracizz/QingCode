@@ -183,6 +183,23 @@ describe('groupTurns', () => {
     expect(includeWorkSummary(flow, 2)).toBe(1)
     expect(includeWorkSummary(flow, 3)).toBe(3)
   })
+
+  it('一轮中途的自动压缩在折叠后仍显示，用时只出现一次', () => {
+    const compact = (id: string, status = 'completed'): ItemView =>
+      ({ kind: 'other', id, type: 'contextCompaction', summary: '上下文已压缩', status })
+    const items = [user('u'), cmd('c1'), cmd('c2'), compact('x1'), cmd('c3'), compact('x2'), cmd('c4'), agent('a')]
+    const turns: TurnMeta[] = [{ id: 't', startedAtMs: 1, durationMs: 5000, outcome: 'completed', itemIds: items.map((item) => item.id) }]
+    const flow = groupTurns(items, turns, false)
+    expect(flow.map((entry) => entry.key)).toEqual(['u', 'work-c1', 'x1', 'x2', 'a'])
+    expect(flow[1]).toMatchObject({ kind: 'work', durationMs: 5000, entries: [{ kind: 'tools', items: [{}, {}, {}, {}] }] })
+    expect(includeWorkSummary(flow, 4)).toBe(1)
+
+    // 进行中按发生的先后显示，不并入相邻的工具组。
+    const running = groupTurns(items.slice(0, 5), [{ ...turns[0]!, outcome: undefined, durationMs: null }], true)
+    expect(running.map((entry) => entry.key)).toEqual(['u', 'tools-c1', 'x1', 'c3'])
+    // 只有压缩、没有其他步骤时不生成空的工作摘要。
+    expect(groupTurns([user('u'), compact('x1'), agent('a')], turns, false).map((entry) => entry.key)).toEqual(['u', 'x1', 'a'])
+  })
 })
 
 describe('formatDuration', () => {

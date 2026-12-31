@@ -257,6 +257,7 @@ export function sessionMessagesToThread(
       uuid: entry?.uuid,
       origin: entry?.origin,
       isCompactSummary: entry?.isCompactSummary,
+      compactMetadata: entry?.compactMetadata,
     }
     if (isForkNotice(sdkMessage)) continue
     const injected = Boolean(userTaskNotification(sdkMessage) || peerMessage(sdkMessage) || sdkMessage.isCompactSummary)

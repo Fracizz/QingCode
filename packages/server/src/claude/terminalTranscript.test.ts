@@ -848,7 +848,8 @@ describe('Claude 终端历史', () => {
       { ...user('edit-result', [{ type: 'text', text: '注入' }, { type: 'tool_result', tool_use_id: 'edit', content: '已编辑' }]),
         isMeta: true, toolUseResult: { filePath: 'a.txt', originalFile: '不传输的原文件',
           structuredPatch: [{ oldStart: 10, oldLines: 1, newStart: 10, newLines: 1, lines: ['-a', '+b'] }] } },
-      { type: 'system', subtype: 'compact_boundary', uuid: 'compact', content: '注入' },
+      { type: 'system', subtype: 'compact_boundary', uuid: 'compact', content: '注入',
+        compactMetadata: { trigger: 'auto', preTokens: 381_518, postTokens: 33_676 } },
       { ...user('interrupt', '[Request interrupted by user for tool use]'), isMeta: true },
     )
     await writeFile(file, data)
@@ -861,7 +862,7 @@ describe('Claude 终端历史', () => {
       { kind: 'tool', toolId: 'edit', change: { path: 'a.txt', diff: expect.stringContaining('@@ -1,1 +1,1 @@') } },
       { kind: 'toolResult', toolId: 'cmd', text: '标准输出\n标准错误', failed: true, exitCode: 2 },
       { kind: 'toolResult', toolId: 'edit', change: { path: 'a.txt', authoritativeDiff: true, diff: expect.stringContaining('@@ -10,1 +10,1 @@') } },
-      { kind: 'compaction', id: 'compact' },
+      { kind: 'compaction', id: 'compact', tokens: { before: 381_518, after: 33_676 } },
       { kind: 'interruption', id: 'interrupt' },
     ])
     expect(JSON.stringify(page)).not.toMatch(/注入|不传输|其他会话|子代理/)
