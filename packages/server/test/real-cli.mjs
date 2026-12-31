@@ -58,7 +58,8 @@ async function connect(state) {
     if (result.error) throw new Error(method + ' ' + result.error.message)
     return result.result
   }
-  return { call, frames, close: () => socket.destroy() }
+  const reply = (agent, msg) => send({ t: 'codex.send', agent, msg })
+  return { call, reply, frames, close: () => socket.destroy() }
 }
 
 async function terminal(client, fixture, cwd, kind, runtime, text, from) {
@@ -125,7 +126,9 @@ async function run(agent, index, mode) {
   const steering = mode === 'steer' || mode === 'retry-steer'
   const lifecycle = steering || mode === 'stop' || mode === 'recover'
   const wake = mode === 'wake'
+  const steerTool = mode === 'steer-tool'
   const fixture = await loopbackModel(wake ? [{ tool: { name: 'ScheduleWakeup', input: { delaySeconds: 60, reason: 'fixture', prompt: 'fixture' } } }]
+    : steerTool ? [{ tool: { name: 'Bash', input: { command: 'sleep 20; echo done', description: 'fixture' } } }]
     : mode.startsWith('retry') ? [{ error: 429 }] : [{ delay: lifecycle ? 1800 : 250 }])
   let daemon, client
   try {
@@ -168,6 +171,33 @@ async function run(agent, index, mode) {
     if (mode === 'terminal') return await terminal(client, fixture, cwd, agent, runtime, text)
     const start = () => client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] }, agent)
     const { turn } = await start()
+    if (steerTool) {
+      const answered = new Set()
+      const approvals = setInterval(() => {
+        for (const { msg } of client.frames) {
+          if (!msg?.method?.endsWith('/requestApproval') || answered.has(msg.id)) continue
+          answered.add(msg.id)
+          client.reply(agent, { id: msg.id, result: { decision: 'accept' } })
+        }
+      }, 50)
+      try {
+        await wait('running command', () => client.frames.some((f) => f.msg?.method === 'item/started' && f.msg.params.item.type === 'commandExecution'))
+        await sleep(1000)
+        const at = Date.now()
+        await client.call('turn/steer', { threadId: thread.id, expectedTurnId: turn.id,
+          input: [{ type: 'text', text: 'QN_TEST_steer', text_elements: [] }] }, agent)
+        await wait('steering input', () => fixture.requests.some((r) => r.prompt.includes('QN_TEST_steer')), 40_000)
+        const elapsed = Date.now() - at
+        console.log('Steer reached the model after', elapsed, 'ms while a 20 s command was running')
+        assert.ok(elapsed < 12_000, 'the steer waited for the command')
+        await wait('background task', () => client.frames.some((f) => f.msg?.method === 'qingcode/backgroundTasks/updated' && f.msg.params.tasks.length))
+        assert.deepEqual(fixture.blocked, [])
+        console.log('OK', agent, mode)
+        return
+      } finally {
+        clearInterval(approvals)
+      }
+    }
     if (lifecycle) {
       await wait('in flight', () => fixture.requests.some((r) => r.prompt.includes(text)))
       if (mode === 'recover') {
@@ -267,11 +297,12 @@ try {
   const agents = ['codex', 'claude', 'pi']
   assert.ok(Number.isSafeInteger(repeat) && repeat > 0)
   assert.ok(process.argv.slice(2).every((agent) => agents.includes(agent)))
-  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer', 'recover'].includes(scenario))
+  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer', 'steer-tool', 'recover'].includes(scenario))
   for (let i = 1; i <= repeat; i++) {
     for (const agent of agents) {
       if (process.argv.length > 2 && !process.argv.includes(agent)) continue
       if (scenario === 'recover' && agent !== 'codex') continue
+      if (scenario === 'steer-tool' && agent !== 'claude') continue
       await run(agent, i, scenario)
     }
   }

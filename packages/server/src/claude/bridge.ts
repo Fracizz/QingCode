@@ -30,6 +30,7 @@ import { HistoryPageCache } from '../historyPages'
 import { fileRevision, HistoryMessageCache, type HistoryRevision } from '../historyMessages'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
 import { emptyMapState, finishPendingItems, mapSdkMessage, nextTurnState, type TurnResultStatus } from './items'
+import { ForegroundTools } from './foregroundTools'
 import { ClaudeWakeups } from './wakeups'
 import { withdrawMessages } from './withdraw'
 import {
@@ -105,6 +106,7 @@ export interface QueryLike extends AsyncIterable<unknown> {
   applyFlagSettings?(settings: Record<string, unknown>): Promise<void>
   getContextUsage?(opts?: { detail?: 'summary' | 'full' }): Promise<unknown>
   stopTask?(taskId: string): Promise<void>
+  backgroundTasks?(toolUseId?: string): Promise<boolean>
   rewindFiles?(userMessageId: string, options?: { dryRun?: boolean }): Promise<unknown>
 }
 
@@ -169,6 +171,9 @@ interface BridgeSession extends ClaudeHistorySession {
   stopping?: { turnId: string; task: Promise<void>; complete(): void; dispatching: boolean }
   /** 当前 CLI 进程里仍在运行的后台任务，不含 ambient 监听任务。 */
   backgroundTasks: BackgroundTask[]
+  foregroundTools: ForegroundTools
+  /** Tool calls being moved to the background for a pending steer. */
+  backgroundMoves: Set<string>
   wakeups: ClaudeWakeups
   wakeup?: WakeupSummary
   wakeupTimer?: ReturnType<typeof setTimeout>
@@ -200,6 +205,9 @@ interface ClaudeScope {
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000
 const QUEUED_TURN_IDLE_GRACE_MS = 1500
 const INTERRUPT_TIMEOUT_MS = 8_000
+// The CLI refuses a move until it has registered the call as a task, which takes a few seconds for commands.
+const BACKGROUND_MOVE_RETRY_MS = 1_000
+const BACKGROUND_MOVE_ATTEMPTS = 15
 // 从 Claude Code 会话里启动 daemon 时，这些父会话标识会漏进子进程，导致入口标签被冒用或 CLI 拒绝嵌套启动。
 // 启动前清除，再写入 QingCode 自己的标签。
 const PARENT_SESSION_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SSE_PORT', 'CLAUDE_AGENT_SDK_VERSION']
@@ -716,6 +724,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         if (!session.pendingSteers.has(messageId) && !session.state.items[messageId]) {
           this.pushInput(session, content.blocks, messageId, true)
           session.pendingSteers.set(messageId, { item: userMessageContentItem(messageId, content.echo, clientId), turnId })
+          this.moveToolsForSteer(session)
         }
         return { turnId }
       }
@@ -1550,6 +1559,7 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       // 回显也可能是下一轮的首个事件。已请求停止的引导仍由回复里的整批 UUID 一起判断。
       this.confirmSteers(session, new Set([record.uuid]))
     }
+    if (record && session.foregroundTools.observe(record)) this.moveToolsForSteer(session)
     const notice = record && sessionNotice(record)
     if (notice) {
       this.notify({ method: PI_SESSION_NOTICE_METHOD, params: { threadId: session.meta.id, ...notice } })
@@ -1657,6 +1667,41 @@ export class ClaudeBridge extends JsonRpcAgentHost {
       ...threadModelConfig(session.settings),
     } })
     return turnId
+  }
+
+  /**
+   * Claude reads a steer only after its running tools return. Like Ctrl+B in the CLI, move commands and
+   * subagents to the background so it can answer now; they keep running and report when they finish.
+   */
+  private moveToolsForSteer(session: BridgeSession): void {
+    // Temporary side chats have no task list, so a moved task could not be seen or stopped there.
+    if (session.meta.ephemeral || !this.steerWaiting(session) || !session.query?.backgroundTasks) return
+    for (const id of session.foregroundTools.movable()) {
+      if (!session.backgroundMoves.has(id)) void this.moveToolForSteer(session, session.query, id)
+    }
+  }
+
+  private steerWaiting(session: BridgeSession): boolean {
+    return !!session.turnId && !session.stopping && session.interruptedTurnId !== session.turnId &&
+      [...session.pendingSteers.keys()].some((id) => !session.stoppedSteers.has(id))
+  }
+
+  private async moveToolForSteer(session: BridgeSession, query: QueryLike, toolUseId: string): Promise<void> {
+    const moves = session.backgroundMoves
+    moves.add(toolUseId)
+    try {
+      for (let attempt = 0; attempt < BACKGROUND_MOVE_ATTEMPTS; attempt += 1) {
+        if (attempt > 0) await new Promise<void>((resolve) => { setTimeout(resolve, BACKGROUND_MOVE_RETRY_MS).unref() })
+        if (session.query !== query || !this.steerWaiting(session) ||
+          !session.foregroundTools.movable().includes(toolUseId)) return
+        if (await query.backgroundTasks?.(toolUseId)) return
+      }
+    } catch (err) {
+      // Older CLIs or disabled background tasks: the steer still arrives once the tool returns.
+      this.hub.log(`claude 为引导转入后台失败: ${redact(describe(err))}`) // i18n-ignore: 仅进日志
+    } finally {
+      moves.delete(toolUseId)
+    }
   }
 
   private confirmSteers(session: BridgeSession, ids: ReadonlySet<string>): void {
@@ -1965,6 +2010,8 @@ export class ClaudeBridge extends JsonRpcAgentHost {
     session.pendingSteers.clear()
     session.queuedAppends.clear()
     session.stoppedSteers.clear()
+    session.foregroundTools = new ForegroundTools()
+    session.backgroundMoves = new Set()
     clearTimeout(session.wakeupTimer)
     session.wakeups.clear()
     if (session.backgroundTasks.length === 0 && !session.wakeup) return
@@ -2003,6 +2050,8 @@ function makeSession(
     sdkIdle: false,
     interruptedTurnId: null,
     backgroundTasks: [],
+    foregroundTools: new ForegroundTools(),
+    backgroundMoves: new Set(),
     wakeups: new ClaudeWakeups(),
     rewinding: false,
     steerHistory: new Map(),

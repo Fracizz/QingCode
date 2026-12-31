@@ -3088,3 +3088,86 @@ describe('Claude 计划、子代理与访问模式', () => {
     }
   })
 })
+
+describe('Moving running tools to the background for a steer', () => {
+  const steer = '00000000-0000-4000-8000-000000000002'
+  const bash = { type: 'assistant', parent_tool_use_id: null,
+    message: { id: 'reply', content: [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'pnpm test' } }] } }
+
+  async function runningCommand(h: Harness, move: (id?: string) => Promise<boolean>) {
+    const turn = await startedTurn(h)
+    const backgroundTasks = vi.fn(move)
+    Object.assign(turn.query, { backgroundTasks })
+    turn.query.emit(bash)
+    await until(() => turn.notes('item/started').length === 1)
+    const send = () => call(h, 'steer', 'turn/steer', {
+      threadId: turn.threadId, expectedTurnId: turn.turnId, input: [{ type: 'text', text: '补充' }], clientUserMessageId: steer,
+    })
+    return { ...turn, backgroundTasks, send }
+  }
+
+  it('moves the running command only once a steer is waiting', async () => {
+    const h = harness()
+    try {
+      const { backgroundTasks, send, turnId } = await runningCommand(h, async () => true)
+      expect(backgroundTasks).not.toHaveBeenCalled()
+      expect((await send()).result).toEqual({ turnId })
+      expect(backgroundTasks.mock.calls).toEqual([['tool-1']])
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('also moves a command that starts while the steer is waiting, but not one that starts after Claude read it', async () => {
+    const h = harness()
+    try {
+      const { query, notes, backgroundTasks, send } = await runningCommand(h, async () => true)
+      await send()
+      const next = (id: string, extra: Json = {}) => ({ ...bash, ...extra,
+        message: { id: `reply-${id}`, content: [{ ...bash.message.content[0], id }] } })
+      const started = (count: number) => until(() => notes('item/started').length === count)
+      query.emit(next('tool-2'))
+      await started(2)
+      expect(backgroundTasks.mock.calls.map(([id]) => id)).toContain('tool-2')
+      query.emit(next('tool-3', { user_message_uuid: steer }))
+      await started(3)
+      expect(backgroundTasks.mock.calls.map(([id]) => id)).not.toContain('tool-3')
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('retries until the CLI has registered the command, and stops retrying after an interrupt', async () => {
+    const h = harness()
+    try {
+      let accepted = false
+      const { query, threadId, backgroundTasks, send } = await runningCommand(h, async () => accepted)
+      await send()
+      expect(backgroundTasks).toHaveBeenCalledTimes(1)
+      accepted = true
+      await until(() => backgroundTasks.mock.calls.length === 2)
+      accepted = false
+      query.emit({ type: 'system', subtype: 'task_started', task_id: 'task', tool_use_id: 'tool-1' })
+      await until(() => backgroundTasks.mock.calls.length === 3)
+      request(h, 'stop', 'turn/interrupt', { threadId })
+      await until(() => query.interrupted === 1)
+      await sleep(1200)
+      expect(backgroundTasks).toHaveBeenCalledTimes(3)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+
+  it('still delivers the steer when the CLI refuses to move tools', async () => {
+    const h = harness()
+    try {
+      const { turnId, send, backgroundTasks } = await runningCommand(h, async () => { throw new Error('disabled') })
+      expect((await send()).result).toEqual({ turnId })
+      await sleep(1200)
+      expect(backgroundTasks).toHaveBeenCalledTimes(1)
+      expect(h.bridge.activeTurns).toBe(1)
+    } finally {
+      h.bridge.shutdown()
+    }
+  })
+})

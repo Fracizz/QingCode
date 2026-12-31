@@ -125,6 +125,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 ## 4. 用量、限额与并发
 
 - 引导从桌面或手机对活动轮次发 `turn/steer`。pi 使用官方 `steer` RPC（安装包 `docs/rpc-commands.md`），收到原生用户消息事件后回显。Codex 应答 `turn/steer` 只表示已受理，要到下一次请求模型前才读取并回显，长命令期间可能相隔几分钟，界面不能把等待回显当成提交未完成。
+- Claude SDK conversations read a steer only after running tools return. While one is pending, the daemon calls the official `Query.backgroundTasks(toolUseId)` to move the main agent's foreground commands and subagents to the background, like Ctrl+B in the CLI. They keep running and appear in the background task list. A call stays in the foreground while later calls in the same batch wait on it, and temporary side chats are left alone because they have no task list. If the CLI refuses, the steer is delivered when the tool returns.
 - 持久会话的引导归属保存在 QingCode daemon 状态目录的 `steering/`，只记录消息标识及轮次归属。临时会话只在内存记录。
 - 运行中发送默认排队，桌面与手机各自保存设置，可改为引导或打断后发送。普通正文和技能可引导，Agent 自行判断是否接受其斜杠输入。压缩、审查轮次、QingCode 会话操作、能力不支持或 Agent 明确拒绝时保留队列。轮次已结束时，输入框的新消息按普通消息发送。送达结果未确认时保留草稿，不自动重发。打断失败时消息留在队首并暂停。引导不代答任何审批。
 - 停止要撤掉尚未处理的排队消息。pi 按官方 `docs/rpc-commands.md` 先 `clear_queue` 再 `abort`；旧版清不掉队列且有未送达引导时结束该持久会话进程。撤回而未回显的引导，客户端按未送达处理，不自动重发。

@@ -52,6 +52,10 @@ QN_REAL_CLI=1 QN_SCENARIO=terminal QN_REPEAT=10 unshare -Urnpf --mount-proc --ki
 - `terminal claude` 在临时配置目录预置空测试项目的引导状态，使用回环服务的占位值，禁用插件市场自动安装及[后台标题生成](https://code.claude.com/docs/en/env-vars#claude-code-disable-terminal-title)。同时识别版本和输入框上下分隔线，避免把选择菜单当作输入框。Claude Code 2.1.358 在 Linux 连续 10 次各收到一次提问，未记录外连。
 - 尚未完成 Windows 隔离环境与三种 CLI 的交叉验收。测试机的真实配置和账号不能用作夹具，不在正常工作机上更改网卡配置。
 
+## Claude steering during a long command
+
+Run `QN_REAL_CLI=1 QN_SCENARIO=steer-tool node packages/server/test/real-cli.mjs claude` in the same isolated environment. The fixture starts a 20-second command, steers one second later, and checks that the steer reaches the model within 12 seconds and that the command is listed as a background task.
+
 ## Codex thread recovery
 
 In an isolated loopback-only environment, run `QN_REAL_CLI=1 QN_SCENARIO=recover node packages/server/test/real-cli.mjs codex`. The fixture delays the first response, interrupts that specific turn, and checks that recovery sends no user input. It then submits one retry, changes the model and verifies that the same thread retains history.
