@@ -6,9 +6,23 @@ import org.json.JSONObject;
 
 import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
 
 final class NativeHub {
   private final SecureStorage storage;
+  private volatile JoinKeys joinKeys;
+
+  private static final class JoinKeys {
+    final String original;
+    final String additional;
+    final Set<String> targets = new HashSet<>();
+
+    JoinKeys(String original, String additional) {
+      this.original = original;
+      this.additional = additional;
+    }
+  }
 
   NativeHub(SecureStorage storage) {
     this.storage = storage;
@@ -17,7 +31,8 @@ final class NativeHub {
   JSONObject login(Object code) throws Exception {
     HubLogin next = HubLogin.parse(code);
     if (readLogin() != null) throw new BridgeException("bad_request", "请先退出登录，再连接其他 Hub 账号。");
-    devices(next);
+    String value = ((String) code).trim();
+    devices(next, value.matches("[a-z][a-z0-9_-]{0,39}@.*") ? value.substring(0, value.indexOf('@')) : null);
     saveLogin((String) code);
     return session(next);
   }
@@ -28,11 +43,12 @@ final class NativeHub {
 
   JSONObject logout() throws Exception {
     saveLogin(null);
+    joinKeys = null;
     return session(null);
   }
 
   JSONObject devices() throws Exception {
-    return devices(requireLogin());
+    return devices(requireLogin(), null);
   }
 
   JSONObject revoke(Object raw) throws Exception {
@@ -46,20 +62,36 @@ final class NativeHub {
 
   /** 向电脑证明本机持有同一个 Hub 登录码，登录 key 不交给页面。 */
   JSONObject proof(Object data) throws Exception {
-    String proof = AccountRules.joinProof(requireLogin().key, data instanceof String ? (String) data : null);
+    String key = requireLogin().key;
+    String message = data instanceof String ? (String) data : null;
+    JoinKeys keys = joinKeys;
+    if (message != null && message.length() <= AccountRules.MAX_SIGN_BYTES && keys != null && key.equals(keys.original)) {
+      String[] parts = message.split("\n", 3);
+      if (parts.length == 3 && keys.targets.contains(parts[1])) key = keys.additional;
+    }
+    String proof = AccountRules.joinProof(key, message);
     if (proof == null) throw new BridgeException("bad_request", "只能证明加入申请");
     return new JSONObject().put("proof", proof);
   }
 
-  private static JSONObject devices(HubLogin login) throws Exception {
-    JSONArray raw = exchange(login, "/v1/devices", null).optJSONArray("devices");
+  private JSONObject devices(HubLogin login, String expectedUser) throws Exception {
+    JSONObject response = exchange(login, "/v1/devices", null);
+    String user = response.optString("account", "");
+    if (expectedUser != null && response.has("account") && !expectedUser.equals(user)) {
+      throw new BridgeException("unauthorized", "Hub 拒绝了访问请求。");
+    }
+    String additional = AccountRules.additionalJoinKey(login.key, user, response.optString("joinSalt", ""));
+    JoinKeys keys = additional == null ? null : new JoinKeys(login.key, additional);
+    JSONArray raw = response.optJSONArray("devices");
     if (raw == null) throw invalidResponse();
     JSONArray devices = new JSONArray();
     for (int i = 0; i < raw.length(); i++) {
       JSONObject row = raw.optJSONObject(i);
       if (row == null) throw invalidResponse();
       devices.put(device(row, login.key));
+      if (keys != null && Boolean.TRUE.equals(row.opt("additional"))) keys.targets.add(row.getString("fingerprint"));
     }
+    joinKeys = keys;
     return new JSONObject().put("devices", devices);
   }
 

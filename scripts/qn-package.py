@@ -2,6 +2,7 @@
 """在 Windows 构建 QingCode Next，把校验后的安装包和 APK 取回当前项目，并附上本机编译的 Hub 部署包。"""
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -34,6 +35,14 @@ def build_remote(args, branch, commit, transfer):
     remote = {"BRANCH": branch, "COMMIT": commit, "TARGET": args.target,
               "CHANNEL": channel, "VARIANT": "offline" if args.offline else "standard",
               "BASE_VERSION": args.base_version or "", "TRANSFER": transfer}
+    server = os.environ.get("QINGCODE_HUB_SERVER", "").strip()
+    if server:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{47,400}", server):
+            raise ValueError("QINGCODE_HUB_SERVER requires a server profile without credentials")
+        raw = base64.urlsafe_b64decode(server + "=" * (-len(server) % 4))
+        if not int.from_bytes(raw[:2], "big") or not re.fullmatch(rb"[a-zA-Z0-9.:-]{1,253}", raw[34:]):
+            raise ValueError("Invalid Hub port or host in QINGCODE_HUB_SERVER")
+        remote["HUB_SERVER"] = server
     repository = os.environ.get("QINGCODE_GITEE_RELEASE_REPOSITORY", "").strip()
     if repository:
         if not re.fullmatch(r"[A-Za-z0-9_][\w.-]*/[A-Za-z0-9_][\w.-]*", repository, re.ASCII):

@@ -87,13 +87,33 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+it('signs in with just the web username and password on a configured Hub', async () => {
+  const native = mockHub(false)
+  const profile = 'a'.repeat(60)
+  vi.stubGlobal('__QN_HUB_SERVER__', profile)
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const inputs = dialog.querySelectorAll('input')
+  expect([...inputs].map((input) => input.type)).toEqual(['text', 'password'])
+  for (const [index, value] of ['alice', 'b'.repeat(22)].entries()) {
+    const input = inputs[index]!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await act(() => button('登录', dialog).click())
+  expect(native).toHaveBeenCalledWith('hub.login', { code: 'alice@' + profile + ':' + 'b'.repeat(22) })
+})
+
 it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，退出后恢复登录入口', async () => {
   const native = mockHub(false)
   await act(() => root.render(<ConnectionsPage />))
   await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   const input = dialog.querySelector('input')!
-  expect(input.type).toBe('password')
+  expect(input.type).toBe('text')
   expect(native.mock.calls).toEqual([['hub.status', {}]])
 
   await act(() => {

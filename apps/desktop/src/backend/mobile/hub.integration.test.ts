@@ -8,6 +8,7 @@ import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
+import { hubSignIn } from '@qn/codex-client'
 import { generate } from 'selfsigned'
 import { expect, it, vi } from 'vitest'
 import { certificateFingerprint } from './cert'
@@ -304,7 +305,8 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
       await stop(issue)
     }
     const supplemental = (await readFile(extra, 'utf8')).trim()
-    await vi.waitFor(() => second.hub.login(supplemental), { timeout: 8500, interval: 500 })
+    const nativeLogin = hubSignIn('alice', supplemental.split(':')[1]!, account!.split('@')[1])
+    await vi.waitFor(() => second.hub.login(nativeLogin.code), { timeout: 8500, interval: 500 })
     await Promise.all([first.hub.setEnabled(true), second.hub.setEnabled(true), other.hub.setEnabled(true)])
     await vi.waitFor(async () => {
       expect((await first.hub.devices()).filter(d => d.online)).toHaveLength(2)
@@ -313,6 +315,12 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     const id = first.hub.status().deviceId!
     const home = second.hub.status().deviceId!
     const foreign = other.hub.status().deviceId!
+    const target = (await first.hub.devices()).find(d => d.id === home)!.fingerprint
+    const message = 'qn-account-join-v1-proof\n' + target + '\n' + 'a'.repeat(43)
+    const proof = second.hub.loginProof(message)
+    expect(Boolean(proof && first.hub.loginProof(message, target) === proof)).toBe(true)
+    expect(await first.hub.alternateJoinProof(message) === proof).toBe(true)
+    expect(await other.hub.alternateJoinProof(message)).toBeUndefined()
     await json(await call('session'), 401)
     await json(await call('hub/devices'), 401)
     await json(await call('hub/login', { account: 'bob', password }), 401)

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { Agent, request } from 'node:http'
 import { connect as connectTcp, isIP, isIPv4 } from 'node:net'
 import type { Duplex } from 'node:stream'
@@ -103,7 +103,21 @@ function httpError(status: number): HubError {
 
 type Upgraded = { socket: Duplex; head: Buffer }
 
+// Reproduce the approved supplemental credential locally for mesh join proofs.
+// Only the original member receives the salt. No credential is returned by the Hub.
+export function additionalJoinKey(key: string, user: unknown, salt: unknown): string | undefined {
+  if (typeof user !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(user) ||
+      typeof salt !== 'string' || !/^[a-f0-9]{32}$/.test(salt)) return
+  const scope = createHash('sha256').update(key).digest('hex')
+  const password = createHmac('sha256', key).update('qingcode-hub/member-password/v1/' + user + '/' + scope + '/' + salt)
+    .digest().subarray(0, 16).toString('base64url')
+  return createHash('sha256').update('qingcode-hub-v1:' + user + ':' + password).digest('base64url')
+}
+
 export class HubClient {
+  joinKey?: string
+  joinTargets = new Set<string>()
+  member?: string
   /** 旧版 Hub 不认识 batch 字段会回 400，之后这个客户端只按单条领取。 */
   private batchWait = true
   portal = false
@@ -126,7 +140,14 @@ export class HubClient {
     const response = record(await this.request('/v1/devices', key))
     if (!Array.isArray(response.devices)) throw invalidResponse()
     this.portal = response.portal === true
-    return response.devices.map(parseHubDevice)
+    this.member = typeof response.account === 'string' ? response.account : undefined
+    this.joinKey = additionalJoinKey(key, this.member, response.joinSalt)
+    this.joinTargets.clear()
+    return response.devices.map((item) => {
+      const device = parseHubDevice(item)
+      if (this.joinKey && record(item).additional === true) this.joinTargets.add(device.fingerprint)
+      return device
+    })
   }
 
   async registerDevice(key: string, device: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }> {

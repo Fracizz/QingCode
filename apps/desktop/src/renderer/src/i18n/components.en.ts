@@ -1,5 +1,10 @@
 // 键为中文原文，值为英文。
 export default {
+  '还没有账号？请联系 Hub 管理员或自行部署。': 'Need an account? Contact your Hub administrator or host your own Hub.',
+  '使用账号和密码登录 Hub。': 'Sign in to Hub with your username and password.',
+  '使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码或加入链接。': 'Use your web username and password. You can also paste a legacy login code or invitation link in the account field.',
+  '此安装包未预设 Hub，请使用管理员提供的登录码。': 'This build has no preset Hub. Use the login code from your administrator.',
+  'Hub 账号': 'Hub account',
   '账号、完整登录码或加入链接': 'Account, full login code or invitation link',
   'Hub 密码': 'Hub password',
   '用 Hub 账号登录后选择自己的电脑。首次访问请核对 Hub 证书指纹。': 'Sign in to Hub and choose your computer. Verify the Hub certificate fingerprint on your first visit.',

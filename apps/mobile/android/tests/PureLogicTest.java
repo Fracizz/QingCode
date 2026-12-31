@@ -25,6 +25,8 @@ public final class PureLogicTest {
   private PureLogicTest() {}
 
   public static void main(String[] args) throws Exception {
+    check("MWCuulIR6vodGBQyBPvGq9qkxdsJUKMjFkA2y_nZRGo".equals(
+        AccountRules.additionalJoinKey("k".repeat(43), "alice", "b".repeat(32))), "member join compatibility");
     String quoted = Json.quote("x\n\u2028</script>");
     check(quoted.startsWith("\"") && quoted.endsWith("\""), "quote boundaries");
     check(quoted.contains("\\n"), "quote newline");

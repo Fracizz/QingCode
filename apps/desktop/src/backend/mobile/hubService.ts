@@ -48,6 +48,8 @@ export class HubService {
   private controller: AbortController | null = null
   private listening = false
   private portal = false
+  private joinKey?: string
+  private joinTargets = new Set<string>()
   private connection: HubStatus['connection'] = 'disabled'
   private error: string | undefined
   private queue: Promise<unknown> = Promise.resolve()
@@ -110,7 +112,11 @@ export class HubService {
       const account = parseHubLoginCode(code)
       const client = new HubClient(account)
       await client.listDevices(account.key)
+      const name = typeof code === 'string' && /^([a-z][a-z0-9_-]{0,39})@/.exec(code.trim())?.[1]
+      if (name && client.member !== undefined && client.member !== name) throw new HubError('Hub 拒绝了访问请求。')
       this.portal = client.portal
+      this.joinKey = client.joinKey
+      this.joinTargets = client.joinTargets
       await this.save({ account, enabled: false })
       this.error = undefined
       return this.status()
@@ -124,6 +130,8 @@ export class HubService {
     const devices = await client.listDevices(config.account.key)
     if (this.config?.account !== config.account) return []
     this.portal = client.portal
+    this.joinKey = client.joinKey
+    this.joinTargets = client.joinTargets
     if (this.listening && devices.some((device) => device.id === this.config?.registration?.device.id && device.online)) {
       this.connection = 'online'
       this.error = undefined
@@ -139,8 +147,24 @@ export class HubService {
   }
 
   /** 账户互联：证明本机持有同一个 Hub 登录码，不交出登录 key。没有登录时返回 undefined。 */
-  loginProof(message: string): string | undefined {
+  loginProof(message: string, target?: string): string | undefined {
+    if (this.config && this.joinKey && target && this.joinTargets.has(target)) {
+      return createHmac('sha256', this.joinKey).update(message).digest('base64url')
+    }
     return this.config ? createHmac('sha256', this.config.account.key).update(message).digest('base64url') : undefined
+  }
+
+  private joinRefreshAt = 0
+
+  async alternateJoinProof(message: string): Promise<string | undefined> {
+    const account = this.config?.account
+    if (!account) return
+    if (!this.joinKey && Date.now() >= this.joinRefreshAt) {
+      this.joinRefreshAt = Date.now() + 30_000
+      await this.devices().catch(() => undefined)
+    }
+    if (account !== this.config?.account || !this.joinKey) return
+    return createHmac('sha256', this.joinKey).update(message).digest('base64url')
   }
 
   /** 账户互联：用本机的 Hub 登录为一台机器登记设备，返回只属于该设备的密钥。撤销沿用 revoke。 */
@@ -205,6 +229,8 @@ export class HubService {
       }
       this.config = null
       this.portal = false
+      this.joinKey = undefined
+      this.joinTargets.clear()
       if (config?.registration) {
         const { account, registration } = config
         await new HubClient(account).revokeDevice(account.key, registration.device.id, AbortSignal.timeout(2_000)).catch((error: unknown) => {

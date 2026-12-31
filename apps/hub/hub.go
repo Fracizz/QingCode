@@ -25,6 +25,7 @@ const (
 )
 
 type Device struct {
+	Additional  bool   `json:"additional,omitempty"`
 	Portal      bool   `json:"portal,omitempty"`
 	WebHTTP     bool   `json:"webHttp,omitempty"`
 	User        string `json:"user,omitempty"`
@@ -145,7 +146,7 @@ func (h *hub) describeLocked(d *deviceState, now time.Time) Device {
 		host, port = d.ID+"."+h.cfg.domain, h.cfg.firstPort
 	}
 	return Device{
-		Portal: true, WebHTTP: h.cfg.domainWebHTTP() || h.cfg.webDevice == d.ID, User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
+		Additional: d.Additional, Portal: true, WebHTTP: h.cfg.domainWebHTTP() || h.cfg.webDevice == d.ID, User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
 		Online: d.onlineLocked(now), LastSeenAt: d.LastSeenAt, Bytes: d.Bytes,
 	}
 }

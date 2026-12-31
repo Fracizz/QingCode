@@ -355,16 +355,16 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     !status?.machines.some((machine) => registered(device, machine)))
   const showGuide = !joined || ready ? hub.status !== null && status !== null && (guiding || phones.length === 0) : false
   const guideSteps = [
-    { text: t('在这台电脑上粘贴登录码，登录 Hub。'), done: !!endpoint },
+    { text: t('使用账号和密码登录 Hub。'), done: !!endpoint },
     { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing },
     { text: t('在手机上打开 QingCode，点「扫码连接」，5 分钟内对准二维码。手机无需登录 Hub。'), done: false },
   ]
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
-  const loginForm = (label: string, hint: string) => (
+  const loginForm = (hint: string) => (
     <div className="space-y-2">
-      <CodeForm key="login" label={label} hint={hint} hubLogin placeholder={t('账号、完整登录码或加入链接')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
+      <CodeForm key="login" label={t('Hub 账号')} hint={hint} hubLogin placeholder={t('用户名')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-qn-muted">
-        {t('还没有登录码？向 Hub 管理员索取，或自行部署。')}
+        {t('还没有账号？请联系 Hub 管理员或自行部署。')}
         <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"
           onClick={() => window.open(`${githubRepositoryUrl}/blob/test/apps/hub/README.md`, '_blank', 'noopener,noreferrer')}>
           {t('Hub 配置指南与 AI 提示词（GitHub）')}
@@ -436,8 +436,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         <div className="min-w-0 space-y-4 empty:hidden only:col-span-full">
           {hub.status && !endpoint && status && (joined
             // 已经能打开其他设备了，不催用户登录。
-            ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('Hub 登录码'), t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
-            : loginForm(t('Hub 登录码或加入链接'), t('粘贴 Hub 登录码。第一台电脑会自动创建账户并开启开机自启，之后的电脑在原来的电脑上点允许即可加入。没有登录码时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
+            ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
+            : loginForm(t('使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码或加入链接。')))}
           {endpoint && hub.status && <HubBar status={hub.status} devices={hub.devices} busy={busy}
             onEnabled={(enabled) => void perform(async () => hub.setStatus(await call('mobile.hubSetEnabled', { enabled })))}
             onLogout={() => void perform(async () => {

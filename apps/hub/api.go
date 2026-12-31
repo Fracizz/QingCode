@@ -59,13 +59,26 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case "/v1/devices":
 			h.mu.Lock()
 			account := h.users[scope]
+			var salt string
+			if scope != "" && digestKey(credential) == scope {
+				for _, p := range h.passwords {
+					if p.Scope == scope {
+						salt = p.Salt
+						break
+					}
+				}
+			}
 			h.mu.Unlock()
 			h.enrollPassword(scope, account, credential)
 			role := "member"
 			if scope == "" {
 				role = "owner"
 			}
-			sendJSON(w, map[string]any{"devices": h.listDevices(scope), "account": account, "role": role, "portal": true})
+			result := map[string]any{"devices": h.listDevices(scope), "account": account, "role": role, "portal": true}
+			if salt != "" {
+				result["joinSalt"] = salt
+			}
+			sendJSON(w, result)
 		case "/v1/register":
 			h.handleRegister(w, r, scope, scope != "" && digestKey(credential) != scope)
 		case "/v1/revoke":

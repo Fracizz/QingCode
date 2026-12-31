@@ -131,7 +131,7 @@ it('首次使用时一个输入框既能登录 Hub 也能加入账户，三步�
   others['mobile.hubPairingInfo'] = { link: 'x', text: 'x', rows: ['1'] }
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   await render()
-  expect(step()).toContain('粘贴登录码')
+  expect(step()).toContain('账号和密码')
   await act(async () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent?.includes('AI 提示词'))!.click())
   expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/Fracizz/QingCode/blob/test/apps/hub/README.md', '_blank', 'noopener,noreferrer')
   open.mockRestore()
@@ -648,7 +648,8 @@ it('opens both Hub views without legacy browser pairing or a second desktop gran
   }
 })
 
-it('routes a split short login to Hub and prefers the shared portal on upgraded servers', async () => {
+it.each([false, true])('routes a member login to the shared portal (preset %s)', async (preset) => {
+  if (preset) vi.stubGlobal('__QN_HUB_SERVER__', 'a'.repeat(60))
   hub = signedOut
   account = none
   others['mobile.hubLogin'] = () => { hub = { ...sharing, endpoint: '127.0.0.1:16003' }; return hub }
@@ -656,7 +657,7 @@ it('routes a split short login to Hub and prefers the shared portal on upgraded 
   hubDevices = [{ ...webDevice, portal: true }]
   await render()
   const name = 'alice@' + 'a'.repeat(60)
-  await type(host.querySelector('input')!, name)
+  await type(host.querySelector('input')!, preset ? 'alice' : name)
   await type(host.querySelectorAll('input')[1]!, 'a'.repeat(22))
   await click('继续')
   expect(calls('mobile.hubLogin')).toEqual([{ code: name + ':' + 'a'.repeat(22) }])

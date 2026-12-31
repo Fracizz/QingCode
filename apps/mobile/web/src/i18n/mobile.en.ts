@@ -1,5 +1,9 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码。': 'Use your web username and password. You can also paste a legacy login code in the account field.',
+  '此安装包未预设 Hub，请使用管理员提供的登录码。': 'This build has no preset Hub. Use the login code from your administrator.',
+  '用户名': 'Username',
+  'Hub 账号': 'Hub account',
   '账号或完整登录码': 'Account or full login code',
   'Hub 密码': 'Hub password',
   '切换电脑或账号': 'Switch computer or account',
@@ -118,7 +122,7 @@ export default {
   '连接方式': 'Connection method',
   '同一 Wi-Fi': 'Same Wi-Fi',
   '不在一起': 'Different networks',
-  '打开「设置 → 远程访问 → 我的设备」，粘贴登录码登录': 'Open Settings → Mobile access → My devices and sign in with your login code',
+  '打开「设置 → 远程访问 → 我的设备」，登录 Hub': 'Open Settings → Mobile access → My devices and sign in to Hub',
   '在「我的设备」点「添加手机」': 'In My devices, select “Add phone”',
   '5 分钟内用手机扫二维码，手机无需登录 Hub': 'Scan the QR code with your phone within 5 minutes. No Hub sign-in needed on the phone',
   '通过自托管的 QingCode Hub 中转，登录码由 Hub 管理员提供。电脑上的 QingCode 需要一直开着。': 'Connects through your self-hosted QingCode Hub. Get the login code from your Hub administrator, and keep QingCode running on the computer.',
@@ -128,7 +132,7 @@ export default {
   '通过 Hub 连接。配对信息 5 分钟内有效，仅可使用一次，配对后可长期连接。': 'Connects through Hub. Pairing info works once within 5 minutes. After pairing, you stay connected.',
   '这是 Hub 登录码，请在电脑上用它登录 Hub，再点「添加手机」，把配对信息导入手机。': 'This is a Hub login code. Use it to sign in to Hub on your computer, select “Add phone”, then import that on your phone.',
   '登录后可申请加入你的账户，直接使用所有设备，也可以查看和撤销电脑的 Hub 共享。电脑就在手边时，扫配对二维码也能加入，不用登录。': 'Sign in to ask to join your account and use all its devices, or to view and revoke Hub sharing. If the computer is nearby, you can also join by scanning its pairing QR code without signing in.',
-  '用 Hub 登录码申请加入我的设备': 'Join your devices with a Hub login code',
+  '登录 Hub 申请加入我的设备': 'Sign in to Hub to join your devices',
   '已取消加入申请': 'Join request canceled',
   '电脑版本过旧，请更新电脑上的 QingCode 和 Server 后重试，或在电脑上点「添加手机」扫码。': 'The computer is out of date. Update QingCode and its Server there and try again, or select Add phone on the computer and scan the code.',
   '没有找到可以批准的电脑。请打开电脑上的 QingCode，并登录同一个 Hub。': 'No computer is available to approve this. Open QingCode on a computer in the account and sign in to the same Hub.',

@@ -24,6 +24,7 @@ const cliHelp = `QingCode Hub 管理工具    hubctl <命令>    或    hub ctl 
 远程管理（默认使用当前 Hub，也可在命令后加 --hub NAME 或 --login-file FILE）
   whoami [--login-file FILE]          核实服务器与账号，可加 --all
   convert --login-file FILE --out FILE [--legacy]  转换普通用户的登录文件
+  identify --account USER             使用预设 QINGCODE_HUB_SERVER 识别普通账号
   identify --account USER@CODE        离线识别短账号，无需密码
   identify --login-file FILE          离线解析短账号或登录文件（未验证）
   status [--all]                      检查连接并统计可见设备
@@ -142,6 +143,9 @@ func runCLI(args []string, w io.Writer) error {
 		return c.done()
 	}
 	if c.account != "" {
+		if userName.MatchString(c.account) && os.Getenv("QINGCODE_HUB_SERVER") != "" {
+			c.account += "@" + os.Getenv("QINGCODE_HUB_SERVER")
+		}
 		if _, _, err := parseAccount(c.account); err != nil || c.file != "" || c.profile != "" {
 			return errors.New("请单独指定不含密码的短账号")
 		}

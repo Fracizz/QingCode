@@ -213,6 +213,12 @@ Open `https://<Hub host>:<management port>/web/` (default port 16003). The deskt
 
 The Hub terminates browser TLS and proxies web traffic through the existing desktop tunnel. Use a trusted Hub and trusted desktops. The login file encodes the address reversibly. A numeric address is still visible in the URL and network connection. Use a DNS hostname for a human-readable URL.
 
+### One username and password
+
+Private Windows and Android builds can use the same username and password as the web portal. Set `QINGCODE_HUB_SERVER` for `scripts/qn-package.py` to just the encoded endpoint between the `@` and `:` in a compact member file. This public profile includes the host, port and certificate pin. It is recoverable from either package. Never include credentials in the profile or commit a deployment profile. Generic builds still accept portable login codes.
+
+With that environment variable set, `hubctl identify --account alice` resolves the server locally. For `hubctl whoami --login-file FILE`, use a private file with the username on the first line and the generated password on the second. A portable login code always selects its own server.
+
 ### Compact credentials and account identification
 
 Use a new private output file. The default format is still compatible with old clients. Add `--short` for a compact member account. Set `SHORT_ACCOUNT` to the part before the colon, without the password.
@@ -243,7 +249,7 @@ Updated desktops accept only a verified Hub grant for Hub browser sessions. An o
 
 As the Hub service user, run `hubctl users add-password alice --data /var/lib/qingcode-hub --out /private/alice.txt`. The output path must be new and writable. The command waits up to five minutes for the original member to refresh **My devices** or run `hubctl whoami` with their existing login. Only that member can complete the request. A private file holds the new compact login. Move it to a password manager and remove the delivery copy. Running the command again can collect an interrupted delivery but cannot replace an issued password.
 
-Both credentials share the same member scope and device quota. Use the original login when joining an existing native account mesh that relies on matching login proofs. The new password is an additional credential, not a reset. The original login is still valid. Disabling the user invalidates both. Recreating the same username does not recover the previous credentials. Keep the data directory private. The supplemental record includes a salt, verifier and the original credential encrypted with AES-GCM under a key derived from the supplemental credential. The portal needs the matching credential to sign grants for computers registered with either login.
+Both credentials share the same member scope and device quota. Updated clients can join across both login formats. Update the receiving desktop and Hub first. Older desktops may require the original login to verify a join request. The new password is an additional credential, not a reset. The original login is still valid. Disabling the user invalidates both. Recreating the same username does not recover the previous credentials. Keep the data directory private. The supplemental record includes a salt, verifier and the original credential encrypted with AES-GCM under a key derived from the supplemental credential. The portal needs the matching credential to sign grants for computers registered with either login.
 
 ## 管理接口
 

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ACCOUNT_MAX_NAME_LENGTH, t } from '@qn/codex-client'
+import { ACCOUNT_MAX_NAME_LENGTH, hubSignIn, t } from '@qn/codex-client'
 import { ChevronDown, MoreHorizontal, type LucideIcon } from 'lucide-react'
 import { FormField } from './FormField'
 import { Menu, MenuContent, MenuTrigger } from './primitives'
@@ -96,19 +96,22 @@ export function CodeForm({ label, hint, hubLogin, placeholder, submit, busy, onS
 }) {
   const [code, setCode] = useState('')
   const [password, setPassword] = useState('')
-  const split = hubLogin && /^[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]+$/.test(code.trim())
-  const value = split ? (password ? code.trim() + ':' + password.trim() : '') : code.trim()
+  const login = hubLogin ? hubSignIn(code, password) : null
+  const value = login?.code ?? code.trim()
+  const username = login && !login.legacy
   return (
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault()
       if (!busy && value) onSubmit(value)
     }}>
       <FormField label={label} hint={hint}>
-        {(control) => <input {...control} type="password" autoComplete="off" className="qn-input" placeholder={placeholder}
+        {(control) => <input {...control} type={username ? 'text' : 'password'} autoComplete={username ? 'username' : 'off'}
+          autoCapitalize="none" spellCheck={false} className="qn-input" placeholder={placeholder}
           maxLength={4096} value={code} disabled={busy} onChange={(event) => { setCode(event.target.value); setPassword('') }} />}
       </FormField>
-      {split && <FormField label={t('Hub 密码')}>
-        {(control) => <input {...control} className="qn-input" type="password" autoComplete="off"
+      {login?.needsServer && <p className="text-ui-sm text-qn-muted">{t('此安装包未预设 Hub，请使用管理员提供的登录码。')}</p>}
+      {username && <FormField label={t('Hub 密码')}>
+        {(control) => <input {...control} className="qn-input" type="password" autoComplete="current-password"
           value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />}
       </FormField>}
       <button className="qn-button" type="submit" disabled={busy || !value}>{submit}</button>

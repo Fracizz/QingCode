@@ -209,6 +209,14 @@ func TestShortLoginAndIdentity(t *testing.T) {
 		t.Fatal("expected unverified endpoint and user")
 	}
 	h := startTestHub(t, cfg)
+	t.Setenv("QINGCODE_HUB_SERVER", strings.TrimPrefix(account, "alice@"))
+	if err := writeLoginFile(file+".pair", "alice\r\n"+password); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(callCLI(t, true, "identify", "--account", "alice"), addr) ||
+		!strings.Contains(callCLI(t, true, "whoami", "--login-file", file+".pair"), "alice") {
+		t.Fatal("plain member login with a preset server")
+	}
 	callCLI(t, true, "convert", "--login-file", file, "--legacy", "--out", file+".old")
 	callCLI(t, false, "convert", "--login-file", file, "--legacy", "--out", file+".old")
 	callCLI(t, true, "convert", "--login-file", file+".old", "--out", file+".new")

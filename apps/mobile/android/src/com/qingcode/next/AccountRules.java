@@ -3,6 +3,8 @@ package com.qingcode.next;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.X509EncodedKeySpec;
@@ -43,6 +45,22 @@ final class AccountRules {
     Mac mac = Mac.getInstance("HmacSHA256");
     mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
     return base64Url(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  // Only the original login gets a salt, and only additional-login targets
+  // need this key. Never send either key to the WebView.
+  static String additionalJoinKey(String key, String user, String salt) throws GeneralSecurityException {
+    if (!user.matches("[a-z][a-z0-9_-]{0,39}") || !salt.matches("[a-f0-9]{32}")) return null;
+    MessageDigest hash = MessageDigest.getInstance("SHA-256");
+    StringBuilder scope = new StringBuilder();
+    for (byte b : hash.digest(key.getBytes(StandardCharsets.US_ASCII))) {
+      scope.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
+    }
+    Mac mac = Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec(key.getBytes(StandardCharsets.US_ASCII), "HmacSHA256"));
+    String context = "qingcode-hub/member-password/v1/" + user + "/" + scope + "/" + salt;
+    String password = base64Url(Arrays.copyOf(mac.doFinal(context.getBytes(StandardCharsets.US_ASCII)), 16));
+    return base64Url(hash.digest(("qingcode-hub-v1:" + user + ":" + password).getBytes(StandardCharsets.US_ASCII)));
   }
 
   static String base64Url(byte[] bytes) {
