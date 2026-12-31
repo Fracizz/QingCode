@@ -3,7 +3,7 @@ import type { AgentUpdatesResult } from '@qn/protocol'
 import type { Target } from '../../../../shared/backendApi'
 import { defaultAppSettings } from '../settings/settingsModel'
 import { BackendCallError, call } from '../../lib/backend'
-import { agentUpdatesParams, cliUpdateRows, runKey, startableRows, useAgentCliUpdates } from './agentCliUpdates'
+import { agentUpdatesParams, cliUpdateRows, installedPathToSave, needsNpmInstall, runKey, startableRows, useAgentCliUpdates } from './agentCliUpdates'
 
 vi.mock('../../lib/backend', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../lib/backend')>(),
@@ -48,6 +48,23 @@ describe('cliUpdateRows', () => {
     expect(cliUpdateRows(['ssh1'], byTarget, runs, () => true).map((row) => row.agent)).toEqual(['claude', 'codex'])
     // 未连接的目标不列出。
     expect(cliUpdateRows([], byTarget, runs, () => true)).toEqual([])
+  })
+})
+
+describe('unknown install method', () => {
+  it('offers the npm install only when there is no update command', () => {
+    const [claude] = result().agents
+    const unknown = { agent: 'codex' as const, installed: '0.177.4', latest: '0.180.0', updateAvailable: true, method: 'unknown' as const }
+    expect(needsNpmInstall(unknown)).toBe(true)
+    expect(needsNpmInstall({ ...unknown, updateAvailable: false })).toBe(false)
+    expect(needsNpmInstall({ ...unknown, method: 'brew', command: 'brew upgrade --cask codex' })).toBe(false)
+    expect(needsNpmInstall(claude!)).toBe(false)
+  })
+
+  it('saves the new path when the old copy would still be used', () => {
+    expect(installedPathToSave({ path: '/npm/codex', autoResolved: false }, undefined)).toBe('/npm/codex')
+    expect(installedPathToSave({ path: '/npm/codex', autoResolved: true }, '/opt/codex')).toBe('/npm/codex')
+    expect(installedPathToSave({ path: '/npm/codex', autoResolved: true }, ' ')).toBeUndefined()
   })
 })
 

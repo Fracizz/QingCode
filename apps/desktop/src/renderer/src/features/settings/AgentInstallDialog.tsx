@@ -32,6 +32,7 @@ export function AgentInstallDialog({
   onInstalled,
   onClose,
   returnFocus,
+  replacing,
 }: {
   targetId: string
   targetName: string
@@ -41,6 +42,8 @@ export function AgentInstallDialog({
   onInstalled: (result: AgentInstallResult) => void
   onClose: () => void
   returnFocus: RefObject<HTMLButtonElement | null>
+  /** Set when updating a CLI whose install method is unknown: npm adds a new copy and the old one stays. */
+  replacing?: { installed?: string; latest?: string }
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<InstallError>()
@@ -61,8 +64,10 @@ export function AgentInstallDialog({
 
   return (
     <Modal
-      title={t('安装 {agent}', { agent: info.label })}
-      description={t('将在「{target}」上用 npm 全局安装 {agent} 的官方 CLI。安装后仍需由你本人在目标机完成登录。', {
+      title={replacing ? t('升级 {agent}', { agent: info.label }) : t('安装 {agent}', { agent: info.label })}
+      description={replacing ? t('无法识别「{target}」上 {agent} {installed} 的安装方式，不能原地升级。将用 npm 另装官方最新版 {latest}，之后 QingCode 改用新安装的程序，原有程序保留。', {
+        target: targetName, agent: info.label, installed: replacing.installed ?? t('未知版本'), latest: replacing.latest ?? '',
+      }) : t('将在「{target}」上用 npm 全局安装 {agent} 的官方 CLI。安装后仍需由你本人在目标机完成登录。', {
         target: targetName, agent: info.label,
       })}
       width="max-w-lg"
@@ -74,7 +79,7 @@ export function AgentInstallDialog({
       footer={<div className="flex justify-end gap-2">
         <button type="button" className="qn-button-subtle" disabled={busy} onClick={onClose}>{t('取消')}</button>
         <button autoFocus type="button" className="qn-button" disabled={busy} onClick={() => void install()}>
-          {busy ? t('正在安装…') : t('安装')}
+          {busy ? t('正在安装…') : replacing ? t('升级') : t('安装')}
         </button>
       </div>}
     >
@@ -96,6 +101,11 @@ export function AgentInstallDialog({
         <p className="text-ui-sm leading-5 text-qn-muted">
           {t('目标机需已安装 Node.js 与 npm。安装可能需要几分钟，请勿关闭窗口。')}
         </p>
+        {replacing && (
+          <p className="text-ui-sm leading-5 text-qn-muted">
+            {t('升级不会结束正在运行的对话，重启 Agent 后使用新版本。')}
+          </p>
+        )}
         {error && (
           <div role="alert" className="space-y-1.5">
             <p className="flex items-start gap-1.5 text-qn-text">

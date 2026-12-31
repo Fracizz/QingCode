@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { CircleAlert, Copy, Download } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { AgentKind } from '@qn/protocol'
@@ -10,11 +10,14 @@ import { agentLabel } from '../../lib/agents'
 import { copyText } from '../../lib/clipboard'
 import { useTargets } from '../../store/targets'
 import { hostComputerName } from '../../lib/webWorkbench'
-import { agentPrefs, isSettingsAgent } from '../settings/settingsModel'
+import { AgentInstallDialog } from '../settings/AgentInstallDialog'
+import { agentPrefs, isSettingsAgent, SETTINGS_AGENT_INFO } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
 import {
   agentUpdatesParams,
   cliUpdateRows,
+  installedPathToSave,
+  needsNpmInstall,
   startableRows,
   UPDATE_CHECK_INTERVAL_MS,
   UPDATE_CHECK_ON_OPEN_MS,
@@ -37,7 +40,13 @@ function useReadyTargets() {
   [targets, states, settings, loaded])
 }
 
-function RowStatus({ row, onUpdate, onDetails }: { row: CliUpdateRow; onUpdate: () => void; onDetails: () => void }) {
+function RowStatus({ row, onUpdate, onInstall, onDetails }: {
+  row: CliUpdateRow
+  onUpdate: () => void
+  /** Absent on direct targets, which cannot install programs. */
+  onInstall?: () => void
+  onDetails: () => void
+}) {
   const { info, run } = row
   if (run?.state === 'queued') {
     return <span className="shrink-0 text-qn-muted">{t('已排队')}</span>
@@ -63,6 +72,8 @@ function RowStatus({ row, onUpdate, onDetails }: { row: CliUpdateRow; onUpdate: 
           onClick={(event) => void copyText(info.command!, event.currentTarget)}>
           <Copy size={12} aria-hidden />{t('复制命令')}
         </button>
+      ) : onInstall && needsNpmInstall(info) ? (
+        <button type="button" className="qn-button-subtle qn-button-xs" onClick={onInstall}>{t('更新')}</button>
       ) : null}
     </span>
   )
@@ -80,6 +91,9 @@ export function AgentCliUpdateStatus() {
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState<Pending | null>(null)
   const [confirmAll, setConfirmAll] = useState(false)
+  // Keeps the row as it was when opened: changing the install source rechecks versions and may drop the live row.
+  const [installing, setInstalling] = useState<CliUpdateRow | null>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const titleId = useId()
   const readyKey = JSON.stringify(ready.map(({ target, params }) => [target.id, params]))
 
@@ -127,7 +141,24 @@ export function AgentCliUpdateStatus() {
       onClose={() => setConfirmAll(false)} />
   ) : null
 
-  if (rows.length === 0) return dialogs
+  const installTarget = installing && ready.find(({ target }) => target.id === installing.targetId)?.target
+  const installInfo = installing && SETTINGS_AGENT_INFO.find((item) => item.id === installing.agent)
+  const installDialog = installing && installTarget && installInfo ? (
+    <AgentInstallDialog targetId={installTarget.id} targetName={nameOf(installTarget.id)} info={installInfo}
+      source={settings.general.agentInstallSource ?? 'official'}
+      onSourceChange={(source) => void useSettings.getState().update({ general: { agentInstallSource: source } })}
+      replacing={{ installed: installing.info.installed, latest: installing.info.latest }}
+      onInstalled={(result) => {
+        setInstalling(null)
+        const { settings: current, update } = useSettings.getState()
+        const path = installedPathToSave(result, agentPrefs(current, installTarget.id, installInfo.id).path)
+        // The store applies the patch immediately, so the recheck below already uses the new path.
+        if (path) void update({ agents: { [installTarget.id]: { [installInfo.id]: { path } } } })
+        void useAgentCliUpdates.getState().check(installTarget.id, agentUpdatesParams(installTarget, useSettings.getState().settings), 0)
+      }}
+      onClose={() => setInstalling(null)} returnFocus={triggerRef} />
+  ) : null
+
   const running = rows.some((row) => row.run?.state === 'running' || row.run?.state === 'queued')
   const failed = rows.some((row) => row.run?.state === 'failed')
   const groups = ready.filter(({ target }) => rows.some((row) => row.targetId === target.id))
@@ -137,7 +168,7 @@ export function AgentCliUpdateStatus() {
 
   return (
     <>
-      <PopoverRoot open={open} onOpenChange={(value) => {
+      {rows.length > 0 && <PopoverRoot open={open} onOpenChange={(value) => {
         setOpen(value)
         if (!value) return
         // 打开时缩短检测间隔，在终端里手动升级过的条目随即消失。
@@ -145,7 +176,7 @@ export function AgentCliUpdateStatus() {
         for (const { target, params } of ready) void check(target.id, params, UPDATE_CHECK_ON_OPEN_MS)
       }}>
         <PopoverTrigger asChild>
-          <button type="button" aria-label={label} data-qn-tip={label}
+          <button ref={triggerRef} type="button" aria-label={label} data-qn-tip={label}
             className="-my-0.5 flex shrink-0 items-baseline gap-1 rounded-md px-1 py-0.5 text-ui-xs text-qn-muted tabular-nums hover:bg-qn-hover data-[state=open]:bg-qn-hover">
             {/* 底栏按基线对齐。图标没有文字基线，若排第一会让按钮以图标底边对齐文字基线而整体上浮；
                 图标改为居中、不参与基线，按钮基线取自数字，与 CPU、内存读数对齐。
@@ -183,6 +214,7 @@ export function AgentCliUpdateStatus() {
                       <span className="min-w-0 flex-1 truncate text-qn-text">{agentLabel(row.agent)}</span>
                       <RowStatus row={row}
                         onUpdate={() => { setOpen(false); setPending({ kind: 'confirm', targetId: row.targetId, agent: row.agent }) }}
+                        {...(target.kind === 'direct' ? {} : { onInstall: () => { setOpen(false); setInstalling(row) } })}
                         onDetails={() => { setOpen(false); setPending({ kind: 'failed', targetId: row.targetId, agent: row.agent }) }} />
                     </li>
                   ))}
@@ -191,9 +223,10 @@ export function AgentCliUpdateStatus() {
             ))}
           </div>
         </PopoverContent>
-      </PopoverRoot>
+      </PopoverRoot>}
       {dialogs}
       {allDialog}
+      {installDialog}
     </>
   )
 }

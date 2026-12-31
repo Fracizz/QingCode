@@ -926,6 +926,8 @@ export default {
   '安装源': 'Install source',
   '安装 {agent}': 'Install {agent}',
   '将在「{target}」上用 npm 全局安装 {agent} 的官方 CLI。安装后仍需由你本人在目标机完成登录。': 'Installs the official {agent} CLI globally with npm on "{target}". You still need to sign in on the target yourself afterward.',
+  '无法识别「{target}」上 {agent} {installed} 的安装方式，不能原地升级。将用 npm 另装官方最新版 {latest}，之后 QingCode 改用新安装的程序，原有程序保留。': 'QingCode cannot tell how {agent} {installed} was installed on "{target}", so it cannot be updated in place. npm will install a separate copy of the latest official version, {latest}. QingCode will then use the new copy, and the existing program stays.',
+  '升级不会结束正在运行的对话，重启 Agent 后使用新版本。': 'Running chats are not ended. The new version is used after the agent restarts.',
   '将执行的命令': 'Command to run',
   '目标机需已安装 Node.js 与 npm。安装可能需要几分钟，请勿关闭窗口。': 'The target needs Node.js and npm. Installing can take a few minutes; keep this window open.',
   '正在安装…': 'Installing…',

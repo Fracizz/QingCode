@@ -40,7 +40,7 @@ import { targetDisplayName } from '../../components/targetName'
 import { DeferredInput, FieldLabel, Segmented, SettingRow, SwitchField, TargetPicker, useSettingsTarget } from './fields'
 import { DefaultPermissionsSetting } from './DefaultPermissionsSetting'
 import { AgentInstallDialog } from './AgentInstallDialog'
-import { agentUpdatesParams, runKey, UPDATE_CHECK_ON_OPEN_MS, useAgentCliUpdates } from '../updates/agentCliUpdates'
+import { agentUpdatesParams, installedPathToSave, needsNpmInstall, runKey, UPDATE_CHECK_ON_OPEN_MS, useAgentCliUpdates } from '../updates/agentCliUpdates'
 import { AgentUpdateConfirmDialog, AgentUpdateFailedDialog } from '../updates/AgentUpdateDialog'
 import { LoadingIcon } from '../../components/LoadingIcon'
 
@@ -117,7 +117,8 @@ function AgentRow({
   const [restart, setRestart] = useState<{ busy?: boolean; done?: string; error?: string }>({})
   const restartButton = useRef<HTMLButtonElement>(null)
   const installButton = useRef<HTMLButtonElement>(null)
-  const [installOpen, setInstallOpen] = useState(false)
+  /** An object means updating a CLI with an unknown install method; it keeps the versions shown when opened. */
+  const [installOpen, setInstallOpen] = useState<boolean | { installed?: string; latest?: string }>(false)
   const [installed, setInstalled] = useState(false)
   const [updateDialog, setUpdateDialog] = useState<'confirm' | 'failed' | null>(null)
   const updateRun = useAgentCliUpdates((state) => state.runs[runKey(targetId, info.id)])
@@ -161,13 +162,15 @@ function AgentRow({
 
   const handleInstalled = (result: AgentInstallResult) => {
     setInstallOpen(false)
-    setInstalled(true)
+    // An update keeps the existing sign-in, so the sign-in reminder only follows a first install.
+    setInstalled(installOpen === true)
     onUpdated?.()
     setProbe({ busy: false, result: { found: true, path: result.path, ...(result.version ? { version: result.version } : {}) } })
     // 自动解析不到，或原来填的路径无效时，保存刚装好的可执行文件路径。
-    if (!result.autoResolved || pathDraft.trim()) {
-      setPathDraft(result.path)
-      onPatch({ path: result.path })
+    const path = installedPathToSave(result, pathDraft)
+    if (path) {
+      setPathDraft(path)
+      onPatch({ path })
     }
   }
 
@@ -367,10 +370,11 @@ function AgentRow({
               {update.runnable && restartAllowed && updateParams ? (
                 <button type="button" className="qn-button-subtle qn-button-xs" disabled={restart.busy}
                   onClick={() => setUpdateDialog('confirm')}>{t('升级')}</button>
-              ) : update.method === 'npm' && restartAllowed ? (
-                // 旧版目标服务没有 agent.update，npm 安装的仍可走一次性安装流程升级。
+              ) : (update.method === 'npm' || needsNpmInstall(update)) && restartAllowed ? (
+                // 旧版目标服务没有 agent.update，npm 安装的仍可走一次性安装流程升级；
+                // 无法识别安装方式的也走这一流程，另装一份官方 npm 版。
                 <button type="button" className="qn-button-subtle qn-button-xs" disabled={restart.busy}
-                  onClick={() => setInstallOpen(true)}>{t('升级')}</button>
+                  onClick={() => setInstallOpen(!needsNpmInstall(update) || { installed: update.installed, latest: update.latest })}>{t('升级')}</button>
               ) : update.command ? (
                 <>
                   <code className="wrap-anywhere text-qn-text">{update.command}</code>
@@ -443,6 +447,7 @@ function AgentRow({
           onInstalled={handleInstalled}
           onClose={() => setInstallOpen(false)}
           returnFocus={installButton}
+          replacing={typeof installOpen === 'object' ? installOpen : undefined}
         />
       )}
       {confirmRestart && (

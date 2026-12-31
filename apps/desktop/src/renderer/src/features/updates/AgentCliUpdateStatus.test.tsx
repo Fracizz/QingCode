@@ -3,10 +3,10 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AgentUpdatesResult } from '@qn/protocol'
-import { LOCAL_TARGET, type Target } from '../../../../shared/backendApi'
+import { LOCAL_TARGET, type AppSettingsPatch, type Target } from '../../../../shared/backendApi'
 import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
-import { defaultAppSettings } from '../settings/settingsModel'
+import { defaultAppSettings, mergeAppSettings } from '../settings/settingsModel'
 import { useSettings } from '../settings/settingsStore'
 import { AgentCliUpdateStatus } from './AgentCliUpdateStatus'
 import { useAgentCliUpdates } from './agentCliUpdates'
@@ -131,4 +131,54 @@ it('多条可执行时提供全部更新，确认框列出全部命令', async (
   expect(request).toHaveBeenCalledWith('server.req', { targetId: 'local', method: 'agent.update', params: { agent: 'claude' } })
   expect(request).toHaveBeenCalledWith('server.req', { targetId: 'ssh1', method: 'agent.update', params: { agent: 'pi' } })
   expect(host.querySelector('button[aria-label="正在更新 CLI"]')).not.toBeNull()
+})
+
+it('offers an npm install for an unknown install method, then uses the new path', async () => {
+  const unknown: AgentUpdatesResult = { checkedAt: 0, agents: [
+    { agent: 'codex', installed: '0.177.4', latest: '0.180.0', updateAvailable: true, method: 'unknown' },
+  ] }
+  const save = vi.fn(async (patch: AppSettingsPatch) => {
+    useSettings.setState((state) => ({ settings: mergeAppSettings(state.settings, patch) }))
+  })
+  useSettings.setState({ update: save })
+  useTargets.setState({ targets: [ssh], states: { ssh1: { id: 'ssh1', state: 'ready' } } as never })
+  request.mockImplementation(async (_method, args) => {
+    const { method, params } = args as { method: string; params: { codexPath?: string } }
+    if (method === 'agent.install') return { path: '/home/me/.npm-global/bin/codex', version: '0.180.0', autoResolved: false }
+    if (method !== 'agent.updates') throw new Error(method)
+    return params.codexPath ? { checkedAt: 0, agents: [{ ...unknown.agents[0]!, installed: '0.180.0', updateAvailable: false }] } : unknown
+  })
+  await act(() => root.render(<AgentCliUpdateStatus />))
+  const openPopover = async () => {
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="有 1 个 CLI 更新可用"]')!
+    await act(() => trigger.click())
+    return document.body.querySelector('[role="dialog"]')!
+  }
+  const button = (parent: ParentNode, label: string) => [...parent.querySelectorAll('button')].find((item) => item.textContent === label)
+
+  const update = button(await openPopover(), '更新')!
+  await act(() => update.click())
+  const dialog = [...document.body.querySelectorAll('[role="dialog"]')].at(-1)!
+  expect(dialog.textContent).toContain('npm install --global @openai/codex@latest')
+  expect(dialog.textContent).toContain('原有程序保留')
+  expect(request).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'agent.install' }))
+
+  await act(async () => button(dialog, '升级')!.click())
+  expect(request).toHaveBeenCalledWith('server.req', { targetId: 'ssh1', method: 'agent.install', params: { agent: 'codex', source: 'official' } })
+  expect(save).toHaveBeenCalledWith({ agents: { ssh1: { codex: { path: '/home/me/.npm-global/bin/codex' } } } })
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  expect(host.querySelector('button')).toBeNull()
+})
+
+it('does not offer the npm install on direct targets', async () => {
+  const direct = { id: 'd1', kind: 'direct', name: 'direct' } as unknown as Target
+  useTargets.setState({ targets: [direct], states: { d1: { id: 'd1', state: 'ready' } } as never })
+  request.mockResolvedValue({ checkedAt: 0, agents: [
+    { agent: 'codex', installed: '0.177.4', latest: '0.180.0', updateAvailable: true, method: 'unknown' },
+  ] })
+  await act(() => root.render(<AgentCliUpdateStatus />))
+  await act(() => host.querySelector<HTMLButtonElement>('button')!.click())
+  const popover = document.body.querySelector('[role="dialog"]')!
+  expect(popover.textContent).toContain('0.177.4 → 0.180.0')
+  expect(popover.querySelector('button')).toBeNull()
 })

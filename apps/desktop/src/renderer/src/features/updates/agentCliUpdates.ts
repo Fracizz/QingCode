@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { t, translateMessage } from '@qn/codex-client'
 import type {
+  AgentInstallResult,
   AgentInstallSource,
   AgentKind,
   AgentUpdateInfo,
@@ -79,6 +80,22 @@ export function cliUpdateRows(
 /** 「全部更新」可一并执行的行：可直接执行且没有在排队、升级或失败待查看。 */
 export function startableRows(rows: readonly CliUpdateRow[]): CliUpdateRow[] {
   return rows.filter((row) => !row.run && row.info.runnable && row.info.updateAvailable && !!row.info.command)
+}
+
+/**
+ * The target reports a newer version but recognizes no update command, for example when the binary
+ * was unpacked by hand. The confirmed `agent.install` flow can still install the official npm package.
+ */
+export function needsNpmInstall(info: AgentUpdateInfo): boolean {
+  return info.updateAvailable && !!info.installed && !info.runnable && !info.command
+}
+
+/**
+ * Path to save after `agent.install`: needed when the target does not resolve the new copy by itself,
+ * or when a custom path would keep pointing at the old one.
+ */
+export function installedPathToSave(result: AgentInstallResult, customPath: string | undefined): string | undefined {
+  return !result.autoResolved || customPath?.trim() ? result.path : undefined
 }
 
 /** 升级失败的说明：旧版目标服务没有该方法时提示先升级服务。 */
