@@ -30,6 +30,7 @@ import { prepareHtmlPreview } from '@qn/codex-client/browser/htmlPreview'
 import type { FileDownloadProgress } from '../../../../shared/backendApi'
 import { ErrorNote, IconButton, Spinner } from '../../components/ui'
 import { cn } from '../../lib/cn'
+import { PANEL_HEADER_CLASS } from '../../lib/layout'
 import { copyText } from '../../lib/clipboard'
 import { composerDraftKey, useCodex } from '../../store/codex'
 import { useTargets } from '../../store/targets'
@@ -331,7 +332,7 @@ export function FilePane({ className, scope, primary = false }: {
 
   return (
     <div className={cn('flex h-full min-h-0 flex-col overflow-hidden bg-qn-bg', className)}>
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-1.5">
+      <div className={cn(PANEL_HEADER_CLASS, 'flex shrink-0 items-center gap-1 border-b border-qn-border px-1.5')}>
         <FileTabs tabs={tabs} activeId={active?.id} />
         <div className="flex shrink-0 items-center gap-0.5 border-l border-qn-border pl-1">
           {active && (

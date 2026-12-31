@@ -14,7 +14,7 @@ export function SidebarNavItem({ icon: Icon, label, active = false, badge, class
     <button
       type="button"
       aria-current={active ? 'page' : undefined}
-      className={cn('group flex min-h-9 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
+      className={cn('group flex min-h-8 w-full items-center gap-2.5 rounded-lg px-2.5 py-0.5 text-left font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-font-size)] leading-tight text-qn-text outline-none focus-visible:ring-1 focus-visible:ring-qn-outline-hover',
         active ? 'bg-qn-nav-selected font-semibold' : 'hover:bg-qn-hover data-[state=open]:bg-qn-hover', className)}
       {...props}
     >

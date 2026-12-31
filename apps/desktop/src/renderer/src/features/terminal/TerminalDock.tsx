@@ -12,6 +12,7 @@ import { TargetStatusItems } from '../../components/TargetStatusItems'
 import { EmptyState, ErrorNote, IconButton, Modal, Spinner } from '../../components/ui'
 import { BackendCallError } from '../../lib/backend'
 import { cn } from '../../lib/cn'
+import { PANEL_HEADER_CLASS } from '../../lib/layout'
 import { friendlyError } from '../../lib/errors'
 import { MOTION_MEDIUM, playEnter } from '../../lib/motion'
 import { duplicateTitleSuffixes, terminalRowKey } from '../../lib/threads'
@@ -653,7 +654,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
 
   return (
     <>
-      <div className={cn('flex h-9 shrink-0 items-center gap-1 border-b border-qn-border px-2',
+      <div className={cn(PANEL_HEADER_CLASS, 'flex shrink-0 items-center gap-1 border-b border-qn-border px-2',
         stripTabs.length < 2 && 'group-has-[[data-terminal-chat-header]]/terminal-dock:hidden')}>
         <Terminal size={14} className="ml-1 shrink-0 text-qn-muted" aria-hidden />
         <span className="mr-1 shrink-0 text-ui-sm text-qn-muted">{t('终端')}</span>
@@ -881,7 +882,7 @@ export function TerminalDock({ welcome }: { welcome?: WelcomeActions }) {
         <TerminalPanel key={projectScope} targetId={targetId} cwd={cwd} scope={scope} open={open} expanded={expanded} welcome={welcome} />
       ) : (
         <>
-          <div className="flex h-9 shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted">
+          <div className={cn(PANEL_HEADER_CLASS, 'flex shrink-0 items-center justify-between border-b border-qn-border px-3 text-ui-sm text-qn-muted')}>
             <span>{t('终端')}</span>
             <IconButton size="sm" label={t('收起终端面板')} onClick={() => useTerminalDock.getState().close()}><X size={14} /></IconButton>
           </div>

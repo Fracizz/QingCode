@@ -95,7 +95,7 @@
 .qn-atomic-host .cm-editor.cm-focused { outline: none; }
 .qn-atomic-host .cm-editor .cm-scroller {
   font: inherit;
-  max-height: var(--qn-input-max-height, min(40vh, max(56px, 25cqh)));
+  max-height: var(--qn-input-max-height, min(40vh, max(var(--qn-composer-min-height, 56px), 25cqh)));
   overflow: auto;
 }
 .qn-atomic-host .cm-editor .cm-content {

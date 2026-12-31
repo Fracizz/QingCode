@@ -1,5 +1,7 @@
 import { FolderGit2, MessagesSquare } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { cn } from '../lib/cn'
+import { PANEL_HEADER_CLASS } from '../lib/layout'
 
 export const CHAT_SURFACE_CLASS = 'relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]'
 export const CHAT_TITLE_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
@@ -10,7 +12,7 @@ export function ChatMainHeaderFrame({ project, children, terminal }: {
   terminal?: boolean
 }) {
   return <div data-terminal-chat-header={terminal ? '' : undefined}
-    className="qn-toolbar relative flex h-11 shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2">
+    className={cn(PANEL_HEADER_CLASS, 'qn-toolbar relative flex shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2')}>
     {project && <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted"
       data-qn-tip={`${project.name}\n${project.path}`}>
       <FolderGit2 size={13} className="shrink-0" aria-hidden />
@@ -25,7 +27,7 @@ export function ChatHeaderTools({ children }: { children: ReactNode }) {
 }
 
 export function ChatSideHeader({ title, subtitle, tools }: { title: string; subtitle: ReactNode; tools: ReactNode }) {
-  return <header className="flex h-11 shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2">
+  return <header className={cn(PANEL_HEADER_CLASS, 'flex shrink-0 items-center gap-2 px-4 @max-[28rem]:gap-1 @max-[28rem]:px-2')}>
     <MessagesSquare size={16} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />
     <div className="min-w-0 flex-1 leading-4">
       <h2 className="truncate text-ui-md font-medium text-qn-text" data-qn-tip={title} data-qn-tip-align="start">{title}</h2>

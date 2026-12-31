@@ -5,8 +5,8 @@ export const DEFAULT_FONT_SIZES = {
   composerFontSize: 15,
   editorFontSize: 13,
   terminalFontSize: 14,
-  sidebarFontSize: 15,
-  projectFontSize: 15,
+  sidebarFontSize: 14,
+  projectFontSize: 14,
   sessionFontSize: 14,
 } as const
 
@@ -17,10 +17,10 @@ const FONT_SIZES = [10, 11, 12, 12.5, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23
 const UI_FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] as const
 
 /** 默认字号每调整一次加 1；设置文件里旧版本的"旧默认值"会被换成新默认值。 */
-export const FONT_SIZES_VERSION = 2
+export const FONT_SIZES_VERSION = 3
 
-// 版本 1 的默认值。保存任意设置都会把完整 general 落盘，旧默认值因此被固化进文件，不迁移就永远看不到新默认。
-const LEGACY_DEFAULT_FONT_SIZES: Partial<Record<FontSizeKey, number>> = {
+// 各旧版本中后来改过的默认值。保存任意设置都会把完整 general 落盘，旧默认值因此被固化进文件，不迁移就永远看不到新默认。
+const VERSION_1_DEFAULTS: Partial<Record<FontSizeKey, number>> = {
   chatFontSize: 14,
   composerFontSize: 14,
   editorFontSize: 12.5,
@@ -30,6 +30,7 @@ const LEGACY_DEFAULT_FONT_SIZES: Partial<Record<FontSizeKey, number>> = {
   projectFontSize: 14,
   sessionFontSize: 13,
 }
+const VERSION_2_DEFAULTS: Partial<Record<FontSizeKey, number>> = { sidebarFontSize: 15, projectFontSize: 15 }
 
 export function fontSizeOptions(key: FontSizeKey): readonly number[] {
   return key === 'uiFontSize' ? UI_FONT_SIZES : FONT_SIZES
@@ -58,8 +59,9 @@ export function resolveFontSizes(
 ): Record<FontSizeKey, number> & { fontSizesVersion: number } {
   const stored = sanitizeFontSizes(general)
   if (general.fontSizesVersion !== FONT_SIZES_VERSION) {
+    const legacy = general.fontSizesVersion === 2 ? VERSION_2_DEFAULTS : VERSION_1_DEFAULTS
     for (const key of Object.keys(stored) as FontSizeKey[]) {
-      if (stored[key] === LEGACY_DEFAULT_FONT_SIZES[key]) delete stored[key]
+      if (stored[key] === legacy[key]) delete stored[key]
     }
   }
   return { ...DEFAULT_FONT_SIZES, ...stored, fontSizesVersion: FONT_SIZES_VERSION }

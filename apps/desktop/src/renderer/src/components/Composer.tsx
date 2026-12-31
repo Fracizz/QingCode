@@ -20,7 +20,7 @@ import { accessKey, getAccessSelection, planReturnSelection, type AccessAddress 
 import { useCwdUntrusted } from '../store/projectTrust'
 import { MentionMenu } from '../features/composer'
 import { ComposerResize } from '../features/composer/ComposerResize'
-import { DESKTOP_COMPOSER_MIN_HEIGHT } from '../features/composer/composerHeight'
+import { DESKTOP_COMPOSER_MIN_HEIGHT, SIDE_COMPOSER_MIN_HEIGHT } from '../features/composer/composerHeight'
 import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
@@ -46,13 +46,15 @@ function composerFileDragTarget({ target, currentTarget, dataTransfer }: DragEve
   return target instanceof Element && currentTarget.contains(target) && dataTransfer.types.includes('Files') ? target : null
 }
 
+const COMPOSER_MIN_HEIGHT = { composerHeight: DESKTOP_COMPOSER_MIN_HEIGHT, sideComposerHeight: SIDE_COMPOSER_MIN_HEIGHT }
+
 /** 单独订阅高度，拖动时不重绘整个输入框。 */
 function DesktopComposerResize({ heightKey, onChange }: {
   heightKey: 'composerHeight' | 'sideComposerHeight'
   onChange: (height: number | null) => void
 }) {
   const height = useUi((s) => s[heightKey])
-  return <ComposerResize height={height} min={DESKTOP_COMPOSER_MIN_HEIGHT} onChange={onChange} />
+  return <ComposerResize height={height} min={COMPOSER_MIN_HEIGHT[heightKey]} onChange={onChange} />
 }
 
 /**
@@ -368,6 +370,7 @@ export function Composer({
         )}
         <div
           className={cn('qn-composer-surface relative', disabled && 'opacity-70')}
+          style={{ ['--qn-composer-min-height' as string]: `${COMPOSER_MIN_HEIGHT[heightKey]}px` }}
           onDragEnter={(event) => {
             if (!acceptsFileDrop || !composerFileDragTarget(event)) return
             event.preventDefault()
@@ -469,7 +472,7 @@ export function Composer({
               className={cn(
                 TEXT_LAYOUT,
                 'qn-scroll relative block w-full resize-none overflow-x-hidden bg-transparent outline-none placeholder:text-qn-dim',
-                'min-h-[56px] max-h-[min(40vh,max(56px,25cqh))] [field-sizing:content]',
+                'min-h-(--qn-composer-min-height) max-h-[min(40vh,max(var(--qn-composer-min-height),25cqh))] [field-sizing:content]',
                 'text-qn-text',
                 highlightTokens && 'qn-composer-mirrored',
               )}
@@ -530,7 +533,7 @@ export function Composer({
             </div>
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
-            <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
+            <div className="qn-composer-tools flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
               {!terminalScope && targetId && translationSupported && <TranslationButton key={JSON.stringify([targetId, agent, threadId])}
                 onConfigure={isWebWorkbench() ? undefined : () => openSettings('translation', targetId)}

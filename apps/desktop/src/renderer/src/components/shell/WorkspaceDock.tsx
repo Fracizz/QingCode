@@ -225,7 +225,7 @@ export function ProjectFilesView({ onQuickOpen }: { onQuickOpen: () => void }) {
     <main aria-label={t('项目文件')} className="flex min-h-0 min-w-0 flex-1">
       {/* 与会话侧栏同色，相邻时用左边线分开；侧栏收起后贴着窗口边缘，不画线。 */}
       <aside className="relative flex min-h-0 min-w-0 shrink-0 flex-col border-r border-qn-border [.qn-vt-sidebar+.qn-vt-main_&]:border-l bg-qn-sidebar" style={{ width }}>
-        <div className="qn-toolbar flex flex-wrap items-center gap-1 border-b border-qn-border bg-qn-sidebar p-1.5 text-ui-sm">
+        <div className="qn-toolbar flex flex-wrap items-center gap-1 border-b border-qn-border bg-qn-sidebar px-1.5 py-0.5 min-h-10 text-ui-sm">
           {/* 目录与搜内容切换下方视图，用分段控件。找文件打开快速查找弹窗，保留为普通按钮。 */}
           <div role="group" aria-label={t('文件导航')} className="qn-segment flex gap-0.5 rounded-lg p-0.5">
             <button type="button" className={viewClass} aria-pressed={tool === 'explorer'}

@@ -1,6 +1,8 @@
 import { t } from '@qn/codex-client'
 import { MoreHorizontal } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { cn } from '../../lib/cn'
+import { PANEL_HEADER_CLASS } from '../../lib/layout'
 import { Menu, MenuContent, MenuTrigger, Tip } from '../primitives'
 import { IconButton } from '../ui'
 import { fitRightPanelTabs, tabLayoutWidth } from './rightPanelLayout'
@@ -31,7 +33,7 @@ export function RightPanelTabs({ title, trailing }: { title?: string; trailing?:
   const { visible, overflow, showTitle } = fitRightPanelTabs(items, width)
   return (
     <div role="toolbar" aria-label={t('右侧面板')}
-      className="qn-toolbar flex h-9 shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2" data-no-drag>
+      className={cn(PANEL_HEADER_CLASS, 'qn-toolbar flex shrink-0 items-center gap-1 border-b border-qn-border bg-qn-sidebar px-2')} data-no-drag>
       <div ref={stripRef} className="flex min-w-0 flex-1 items-center gap-0.5">
         {visible.map((item) => (
           <IconButton key={item.id} className={tabClass} aria-pressed={item.checked}

@@ -24,6 +24,17 @@ describe('resolveFontSizes', () => {
     })
   })
 
+  it('版本 2 文件里的旧侧栏默认值跟随新默认，其他值保留', () => {
+    expect(resolveFontSizes({ sidebarFontSize: 15, projectFontSize: 15, sessionFontSize: 13, chatFontSize: 14, fontSizesVersion: 2 })).toEqual({
+      ...DEFAULT_FONT_SIZES,
+      sessionFontSize: 13,
+      chatFontSize: 14,
+      fontSizesVersion: FONT_SIZES_VERSION,
+    })
+    expect(resolveFontSizes({ sidebarFontSize: 17, projectFontSize: 16, fontSizesVersion: 2 }))
+      .toMatchObject({ sidebarFontSize: 17, projectFontSize: 16 })
+  })
+
   it('缺失或非法的字号回退默认', () => {
     expect(resolveFontSizes({ uiFontSize: 21, chatFontSize: 100, editorFontSize: '13' })).toEqual({
       ...DEFAULT_FONT_SIZES,

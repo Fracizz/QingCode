@@ -123,7 +123,7 @@ type MessageItemProps = {
 }
 
 /**
- * 消息流条目统一间隔 24px（space-y-6）。消息下方的操作条高 24px，用负外边距收进这段间隔，
+ * 消息流条目间隔 24px（space-y-6），新一轮提问前为 40px（见 ChatHistoryWindow）。消息下方的操作条高 24px，用负外边距收进这段间隔，
  * 有无操作条的条目因此间距一致。子代理等内嵌内容不在此列，按各自容器排布。
  */
 export const messageSpacing = (item: ItemView) =>

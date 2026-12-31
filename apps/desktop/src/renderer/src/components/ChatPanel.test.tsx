@@ -441,7 +441,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
 
     const area = card()?.parentElement
     await act(() => {
-      width = 1200
+      width = 1191
       if (area) observers.get(area)?.()
     })
     expect(card()).toBeNull()
@@ -549,7 +549,7 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     await act(() => detailButton('确认停止').click())
     expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
     expect(detailButton('正在停止…').disabled).toBe(true)
-    await resize(1200)
+    await resize(1191)
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
     expect(tasks()[0]?.parentElement).toBe(area)

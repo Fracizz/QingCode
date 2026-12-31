@@ -2405,7 +2405,7 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
     await act(() => toggle().click())
 
     const area = card()!.parentElement!
-    await act(() => { width = 1200; observers.get(area)?.() })
+    await act(() => { width = 1191; observers.get(area)?.() })
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
     expect(tasks()[0]?.parentElement).toBe(area)
@@ -2413,7 +2413,7 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
     expect(tasks()[0]?.textContent).toContain('启动开发服务')
     expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
     // 打开源代码管理后留白略窄，卡片收窄后仍放得下。
-    await act(() => { width = 1435; observers.get(area)?.() })
+    await act(() => { width = 1192; observers.get(area)?.() })
     expect(card()).toBeTruthy()
     await act(() => { width = 1600; observers.get(area)?.() })
     expect(card()).toBeTruthy()

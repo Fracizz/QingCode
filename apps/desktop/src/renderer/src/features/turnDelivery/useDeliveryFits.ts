@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'r
 import type { ChatWidth } from '../../lib/layout'
 
 /** 以下尺寸均为 rem，正文宽度与 CHAT_CONTENT_WIDTH_CLASS 一致。 */
-const CONTENT_WIDTH: Record<ChatWidth, number> = { default: 56, wide: 72 }
+const CONTENT_WIDTH: Record<ChatWidth, number> = { default: 48, wide: 72 }
 const CARD_WIDTH = 15
 const CARD_MIN_WIDTH = 12
 const EDGE_GAP = 1.5

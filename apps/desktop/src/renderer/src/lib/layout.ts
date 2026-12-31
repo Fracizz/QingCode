@@ -2,6 +2,8 @@
 import { parseComposerHeight } from '../features/composer/composerHeight'
 
 export const TITLEBAR_HEIGHT = 38
+/** Shared by the chat header and the first row of every docked panel, so their bottom edges line up side by side. */
+export const PANEL_HEADER_CLASS = 'h-10'
 export const SIDEBAR_DEFAULT_WIDTH = 288
 export const SIDEBAR_MIN_WIDTH = 220
 export const SIDEBAR_MAX_WIDTH = 460
@@ -32,7 +34,7 @@ export function sideChatLayout(preferredWidth: number, availableWidth: number) {
 export type ChatWidth = 'default' | 'wide'
 
 export const CHAT_CONTENT_WIDTH_CLASS: Record<ChatWidth, string> = {
-  default: 'max-w-4xl',
+  default: 'max-w-3xl',
   wide: 'max-w-6xl',
 }
 export const SIDE_CHAT_CONTENT_PADDING_CLASS = 'px-6 @max-[28rem]:px-4'

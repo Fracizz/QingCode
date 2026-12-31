@@ -68,7 +68,8 @@ export function ChatHistoryWindow({ history, disabled, children, latest }: {
   latest: ReactNode
 }) {
   return (
-    <div className="space-y-6 pt-4">
+    // A user message after other content opens a new turn: 40px instead of the 24px used within a turn.
+    <div className="space-y-6 pt-4 [&>:not([data-turn-anchor])+[data-turn-anchor]]:mt-10">
       {history.hasEarlier && <button ref={history.earlierButtonRef} type="button" className={pageClass} disabled={history.historyLoading || disabled}
         onClick={() => void history.showEarlier()}>
         {history.historyLoading ? t('正在加载更早消息…') : t('查看更早消息')}

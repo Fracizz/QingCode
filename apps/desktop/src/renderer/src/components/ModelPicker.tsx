@@ -382,7 +382,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
           {agent === 'pi' && !models.length && !loading && !error && (
             <EmptyState className="px-2.5 py-3 leading-5">
               <p>{t('暂无可用模型。请在目标机器的 Pi 中配置模型后重试。')}</p>
-              <button type="button" className={modelTriggerClass} onClick={() => reload(false)}>
+              <button type="button" className="qn-button-subtle qn-button-sm" onClick={() => reload(false)}>
                 {t('重新加载')}
               </button>
             </EmptyState>
