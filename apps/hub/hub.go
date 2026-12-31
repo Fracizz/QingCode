@@ -62,13 +62,15 @@ type relayStream struct {
 }
 
 type hub struct {
-	cfg         config
-	path        string
-	fingerprint string
-	sessions    map[string]*portalSession
-	accountHash [32]byte
-	users       map[string]string
-	passwords   map[string]memberPassword
+	cfg           config
+	path          string
+	fingerprint   string
+	sessions      map[string]*portalSession
+	adminSessions map[string]time.Time
+	membersMu     sync.Mutex // Serialize account file changes with the periodic reload.
+	accountHash   [32]byte
+	users         map[string]string
+	passwords     map[string]memberPassword
 
 	mu         sync.Mutex
 	devices    map[string]*deviceState
@@ -97,7 +99,8 @@ var (
 
 func openHub(cfg config, account string) (*hub, error) {
 	h := &hub{
-		sessions: make(map[string]*portalSession), cfg: cfg, path: filepath.Join(cfg.data, "devices.json"), accountHash: sha256.Sum256([]byte(account)),
+		adminSessions: make(map[string]time.Time),
+		sessions:      make(map[string]*portalSession), cfg: cfg, path: filepath.Join(cfg.data, "devices.json"), accountHash: sha256.Sum256([]byte(account)),
 		devices: make(map[string]*deviceState), byPort: make(map[int]*deviceState),
 		bySecret: make(map[[32]byte]*deviceState), publicSlots: make(chan struct{}, maxPublicConns),
 		publicRate: newIPLimiter(16, 64), controlRate: newIPLimiter(12, 48), events: newEventLog(),

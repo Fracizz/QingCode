@@ -854,7 +854,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             capabilities: host.codexHost
               ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.codexHost.promptSuggestionsAvailable, backgroundTasks: host.codexHost.backgroundTasksAvailable }
               : host.claudeHost
-                ? { ...AGENT_CAPABILITIES.claude, chat: sdk, ephemeralFork: host.claudeHost.ephemeralForkAvailable }
+                ? { ...AGENT_CAPABILITIES.claude, chat: sdk, historyPreview: sdk ? AGENT_CAPABILITIES.claude.historyPreview : undefined, ephemeralFork: host.claudeHost.ephemeralForkAvailable }
                 : AGENT_CAPABILITIES[agent],
           })
         }

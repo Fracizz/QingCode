@@ -16,6 +16,7 @@ import {
   type AgentHostHub,
   type AgentOpenOptions,
 } from '../agentHost'
+import { savedReplyPreview } from '../historyPreview'
 import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
@@ -645,6 +646,15 @@ export class ClaudeBridge extends JsonRpcAgentHost {
         return this.forkThread(scope, params, cwd)
       case 'thread/revert':
         return this.revertThread(scope, params)
+      case 'qingcode/history/preview': {
+        const id = scalarText(params.threadId)
+        const meta = scope.metas.get(id)
+        const session = scope.sessions.get(id)
+        if (!meta || meta.ephemeral || session?.turnId || session?.historyCut || scope.bindings.get(id) ||
+          !isClaudeSessionId(id) || this.historyCuts.read(id, scope.directory)) return { data: [] }
+        const file = session?.historyFile ?? await this.transcriptPaths.resolve(id, scope.directory, session?.transcriptPath)
+        return savedReplyPreview('claude', id, file)
+      }
       case 'thread/resume':
       case 'thread/read':
       case 'thread/turns/list':

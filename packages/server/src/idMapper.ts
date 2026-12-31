@@ -6,6 +6,7 @@ interface ForwardOptions {
   threadList?: boolean
   submissionKey?: string
   historyThreadId?: string
+  historyPreview?: boolean
   remoteMethod?: string
   /** 首次请求只记下要读的页。接续请求保留原回包，随请求一起在断线或退出时释放。 */
   firstPage?: { threadId: string; limit: number; bytes?: number }

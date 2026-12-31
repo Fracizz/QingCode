@@ -2,7 +2,7 @@
 
 ## 范围
 
-在 [MVP §9](../mvp.md) 的手机网关前增加可选公网中继，保留局域网和原有手工转发方式。[服务端部署与接口](../../apps/hub/README.md)包含域名共用端口、纯 IP 模式、授权、备份和网页 HTTP 与 HTTPS 反代说明。桌面仍需在线。管理入口放在桌面设置和 Android 连接页，服务端不提供公开注册或独立管理网页。默认使用单个 IPv4 TCP 端口 16003。管理连接不带 SNI，APK 拨号直连公网 IP，以设备标识和 IP 组成的专用 TLS SNI 选择电脑。
+在 [MVP §9](../mvp.md) 的手机网关前增加可选公网中继，保留局域网和原有手工转发方式。[服务端部署与接口](../../apps/hub/README.md)包含域名共用端口、纯 IP 模式、授权、备份和网页 HTTP 与 HTTPS 反代说明。桌面仍需在线。桌面设置和 Android 连接页保留设备管理。自托管管理员可使用独立的管理后台，服务端不提供公开注册。默认使用单个 IPv4 TCP 端口 16003。管理连接不带 SNI，APK 拨号直连公网 IP，以设备标识和 IP 组成的专用 TLS SNI 选择电脑。
 
 - Hub 是独立 Go 模块，使用标准库和私有文件保存状态。单实例运行。客户端通过固定证书的 TLS 长轮询接收连接通知，每条被授权的数据流建立独立的 HTTP/1.1 Upgrade 通道。桌面只能把该流接到手机网关的专属回环监听。
 - The Hub sees device metadata and terminates portal TLS. Desktop web links use the management endpoint. Users sign in and choose one of their own computers. Android checks the computer certificate.
@@ -10,6 +10,10 @@
 - Native phone pairing uses a random 120-bit single-use code valid for five minutes. Hub browsers use account grants. Direct access retains its pairing password and workbench permissions.
 - v1 配对链接可增加一个可选的 `lan` 字段，值为私网 IPv4 和端口。初次配对走 Hub。Android 后续打开事件流时探测候选地址，指纹不符或网络不可用时走原公网主地址。换路时不重发业务写请求。网页保持同源。旧客户端忽略附加参数。
 - 共享不改变本机、SSH、daemon、主聊、侧聊、审批和操作回执。手机端仍按电脑的终端开关和 Codex、Claude、pi 能力矩阵工作。P2P、托管云运营、自动签发网页证书不在此版本中。
+
+## Owner administration
+
+The self-hosted Hub embeds an [owner console](../../apps/hub/README.md#管理后台) at `/admin/` on the management origin. Verify owner-only access, user creation and profile edits, credential and device isolation across deletion and recreation, device renaming and revocation, logout and restart with `go test -race -run TestAdmin ./...` from `apps/hub`. In the browser, check the empty state, filtering, pagination, one-time credential display and confirmation before deletion. The normal portal only shows the console shortcut to the owner.
 
 ## Hub 管理 CLI
 

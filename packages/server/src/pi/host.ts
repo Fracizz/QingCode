@@ -15,6 +15,7 @@ import {
   type AgentOpenOptions,
   type AgentOpenResult,
 } from '../agentHost'
+import { savedReplyPreview } from '../historyPreview'
 import {
   asRecord,
   buildTurn,
@@ -330,6 +331,12 @@ export class PiHost extends JsonRpcAgentHost {
         return this.threadFork(params)
       case 'thread/revert':
         return this.threadRevert(params)
+      case 'qingcode/history/preview': {
+        const id = scalarText(params.threadId)
+        const meta = this.metas.get(id)
+        if (!meta || meta.ephemeral || this.sessions.get(id)?.turnId) return { data: [] }
+        return savedReplyPreview('pi', id, meta.sessionFile)
+      }
       case 'thread/resume':
       case 'thread/read':
       case 'thread/turns/list':

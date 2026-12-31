@@ -23,7 +23,7 @@ import type {
   UserInput,
 } from './codex-types'
 import { CodexRpcError, type ClientRequestMap, type CodexRpc } from './rpc'
-import { emptyState, loadRecentThreadHistory } from './conversation'
+import { emptyState, loadRecentThreadHistory, loadThread } from './conversation'
 import { isThreadOutcome } from './threadStatus'
 
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
@@ -390,6 +390,16 @@ export async function readThreadHistoryPage(
   }
   if (page.nextCursor && page.nextCursor === cursor) throw new Error(t('对话历史分页未前进，请重试'))
   return { turns: [...page.data].reverse(), earlier: page.nextCursor ? { turns: page.nextCursor } : null }
+}
+
+/** A disposable preview only. Never use it as a live snapshot or a paging boundary. */
+export async function readHistoryPreview(rpc: CodexRpcLike, threadId: string) {
+  const page = await rpc.request('qingcode/history/preview', { threadId })
+  const turn = page.data[0]
+  if (!turn || !isThreadOutcome(turn.status)) return
+  const items = turn.items.filter(item => item.type === 'userMessage' || item.type === 'agentMessage')
+  if (!items.length) return
+  return loadThread(emptyState(), { id: threadId, turns: [{ ...turn, items }] }).threads[threadId]
 }
 
 export async function openThreadHistory(

@@ -17,6 +17,10 @@ const upgradeProtocol = "qingcode-relay"
 
 func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		h.admin(w, r)
+		return
+	}
 	if r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/") {
 		h.portal(w, r)
 		return

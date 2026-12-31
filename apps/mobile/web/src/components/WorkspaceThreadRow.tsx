@@ -318,7 +318,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
                   data-redundant={hidePreview} aria-hidden={hidePreview || undefined}>{preview}</span>}
                 {/* 空闲、已完成、已中断是常态，不再逐行挂徽标；只标出需要注意的状态。 */}
                 <span className="qn-thread-status">
-                  {opening ? (
+                  {opening && !selected ? (
                     <span className="qn-row-status text-qn-accent" role="status"><LoadingIcon />{t('打开中…')}</span>
                   ) : status === 'running' ? (
                     // 与完成对勾一致只留图标，文字交给读屏。

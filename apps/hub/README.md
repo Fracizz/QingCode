@@ -1,6 +1,6 @@
 # QingCode Hub 自托管
 
-QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问其手机网关。桌面主动连接 Hub，Android 到桌面的 TLS 由桌面终止。电脑通过「设置 → 远程访问 → 我的设备」登录和共享。Android 在连接页登录 Hub 后可以查看与撤销电脑。无需单独的管理网页。
+QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问其手机网关。桌面主动连接 Hub，Android 到桌面的 TLS 由桌面终止。电脑通过「设置 → 远程访问 → 我的设备」登录和共享。Android 在连接页登录 Hub 后可以查看与撤销电脑。自托管管理员可在[管理后台](#管理后台)维护用户与设备。
 
 ## 第一次接入
 
@@ -44,6 +44,20 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 go build .
 ```
 
+## 管理后台
+
+Open `https://<host>:<management-port>/admin/` on the self-hosted Hub, for example `https://203.0.113.10:16003/admin/`. The page is built into the Go binary and uses the existing HTTPS listener. Verify the Hub certificate before entering the owner login code. To retrieve the code, run the following command in a private terminal on the server, using the running instance's host, management port and data directory.
+
+```sh
+./hub -host 203.0.113.10 -listen :16003 -data ./hub-data -login-code
+```
+
+The owner can also open **管理后台** from the computer chooser at `/web/`. The admin page requires the owner code even when the portal is signed in. A separate 12-hour session lives in page memory. Reloading the page requires a new sign-in. Use **刷新** inside the page to update the list. Logout invalidates the admin session independently of the user portal.
+
+- **用户管理** lists ordinary accounts, including those created via CLI. Search by login, display name or note. **新增用户** shows the generated password and portable login code once. Save them before closing. Use the username and password on the portal or clients with a preset Hub. Other clients can paste the full code.
+- **编辑** changes the display name and admin note. Login names are part of password verification and remain fixed. **删除** invalidates the account, its browser sessions and all its device registrations. A new account with the same name starts empty.
+- **设备管理** lists all registered devices. Inspect a device, rename its Hub record or revoke its relay access. Revocation disconnects active relays. A valid account can register again. Device management does not grant access to another user's workbench.
+
 ## 用 hubctl 管理多个 Hub
 
 新版 Hub 二进制内置管理命令。部署包解压后运行 `./hub ctl --help`，也可以把二进制复制为 `hubctl` 来直接执行以下命令。单独使用 CLI 不需要升级远端 Hub。使用 Windows 版时在 PowerShell 中把 `hubctl` 换为 `.\hubctl.exe`。从源码构建可在 `apps/hub` 运行 `CGO_ENABLED=0 go build -o hubctl .`。
@@ -81,7 +95,7 @@ hubctl users list --data /var/lib/qingcode-hub
 hubctl users create alice --data /var/lib/qingcode-hub --host 203.0.113.10 --port 16003 --out ./private/alice.txt
 ```
 
-登录码只写到新文件，已有文件或同名账户均不会被覆盖。账户变更通常在 5 秒内生效。要停用用户并撤销其全部设备，执行 `hubctl users disable alice --data /var/lib/qingcode-hub --yes`。停用后重建同名用户无法恢复原有授权。服务器账户操作不读取本机选中的 Hub，不提供公网用户管理接口。
+登录码只写到新文件，已有文件或同名账户均不会被覆盖。账户变更通常在 5 秒内生效。要停用用户并撤销其全部设备，执行 `hubctl users disable alice --data /var/lib/qingcode-hub --yes`。停用后重建同名用户无法恢复原有授权。CLI 服务器账户操作不读取本机选中的 Hub。
 
 ## IP 直连部署
 
@@ -191,6 +205,7 @@ WantedBy=multi-user.target
 整个 `-data` 目录对应一个运行实例。备份该目录可保留 Hub 指纹、账号、授权及流量。敏感文件权限均为 `0600`。
 
 - `account.key` 保存管理员密钥。
+- `users/` stores member credential digests, optional password records and admin profiles (`<scope>.profile.json`). Include the whole directory in backups.
 - `tls.pem` 保存管理 TLS 证书和私钥。
 - `devices.json` 保存登记设备、设备密钥散列和累计流量。登记及撤销立即写盘。流量和最近在线时间每 5 秒及正常关停时写盘。强制停止可能丢失最后一次写盘以后的统计。
 

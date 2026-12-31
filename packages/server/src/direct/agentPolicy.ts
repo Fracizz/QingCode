@@ -3,7 +3,7 @@ import { isRecord } from '../agentV2'
 
 // 直连授权只开放 QingCode 的对话功能。新增 Agent 能力时一并审核此列表。
 const METHODS = new Set([
-  'thread/list', 'thread/start', 'thread/read', 'thread/resume', 'thread/turns/list', 'thread/items/list',
+  'qingcode/history/preview', 'thread/list', 'thread/start', 'thread/read', 'thread/resume', 'thread/turns/list', 'thread/items/list',
   'thread/name/set', 'thread/archive', 'thread/unarchive', 'thread/delete', 'thread/fork', 'thread/revert',
   'thread/unsubscribe', 'thread/compact/start',
   'turn/start', 'turn/steer', 'turn/interrupt',

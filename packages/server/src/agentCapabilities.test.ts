@@ -9,6 +9,7 @@ import type { AgentHost, AgentHostHub } from './agentHost'
 import { createPiHost } from './pi/host'
 
 const METHODS: Partial<Record<keyof AgentCapabilities, string>> = {
+  historyPreview: 'qingcode/history/preview',
   rateLimits: 'account/rateLimits/read',
   openCodeGoQuota: 'qingcode/pi/quota/read',
   rename: 'thread/name/set',
@@ -68,7 +69,7 @@ describe.each(['claude', 'pi'] as const)('%s 能力声明', (agent) => {
     const implemented = Object.fromEntries(Object.entries(METHODS).map(([capability, method]) =>
       [capability, codes.get(method) !== -32601]))
     const declared = Object.fromEntries(Object.keys(METHODS).map((capability) =>
-      [capability, AGENT_CAPABILITIES[agent][capability as keyof AgentCapabilities]]))
+      [capability, Boolean(AGENT_CAPABILITIES[agent][capability as keyof AgentCapabilities])]))
     expect(implemented).toEqual(declared)
   })
 })

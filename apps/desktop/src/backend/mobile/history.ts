@@ -30,6 +30,7 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
   let splitTurns = true
   let itemsUnsupported = false
   let oversizeCursor: unknown
+  let firstPage: ClientRequestMap['thread/turns/list']['result'] | undefined
   const oversize = () => new CodexRpcError('对话历史页超过手机响应上限', -32000, 'response_too_large')
   const call = async <M extends keyof ClientRequestMap>(method: M, params: ClientRequestMap[M]['params']) => {
     signal.throwIfAborted()
@@ -51,9 +52,9 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
     return response.result as ClientRequestMap[M]['result']
   }
   const readPage = async <M extends 'thread/turns/list' | 'thread/items/list'>(
-    method: M, params: ClientRequestMap[M]['params'], onLargeRow?: () => never,
+    method: M, params: ClientRequestMap[M]['params'], onLargeRow?: () => never, initial?: ClientRequestMap[M]['result'],
   ) => {
-    let result = await call(method, params)
+    let result = initial ?? await call(method, params)
     if (onLargeRow && result.data.length && jsonBytes(result.data[0]) > FIRST_PAGE_BYTES) onLargeRow()
     const keep = rowsWithinPage(result.data)
     // 游标由 Agent 生成，缩短一页时要按新的条数重读，不能在本地截断。
@@ -63,8 +64,17 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
   }
   const rpc: CodexRpcLike = {
     request: async <M extends keyof ClientRequestMap>(method: M, params: ClientRequestMap[M]['params']): Promise<ClientRequestMap[M]['result']> => {
+      if (method === 'thread/read' || method === 'thread/resume') {
+        const result = await call(method, params) as ClientRequestMap['thread/read' | 'thread/resume']['result']
+        const included = result.qingcodeHistoryPage
+        // Feed a bundled page through the same mobile byte limits and item fallback as a separate RPC.
+        firstPage = included && 'result' in included ? included.result : undefined
+        return (firstPage ? { ...result, qingcodeHistoryPage: undefined } : result) as ClientRequestMap[M]['result']
+      }
       if (method === 'thread/turns/list') {
         const page = params as ClientRequestMap['thread/turns/list']['params']
+        const initial = firstPage
+        firstPage = undefined
         const cursor = page.cursor ?? null
         const splittable = splitTurns && page.itemsView === 'full'
         // 共用逻辑遇到超限会逐次减半重试，已知最新一轮放不下时直接让它转到条目分页。
@@ -72,7 +82,7 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
         return await readPage('thread/turns/list', page, splittable ? () => {
           oversizeCursor = cursor
           throw oversize()
-        } : undefined) as ClientRequestMap[M]['result']
+        } : undefined, initial) as ClientRequestMap[M]['result']
       }
       if (method === 'thread/items/list') {
         const page = params as ClientRequestMap['thread/items/list']['params']
@@ -87,12 +97,13 @@ export async function openMobileHistory(address: MobileHistoryAddress, send: Sen
     },
   }
   const openHistory = async (historyMode: 'resume' | 'read') => {
+    const open = () => openThreadHistory(rpc, threadId, historyMode, current, 'short', { includeFirstPage: true })
     try {
-      return await openThreadHistory(rpc, threadId, historyMode, current)
+      return await open()
     } catch (err) {
       if (!itemsUnsupported || !splitTurns) throw err
       splitTurns = false
-      return openThreadHistory(rpc, threadId, historyMode, current)
+      return open()
     }
   }
   let result: Awaited<ReturnType<typeof openThreadHistory>>

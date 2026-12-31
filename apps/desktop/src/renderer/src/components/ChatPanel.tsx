@@ -47,7 +47,6 @@ import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { useBackgroundTasks } from './BackgroundTasksPanel'
 import { Composer } from './Composer'
-import { LoadingIcon } from './LoadingIcon'
 import { ChatServiceButton } from './LocalServiceButton'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
 import { FeedbackRow } from './FeedbackRow'
@@ -201,11 +200,14 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const queued = !!queueHead
   const compactionStarting = useCodex((s) => !!(chatKey && s.compacting[chatKey]))
   const compactionQueued = useCodex((s) => !!(chatKey && s.pendingSends[chatKey]?.some((item) => item.compact)))
-  const view = useVisibleChatState(chatKey, visible, (s) => sessionId ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
+  const hideStale = confirmingCurrentThread && openingThread.hideStale
+  const view = useVisibleChatState(chatKey, visible, (s) =>
+    sessionId && !hideStale ? s.sessions[sessionId]?.state.threads[visibleThreadId] : undefined)
+  const displayView = confirmingCurrentThread && openingThread.preview && !view?.items.length ? openingThread.preview : view
   const subagentLabel = useVisibleChatState(chatKey, visible, (s) =>
     subagentProgressLabel(sessionId ? s.sessions[sessionId]?.state.threads : undefined, currentThreadId))
   const preview = sendingMessage?.preview
-  const items: ItemView[] = useMemo(() => preview ? [...(view?.items ?? noItems), preview] : view?.items ?? noItems, [preview, view?.items])
+  const items: ItemView[] = useMemo(() => preview ? [...(displayView?.items ?? noItems), preview] : displayView?.items ?? noItems, [preview, displayView?.items])
   const revisionCaps = AGENT_CAPABILITIES[currentAgent]
   const { rewindFiles } = revisionCaps
   const messageChat = useMemo(() => currentTargetId && currentThreadId
@@ -231,7 +233,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const interrupted = !running && view?.activity === 'interrupted'
   const turnError = currentTurnError(view)
   const subagentEntries = useMemo(() => collectSubagents(items, currentThreadId ?? undefined), [items, currentThreadId])
-  const flow = useChatTimeline(items, view?.turns, running)
+  const flow = useChatTimeline(items, displayView?.turns, running)
   const errorEntryKey = currentTurnErrorEntryKey(view)
   const showCurrentError = (turnError || (running && view.retry)) && (!errorEntryKey || !flow.some((entry) => entry.key === errorEntryKey))
   const waitDeadline = quietTurnDeadline(currentAgent, view, visible && targetState === 'ready' && !!opened && !openError)
@@ -419,10 +421,8 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
             && <ChatServiceButton items={items} source={{ targetId: currentTargetId, cwd: currentCwd ?? '' }} size="auto" />}
           subagents={!showDeliveryCard && subagents && <ChatSubagents key={chatKey} {...subagents} />} />}
         cursor={view?.historyCursor} loadEarlier={() => loadEarlierHistory(() => {})} onJump={jumpToEntry}>
-      {openingThread && targetState === 'ready' && (
-        <div className="flex items-center gap-2 border-b border-qn-border px-6 py-2 text-ui-md text-qn-muted" role="status">
-          <LoadingIcon size={14} aria-hidden /> {t('正在加载对话历史…')}
-        </div>
+      {openingThread && targetState === 'ready' && !(confirmingCurrentThread && empty) && (
+        <div className="px-6 py-1 text-ui text-qn-muted" role="status">{t('正在加载对话历史…')}</div>
       )}
 
       <ChatReadingArea history={history} areaRef={messageArea} turns={currentThreadId ? flow : noFlow}
@@ -450,7 +450,16 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           />
         )}
         <MissingThreadNote />
-        {isDraft && empty ? (
+        {confirmingCurrentThread && empty ? (
+          <div className={cn('mx-auto w-full px-4 py-6', contentWidthClassName)} role="status">
+            {openingThread.excerpt && <p className="mb-5 line-clamp-3 whitespace-pre-wrap wrap-anywhere text-qn-muted">{openingThread.excerpt}</p>}
+            <div aria-hidden className="mb-3 space-y-2">
+              <div className="h-3 w-2/3 rounded bg-qn-border" />
+              <div className="h-3 w-1/2 rounded bg-qn-border" />
+            </div>
+            <span className="text-ui text-qn-muted">{t('正在加载对话历史…')}</span>
+          </div>
+        ) : isDraft && empty ? (
           <div className="flex flex-1 flex-col">
             {firstRun ?? <WelcomePane onConnect={onConnect} onAddTarget={onAddTarget} />}
           </div>

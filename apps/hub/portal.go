@@ -68,6 +68,11 @@ func (h *hub) dropPortalLocked(id string) {
 }
 
 func (h *hub) sweepPortalLocked() {
+	for id, expires := range h.adminSessions {
+		if h.closed || time.Now().After(expires) {
+			delete(h.adminSessions, id)
+		}
+	}
 	for id, s := range h.sessions {
 		if h.closed || time.Now().After(s.expires) || s.scope != "" && h.users[s.scope] == "" {
 			h.dropPortalLocked(id)
@@ -75,14 +80,21 @@ func (h *hub) sweepPortalLocked() {
 	}
 }
 
-func (h *hub) portal(w http.ResponseWriter, r *http.Request) {
-	path := r.URL.Path
+func (h *hub) validBrowserRequest(w http.ResponseWriter, r *http.Request) bool {
 	if !strings.EqualFold(r.Host, h.portalHost()) || r.TLS == nil || r.URL.IsAbs() {
 		http.NotFound(w, r)
-		return
+		return false
 	}
 	if (r.Method != http.MethodGet && r.Method != http.MethodHead || r.Header.Get("Origin") != "") && r.Header.Get("Origin") != "https://"+r.Host {
 		sendError(w, 403, "invalid origin")
+		return false
+	}
+	return true
+}
+
+func (h *hub) portal(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if !h.validBrowserRequest(w, r) {
 		return
 	}
 	if path == "/" || path == "/web" {

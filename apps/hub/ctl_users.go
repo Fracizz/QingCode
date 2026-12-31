@@ -6,7 +6,7 @@ import (
 	"sort"
 )
 
-// 只在服务所在主机管理用户，不向公网增加账户管理接口。
+// The CLI operates directly on the local Hub data directory.
 func listUsers(dir string) ([]string, error) {
 	members, err := readMembers(dir)
 	if err != nil {

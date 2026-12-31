@@ -411,7 +411,8 @@ export const ThreadRow = memo(function ThreadRow({
   const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), terminalSeen) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
-  const statusLabel = resuming ? t('正在启动终端对话') : openingChat ? t('正在打开对话') : sessionStatusLabels[status]
+  const showOpening = resuming || (openingChat && !current)
+  const statusLabel = resuming ? t('正在启动终端对话') : showOpening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
   const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))
@@ -631,10 +632,10 @@ export const ThreadRow = memo(function ThreadRow({
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
           >
-            <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
+            <ThreadStatusIcon status={showOpening ? 'opening' : status} label={statusLabel} />
             {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
-              label={<ThreadPreview workspace={git.info} thread={thread} status={opening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
+              label={<ThreadPreview workspace={git.info} thread={thread} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
               align="start"
               className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"

@@ -1897,9 +1897,9 @@ describe('手机网关 HTTPS 集成', () => {
         thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
       })
       expect(calls).toEqual([
-        { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true } },
+        { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true, qingcodeHistoryPageSize: 8 } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: 'newest', limit: 32, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       calls.length = 0
@@ -1909,9 +1909,9 @@ describe('手机网关 HTTPS 集成', () => {
         thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
       })
       expect(calls).toEqual([
-        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
+        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false, qingcodeHistoryPageSize: 8 } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)
@@ -1925,6 +1925,31 @@ describe('手机网关 HTTPS 集成', () => {
       handleCodexRequest = undefined
     }
   })
+
+  it.each(['codex', 'claude', 'pi'].flatMap(agent => ['open', 'read'].map(action => ({ agent, action }))))(
+    'mobile.history.$action uses a bundled $agent page without another target round trip', async ({ agent, action }) => {
+      const { token } = await deviceStore.add({ name: 'History', ip: '127.0.0.1', now })
+      const params = { targetId: 'local', agent, threadId: 'bundled' }
+      const calls: string[] = []
+      handleCodexRequest = ({ targetId, agent, msg }) => {
+        const { id, method } = msg as { id: string; method: string }
+        calls.push(method)
+        const result = {
+          thread: { id: params.threadId, status: { type: 'idle' }, turns: [] },
+          qingcodeHistoryPage: { result: { data: [{ id: 'last', items: [] }, { id: 'first', items: [] }], nextCursor: 'older' } },
+        }
+        router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, result } })
+      }
+      try {
+        const response = await requestJson('/rpc', 'POST', { method: `mobile.history.${action}`, params }, token)
+        expect(response.json()).toMatchObject({
+          resumed: action === 'open', thread: { turns: [{ id: 'first' }, { id: 'last' }] }, earlier: { turns: 'older' },
+        })
+        expect(calls).toEqual([action === 'open' ? 'thread/resume' : 'thread/read'])
+      } finally {
+        handleCodexRequest = undefined
+      }
+    })
 
   it('快速打开尚无历史的 Codex 对话后，手机可使用原对话发送', async () => {
     const { token } = await deviceStore.add({ name: '未保存对话测试手机', ip: '127.0.0.1', now })
@@ -2135,7 +2160,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
-  it('手机打开长对话时首页按大小缩短，超长的一轮改按条目读取，响应可压缩', async () => {
+  it.each([false, true])('手机打开长对话时首页按大小缩短，超长的一轮改按条目读取，响应可压缩 (bundled=%s)', async bundled => {
     const { token } = await deviceStore.add({ name: '长对话手机', ip: '127.0.0.1', now })
     const address = { targetId: 'local', agent: 'codex', threadId: 'long-thread' }
     const row = (id: string, kilobytes: number) => ({ id, type: 'agentMessage', text: '输出'.repeat(kilobytes * 171) })
@@ -2151,7 +2176,8 @@ describe('手机网关 HTTPS 集成', () => {
         : method === 'thread/items/list'
           ? itemsSupported ? { result: page([...turns[0]!.items].reverse().map((item) => ({ item }))) }
             : { error: { code: -32601, message: 'Method not found' } }
-          : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] } } }
+          : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] },
+              ...(bundled && { qingcodeHistoryPage: { result: { data: turns.slice(0, 8), nextCursor: null } } }) } }
       router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...reply } })
     }
     let compressedBytes = 0
@@ -2177,7 +2203,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect((await requestJson('/rpc', 'POST', stats, other.token)).json()).toEqual([])
       expect(recent.thread.turns.map(({ id }) => id)).toEqual(['turn-9', 'turn-10'])
       expect(recent.earlier).toEqual({ turns: 'after-2' })
-      expect(calls.map(({ limit }) => limit)).toEqual([32, 2])
+      expect(calls.map(({ limit }) => limit)).toEqual(bundled ? [2] : [8, 2])
 
       turns = [{ id: 'huge', items: Array.from({ length: 40 }, (_, index) => row(`i${index}`, 50)) }]
       const tail = await read()

@@ -10,7 +10,7 @@ import { MOCK_FP, MockNativePort } from './mock'
 import { toModelOptions } from './models'
 import { UNCONFIRMED_QUEUED_SEND } from './queuedSends'
 import { draftKey, parseConnections, serializeConnections } from './state'
-import { defaultAgentFor, displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
+import { defaultAgentFor, pendingConversation, displayedAccessMode, selectedAccessMode, selectedCompactionStarting, selectedQueuedSends, useApp } from './store'
 import { EventStreamController } from './transport'
 import type { AgentKind, ProbeResult, Project } from './types'
 import { openWorkspaceThread, showWorkspaceProject, startWorkspaceObserver, useWorkspace } from './workspace'
@@ -1937,6 +1937,9 @@ describe('模拟网关全链路', () => {
       })
       try {
         const openingThread = openWorkspaceThread(another, project)
+        expect(pendingConversation(state())).toMatchObject({
+          id: another.id, agent: another.agent, title: another.title, preview: another.preview, from: 'workspace',
+        })
         await vi.waitFor(() => expect(rpc).toHaveBeenCalledWith(conn, 'codex.send', expect.objectContaining({
           msg: expect.objectContaining({ method: 'thread/resume' }),
         })))
@@ -1947,6 +1950,7 @@ describe('模拟网关全链路', () => {
         useWorkspace.getState().setTab('sessions')
         releaseResume()
         await openingThread
+        expect(pendingConversation(state())).toBeUndefined()
         expect(pages).toEqual([])
       } finally {
         releaseResume()

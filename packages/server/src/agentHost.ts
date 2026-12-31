@@ -158,6 +158,7 @@ export const OVERSIZE_RESPONSE = {
   data: 'response_too_large',
 }
 const REPLAY_PAGE_BYTES = 512 * 1024
+const HISTORY_PREVIEW_BYTES = 64 * 1024
 
 /**
  * 一个 agent 独占一套 id 映射 / 回放缓冲 / 未决请求 / turn 计数。
@@ -341,6 +342,15 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         })
         return
       }
+      const historyPreview = method === 'qingcode/history/preview'
+      if (historyPreview && isAgentKind(this.eventName) && AGENT_CAPABILITIES[this.eventName].historyPreview === 'turnSummary') {
+        const threadId = isRecord(outgoing.params) ? outgoing.params.threadId : undefined
+        if (typeof threadId !== 'string' || !threadId) {
+          this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: { code: -32602, message: 'Invalid thread ID' } } })
+          return
+        }
+        outgoing = { method: 'thread/turns/list', params: { threadId, limit: 1, cursor: null, sortDirection: 'desc', itemsView: 'summary' } }
+      }
       let skipTranslation = false
       // A retry can opt out for just this submission. Never pass QingCode control fields to the Agent.
       if (method === 'turn/start' && isRecord(outgoing.params) && 'qingcodeSkipTranslation' in outgoing.params) {
@@ -375,7 +385,8 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         claimsThread: method === 'thread/start' || method === 'thread/fork' || method === 'thread/resume',
         submissionKey,
         remoteMethod: direct ? method : undefined,
-        historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
+        historyThreadId: outgoing.method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
+        historyPreview,
         firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
           ? { threadId, limit: historyPageSize, bytes: historyPageBytes } : undefined,
         historyPage: historyPage(outgoing, historyPageBytes),
@@ -500,6 +511,11 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
+      // Even a one-turn Codex summary can contain full image data. The regular page is already in flight.
+      if (forwarded.historyPreview && Buffer.byteLength(JSON.stringify(response)) > HISTORY_PREVIEW_BYTES) {
+        this.hub.send(forwarded.clientId, { t: 'codex.recv', seq: null, msg: { id: forwarded.originalId, error: OVERSIZE_RESPONSE } })
+        return
+      }
       if (forwarded.firstPage && this.requestFirstPage(forwarded, response)) return
       if (this.shrinkHistoryPage(forwarded, response)) return
       const { clientId, metadata } = forwarded

@@ -2092,6 +2092,58 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
   }
 })
 
+it('renders a cold Codex preview only while opening its own conversation', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previous = useCodex.getState()
+  const targets = useTargets.getState()
+  const transport = new BackendCodexTransport('local')
+  const rpc = new CodexRpc(transport)
+  const preview: ThreadView = {
+    id: 'cold', status: 'idle', pendingApprovals: [], activeTurnId: null,
+    items: [{ id: 'answer', kind: 'agent', text: 'Latest saved reply', streaming: false }],
+  }
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useTargets.setState({ states: { local: { id: 'local', state: 'ready' } } })
+    useCodex.setState({
+      currentTargetId: 'local', currentAgent: 'codex', currentCwd: '/work', currentThreadId: 'cold',
+      openingThread: { targetId: 'local', agent: 'codex', threadId: 'cold', excerpt: 'List excerpt' },
+    })
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    expect(host.textContent).toContain('List excerpt')
+    expect(host.textContent).not.toContain('对话暂无消息')
+    const session = sessionKey('local', 'codex')
+    await act(() => useCodex.setState(s => ({
+      openingThread: { ...s.openingThread!, hideStale: true },
+      sessions: { ...s.sessions, [session]: {
+        key: session, targetId: 'local', agent: 'codex', rpc, transport, state: { threads: { cold: preview } },
+        threadsAwaitingResume: new Set(), opened: false, openedConfig: null,
+        opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+      } },
+    })))
+    expect(host.textContent).not.toContain('Latest saved reply')
+    expect(host.textContent).toContain('List excerpt')
+    await act(() => useCodex.setState({ sessions: previous.sessions,
+      openingThread: { targetId: 'local', agent: 'codex', threadId: 'cold', preview },
+    }))
+    expect(host.textContent).not.toContain('List excerpt')
+    expect(host.textContent).toContain('Latest saved reply')
+    expect(host.textContent).toContain('正在加载对话历史')
+    await act(() => useCodex.setState({ currentThreadId: 'different' }))
+    expect(host.textContent).not.toContain('Latest saved reply')
+  } finally {
+    await act(() => root.unmount())
+    rpc.dispose()
+    transport.dispose()
+    host.remove()
+    useCodex.setState(previous, true)
+    useTargets.setState(targets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('后台会话和隐藏的主聊、侧聊收到增量时不重绘，恢复显示时追上最新正文', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AGENT_CAPABILITIES, COMPACT_INSTRUCTIONS_LIMIT, PI_SESSION_NOTICE_METHOD, PROJECT_TOOL_GUIDE_START, PROMPT_SUGGESTION_METHOD, type ServerMessage } from '@qn/protocol'
@@ -841,6 +841,33 @@ describe('PiHost（v2 JSON-RPC 外观）', () => {
     } finally {
       h.host.shutdown()
       vi.useRealTimers()
+    }
+  })
+
+  it('previews only the final pi branch reply without starting RPC or scanning past a rewind', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'qn-pi-preview-'))
+    const sessionFile = join(root, 'history.jsonl')
+    const threadId = 'fake-session'
+    const { host, sent, rpcOptions } = harness([{ meta: { id: threadId, cwd: '/work' }, sessionFile }])
+    const lines = [{ type: 'session', id: threadId }, { type: 'message', message: { role: 'user', content: 'x'.repeat(200_000) } },
+      { type: 'message', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'Saved reply' }] } }]
+    const preview = async (id: number, rows: unknown[]) => {
+      writeFileSync(sessionFile, rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+      host.handleClientMessage(1, { id, method: 'qingcode/history/preview', params: { threadId } })
+      await vi.waitFor(() => expect(responseFor(sent, id)).toBeDefined())
+      return responseFor(sent, id)?.result
+    }
+    try {
+      await host.open({})
+      host.handleClientMessage(1, { id: 1, method: 'thread/list', params: {} })
+      await vi.waitFor(() => expect(responseFor(sent, 1)).toBeDefined())
+      expect(await preview(2, lines)).toMatchObject({ data: [{ items: [{ text: 'Saved reply' }] }] })
+      expect(await preview(3, [...lines, { type: 'custom', customType: PI_REVERT_COMMAND }])).toEqual({ data: [] })
+      expect(await preview(4, [{ type: 'session', id: 'other' }, ...lines.slice(1)])).toEqual({ data: [] })
+      expect(rpcOptions).toHaveLength(0)
+    } finally {
+      host.shutdown()
+      rmSync(root, { recursive: true, force: true })
     }
   })
 

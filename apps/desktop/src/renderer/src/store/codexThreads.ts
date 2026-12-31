@@ -3,14 +3,14 @@ import { agentChatEnabled, createProgressTimeout } from '@qn/protocol'
 import {
   AGENT_CAPABILITIES, applyEarlierPlan, archiveThread, isActiveWriterError, isThreadHistoryMissing, isOversizeHistoryResponse, isThreadListTimeout, listThreads,
   loadRecentThreadHistory, openThreadHistory, prependThreadHistory, projectPathKey, readEarlierPlan,
-  readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
+  readHistoryPreview, readThreadHistoryPage, t, THREAD_LIST_PAGE_SIZE,
 } from '@qn/codex-client'
 import type { AgentKind, AppSettings } from '../../../shared/backendApi'
 import { on } from '../lib/backend'
 import { hasReadingPosition, rememberReadingPosition } from '../lib/chatReadingPositions'
 import { friendlyError } from '../lib/errors'
 import {
-  mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, toThreadSummaries, withLocalThreads,
+  mergeThreadSummaries, refreshThreadOrder, reuseThreadSummaries, threadKey, threadPreviewText, toThreadSummaries, withLocalThreads,
   type ThreadSummary,
 } from '../lib/threads'
 import { archivedThreadSummaries, isInactiveForArchive } from '../lib/threadPrefs'
@@ -21,7 +21,7 @@ import { chatTitle } from './chatTitle'
 import { useThreadPrefs } from './threadPrefs'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentSideKey, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
+  currentSideKey, currentThreads, isMainChat, isOpeningChat, noThreads, parentAddress, pendingSendKey, threadCwd, threadListKey, type ChatAddress, type CodexState,
   type CodexStore, type TargetSession, type ThreadChange,
 } from './codexState'
 import type { createCodexSessions } from './codexSessions'
@@ -184,7 +184,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
   }
   // 切走缓存预览后，有待发消息的对话仍要完成此次校验，再按目标返回的写入状态处理队列。
   const checkingCachedHistories = new Map<string, number>()
-  let cachedOpen: { chat: ChatAddress; previous: Pick<CodexState, 'currentThreadId' | 'currentAgent'> } | undefined
+  let pendingSelection: { chat: ChatAddress; previous: Pick<CodexState, 'currentThreadId' | 'currentAgent'> } | undefined
 
   const refreshThreadListsFor = (targetId: string, agent: AgentKind, threadId?: string, cwd?: string, deferred?: Set<string | null>) => {
     const state = get()
@@ -585,17 +585,25 @@ export function createCodexThreads({ get, set }: CodexStore, {
       const config = cached?.openedConfig
       const showCached = !!cached?.opened && !!config && config.directory === configDirFor(targetId, picked)
         && cached.state.threads[threadId]?.historyCursor !== undefined && loadedHistories.get(config)?.has(threadId)
+      // A list click can select the conversation before connecting to the target.
+      // Never display old messages from an unconfirmed session or configuration.
+      const listed = !options?.restoreReadingPosition
+        ? currentThreads(state).find(row => row.agent === picked && row.id === threadId) : undefined
+      const showNow = showCached || !!listed
+      const opening = listed && !showCached ? {
+        ...chat, excerpt: threadPreviewText(listed), hideStale: !!cached?.state.threads[threadId]?.items.length,
+      } : chat
       if (showCached) checkingCachedHistories.set(chatKey, token)
       else checkingCachedHistories.delete(chatKey)
       const isLatestCachedCheck = () => checkingCachedHistories.get(chatKey) === token
       const shouldLoad = () => isCurrent() || (isLatestCachedCheck() && !!get().pendingSends[chatKey]?.length)
-      const previous = cachedOpen && isMainChat(state, cachedOpen.chat)
-        ? cachedOpen.previous : { currentThreadId, currentAgent }
-      cachedOpen = showCached ? { chat, previous } : undefined
+      const previous = pendingSelection && isMainChat(state, pendingSelection.chat)
+        ? pendingSelection.previous : { currentThreadId, currentAgent }
+      pendingSelection = showNow ? { chat, previous } : undefined
       set({
         ...resetForNavigation(),
-        ...(showCached ? { currentThreadId: threadId, currentAgent: picked } : previous),
-        openingThread: chat, error: null, missingThread: null,
+        ...(showNow ? { currentThreadId: threadId, currentAgent: picked } : previous),
+        openingThread: opening, error: null, missingThread: null,
       })
       const timeout = new Error(t('打开对话超时，请检查目标连接后重试'))
       let stopWaiting: (() => void) | undefined
@@ -620,6 +628,17 @@ export function createCodexThreads({ get, set }: CodexStore, {
         // 同一连接上已有正文时只核对最近几轮，仍由 resume 确认写入权。早期内容仅在两页相接时复用。
         const refreshRecent = !!showCached && config === cached?.openedConfig && !!session.state.threads[threadId]?.items.length
         checkHistory = shouldRead
+        // Preview only on explicit navigation to a cold, idle conversation.
+        // Never merge the preview into session state, even if the resume fails.
+        if (config.historyPreview && !threadHasWork(chat) &&
+          !showCached && !session.state.threads[threadId]?.items.length &&
+          !historyRequests.has(chatKey) && listed?.previewAvailable) {
+          void readHistoryPreview(session.rpc, threadId).then(preview => {
+            if (!preview || !isCurrent() || !isSameSession() || get().openingThread !== opening ||
+              historyRequests.get(chatKey)?.check !== shouldRead || threadHasWork(chat) || get().sessions[key]?.state.threads[threadId]?.items.length) return
+            set({ openingThread: { ...opening, preview } })
+          }).catch(() => {}) // Preview failures never block resume.
+        }
         const { before, request } = resumeHistory(chatKey, session, threadId, refreshRecent, shouldRead)
         let result: Awaited<typeof request>
         try {
@@ -709,8 +728,8 @@ export function createCodexThreads({ get, set }: CodexStore, {
         if (current) {
           // 超时后同一个 RPC 还可能回来，先作废，再恢复原对话和可写状态。
           if (timedOut) ++openThreadToken
-          cachedOpen = undefined
-          set((latest) => ({ openingThread: null, ...(!confirmed && showCached && isMainChat(latest, chat) ? previous : {}) }))
+          pendingSelection = undefined
+          set((latest) => ({ openingThread: null, ...(!confirmed && showNow && isMainChat(latest, chat) ? previous : {}) }))
         }
         if ((current || latestCachedCheck) && confirmed && !writerConflict) void flushPending(chat)
       }
@@ -760,7 +779,7 @@ export function createCodexThreads({ get, set }: CodexStore, {
     threadNavigationToken: () => openThreadToken,
     invalidateThreadNavigation: () => {
       ++openThreadToken
-      cachedOpen = undefined
+      pendingSelection = undefined
     },
   }
 }

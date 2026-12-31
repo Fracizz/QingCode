@@ -6,7 +6,7 @@ import { isAgentKind } from '../agents'
 import { useDisplayTargets } from '../devices'
 import { useThreadFilterChoice, useThreadFilters, type ThreadFilter } from '../threadFilter'
 import { draftKey } from '../state'
-import { useApp, type AppState } from '../store'
+import { pendingConversation, useApp, type AppState } from '../store'
 import { sendKey } from '../store/chatState'
 import type { Project, Target } from '../types'
 import {
@@ -54,6 +54,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
   const narrowed = searching || !!filter
   const selectedId = localDraftId ? `draft:${localDraftId}` : threadId
   const selectedKey = selectedId && targetId && projectId ? workspaceThreadKey({ id: selectedId, targetId, projectId, agent }) : undefined
+  const selection = useApp(pendingConversation)
   const pendingOpen = useRef<{ task: Promise<boolean>; address: AppState['openingThread'] } | null>(null)
   const desktopDrafts = useMemo(() => Object.values(localDrafts)
     .filter((draft) => draft.desktopId === activeId && draft.fp === fingerprint), [localDrafts, activeId, fingerprint])
@@ -119,7 +120,9 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
     const state = useApp.getState()
     const pending = pendingOpen.current?.address
     // 等待电脑设置后会换成新的地址对象，按对话比较。
-    if (state.openingThread && pending && sendKey(state.openingThread) === sendKey(pending)) state.cancelPendingNavigation()
+    if (pendingConversation(state) || (state.openingThread && pending && sendKey(state.openingThread) === sendKey(pending))) {
+      state.cancelPendingNavigation()
+    }
     pendingOpen.current = null
     if (!sidebar) onClose()
   }
@@ -170,7 +173,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
             const expanded = narrowed || !preferences?.collapsedProjects?.includes(projectKey)
             return <SwitcherProjectGroup key={JSON.stringify([activeId, fingerprint, projectKey])} project={project}
               target={targets.find((target) => target.id === project.targetId)} threads={threads} searching={narrowed}
-              expanded={expanded} selectedKey={selectedKey}
+              expanded={expanded} selectedKey={selection ? workspaceThreadKey(selection) : selectedKey}
               onToggle={!narrowed && activeId ? () => toggleProjectCollapse(activeId, project) : undefined}
               onOpen={(thread) => void selectThread(thread, project)} />
           }) : <p className="my-6 text-center text-sm text-qn-muted">{searching ? t('没有匹配的对话。') : filter ? threadFilterEmpty[filter] : t('还没有对话。')}</p>}

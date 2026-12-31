@@ -269,7 +269,20 @@ export type AgentSession = {
 export type { SendMode }
 type DiscoveredThread = ThreadSummary & { targetId: string; projectId: string }
 
+export type ListedConversation = Pick<ThreadSummary, 'title' | 'preview' | 'agent' | 'id'> & {
+  projectId: string
+  targetId: string
+  from: Page
+}
+
+// Show the selected row immediately. Keep the confirmed chat, draft and return route intact until history arrives.
+export function pendingConversation(state: AppState): ListedConversation | undefined {
+  const opening = state.openingThread
+  return opening?.desktopId === state.activeId && opening?.listed?.from === state.page ? opening.listed : undefined
+}
+
 type WorkspaceProject = {
+  listed?: Pick<ThreadSummary, 'title' | 'preview'>
   project: Project
   projects: Project[]
   threads: ThreadSummary[]
@@ -319,7 +332,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   cachedConversation: (SendAddress & Omit<CachedHistory, 'thread'>) | null
   selectedLocalDraftId: string | null
   localDrafts: Record<string, LocalConversationDraft>
-  openingThread: SendAddress | null
+  openingThread: (SendAddress & { listed?: ListedConversation }) | null
   /** 当前对话（或待建会话）所属 Agent。 */
   selectedAgent: AgentKind
   sessions: Record<string, AgentSession>
@@ -570,7 +583,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
   let cancelHistoryRetry: (() => void) | undefined
-  const beginNavigation = (openingThread: SendAddress | null = null): number => {
+  const beginNavigation = (openingThread: AppState['openingThread'] = null): number => {
     cancelHistoryRetry?.()
     flushDrafts()
     const navigation = ++navigationEpoch
@@ -2798,10 +2811,13 @@ export const useApp = create<AppState>((set, get, api) => {
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const refreshingCache = refreshing && isCachedAddress(source, openingThread)
       const needsHistory = () => !refreshingCache || isCachedAddress(get(), openingThread)
-      const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
+      const pending = !restoring && !refreshing && !attempt && workspace?.listed
+        ? { ...openingThread, listed: { ...workspace.listed, agent: picked, id, targetId, projectId: workspace.project.id, from: source.page } }
+        : openingThread
+      const navigation = beginNavigation(hasFreshHistory ? null : pending)
       if (!restoring) desktopConnection.clearRestore()
       const isCurrent = () => navigation === navigationEpoch && needsHistory()
-        && get().openingThread === openingThread && get().page === source.page
+        && get().openingThread === pending && get().page === source.page
       const shouldLoad = () => isCurrent() && !get().needsRepair[conn.id] && !archived()
       const showConversation = () => {
         if (refreshing) {
@@ -3002,7 +3018,7 @@ export const useApp = create<AppState>((set, get, api) => {
         return false
       } finally {
         clearTimeout(timer)
-        if (get().openingThread === openingThread) set({ openingThread: null })
+        if (get().openingThread === pending) set({ openingThread: null })
       }
     },
 

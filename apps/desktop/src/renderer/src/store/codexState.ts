@@ -24,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
+  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; historyPreview?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -349,7 +349,7 @@ export type CodexState = {
   setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void
   openThread: (threadId: string, agent?: AgentKind, options?: { restoreReadingPosition?: boolean }) => Promise<void>
   loadEarlierHistory: (beforeApply: () => void, sideKey?: string) => Promise<void>
-  openingThread: ChatAddress | null
+  openingThread: (ChatAddress & { excerpt?: string; hideStale?: boolean; preview?: ConversationState['threads'][string] }) | null
   /** Codex 找不到历史、无法打开的对话；主区显示横幅，提供归档、重试和新建对话。 */
   missingThread: MissingThread | null
   /** 归档无法打开的对话；目标机也找不到它时改为本机归档。 */

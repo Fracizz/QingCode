@@ -57,6 +57,7 @@ async function refresh() {
   if (!data) return
   byId('login').hidden = true
   byId('chooser').hidden = false
+  byId('admin').hidden = data.account !== ''
   byId('identity').textContent = (data.account || '管理员') + ' · ' + data.devices.length + ' 台电脑'
   const list = byId('devices')
   list.replaceChildren()
@@ -84,6 +85,7 @@ async function refresh() {
 
 byId('desktop').onclick = () => setView(true)
 byId('mobile').onclick = () => setView(false)
+byId('admin').onclick = () => location.assign('/admin/')
 byId('refresh').onclick = () => run(refresh)
 byId('logout').onclick = () => run(async () => {
   await api('logout', {})

@@ -94,6 +94,8 @@ func readMembers(dataDir string) (map[string]string, error) {
 }
 
 func (h *hub) reloadMembers() error {
+	h.membersMu.Lock()
+	defer h.membersMu.Unlock()
 	users, err := readMembers(h.cfg.data)
 	if err != nil {
 		return err
@@ -103,15 +105,19 @@ func (h *hub) reloadMembers() error {
 	defer h.mu.Unlock()
 	h.users = users
 	h.passwords = passwords
+	h.sweepMembersLocked()
+	return nil
+}
+
+func (h *hub) sweepMembersLocked() {
 	h.sweepPortalLocked()
 	for _, d := range h.devices {
-		if d.Scope != "" && users[d.Scope] == "" {
+		if d.Scope != "" && h.users[d.Scope] == "" {
 			delete(h.devices, d.ID)
 			h.disconnectLocked(d)
 			h.dirty = true
 		}
 	}
-	return nil
 }
 
 func (h *hub) accountScope(auth [32]byte) (string, bool) {

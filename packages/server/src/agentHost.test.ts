@@ -32,6 +32,20 @@ const resume = { id: 7, method: 'thread/resume', params: { threadId: 'a', exclud
 const read = { id: 7, method: 'thread/read', params: { threadId: 'b', includeTurns: false } }
 const metadata = { thread: { id: 'a', turns: [] }, model: 'saved', turnsBackwardsCursor: 'latest' }
 
+it('requests one Codex summary and drops oversized previews without affecting the regular page', () => {
+  const { host, replies } = harness()
+  host.handleClientMessage(1, { id: 1, method: 'qingcode/history/preview', params: { threadId: 'a', limit: 99 } }, true)
+  expect(host.sent[0]).toEqual({ id: expect.any(String), method: 'thread/turns/list',
+    params: { threadId: 'a', cursor: null, limit: 1, sortDirection: 'desc', itemsView: 'summary' } })
+  const result = { data: [{ id: 'last', items: [{ type: 'agentMessage', text: '中'.repeat(23000) }] }] }
+  host.receive({ id: host.sent[0]!.id, result })
+  expect(replies[0]).toEqual({ clientId: 1, msg: { id: 1, error: OVERSIZE_RESPONSE } })
+  host.handleClientMessage(1, resume, true, 8)
+  host.receive({ id: host.sent[1]!.id, result: metadata })
+  host.receive({ id: host.sent[2]!.id, result })
+  expect(replies[1]).toMatchObject({ msg: { result: { qingcodeHistoryPage: { result } } } })
+})
+
 it.each(['codex', 'claude', 'pi'])('%s 同一请求带回原游标的历史首页，保留元数据与轮次装饰', (agent) => {
   const { host, replies, broadcastRecv } = harness(agent)
   const tokenUsage = { total: { totalTokens: 42 } }

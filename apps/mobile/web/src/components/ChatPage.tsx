@@ -28,7 +28,7 @@ import type { MobileServerRequest } from '@qn/codex-client'
 import { prefsFor, resolveSelection } from '../models'
 import { useMobilePreferences } from '../mobilePreferences'
 import { queuedInput } from '../queuedSends'
-import { chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
+import { pendingConversation, chatPathUntrusted, currentCwd, displayedAccessMode, selectedAccessMode, selectedAccessPreference, selectedCompactionBlockedReason, selectedCompactionStarting, selectedPlanReturn, selectedQueuedSends, useApp } from '../store'
 import { activeConnection, sameDraftProject, selectedLocalDraftProjectTrusted, selectedSendAddress, sendKey } from '../store/chatState'
 import { chatTimeline, replyProgressLabel } from '../chatGroups'
 import { draftKey, friendlyError } from '../state'
@@ -57,6 +57,7 @@ import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
 import { LimitContinuation } from './LimitContinuation'
 import { SessionSwitcher } from './SessionSwitcher'
+import { OpeningConversation } from './OpeningConversation'
 import { skillsKey, useSkills } from '../skills'
 import { planLabel, StatusDock, type DockSheet } from './StatusDock'
 import { Button, Dialog, DialogHost, Note, SheetAction } from './ui'
@@ -97,7 +98,8 @@ export function ChatPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   // 在切换列表里直接创建分支时，新对话也要露出来。
   const threadId = useApp((s) => s.selectedThreadId)
-  useEffect(() => setDrawerOpen(false), [threadId])
+  const selection = useApp(pendingConversation)
+  useEffect(() => setDrawerOpen(false), [threadId, selection])
   const layout = useRef<HTMLDivElement>(null)
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const closeDrawer = () => setDrawerOpen(false)
@@ -110,11 +112,12 @@ export function ChatPage() {
   return (
     <div ref={layout} className="qn-chat-layout" data-wide={wide}
       style={wide ? { '--qn-chat-sidebar-width': `${sidebarWidth}px` } as CSSProperties : undefined}>
-      {(wide || drawerOpen) && <SessionSwitcher key={activeId} sidebar={wide} onClose={closeDrawer} />}
+      {(wide || (drawerOpen && !selection)) && <SessionSwitcher key={activeId} sidebar={wide} onClose={closeDrawer} />}
       {wide && <ChatSidebarResizeHandle layout={layout} width={sidebarWidth} />}
       <div ref={wide ? setHost : undefined} className="qn-chat-main">
         <DialogHost value={wide ? host : null}>
-          <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />
+          {selection ? <OpeningConversation selection={selection} />
+            : <ChatConversation wide={wide} drawerOpen={drawerOpen} switchSession={switchSession} />}
         </DialogHost>
       </div>
     </div>

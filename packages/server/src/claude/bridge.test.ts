@@ -13,6 +13,7 @@ import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, ty
 import type { Json } from '../agentV2'
 import { ProjectExtraDirs } from '../projectDirs'
 import { UnfinishedTurns } from '../unfinishedTurns'
+import { ClaudeHistoryCutStore } from './historyCut'
 import type { ClaudeAgentsSkills } from './agentsSkills'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
@@ -443,6 +444,39 @@ it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名�
   } finally {
     h.bridge.shutdown()
     restarted.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('previews the last main Claude reply without reading the entire SDK session or crossing a rollback', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-preview-'))
+  const sessionId = '00000000-0000-4000-8000-0000000000aa'
+  const project = path.join(root, 'projects', '-work')
+  const file = path.join(project, sessionId + '.jsonl')
+  const messages = vi.fn(async () => [])
+  const h = harness({ stateDir: root, listSessions: async () => [{ sessionId, cwd: '/work', summary: 'Test' }], getSessionMessages: messages })
+  const reply = { sessionId, type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn',
+    content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'Saved answer' }] } }
+  const preview = async (id: string, text: string) => {
+    writeFileSync(file, text)
+    request(h, id, 'qingcode/history/preview', { threadId: sessionId })
+    return (await response(h, id)).result
+  }
+  try {
+    mkdirSync(project, { recursive: true })
+    await h.bridge.open({ claudeConfigDir: root })
+    request(h, 'list', 'thread/list', {})
+    await response(h, 'list')
+    const text = JSON.stringify(reply)
+    expect(await preview('ok', text)).toMatchObject({ data: [{ items: [{ text: 'Saved answer' }] }] })
+    expect(await preview('partial', text + '\n{')).toEqual({ data: [] })
+    expect(await preview('side', JSON.stringify({ ...reply, isSidechain: true }))).toEqual({ data: [] })
+    new ClaudeHistoryCutStore(root).write(sessionId, root, { beforeId: 'later', keepThroughId: 'earlier' })
+    expect(await preview('cut', text)).toEqual({ data: [] })
+    expect(messages).not.toHaveBeenCalled()
+    expect(h.queries).toHaveLength(0)
+  } finally {
+    h.bridge.shutdown()
     rmSync(root, { recursive: true, force: true })
   }
 })

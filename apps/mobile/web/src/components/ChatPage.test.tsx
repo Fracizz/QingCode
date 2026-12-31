@@ -41,6 +41,33 @@ function stubDialogs() {
   }
 }
 
+it.each(['codex', 'claude', 'pi'] as const)('shows the selected %s conversation immediately and lets Back cancel the load', async agent => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useApp.setState({
+      page: 'chat', activeId: 'device', selectedTargetId: 'local', selectedThreadId: 'old', draftText: 'Old draft',
+      openingThread: { desktopId: 'device', targetId: 'local', agent, threadId: 'new',
+        listed: { id: 'new', title: 'New chat', preview: 'Saved excerpt', from: 'chat', agent, projectId: 'work', targetId: 'local' } },
+    })
+    await act(() => root.render(<ChatPage />))
+    expect(host.querySelector('header')?.textContent).toContain('New chat')
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Saved excerpt')
+    expect(host.querySelector('textarea')).toBeNull()
+    await act(() => { expect(closeTopSheet()).toBe(true) })
+    expect(useApp.getState()).toMatchObject({ selectedThreadId: 'old', openingThread: null, draftText: 'Old draft' })
+    expect(host.textContent).not.toContain('Saved excerpt')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显示，点开可选择不同任务', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
