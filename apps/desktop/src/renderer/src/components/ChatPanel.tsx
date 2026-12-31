@@ -183,10 +183,10 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const resolvePreviewUrl = useCallback((url: string) => resolveRemotePreviewUrl(previewTargetId ?? '', url), [previewTargetId])
   // 只订阅当前会话里用到的字段：订阅整个 sessions 时，后台会话的每个流式增量也会让对话区整体重渲染。
   const sessionId = currentTargetId ? sessionKey(currentTargetId, currentAgent) : null
-  const { opening, opened, openError, directory, rpc, approvalSubmissions } = useCodex(useShallow((s) => {
+  const { opening, opened, threadRecovery, openError, directory, rpc, approvalSubmissions } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
     return {
-      opening: session?.opening, opened: session?.opened, openError: session?.openError,
+      opening: session?.opening, opened: session?.opened, threadRecovery: session?.openedConfig?.threadRecovery, openError: session?.openError,
       directory: session?.openedConfig?.directory, rpc: session?.rpc, approvalSubmissions: session?.approvalSubmissions,
     }
   }))
@@ -471,7 +471,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           <ChatHistoryWindow history={history} disabled={confirmingCurrentThread} latest={<>
             {interrupted && !currentStopKey && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              onRetry={waitDeadline && messageChat && activeTurnId && !sending && !confirmingCurrentThread && quietRetryAvailable(view)
+              onRetry={threadRecovery && waitDeadline && messageChat && activeTurnId && !sending && !confirmingCurrentThread && quietRetryAvailable(view)
                 ? mode => void useCodex.getState().retryQuietTurn(messageChat, activeTurnId, mode) : undefined}
               subagentLabel={running ? undefined : subagentLabel} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}

@@ -106,9 +106,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
 
   // 只订阅侧聊所在会话里用到的字段，其他会话和无关字段的流式增量不触发重渲染。
   const sessionId = sideOpen && sideTargetId && sideAgent ? sessionKey(sideTargetId, sideAgent) : null
-  const { opened, openError, rpc, directory, approvalSubmissions, temporaryForkAvailable } = useCodex(useShallow((s) => {
+  const { opened, threadRecovery, openError, rpc, directory, approvalSubmissions, temporaryForkAvailable } = useCodex(useShallow((s) => {
     const session = sessionId ? s.sessions[sessionId] : undefined
-    return { opened: session?.opened, openError: session?.openError, rpc: session?.rpc, directory: session?.openedConfig?.directory,
+    return { opened: session?.opened, threadRecovery: session?.openedConfig?.threadRecovery, openError: session?.openError, rpc: session?.rpc, directory: session?.openedConfig?.directory,
       approvalSubmissions: session?.approvalSubmissions, temporaryForkAvailable: !!sideAgent && supportsTemporarySideFork(sideAgent, session) }
   }))
   const chat = useMemo(() => sideTargetId && sideAgent && sideThreadId
@@ -385,7 +385,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <ChatHistoryWindow history={history} latest={<>
             {interrupted && !latestStoppedEntryKey(timeline, view?.turns) && <TurnStopped durationMs={null} />}
             {showProgress && <TurnProgress activity={running ? view.activity : undefined}
-              onRetry={waitDeadline && side.forked && chat && activeTurn && !sendPending && !side.ending && !side.expired && quietRetryAvailable(view)
+              onRetry={threadRecovery && waitDeadline && side.forked && chat && activeTurn && !sendPending && !side.ending && !side.expired && quietRetryAvailable(view)
                 ? mode => void useCodex.getState().retryQuietTurn(chat, activeTurn.id, mode, ownerKey) : undefined}
               subagentLabel={running ? undefined : subagentLabel} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}

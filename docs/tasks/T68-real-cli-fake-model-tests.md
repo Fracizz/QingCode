@@ -51,3 +51,9 @@ QN_REAL_CLI=1 QN_SCENARIO=terminal QN_REPEAT=10 unshare -Urnpf --mount-proc --ki
 - `paused codex` 在 10 次独立隔离运行中均拒绝合并提交、新版和旧版快捷键的分帧提交，假服务均无新增请求。另测向下再回车和按数字 2，选择 Leave paused 后重新发送的新提问各送达一次。Codex 0.180.0 [启动时预取公告](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/lib.rs#L1249)，[请求地址](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/tui/src/tooltips.rs#L235-L242) 指向 raw.githubusercontent.com。关闭更新检查后仍有尝试，回环代理已拒绝，`paused` 与 `terminal` 两项的外连断言仍失败。
 - `terminal claude` 在临时配置目录预置空测试项目的引导状态，使用回环服务的占位值，禁用插件市场自动安装及[后台标题生成](https://code.claude.com/docs/en/env-vars#claude-code-disable-terminal-title)。同时识别版本和输入框上下分隔线，避免把选择菜单当作输入框。Claude Code 2.1.358 在 Linux 连续 10 次各收到一次提问，未记录外连。
 - 尚未完成 Windows 隔离环境与三种 CLI 的交叉验收。测试机的真实配置和账号不能用作夹具，不在正常工作机上更改网卡配置。
+
+## Codex thread recovery
+
+In an isolated loopback-only environment, run `QN_REAL_CLI=1 QN_SCENARIO=recover node packages/server/test/real-cli.mjs codex`. The fixture delays the first response, interrupts that specific turn, and checks that recovery sends no user input. It then submits one retry, changes the model and verifies that the same thread retains history.
+
+QingCode sets `thread_unload_delay_secs = 0` on its persistent thread opens. After the last subscription ends, Codex can release the writer immediately. This can discard transient MCP state when its last connection closes. Reconnection waits for `thread/closed` or an explicit `notLoaded` result, then uses `thread/resume` with the original ID. A branch retry only interrupts the source and opens a new persistent fork. The mock model cannot establish the cause of latency on a live provider.

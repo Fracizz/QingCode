@@ -43,6 +43,11 @@ type StartingTurn = {
   completed: Set<string>
   suggestion?: ReturnType<CodexPromptSuggestions['begin']>
 }
+type ThreadRecovery = {
+  turnId?: string
+  stopped?: (interrupted: boolean) => void
+  closed?: (closed: boolean) => void
+}
 type PendingInterrupt = { threadId: string; turnId: string; ids: string[]; timer: NodeJS.Timeout }
 const INTERRUPT_TIMEOUT_MS = 10_000
 type ManagedRequest = { resolve(result: unknown): void; reject(error: Error): void; timer: NodeJS.Timeout }
@@ -125,11 +130,7 @@ export class CodexHost extends JsonRpcAgentHost {
   private readonly recentUpgrade?: () => boolean
   private readonly startingTurns = new Map<string, StartingTurn>()
   private readonly acknowledgedTurns = new Map<string, unknown>()
-  private readonly recovering = new Map<string, {
-    turnId?: string
-    stopped?: (interrupted: boolean) => void
-    closed?: (closed: boolean) => void
-  }>()
+  private readonly recovering = new Map<string, ThreadRecovery>()
   private readonly pendingInterrupts = new Map<string, PendingInterrupt>()
   private readonly threadAccess = new Map<string, AccessSettings>()
   private readonly managedAccess = new Set<string>()
@@ -229,7 +230,7 @@ export class CodexHost extends JsonRpcAgentHost {
   get hasPrivateSessions() { return this.ephemeralThreads.size > 0 }
 
   async releaseThread(id: string) {
-    if (!this.canReleaseThread(id) || this.ephemeralThreads.has(id) || this.activeGoals.has(id) ||
+    if (this.recovering.has(id) || !this.canReleaseThread(id) || this.ephemeralThreads.has(id) || this.activeGoals.has(id) ||
         [...this.startingTurns.values()].some(t => t.threadId === id) ||
         [...this.acknowledgedTurns.values()].includes(id) ||
         this.terminals.snapshot().params.threads.some(t => t.threadId === id)) return false
@@ -244,7 +245,7 @@ export class CodexHost extends JsonRpcAgentHost {
   }
 
   get hasPendingTurns(): boolean {
-    return this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
+    return this.recovering.size > 0 || this.startingTurns.size > 0 || this.acknowledgedTurns.size > 0
   }
 
   get promptSuggestionsAvailable(): boolean {
@@ -903,7 +904,7 @@ export class CodexHost extends JsonRpcAgentHost {
     const protectedThread = () => this.ephemeralThreads.has(threadId) || this.activeGoals.has(threadId) ||
       this.terminals.snapshot().params.threads.some(t => t.threadId === threadId)
     if (protectedThread()) return turnId ? fail('当前对话无法重连，请检查后台任务') : success(false)
-    const recovery: { turnId?: string; stopped?: (ok: boolean) => void; closed?: (ok: boolean) => void } = { turnId }
+    const recovery: ThreadRecovery = { turnId }
     this.recovering.set(threadId, recovery)
     let timer: NodeJS.Timeout | undefined
     const wait = (event: 'stopped' | 'closed') => new Promise<boolean>(resolve => {
@@ -924,9 +925,9 @@ export class CodexHost extends JsonRpcAgentHost {
       if (params.mode === 'fork') return success(false)
       const unloaded = wait('closed')
       const reply = asRecord(await this.requestManaged('thread/unsubscribe', { threadId }, 5000))
-      if (reply?.status !== 'notLoaded' && (reply?.status !== 'unsubscribed' || !await unloaded)) {
-        return fail('未确认对话已关闭，请重新打开对话')
-      }
+      // Even if an older runtime retains the writer, restore the subscription.
+      // An unconfirmed unload can never authorize replaying a previous message.
+      const confirmed = reply?.status === 'notLoaded' || (reply?.status === 'unsubscribed' && await unloaded)
       closed = true
       if (child !== this.child) throw new Error()
       const result = asRecord(await this.requestManaged('thread/resume', {
@@ -938,7 +939,8 @@ export class CodexHost extends JsonRpcAgentHost {
       this.readThreadAccess(result)
       closed = false
       if (asRecord(thread.status)?.type === 'active') return fail('当前轮次已变化，请核对对话后再试')
-      success(true)
+      if (!confirmed && turnId) return fail('未确认对话已关闭，请重新打开对话')
+      success(confirmed)
     } catch (error) {
       if (closed) this.emit({ method: 'thread/closed', params: { threadId } })
       if (!turnId && !closed && error instanceof AgentHostError && error.code === 'agent_method_unsupported') return success(false)

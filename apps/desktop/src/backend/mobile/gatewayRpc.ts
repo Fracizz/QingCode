@@ -443,6 +443,11 @@ export class MobileRpc {
         return sendJson(res, 200, result.filter((item) => !(isRecord(item) && item.hidden === true)))
       }
       if (method === 'server.req' && isRecord(params) && isRecord(result)) {
+        // Clients need support from both the target and this gateway's Agent allowlist.
+        if ((params.method === 'codex.open' && isRecord(result.capabilities) && result.capabilities.threadRecovery === true) ||
+            (params.method === 'codex.status' && result.threadRecovery === true)) {
+          result.mobileThreadRecovery = true
+        }
         if (params.method === 'codex.status' && isRecord(result.notifications)) {
           return sendJson(res, 200, { ...result, guardedNotifications: true })
         }

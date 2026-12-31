@@ -17,6 +17,10 @@ function supportsMobileAccess(result: unknown): boolean {
   return isRecord(result) && result.mobileAccessModes === true
 }
 
+function supportsThreadRecovery(opened: unknown): boolean {
+  return isRecord(opened) && opened.mobileThreadRecovery === true
+}
+
 function backgroundTaskCapability(opened: unknown): boolean | undefined {
   const capability = isRecord(opened) && isRecord(opened.capabilities) ? opened.capabilities.backgroundTasks : undefined
   return typeof capability === 'boolean' ? capability : undefined
@@ -262,6 +266,7 @@ export function createAgentSessions({
             ...current,
             opened: true,
             accessSupported: supportsMobileAccess(result) || undefined,
+            threadRecovery: supportsThreadRecovery(status),
             backgroundTasksSupported: typeof status.backgroundTasks === 'boolean' ? status.backgroundTasks : undefined,
             openError: null,
             lastSeq: attached.lastSeq,
@@ -384,6 +389,7 @@ export function createAgentSessions({
             ...value,
             opened: true,
             claudeSdk, accessSupported,
+            threadRecovery: supportsThreadRecovery(opened),
             backgroundTasksSupported: backgroundTaskCapability(opened),
             opening: false,
             openError: null,
@@ -524,6 +530,7 @@ export function createAgentSessions({
       const previousCursor = session.transport.getLastSeq()
       let cursor = previousCursor
       let accessSupported = session.accessSupported
+      let threadRecovery = session.threadRecovery
       let backgroundTasksSupported = session.backgroundTasksSupported
       const claudeSdk = sdkSelected(session.targetId, session.agent)
       const openAgent = () => serverRpc(conn, { targetId: session.targetId, method: 'codex.open', params: { agent: session.agent } })
@@ -535,6 +542,7 @@ export function createAgentSessions({
           // 避免把同一目标的全部旧事件重放一次，拖慢弱网下的重连。
           cursor ??= openSeq(opened)
           accessSupported = supportsMobileAccess(opened)
+          threadRecovery = supportsThreadRecovery(opened)
           backgroundTasksSupported = backgroundTaskCapability(opened)
           session.resumedCodexThreads.clear()
         }
@@ -560,12 +568,14 @@ export function createAgentSessions({
         clearPendingApprovals(session)
         if (session.opened) {
           accessSupported = undefined
+          threadRecovery = undefined
           backgroundTasksSupported = undefined
         }
         // 接回用户操作的 Agent 时才主动启动重启后尚未恢复的进程。
         if (session.opened && canReconnectTarget()) {
           const opened = await openAgent()
           accessSupported = supportsMobileAccess(opened)
+          threadRecovery = supportsThreadRecovery(opened)
           backgroundTasksSupported = backgroundTaskCapability(opened)
           if (!isCurrent()) return
         }
@@ -580,7 +590,7 @@ export function createAgentSessions({
         ...value,
         opened: true,
         claudeSdk, accessSupported: supportsMobileAccess(attached) || accessSupported,
-        backgroundTasksSupported,
+        threadRecovery, backgroundTasksSupported,
         openError: null,
         openErrorCode: undefined,
         lastSeq: restarted ? info.lastSeq : maxSeq(value.lastSeq, info.lastSeq),

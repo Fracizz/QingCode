@@ -67,22 +67,22 @@ export function TurnProgress({ activity, subagentLabel, waitDeadline, stalled, c
   const runningCommand = message === undefined ? command : undefined
   return (
     <>
-    <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
-      <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
-      {/* 只播报阶段变化，命令和每秒跳动的用时不进读屏。 */}
-      <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
-        {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
-      </span>
-      {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
-        data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
-      {since !== undefined && !paused && <TurnElapsed since={since} />}
-    </div>
-    {waiting && onRetry && !paused && <div className="ml-6 flex flex-wrap gap-2 text-ui-sm">
-      <button type="button" className="qn-button-subtle qn-button-sm"
-        onClick={() => onRetry('retry')}>{t('重新连接并重试')}</button>
-      <button type="button" className="qn-button-subtle qn-button-sm"
-        onClick={() => onRetry('fork')}>{t('创建分支重试')}</button>
-    </div>}
+      <div className="qn-message-activity @container flex min-w-0 items-start gap-2 text-ui leading-6 text-qn-muted">
+        <span aria-hidden="true" className="inline-flex h-[1lh] shrink-0 items-center"><ThinkingIndicator paused={paused} /></span>
+        {/* 只播报阶段变化，命令和每秒跳动的用时不进读屏。 */}
+        <span role="status" className={runningCommand ? 'shrink-0' : 'min-w-0 whitespace-pre-wrap wrap-anywhere'}>
+          {runningCommand ? t('正在运行') : translateMessage(message ?? t('正在处理…'))}
+        </span>
+        {runningCommand && <code className="min-w-0 truncate font-mono text-ui-sm text-qn-text/90" data-qn-tip={runningCommand}
+          data-qn-tip-align="start" data-qn-tip-size="compact">{runningCommand}</code>}
+        {since !== undefined && !paused && <TurnElapsed since={since} />}
+      </div>
+      {waiting && onRetry && !paused && <div className="ml-6 flex flex-wrap gap-2 text-ui-sm">
+        <button type="button" className="qn-button-subtle qn-button-sm"
+          onClick={() => onRetry('retry')}>{t('重新连接并重试')}</button>
+        <button type="button" className="qn-button-subtle qn-button-sm"
+          onClick={() => onRetry('fork')}>{t('创建分支重试')}</button>
+      </div>}
     </>
   )
 }

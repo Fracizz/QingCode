@@ -71,6 +71,8 @@ export type AgentCapabilities = {
   mcpReload: boolean
   /** 发布版可能在请求失败后静默等待首轮重试。 */
   silentFirstRetry: boolean
+  /** The target can reconnect a persistent thread and stop an exact quiet turn. */
+  threadRecovery?: true
   /** 默认支持结构化对话（主聊、侧聊、对话页）。 */
   chat: boolean
   /** 支持 SDK 结构化对话。未保存偏好时默认使用，用户可按目标改用终端或终端聊天。 */
@@ -136,7 +138,7 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
     worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, historyPreview: 'turnSummary', promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true, accountScope: 'target',
-    messageTranslation: true, sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
+    messageTranslation: true, sideChatFork: 'temporary', silentFirstRetry: true, threadRecovery: true, chat: true, terminalMode: true,
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,

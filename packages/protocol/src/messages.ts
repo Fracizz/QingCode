@@ -205,7 +205,7 @@ export interface ServerMethods extends TranslationRequest, PreviewMethods, Works
       agent?: AgentKind; chatActivity?: 'structured' | 'all'; notifications?: true
       notificationQuestion?: { threadId: string; id: string }
     }
-    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean; chatActive?: boolean; notifications?: NotificationSnapshot }
+    result: { running: boolean; pid?: number; activeTurns: number; backgroundTasks?: boolean; threadRecovery?: true; chatActive?: boolean; notifications?: NotificationSnapshot }
   }
   'codex.mcpReload': {
     params: { codexHome?: string }

@@ -158,8 +158,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const session = useApp(useShallow((s) => {
     const current = s.sessions[key]
     if (!current) return undefined
-    const { rpc, opened, linkInterrupted, recoveryError, accessSupported, openError } = current
-    return { rpc, opened, linkInterrupted, recoveryError, accessSupported, openError }
+    const { rpc, opened, linkInterrupted, recoveryError, threadRecovery, accessSupported, openError } = current
+    return { rpc, opened, linkInterrupted, recoveryError, threadRecovery, accessSupported, openError }
   }))
   const view = useApp((s) => selectedThreadId ? s.sessions[key]?.state.threads[selectedThreadId] : undefined)
   // accessMode 是本轮实际生效的档位；选择器显示已选档位（运行中修改时下一轮才生效）。
@@ -783,7 +783,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           </SubagentAvatarsProvider>
         </ChatReadingArea>}
         status={progress && <>
-          {waiting && activeTurn && quietRetryAvailable(view) && !terminalLink && !stopping && !sending &&
+          {session?.threadRecovery && waiting && activeTurn && quietRetryAvailable(view) && !terminalLink && !stopping && !sending &&
             <QuietRetry key={JSON.stringify([chatKey, activeTurn.id])} turnId={activeTurn.id} />}
           <RunStrip key={`run:${chatKey}:${view?.activeTurnId}`} text={progress} command={runningCommand(items, activeItemIds)}
           since={turnStartMs(activeTurn)}

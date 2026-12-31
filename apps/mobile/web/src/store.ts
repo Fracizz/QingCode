@@ -258,6 +258,7 @@ export type AgentSession = {
   restartEpoch?: number
   claudeSdk?: boolean
   accessSupported?: boolean
+  threadRecovery?: boolean
   backgroundTasksSupported?: boolean
   activeTurnAccess?: Record<string, { turnId: string; mode: SessionAccessMode }>
   opening: boolean
@@ -3682,7 +3683,7 @@ export const useApp = create<AppState>((set, get, api) => {
                   }
                 }
                 patchSession(session.key, (value) => ({
-                  ...value, accessSupported: undefined, state: interruptOnServerRestart(value.state),
+                  ...value, accessSupported: undefined, threadRecovery: undefined, state: interruptOnServerRestart(value.state),
                 }), session)
               }
             }

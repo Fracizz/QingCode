@@ -1414,7 +1414,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
   }
   const session: AgentSession = {
     key: 'codex:local', agent: 'codex', targetId: 'local', rpc, transport,
-    opened: true, opening: false, openError: null, lastSeq: null,
+    threadRecovery: true, opened: true, opening: false, openError: null, lastSeq: null,
     resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { thread } },
   }
   const interrupt = vi.fn<() => Promise<void>>()

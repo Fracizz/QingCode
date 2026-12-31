@@ -472,7 +472,7 @@ export function createSendQueue({
     const models = get().models[session.key]?.models ?? []
     const view = opened?.state.threads[threadId]
     const config = view?.lastTurnConfig ?? view?.savedConfig
-    const reconnect = !retryCurrent && reconnectForModelChange(session.rpc, agent, view, models, overrides)
+    const reconnect = opened?.threadRecovery && !retryCurrent && reconnectForModelChange(session.rpc, agent, view, models, overrides)
     if (reconnect) await reconnect
     if (reconnect || retryCurrent) {
       const live = get().sessions[session.key]
@@ -791,7 +791,7 @@ export function createSendQueue({
       const { threadId, targetId, agent } = address
       const key = sendKey(address)
       const session = initial.sessions[sessionKey(targetId, agent)]
-      if (!session?.opened || submitting.has(key)) return false
+      if (!session?.opened || !session.threadRecovery || submitting.has(key)) return false
       const epoch = epochs.desktop
       const navigation = epochs.navigation
       const selected = (id: string) => {

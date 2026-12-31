@@ -272,7 +272,7 @@ async function startGatewayFixture() {
     if (params.method === 'codex.replay' && handleAgentReplay) return handleAgentReplay(params.params as Record<string, unknown>)
     if (params.method === 'term.open') return params.params
     if (params.method === 'codex.open' && params.targetId === 'ssh-93') {
-      return { capabilities: { accessModes: true } }
+      return { capabilities: { accessModes: true, threadRecovery: true } }
     }
     if (params.method === 'codex.attach' && params.targetId === 'local') {
       return { lastSeq: 4, truncated: false, accessModes: (params.params as { agent?: string })?.agent !== 'pi' }
@@ -855,6 +855,7 @@ describe('手机网关 HTTPS 集成', () => {
       targetId: 'ssh-93', method: 'codex.open', params: { agent: 'codex' },
     } }, token)
     expect(openedWithAccessModes.json()).toHaveProperty('mobileAccessModes', true)
+    expect(openedWithAccessModes.json()).toHaveProperty('mobileThreadRecovery', true)
 
     const turnRequest = (agent: string, accessMode: string) => ({
       method: 'mobile.turn.start',

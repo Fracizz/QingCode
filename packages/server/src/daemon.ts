@@ -915,6 +915,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(notifications ? { notifications } : {}),
             ...(agent === 'claude' && !session.claudeSdk && !host.activeTurns ? { running: false, activeTurns: 0 } : host.status()),
             ...(p?.chatActivity ? { chatActive: chatActive(p.chatActivity === 'all') } : {}),
+            ...(host.codexHost && { threadRecovery: true as const }),
             ...(host.codexHost && host.codexHost.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
           })
         }

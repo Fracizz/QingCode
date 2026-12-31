@@ -24,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; historyPreview?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
+  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; threadRecovery?: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; historyPreview?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown

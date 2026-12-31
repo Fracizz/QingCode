@@ -43,6 +43,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |
+| Persistent thread recovery (`threadRecovery`) | — | ✓ | — | Before sending with a changed model, reconnect an idle persistent thread by ID. Effort-only changes do not reconnect. Manual retry requires an interrupted turn without output. Active goals, background tasks and temporary conversations cannot be released. |
 | 模型速度档位 | ◐ | ✓ | — | 结构化会话读取模型的 `serviceTiers`，发送所选档位 ID。Claude 仅 SDK 对话提供：`supportsFastMode` 的模型给出 `fast` 档，经用户确认费用后通过 SDK `settings.fastMode` 或 `applyFlagSettings` 生效，默认关闭。SDK 回报未生效时在对话中提示原因 |
 | 离开回顾（`terminalChatRecap`） | ◐ | — | — | 仅 Claude 终端聊天。按位置显示 CLI 写入的 away_summary，不生成或推测内容，SDK 不展示。 |
 | 终端快速模式（`terminalFastMode`） | ◐ | — | — | Claude 终端聊天在 CLI 2.1.280 及以上且模型目录声明 `supportsFastMode`，或整份目录都缺少此字段（旧缓存、别名表）时提供[速度切换](https://code.claude.com/docs/en/fast-mode)。仅在空闲 Hook 且 `term.chatRead.fastModeCommand` 有效时经用户确认提交 [`/fast on/off`](https://code.claude.com/docs/en/commands)。CLI 决定可用性、计费和保存范围，`fastMode` 取本次主会话的命令回执。 |

@@ -239,7 +239,7 @@ export function createCodexSending({ get, set }: CodexStore, {
       const key = pendingSendKey(chat)
       const session = get().sessions[sessionKey(targetId, agent)]
       const token = threadNavigationToken()
-      if (agent !== 'codex' || !session?.opened || get().sending || submitting.has(key)) return false
+      if (agent !== 'codex' || !session?.opened || !session.openedConfig?.threadRecovery || get().sending || submitting.has(key)) return false
       const current = () => {
         const state = get()
         const live = state.sessions[session.key]

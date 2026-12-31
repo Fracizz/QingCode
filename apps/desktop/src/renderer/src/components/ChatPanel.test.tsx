@@ -1955,7 +1955,7 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     sessions: { [key]: {
       key, targetId, agent: 'codex', rpc, transport,
       state: { threads: { front: makeThread('front'), side: makeThread('side') } },
-      threadsAwaitingResume: new Set(), opened: true, openedConfig: null,
+      threadsAwaitingResume: new Set(), opened: true, openedConfig: { directory: undefined, accessModes: true, threadRecovery: true },
       opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
   })

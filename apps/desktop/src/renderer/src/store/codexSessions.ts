@@ -254,6 +254,7 @@ export function createCodexSessions({ get, set }: CodexStore, {
           ...value,
           opened: true,
           openedConfig: { directory, claudeSdk: params.claudeSdk, accessModes: capabilities?.accessModes === true,
+            threadRecovery: capabilities?.threadRecovery,
             messageTranslation: capabilities?.messageTranslation,
             ephemeralFork: capabilities?.ephemeralFork,
             historyPreview: !!capabilities?.historyPreview,

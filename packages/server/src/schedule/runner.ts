@@ -18,7 +18,7 @@ const START_TIMEOUT = 60_000
 const RUN_TIMEOUT = 60 * 60_000
 const INTERRUPT_TIMEOUT = 15_000
 const CONFLICTING_METHODS = new Set([
-  'turn/start', 'thread/compact/start', 'review/start', 'thread/archive', 'thread/delete', 'thread/unsubscribe',
+  'turn/start', 'thread/compact/start', 'review/start', 'thread/archive', 'thread/delete', 'thread/unsubscribe', 'qingcode/thread/recover',
 ])
 
 type Json = Record<string, unknown>

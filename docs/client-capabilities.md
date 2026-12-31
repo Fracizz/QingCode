@@ -20,6 +20,7 @@ Claude 按目标机选择终端、终端聊天或 SDK，未保存选择时使用
 
 | 能力 | 电脑版 | 手机版 | 对齐状态 |
 |---|---|---|---|
+| Codex first response recovery | Main chat and persistent side branches offer reconnect or fork after 60 seconds without visible output. Temporary side chats keep their existing stop action. | Web and Android ask for confirmation before stopping and retrying. | Requires target support and an updated mobile gateway. Both check the original turn and its opening message before sending once. Queued work stays paused after interruption. |
 | Claude 进度回顾 | 终端聊天按位置显示 CLI 原有回顾 | 同左 | 已对齐，SDK 不提供 |
 | Codex 暂停目标菜单 | 菜单打开时阻止整条提交和快捷键分开发送的正文、回车，用户仍可手动选择 | 同左，拒绝提交时保留草稿 | 已对齐，需更新目标服务 |
 | GitHub PR 与 CI | 底栏、独立工作区对话行、工作区列表和 Git 面板查看状态，聊天可追加失败草稿 | 对话详情查看项目或独立工作区状态，聊天可追加失败草稿 | 有差异。两端均不自动发送，依赖目标机已登录的 gh |
