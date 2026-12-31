@@ -18,7 +18,6 @@
     user-select: none;
   }
 
-  .qn-send-mode[data-mode="insert"] { --mode-tone: var(--color-qn-warn); }
   .qn-send-mode:focus-visible { outline: 2px solid var(--mode-tone); outline-offset: 2px; }
 
   .qn-sent-context + *,
