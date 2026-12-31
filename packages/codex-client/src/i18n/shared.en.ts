@@ -1,5 +1,12 @@
 // 键为中文原文，值为英文。
 export default {
+  '切换电脑 · {name}': 'Switch computer · {name}',
+  '返回 Hub 选择电脑': 'Choose a computer in Hub',
+  '界面模式': 'Layout',
+  '电脑版': 'Desktop',
+  '手机版': 'Mobile',
+  '修改密码': 'Change password',
+  '管理后台': 'Admin console',
   '翻译智能体回复': 'Translate agent replies',
   '回复译为简体中文，可随时切回原文。两种方式下，智能体提问和选项都会自动翻译。': 'Translate replies into Simplified Chinese. You can view the original at any time. Questions and choices are translated automatically in both modes.',
   '回复翻译方式': 'Reply translation mode',

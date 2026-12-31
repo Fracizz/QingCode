@@ -9,8 +9,6 @@ type Session = { id: string; desktopName: string; version: string; workbench?: W
 /** 超过这段时间仍未连上才提示，短暂切换网络时不打扰。 */
 const OFFLINE_NOTICE_DELAY_MS = 1500
 
-const leave = () => window.location.replace('/web/')
-
 function browserPlatform(): string {
   const value = `${navigator.platform} ${navigator.userAgent}`
   return /Mac|iPhone|iPad/i.test(value) ? 'darwin' : /Win/i.test(value) ? 'win32' : 'linux'
@@ -114,6 +112,9 @@ function connectionNotice(): (connected: boolean, busy?: boolean) => void {
  */
 export async function installWebBridge(): Promise<(() => void) | null> {
   const response = await fetch('/web/session', { credentials: 'same-origin', cache: 'no-store' })
+  const hubDeviceId = response.headers.get('X-QingCode-Hub-Device') ?? undefined
+  // A denied tab must not automatically reselect its previous computer.
+  const leave = () => window.location.replace(hubDeviceId ? '/web/hub/' : '/web/')
   if (response.status === 401) {
     leave()
     return null
@@ -154,7 +155,7 @@ export async function installWebBridge(): Promise<(() => void) | null> {
   })
 
   window.qn = {
-    web: { desktopName: session.desktopName },
+    web: { desktopName: session.desktopName, hubDeviceId },
     platform: browserPlatform(),
     isSmoke: false,
     smokeDone: () => undefined,

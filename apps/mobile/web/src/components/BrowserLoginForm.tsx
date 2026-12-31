@@ -76,7 +76,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
   if (hub) return (
     <Card className="qn-browser-login">
       <Note tone="warn" message={t('请从「我的设备 → 网页版访问」打开 Hub 登录页。')} />
-      {location.search?.includes('open=') && <Button variant="primary" onClick={() => location.replace('/web/')}>
+      {location.search?.includes('open=') && <Button variant="primary" onClick={() => location.replace('/web/hub/')}>
         {t('切换电脑或账号')}
       </Button>}
     </Card>

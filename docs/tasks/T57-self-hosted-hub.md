@@ -5,7 +5,7 @@
 在 [MVP §9](../mvp.md) 的手机网关前增加可选公网中继，保留局域网和原有手工转发方式。[服务端部署与接口](../../apps/hub/README.md)包含域名共用端口、纯 IP 模式、授权、备份和网页 HTTP 与 HTTPS 反代说明。桌面仍需在线。桌面设置和 Android 连接页保留设备管理。自托管管理员可使用独立的管理后台，服务端不提供公开注册。默认使用单个 IPv4 TCP 端口 16003。管理连接不带 SNI，APK 拨号直连公网 IP，以设备标识和 IP 组成的专用 TLS SNI 选择电脑。
 
 - Hub 是独立 Go 模块，使用标准库和私有文件保存状态。单实例运行。客户端通过固定证书的 TLS 长轮询接收连接通知，每条被授权的数据流建立独立的 HTTP/1.1 Upgrade 通道。桌面只能把该流接到手机网关的专属回环监听。
-- The Hub sees device metadata and terminates portal TLS. Desktop web links use the management endpoint. Users sign in and choose one of their own computers. Android checks the computer certificate.
+- The Hub sees device metadata and terminates portal TLS. Desktop web links use the management endpoint. Sign-in opens an online computer from the same account. The workspace menu switches computers. Android checks the computer certificate.
 - 系统安全存储保护桌面 Hub 登录码和设备密钥。在 Linux 上使用安全密钥环，拒绝 basic_text 后端。管理登录和本机手机授权独立。手机网关的管理方法白名单不扩展。Android 管理请求由原生桥直接向 Hub 发起，管理登录不会签发电脑的手机访问令牌。
 - Native phone pairing uses a random 120-bit single-use code valid for five minutes. Hub browsers use account grants. Direct access retains its pairing password and workbench permissions.
 - v1 配对链接可增加一个可选的 `lan` 字段，值为私网 IPv4 和端口。初次配对走 Hub。Android 后续打开事件流时探测候选地址，指纹不符或网络不可用时走原公网主地址。换路时不重发业务写请求。网页保持同源。旧客户端忽略附加参数。
@@ -41,6 +41,6 @@ pnpm --filter @qn/mobile build:web
 
 ## Shared browser portal and compact login
 
-The Hub serves its own HTTPS login and device chooser at the management origin under `/web/`. See the [operator guide](../../apps/hub/README.md#网页版访问). The portal lists only exact account-scope matches, including for the owner. The Hub rechecks device ownership on selection and relay, keeps browser cookies per computer, and cancels the old route on switch, logout, expiry or account removal. The desktop web view includes workbench access for the lifetime of that grant. Native TLS relays are independent.
+The Hub serves its HTTPS sign-in and automatic computer selection at `/web/`. The manual chooser remains at `/web/hub/`. See the [operator guide](../../apps/hub/README.md#网页版访问). The portal lists only exact account-scope matches, including for the owner. The Hub rechecks device ownership on selection and relay, keeps browser cookies per computer, and cancels the old route on switch, logout, expiry or account removal. The desktop web view includes workbench access for the lifetime of that grant. Native TLS relays are independent.
 
 Acceptance covers two users sharing one IP, two computers in one account, denied foreign selections, stale RPC and event streams, automatic workbench access, browser revocation, member deactivation, compact and legacy logins, and identity queries with no registered devices. Run `go test -race ./...` in `apps/hub`, then set `QN_HUB_TEST_BINARY` to a freshly built Hub when running the desktop Hub integration tests.

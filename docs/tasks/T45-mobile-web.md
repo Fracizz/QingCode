@@ -4,7 +4,7 @@ Safari and Android share the mobile interface. Direct browser connections use th
 
 ## Shared Hub entry
 
-The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. Choose the desktop view to open the workbench immediately. The connection page returns to the chooser to switch computers or accounts. Pairing instructions below apply to direct connections.
+The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. The portal reopens the last online computer or selects the first online computer by name. The desktop and mobile workspaces expose a computer menu with automatic and manual layouts. The connection page can still open the chooser directly. Pairing instructions below apply to direct connections.
 
 ## 局域网直连
 
@@ -53,7 +53,7 @@ remotePort = 7001
 
 浏览器打开 `/web/workbench/` 可使用桌面界面，包括对话、侧聊、文件编辑、Git、终端、运行配置、连接和设置。电脑上的 QingCode 需要保持运行，手机继续使用 `/web/`。
 
-For Hub access, open **My devices → Web access → Desktop web app**, sign in and choose your computer. This grants desktop access including files and terminal commands. Remove the browser to end access for that session.
+For Hub access, open **My devices → Web access → Desktop web app**, sign in and check the computer name at the bottom left. This grants desktop access including files and terminal commands. Remove the browser to end access for that session.
 
 For direct access, use HTTPS or localhost and sign in with the pairing password. Allow desktop web access in the device menu on the computer. Refresh the mobile connection page and select the desktop view at widths of 1024 px or more.
 

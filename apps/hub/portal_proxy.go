@@ -156,6 +156,9 @@ func (h *hub) portalProxy(w http.ResponseWriter, r *http.Request, s *portalSessi
 			}
 		},
 		ModifyResponse: func(resp *http.Response) error {
+			if r.URL.Path == "/web/session" {
+				resp.Header.Set("X-QingCode-Hub-Device", route.device.ID)
+			}
 			if r.URL.Path == "/web/session" && resp.StatusCode == 200 {
 				h.savePortalCookie(s, route, resp)
 				if r.Method == "DELETE" {

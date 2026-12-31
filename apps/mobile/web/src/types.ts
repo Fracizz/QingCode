@@ -68,6 +68,8 @@ export type Connection = {
   /** 单独配对的电脑对应哪个账户节点，由电脑告知。有值时与该节点合并成一台设备显示 */
   linkedNode?: string
   /** 网页版能否打开桌面界面。insecure 表示已授权但当前地址没有加密；电脑版本较旧时缺省。 */
+  /** The active computer on a shared Hub, distinct from the browser session ID. */
+  hubDeviceId?: string
   workbench?: 'ready' | 'insecure' | 'denied'
 }
 

@@ -100,6 +100,8 @@ func TestPortalBookmarks(t *testing.T) {
 		"/web/":              "/web/",
 		"/web/workbench/":    "/web/?view=desktop",
 		"/web/?view=desktop": "/web/?view=desktop",
+		"/web/?view=mobile":  "/web/?view=mobile",
+		"/web/?view=auto":    "/web/?view=auto",
 	} {
 		server, client := net.Pipe()
 		go h.redirectPortal(server, []byte{'G'})

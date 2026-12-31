@@ -121,7 +121,7 @@ export function ConnectionsPage() {
             )}
             <div className="flex">
               {browserBuild && new URLSearchParams(location.search).has('open') && (
-                <Button variant="ghost" onClick={() => location.assign('/web/')}>{t('切换电脑或账号')}</Button>
+                <Button variant="ghost" onClick={() => location.assign('/web/hub/')}>{t('切换电脑或账号')}</Button>
               )}
               {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
@@ -232,7 +232,7 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>}
-        {browserBuild && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
+        {browserBuild && !connections[0]?.hubDeviceId && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
       {nativeHub && showHub && <HubConnections onClose={() => setShowHub(false)} />}

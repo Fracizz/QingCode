@@ -344,7 +344,9 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     await json(await call('hub/select', { id: foreign }), 404)
     await json(await call('hub/select', { id, desktop: true }))
     await json(await call('session', { code: '123456' }), 405)
-    const session = await json(await call('session')) as { id: string; workbench: string }
+    const initial = await call('session')
+    expect(initial.headers['x-qingcode-hub-device']).toBe(id)
+    const session = await json(initial) as { id: string; workbench: string }
     expect(session.workbench).toBe('ready')
     const rpc = (browserId: string) => call('rpc', { method: 'targets.list' }, { 'X-QingCode-Device': browserId })
     expect(await json(await rpc(session.id))).toMatchObject([{ name: 'Office' }])

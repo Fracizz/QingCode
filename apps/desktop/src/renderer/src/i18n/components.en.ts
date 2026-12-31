@@ -13,7 +13,7 @@ export default {
   'Hub 账号': 'Hub account',
   '账号、完整登录码或加入链接': 'Account, full login code or invitation link',
   'Hub 密码': 'Hub password',
-  '用 Hub 账号登录后选择自己的电脑。首次访问请核对 Hub 证书指纹。': 'Sign in to Hub and choose your computer. Verify the Hub certificate fingerprint on your first visit.',
+  '登录后自动进入上次使用的在线电脑。首次访问请核对 Hub 证书指纹。': 'Sign in to reopen your last computer if it is online. Verify the Hub certificate fingerprint on your first visit.',
   '网页版访问': 'Web access',
   '电脑网页版': 'Desktop web app',
   '登录 Hub 后，开启这台电脑的共享。': 'Sign in to Hub and enable sharing on this computer.',

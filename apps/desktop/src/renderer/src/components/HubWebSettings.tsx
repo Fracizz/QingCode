@@ -59,9 +59,9 @@ export function HubWebSettings({ status, device, count, online, children }: {
         <h3 className="text-ui font-medium text-qn-text">{t('网页版访问')}</h3>
         <Badge tone={reason ? 'muted' : 'ok'}>{reason ? t('暂不可用') : 'HTTPS'}</Badge>
       </div>
-      <p>{reason || t('用 Hub 账号登录后选择自己的电脑。首次访问请核对 Hub 证书指纹。')}</p>
+      <p>{reason || t('登录后自动进入上次使用的在线电脑。首次访问请核对 Hub 证书指纹。')}</p>
       {portal && status.hubFingerprint && <p className="select-text break-all font-mono text-ui-xs">SHA-256 · {status.hubFingerprint}</p>}
-      <WebLink key={'mobile' + portal} desktop={false} link={portal && portal + '/web/'} />
+      <WebLink key={'mobile' + portal} desktop={false} link={portal && portal + '/web/?view=mobile'} />
       <WebLink key={'desktop' + portal} desktop link={portal && portal + '/web/?view=desktop'} />
       <p className="font-medium text-qn-text">{t('浏览器设备（{online}/{count} 在线）', { online, count })}</p>
       {count > 0 && <ul className="space-y-1">{children}</ul>}

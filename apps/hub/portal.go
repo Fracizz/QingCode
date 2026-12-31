@@ -369,8 +369,11 @@ func (h *hub) redirectPortal(conn net.Conn, head []byte) (net.Conn, bool) {
 	defer conn.Close()
 	if (req.Method == "GET" || req.Method == "HEAD") && (req.URL.Path == "/" || req.URL.Path == "/web" || req.URL.Path == "/web/" || req.URL.Path == "/web/workbench/") {
 		path := req.URL.Path
-		if path == "/web/workbench/" || path == "/web/" && req.URL.Query().Get("view") == "desktop" {
+		view := req.URL.Query().Get("view")
+		if path == "/web/workbench/" {
 			path = "/web/?view=desktop"
+		} else if path == "/web/" && (view == "desktop" || view == "mobile" || view == "auto") {
+			path += "?view=" + view
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(probeTimeout))
 		fmt.Fprintf(conn, "HTTP/1.1 302 Found\r\nLocation: https://%s%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", h.portalHost(), path)

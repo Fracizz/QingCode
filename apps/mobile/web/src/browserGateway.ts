@@ -67,11 +67,14 @@ export class BrowserGateway implements Gateway {
     history: this.history,
     readSession: async () => {
       try {
-        const session = readSession(await this.json<BrowserSession>('session'))
+        let hubDeviceId: string | undefined
+        const session = readSession(await this.json<BrowserSession>('session', {
+          onHeaders: headers => { hubDeviceId = headers.get('X-QingCode-Hub-Device') ?? undefined },
+        }))
         await this.history.unlock(session.historyKey)
         return {
           ...endpoint(this.location), id: session.id, name: session.desktopName, desktopName: session.desktopName,
-          fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench,
+          fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench, hubDeviceId,
         }
       } catch (error) {
         if (error instanceof NativeRequestError && error.code === 'unauthorized') {
@@ -203,12 +206,14 @@ export class BrowserGateway implements Gateway {
     })
   }
 
-  private async json<T>(path: string, options: WebRequest & { timeoutMs?: number } = {}): Promise<T> {
+  private async json<T>(path: string, options: WebRequest & { timeoutMs?: number; onHeaders?: (headers: Headers) => void } = {}): Promise<T> {
     const controller = new AbortController()
     const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT
     const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined
     try {
-      return await this.readJson(await this.request(path, { ...options, signal: controller.signal })) as T
+      const response = await this.request(path, { ...options, signal: controller.signal })
+      options.onHeaders?.(response.headers)
+      return await this.readJson(response) as T
     } catch (error) {
       throw controller.signal.aborted ? this.timeoutError() : error
     } finally {

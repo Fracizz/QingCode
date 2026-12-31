@@ -1,3 +1,4 @@
+import { HubPortalMenu } from './HubPortalMenu'
 import { sortProjectsByRecency, t } from '@qn/codex-client'
 import { X } from 'lucide-react'
 import { useId, useMemo, useRef, useState } from 'react'
@@ -184,6 +185,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
         useWorkspace.getState().setTab('sessions')
         useApp.setState({ page: 'workspace' })
       }}>{t('返回工作台')}</Button>
+      <HubPortalMenu />
     </>
   )
 

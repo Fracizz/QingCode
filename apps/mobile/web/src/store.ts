@@ -1787,7 +1787,7 @@ export const useApp = create<AppState>((set, get, api) => {
       if (activeId) {
         const resume = webSession ? browserReload(webSession) : null
         if (resume?.chat) savedChats[activeId] = resume.chat
-        const page = webSession ? (resume ? 'workspace' : 'connections') : devicePreviewMode() ? 'connections' : 'workspace'
+        const page = webSession ? (resume || webSession.hubDeviceId ? 'workspace' : 'connections') : devicePreviewMode() ? 'connections' : 'workspace'
         const restore = webSession ? !!resume?.chat : page === 'workspace' && !inLaunchSafeMode()
         if (resume?.chat) delete offlineSelection[activeId]
         await get().activate(activeId, page, { startup: true, restore })
