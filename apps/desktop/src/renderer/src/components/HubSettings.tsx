@@ -65,7 +65,7 @@ export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
   status: HubStatus; devices: HubDevice[]; busy: boolean; onEnabled: (enabled: boolean) => void; onLogout: () => void
 }) {
   const member = devices[0]?.user
-  const label = hubAccountLabel(status.endpoint, devices.every(device => device.user === member) ? member : undefined)
+  const label = hubAccountLabel(status.endpoint, status.member ?? (devices.every(device => device.user === member) ? member : undefined))
   const online = status.enabled && status.address && devices.some((device) => device.id === status.deviceId && device.online)
   const connection = online ? 'online' : status.connection
   return (

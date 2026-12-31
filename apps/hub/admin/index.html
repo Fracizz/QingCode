@@ -83,11 +83,12 @@ SOFTWARE.
         <span><svg><use href="#phone"/></svg></span>
       </div>
     </div>
-    <form id="login">
+    <form id="login" method="post" autocomplete="on">
       <h2>管理员登录</h2>
       <p class="host"><svg><use href="#server"/></svg><span></span></p>
+      <input id="adminUsername" type="text" name="username" autocomplete="username" value="QingCode Hub 管理员" readonly hidden>
       <label for="code">管理员密码或登录码</label>
-      <input id="code" type="password" autocomplete="off" required placeholder="首次登录请粘贴管理员登录码" autofocus>
+      <input id="code" name="password" type="password" autocomplete="current-password" required placeholder="首次登录请粘贴管理员登录码" autofocus>
       <p id="loginError" role="alert"></p>
       <button class="primary">登录管理后台<svg><use href="#arrow"/></svg></button>
       <a href="/web/">前往用户门户</a>
@@ -149,7 +150,7 @@ SOFTWARE.
     </main>
   </div>
   <dialog id="modal" aria-labelledby="title">
-    <form id="editor">
+    <form id="editor" method="post">
       <h2 id="title"></h2>
       <div id="fields"></div>
       <p id="modalError" role="alert"></p>

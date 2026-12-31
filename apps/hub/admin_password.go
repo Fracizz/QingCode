@@ -37,7 +37,7 @@ func (h *hub) changeAdminPassword(w http.ResponseWriter, r *http.Request, id str
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if strings.TrimSpace(in.Password) == "" || strings.HasPrefix(strings.TrimSpace(in.Password), "qnhub://") || strings.ContainsAny(in.Password, "\r\n") || in.Password == in.Current {
+	if !validPassword(in.Password) || strings.HasPrefix(strings.TrimSpace(in.Password), "qnhub://") || in.Password == in.Current {
 		sendError(w, 400, "invalid password")
 		return
 	}

@@ -15,7 +15,7 @@ const WAIT_TIMEOUT = 28_000
 const UPGRADE = 'qingcode-relay'
 
 type HubAddress = { host: string; port: number; fingerprint: string }
-export type HubCredentials = HubAddress & { key: string }
+export type HubCredentials = HubAddress & { key: string; member?: string }
 
 export class HubError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -61,21 +61,27 @@ export async function trustedHubCertificate(host: string, port: number): Promise
   })
 }
 
+function compactAddress(encoded: string): HubAddress {
+  const bytes = Buffer.from(encoded, 'base64url')
+  const host = bytes.subarray(34).toString('utf8')
+  const port = bytes.readUInt16BE(0)
+  if (bytes.toString('base64url') !== encoded || !port || !isValidHost(host) || host !== host.trim()) {
+    throw new HubError('请输入有效的 QingCode Hub 登录码。')
+  }
+  return { host: hubDialHost(host), port, fingerprint: bytes.subarray(2, 34).toString('hex') }
+}
+
 export function parseHubLoginCode(input: unknown): HubCredentials {
   const code = typeof input === 'string' && input.length <= 2048 ? input.trim() : ''
   const compact = /^([a-z][a-z0-9_-]{0,39})@([A-Za-z0-9_-]{47,400}):([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})$/.exec(code)
   if (compact) {
     const [, user = '', encoded = '', password = ''] = compact
-    const bytes = Buffer.from(encoded, 'base64url')
-    const host = bytes.subarray(34).toString('utf8')
-    const port = bytes.readUInt16BE(0)
-    if (bytes.toString('base64url') !== encoded || !port || !isValidHost(host) || host !== host.trim() ||
-        (password.length === 22 && Buffer.from(password, 'base64url').toString('base64url') !== password)) {
+    if (password.length === 22 && Buffer.from(password, 'base64url').toString('base64url') !== password) {
       throw new HubError('请输入有效的 QingCode Hub 登录码。')
     }
     const key = password.length === 43 ? password :
       createHash('sha256').update('qingcode-hub-v1:' + user + ':' + password).digest('base64url')
-    return { host: hubDialHost(host), port, fingerprint: bytes.subarray(2, 34).toString('hex'), key }
+    return { ...compactAddress(encoded), key }
   }
   if (!code.startsWith('qnhub://login?') || /[\s#]/.test(code)) {
     throw new HubError('请输入有效的 QingCode Hub 登录码。')
@@ -161,10 +167,45 @@ export class HubClient {
     }
   }
 
+  static async signIn(input: unknown) {
+    const code = typeof input === 'string' && input.length <= 2048 ? input : ''
+    const compact = /^([a-z][a-z0-9_-]{0,39})@([A-Za-z0-9_-]{47,400}):([^\r\n]+)$/.exec(code)
+    const [, user, encoded, password] = compact ?? []
+    let account: HubCredentials | undefined
+    try {
+      if (!compact || code === code.trim()) account = parseHubLoginCode(code)
+    } catch (error) {
+      if (!compact) throw error
+    }
+    const address = account ?? (encoded && compactAddress(encoded))
+    if (!address) throw new HubError('请输入有效的 QingCode Hub 登录码。')
+    const client = new HubClient(address)
+    // Generated credentials work directly with older Hubs. A custom password
+    // can have the same shape, so only retry a rejected credential.
+    if (account) {
+      try {
+        await client.listDevices(account.key)
+      } catch (error) {
+        if (!compact || !(error instanceof HubError) || error.status !== 401) throw error
+        account = undefined
+      }
+    }
+    if (!account) {
+      const response = record(await client.request('/v1/password', '', { body: { user, password } }))
+      if (!isHubKey(response.key)) throw invalidResponse()
+      account = { ...client.address, key: response.key }
+      await client.listDevices(account.key)
+    }
+    if (user && client.member !== undefined && client.member !== user) throw new HubError('Hub 拒绝了访问请求。')
+    return { account, client }
+  }
+
   async listDevices(key: string): Promise<HubDevice[]> {
     const response = record(await this.request('/v1/devices', key))
     if (!Array.isArray(response.devices)) throw invalidResponse()
     this.portal = response.portal === true
+    if (response.account !== undefined && response.account !== '' &&
+        (typeof response.account !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(response.account))) throw invalidResponse()
     this.member = typeof response.account === 'string' ? response.account : undefined
     this.joinKey = additionalJoinKey(key, this.member, response.joinSalt)
     this.joinTargets.clear()
@@ -307,7 +348,7 @@ export class HubClient {
         if (!cert?.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
           return fail(new HubError('Hub 证书指纹与登录码不一致。'))
         }
-        req.setHeader('Authorization', `Bearer ${secret}`)
+        if (secret) req.setHeader('Authorization', `Bearer ${secret}`)
         req.end(payload || undefined)
       })
     })

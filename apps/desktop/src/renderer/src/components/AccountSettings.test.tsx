@@ -666,3 +666,10 @@ it.each(['preset', 'v1', 'v2'])('routes a member login to the shared portal (%s)
   expect(calls('account.join')).toHaveLength(0)
   expect(host.textContent).toContain('https://127.0.0.1:16003/web/')
 })
+
+it('shows the signed-in short account before sharing the first device', async () => {
+  hub = { ...signedIn, member: 'alice', endpoint: '127.0.0.1:16003' }
+  hubDevices = []
+  await render()
+  expect(host.textContent).toContain('alice@2fwAAAT6DB')
+})

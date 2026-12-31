@@ -10,6 +10,7 @@ it('never guesses a server for a bare username or sends an empty password', () =
 
 it('preserves an explicit server and legacy credentials even on configured builds', () => {
   const account = 'alice@' + 'a'.repeat(60)
+  expect(hubSignIn(account, ' 自定义:密码 # ', 'preset').code).toBe(account + ': 自定义:密码 # ')
   expect(hubSignIn(account, 'password', 'preset').code).toBe(account + ':password')
   for (const code of ['alice@other:password', 'qnhub://login?x', 'qnacct1-abc']) {
     expect(hubSignIn(code, 'ignored', 'preset')).toMatchObject({ code, legacy: true })

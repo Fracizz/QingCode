@@ -85,6 +85,13 @@ func TestAdminBoundary(t *testing.T) {
 		if w.Code != 200 || w.Body.Len() == 0 || w.Header().Get("Content-Security-Policy") == "" {
 			t.Fatalf("missing asset %s", path)
 		}
+		if path == "/admin/" {
+			for _, hint := range []string{`autocomplete="username"`, `autocomplete="current-password"`, `name="password"`} {
+				if !strings.Contains(w.Body.String(), hint) {
+					t.Fatalf("missing password manager hint %s", hint)
+				}
+			}
+		}
 	}
 	for _, tc := range []struct {
 		method, url, from string

@@ -62,11 +62,35 @@ final class NativeHub {
   }
 
   JSONObject login(Object code) throws Exception {
-    HubLogin next = HubLogin.parse(code);
     if (readLogin() != null) throw new BridgeException("bad_request", "请先退出登录，再连接其他 Hub 账号。");
-    String value = ((String) code).trim();
-    devices(next, value.matches("[a-z][a-z0-9_-]{0,39}@.*") ? value.substring(0, value.indexOf('@')) : null);
-    saveLogin((String) code);
+    String value = code instanceof String ? (String) code : "";
+    int at = value.indexOf('@');
+    String user = at > 0 && value.substring(0, at).matches("[a-z][a-z0-9_-]{0,39}") ? value.substring(0, at) : null;
+    HubLogin next = null;
+    try {
+      if (user == null || value.equals(value.trim())) next = HubLogin.parse(value);
+    } catch (BridgeException invalid) {
+      if (user == null) throw invalid;
+    }
+    if (next != null) {
+      try {
+        devices(next, user);
+      } catch (BridgeException error) {
+        if (user == null || !"unauthorized".equals(error.code)) throw error;
+        next = null;
+      }
+    }
+    if (next == null) {
+      HubLogin target = HubLogin.passwordTarget(value);
+      int split = value.indexOf(':');
+      JSONObject body = new JSONObject().put("user", user).put("password", value.substring(split + 1));
+      String key = exchange(target, "/v1/password", body).optString("key", "");
+      if (!key.matches("[A-Za-z0-9_-]{43}")) throw invalidResponse();
+      value = value.substring(0, split + 1) + key;
+      next = HubLogin.parse(value);
+      devices(next, user);
+    }
+    saveLogin(value);
     return session(next);
   }
 
@@ -125,7 +149,11 @@ final class NativeHub {
       if (keys != null && Boolean.TRUE.equals(row.opt("additional"))) keys.targets.add(row.getString("fingerprint"));
     }
     joinKeys = keys;
-    return new JSONObject().put("devices", devices);
+    JSONObject result = new JSONObject().put("devices", devices);
+    if (response.has("account") && (user.isEmpty() || user.matches("[a-z][a-z0-9_-]{0,39}"))) {
+      result.put("member", user);
+    }
+    return result;
   }
 
   private static JSONObject exchange(HubLogin login, String path, JSONObject body) throws BridgeException {

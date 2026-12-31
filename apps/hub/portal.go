@@ -208,23 +208,24 @@ func (h *hub) portalLogin(w http.ResponseWriter, r *http.Request, old string) {
 	}
 	user := strings.TrimSpace(input.Account)
 	var key string
-	if strings.HasPrefix(user, "qnhub://") || strings.Contains(user, "@") {
-		code := user
-		if input.Password != "" {
-			code += ":" + input.Password
+	if strings.HasPrefix(user, "qnhub://") {
+		l, err := parseLogin(user)
+		if err == nil && input.Password == "" && strings.EqualFold(l.host, h.cfg.host) && l.fingerprint == h.fingerprint && l.port == strconv.Itoa(h.controlPort()) {
+			key, user = l.key, ""
 		}
-		l, err := parseLogin(code)
-		if err != nil || !strings.EqualFold(l.host, h.cfg.host) || (l.fingerprint != "" && l.fingerprint != h.fingerprint) || l.port != strconv.Itoa(h.controlPort()) {
-			sendError(w, 401, "invalid login")
-			return
+	} else {
+		if strings.Contains(user, "@") {
+			if input.Password == "" {
+				user, input.Password, _ = strings.Cut(user, ":")
+			}
+			l, name, err := parseAccount(user)
+			if err != nil || !strings.EqualFold(l.host, h.cfg.host) || (l.fingerprint != "" && l.fingerprint != h.fingerprint) || l.port != strconv.Itoa(h.controlPort()) {
+				sendError(w, 401, "invalid login")
+				return
+			}
+			user = name
 		}
-		key = l.key
-		user = ""
-		if account, _, found := strings.Cut(code, "@"); found && !strings.HasPrefix(code, "qnhub://") {
-			user = account
-		}
-	} else if userName.MatchString(user) {
-		key = passwordKey(user, input.Password)
+		key = h.memberKey(user, input.Password)
 	}
 	scope, ok := h.accountScope(sha256.Sum256([]byte(key)))
 	if !ok || key == "" {

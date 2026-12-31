@@ -196,7 +196,10 @@ func (h *hub) adminOverview() (map[string]any, error) {
 var errMemberChanged = errors.New("member changed")
 
 func (h *hub) adminUser(w http.ResponseWriter, r *http.Request, action string) {
-	var in adminMember
+	var in struct {
+		adminMember
+		Password string
+	}
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -209,11 +212,13 @@ func (h *hub) adminUser(w http.ResponseWriter, r *http.Request, action string) {
 	var code string
 	var err error
 	if action == "password" {
-		code, err = h.resetMemberPassword(in.User, in.Version)
+		err = h.resetMemberPassword(in.User, in.Version, in.Password)
 	} else {
-		code, err = h.changeMember(action, in)
+		code, err = h.changeMember(action, in.adminMember, in.Password)
 	}
 	switch {
+	case errors.Is(err, errPassword):
+		sendError(w, 400, "invalid new password")
 	case errors.Is(err, os.ErrExist):
 		sendError(w, 409, "duplicate user")
 	case errors.Is(err, errMemberChanged):
@@ -229,7 +234,7 @@ func (h *hub) adminUser(w http.ResponseWriter, r *http.Request, action string) {
 	}
 }
 
-func (h *hub) changeMember(action string, in adminMember) (string, error) {
+func (h *hub) changeMember(action string, in adminMember, password string) (string, error) {
 	h.membersMu.Lock()
 	defer h.membersMu.Unlock()
 	dir := h.cfg.data
@@ -237,14 +242,23 @@ func (h *hub) changeMember(action string, in adminMember) (string, error) {
 	var code, key, scope string
 	var err error
 	if action == "create" {
-		code, key, err = newShortLogin(in.User, hubLogin{host: h.cfg.host, port: strconv.Itoa(h.controlPort()), fingerprint: h.fingerprint})
+		if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
+			return "", err
+		}
+		if password == "" {
+			code, key, err = newShortLogin(in.User, hubLogin{host: h.cfg.host, port: strconv.Itoa(h.controlPort()), fingerprint: h.fingerprint})
+		} else {
+			key, err = h.issueMemberKey(password)
+		}
 		if err != nil {
 			return "", err
 		}
 		scope = digestKey(key)
-		if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-			return "", err
-		}
+		defer func() {
+			if password != "" && err != nil {
+				_ = os.Remove(saltPath(dir, scope))
+			}
+		}()
 	} else {
 		raw, err := readPrivate(file)
 		if errors.Is(err, os.ErrNotExist) {
@@ -265,6 +279,7 @@ func (h *hub) changeMember(action string, in adminMember) (string, error) {
 		}
 		h.setAdminMember(in.User, "")
 		_ = os.Remove(path)
+		_ = os.Remove(saltPath(dir, scope))
 		return "", nil
 	}
 	// Publish the credential last so failed profile writes cannot strand an account.

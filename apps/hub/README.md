@@ -52,9 +52,13 @@ Open `https://<host>:<management-port>/admin/` on the self-hosted Hub, for examp
 ./hub -host 203.0.113.10 -listen :16003 -data ./hub-data -login-code
 ```
 
-The owner can also open **管理后台** from the computer chooser at `/web/`. The admin page requires the owner code even when the portal is signed in. A separate 12-hour session lives in page memory. Reloading the page requires a new sign-in. Use **刷新** inside the page to update the list. Logout invalidates the admin session independently of the user portal.
+The owner can also open **管理后台** from the computer chooser at `/web/`. Sign in separately with the owner code or the console password. To set a console password for the first time, choose **修改密码** in the top bar and enter the owner code as the current credential. Saving ends all admin sessions. The owner code remains a recovery credential. The console password works only on the admin page. A separate 12-hour session lives in page memory. Reloading the page requires a new sign-in. Use **刷新** inside the page to update the list. Logout invalidates the admin session independently of the user portal.
 
-- **用户管理** lists ordinary accounts, including those created via CLI. Search by login, display name or note. **新增用户** shows the generated password and portable login code once. Save them before closing. Use the username and password on the portal or clients with a preset Hub. Other clients can paste the full code.
+The browser password manager can save and fill the console password under **QingCode Hub 管理员**. The label distinguishes it from member accounts on the same Hub. No username entry is required. The console requests a save or update only after successful password authentication or a password change. Keep the owner recovery code separately. Saving a password does not extend the admin session.
+
+- **用户管理** lists ordinary accounts, including those created via CLI. Search by login, display name or note. **新增用户** accepts an initial password. Leave it blank to generate a password and a legacy-compatible login code. Save the two-line login before closing the dialog. The first line is the full account including the Hub suffix. The second is the password.
+- **修改密码** on a user row resets that member's password. Members can change their own password from the computer chooser at `/web/` using their current credential. Update the desktop and Android apps before switching to custom passwords. The new apps verify the certificate before exchanging the password at `POST /v1/password` and save the resulting member key. Existing generated credentials continue to work until changed.
+- **After a member password change**, the profile and account name remain intact. The old credentials, additional password, browser sessions and device registrations expire together. Sign in again and re-enable sharing on each computer. The CLI still uses generated credentials or login codes.
 - **编辑** changes the display name and admin note. Login names are part of password verification and remain fixed. **删除** invalidates the account, its browser sessions and all its device registrations. A new account with the same name starts empty.
 - **设备管理** lists all registered devices. Inspect a device, rename its Hub record or revoke its relay access. Revocation disconnects active relays. A valid account can register again. Device management does not grant access to another user's workbench.
 
@@ -205,7 +209,8 @@ WantedBy=multi-user.target
 整个 `-data` 目录对应一个运行实例。备份该目录可保留 Hub 指纹、账号、授权及流量。敏感文件权限均为 `0600`。
 
 - `account.key` 保存管理员密钥。
-- `users/` stores member credential digests, optional password records and admin profiles (`<scope>.profile.json`). Include the whole directory in backups.
+- `admin-password.v1` holds the optional console password verifier. Restore it with the matching `account.key`.
+- `users/` stores member credential digests, custom password salts (`<scope>.salt`), optional password records and admin profiles (`<scope>.profile.json`). Include the whole directory in backups.
 - `tls.pem` 保存管理 TLS 证书和私钥。
 - `devices.json` 保存登记设备、设备密钥散列和累计流量。登记及撤销立即写盘。流量和最近在线时间每 5 秒及正常关停时写盘。强制停止可能丢失最后一次写盘以后的统计。
 
@@ -221,10 +226,10 @@ WantedBy=multi-user.target
 
 Open `https://<Hub host>:<management port>/web/` (default port 16003). The desktop's **My devices → Web access** links open this page with the phone or desktop view selected. It uses the existing Hub TLS certificate. Compare its SHA-256 fingerprint with the value shown on the desktop before signing in. When the shared HTTP port has no explicit legacy device binding, its entry page redirects to HTTPS. An existing `--web-device` HTTP binding continues to serve the old device-specific page.
 
-1. Sign in with your username and generated password, or paste the entire compact or legacy login code into the account field. Use a separate member account for each person. The owner sees only computers registered directly to the owner in the portal. The management API keeps its existing administrative visibility.
+1. Sign in with your username and password, or paste the entire compact or legacy login code into the account field. Use a separate member account for each person. The owner sees only computers registered directly to the owner in the portal. The management API keeps its existing administrative visibility.
 2. Select an online computer. The desktop verifies the grant issued at sign-in for that computer. Sign in again for computers registered later. Update older desktops if the chooser reports a version mismatch. Headless nodes are excluded.
 3. **Desktop web app** opens the workbench directly. The signed-in account can use files and terminals on its shared computers. There is no separate browser approval. Removing a browser from the desktop invalidates that session. Direct connections keep their separate pairing and permission settings.
-4. Return to `/web/` to switch computers, sign out, or switch accounts. One browser profile has one active selection per Hub. Changing it disconnects streams for the previous selection across tabs. Default sessions use a browser-session cookie with a 12-hour server lifetime. **Remember** extends this to 30 days. Sessions live in memory and end on Hub restart, sign-out or account deactivation. Sign out on shared computers.
+4. Return to `/web/` to switch computers, sign out, or switch accounts. One browser profile has one active selection per Hub. Changing it disconnects streams for the previous selection across tabs. **Remember** is checked by default and keeps you signed in for up to 30 days. Clear it to use a browser-session cookie with a 12-hour server lifetime. Sessions live in memory and end on Hub restart, sign-out or account deactivation. Sign out on shared computers.
 
 The Hub terminates browser TLS and proxies web traffic through the existing desktop tunnel. Use a trusted Hub and trusted desktops. The login file encodes the address reversibly. A numeric address is still visible in the URL and network connection. Use a DNS hostname for a human-readable URL.
 

@@ -6,59 +6,69 @@ import (
 	"errors"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 )
 
 // Replacing the credential changes the device grant key. Commit the new
 // profile first, then atomically publish the digest and expire the old scope.
-func (h *hub) resetMemberPassword(user, version string) (string, error) {
+func (h *hub) resetMemberPassword(user, version, password string) error {
 	h.membersMu.Lock()
 	defer h.membersMu.Unlock()
 	dir := h.cfg.data
 	file := memberFile(dir, user)
 	raw, err := readPrivate(file)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", errMemberChanged
+		return errMemberChanged
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 	scope := string(raw)
 	if _, ok := decodeHex(scope, 32); !ok || memberVersion(scope) != version {
-		return "", errMemberChanged
+		return errMemberChanged
 	}
-	code, key, err := newShortLogin(user, hubLogin{host: h.cfg.host, port: strconv.Itoa(h.controlPort()), fingerprint: h.fingerprint})
+	if h.memberKey(user, password) != "" {
+		return errPassword
+	}
+	key, err := h.issueMemberKey(password)
 	if err != nil {
-		return "", err
+		return err
 	}
 	next := digestKey(key)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = os.Remove(saltPath(dir, next))
+		}
+	}()
 	oldPath, newPath := profilePath(dir, scope), profilePath(dir, next)
 	profile, err := readPrivate(oldPath)
 	if err == nil {
 		if !json.Valid(profile) {
-			return "", errors.New("invalid profile")
+			return errors.New("invalid profile")
 		}
 		if err = writePrivate(newPath, profile); err != nil {
-			return "", err
+			return err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return err
 	}
 	// A CLI operation may have removed or replaced this login in the meantime.
 	current, err := readPrivate(file)
 	if err != nil || string(current) != scope {
 		_ = os.Remove(newPath)
-		return "", errMemberChanged
+		return errMemberChanged
 	}
 	if err = writePrivate(file, []byte(next)); err != nil {
 		_ = os.Remove(newPath)
-		return "", err
+		return err
 	}
 	h.setAdminMember(user, next)
 	_ = os.Remove(oldPath)
-	return code, nil
+	committed = true
+	_ = os.Remove(saltPath(dir, scope))
+	return nil
 }
 
 func (h *hub) changeMemberPassword(w http.ResponseWriter, r *http.Request, sid string, s *portalSession) {
@@ -74,7 +84,7 @@ func (h *hub) changeMemberPassword(w http.ResponseWriter, r *http.Request, sid s
 		sendError(w, 401, "member login required")
 		return
 	}
-	var in struct{ Current string }
+	var in struct{ Current, Password string }
 	if !readJSON(w, r, &in) {
 		return
 	}
@@ -86,13 +96,22 @@ func (h *hub) changeMemberPassword(w http.ResponseWriter, r *http.Request, sid s
 		sendError(w, 401, "login required")
 		return
 	}
-	key := passwordKey(user, in.Current)
+	key := h.memberKey(user, in.Current)
+	if key == "" && strings.Contains(in.Current, ":") {
+		if l, err := parseLogin(in.Current); err == nil {
+			key = l.key
+		}
+	}
 	scope, ok := h.accountScope(sha256.Sum256([]byte(key)))
 	if !ok || key == "" || scope != s.scope {
 		sendError(w, 403, "invalid password")
 		return
 	}
-	code, err := h.resetMemberPassword(user, memberVersion(scope))
+	err := h.resetMemberPassword(user, memberVersion(scope), in.Password)
+	if errors.Is(err, errPassword) {
+		sendError(w, 400, "invalid new password")
+		return
+	}
 	if err != nil {
 		if errors.Is(err, errMemberChanged) {
 			sendError(w, 401, "login required")
@@ -102,7 +121,7 @@ func (h *hub) changeMemberPassword(w http.ResponseWriter, r *http.Request, sid s
 		return
 	}
 	http.SetCookie(w, h.browserCookie("", -1))
-	sendJSON(w, h.memberCredentials(user, code))
+	sendJSON(w, true)
 }
 
 func (h *hub) memberCredentials(user, code string) map[string]string {

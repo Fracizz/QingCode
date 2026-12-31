@@ -8,7 +8,7 @@ import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
-import { trustedHubCertificate } from './hubClient'
+import { HubClient, trustedHubCertificate } from './hubClient'
 import { hubRoute, hubSignIn, resolveHubLogin } from '@qn/codex-client'
 import { generate } from 'selfsigned'
 import { expect, it, vi } from 'vitest'
@@ -387,6 +387,28 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     await json(await call('hub/select', { id }), 404)
     await json(await call('hub/select', { id: foreign, desktop: true }))
     expect(await json(await call('session'))).toMatchObject({ desktopName: 'Other', workbench: 'ready' })
+    const custom = ' 自定义:账号@# 密码 '
+    await json(await call('hub/password', { current: new URL(bob).searchParams.get('key'), password: custom }))
+    await json(await call('hub/devices'), 401)
+    await expect(other.hub.devices()).rejects.toThrow('拒绝')
+    const customCode = await resolveHubLogin(hubSignIn('bob@' + hubRoute('127.0.0.1', port), custom).code, pin, probe)
+    const { account: credentials, client } = await HubClient.signIn(customCode)
+    expect(client.member).toBe('bob')
+    await other.hub.logout()
+    expect(await other.hub.login(customCode)).toMatchObject({ member: 'bob', enabled: false })
+    expect(await other.hub.devices()).toEqual([])
+    expect(JSON.stringify(credentials).includes(custom)).toBe(false)
+    expect(await client.listDevices(credentials.key)).toEqual([])
+    const updated = await call('hub/login', { account: 'bob', password: custom })
+    await json(updated)
+    cookie = updated.headers['set-cookie']![0]!.split(';')[0]!
+    const ambiguous = 'A'.repeat(22)
+    await json(await call('hub/password', { current: custom, password: ambiguous }))
+    await expect(HubClient.signIn(customCode)).rejects.toThrow('拒绝')
+    expect((await HubClient.signIn('bob@' + account!.split('@')[1] + ':' + ambiguous)).client.member).toBe('bob')
+    const finalLogin = await call('hub/login', { account: 'bob', password: ambiguous })
+    await json(finalLogin)
+    cookie = finalLogin.headers['set-cookie']![0]!.split(';')[0]!
     execFileSync(executable!, [...args, '-disable-user', 'bob'], { stdio: 'ignore' })
     await vi.waitFor(async () => { await json(await call('hub/devices'), 401) }, { timeout: 8000, interval: 350 })
   } finally {

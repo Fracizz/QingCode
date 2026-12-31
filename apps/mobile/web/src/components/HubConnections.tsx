@@ -12,7 +12,7 @@ import { formatBytes } from '../viewer'
 import { AccountRequest } from './AccountRequest'
 import { Badge, Button, Dialog, Field, Loading, Note } from './ui'
 
-type HubStatus = { endpoint?: string; hubFingerprint?: string }
+type HubStatus = { member?: string; endpoint?: string; hubFingerprint?: string }
 
 /** 今年内省去年份，窄屏上状态和传输量仍能排在一行。 */
 function lastSeenLabel(at: number): string {
@@ -53,8 +53,10 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
         if (disposed) return
         rememberHub(next)
         setStatus(next)
-        const list = next.endpoint ? (await callDevice<{ devices: HubDevice[] }>('hub.devices', {})).devices : null
-        if (!disposed) setDevices(list)
+        const result = next.endpoint ? await callDevice<{ devices: HubDevice[]; member?: string }>('hub.devices', {}) : null
+        if (disposed) return
+        if (result?.member !== undefined) setStatus({ ...next, member: result.member })
+        setDevices(result?.devices ?? null)
       } catch (err) {
         if (!disposed) setError(friendlyError(err, t('读取 Hub 设备失败。')))
       } finally {
@@ -130,7 +132,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
 
   const rows = groupHubDevices(devices ?? [], connections, gatewayConnected ? activeId : null)
   const user = rows[0]?.primary.device.user
-  const sharedUser = user && rows.every(({ primary }) => primary.device.user === user) ? user : undefined
+  const sharedUser = status?.member ?? (user && rows.every(({ primary }) => primary.device.user === user) ? user : undefined)
   const online = rows.filter(({ primary }) => primary.active || primary.device.online).length
   const label = hubAccountLabel(status?.endpoint, sharedUser)
   const summary = [label === status?.endpoint && sharedUser && `@${sharedUser}`, rows.length > 0 && t('共 {count} 台设备', { count: rows.length }),

@@ -36,7 +36,7 @@ final class HubLogin {
     if (!(input instanceof String) || ((String) input).length() > 2048) throw invalidCode();
     String code = trim((String) input);
     if (code.matches("[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]{47,400}:([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})")) {
-      return compact(code);
+      return compact(code, false);
     }
     if (!code.startsWith(PREFIX) || INVALID_CODE.matcher(code).find()) throw invalidCode();
     Map<String, String> fields = new HashMap<>();
@@ -68,7 +68,15 @@ final class HubLogin {
       port, fingerprint, key);
   }
 
-  private static HubLogin compact(String code) throws BridgeException {
+  // Only a pinned compact account is eligible for the password exchange.
+  static HubLogin passwordTarget(String code) throws BridgeException {
+    if (code.length() > 2048 || !code.matches("[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]{47,400}:[^\\r\\n]+")) {
+      throw invalidCode();
+    }
+    return compact(code, true);
+  }
+
+  private static HubLogin compact(String code, boolean addressOnly) throws BridgeException {
     int at = code.indexOf('@');
     int colon = code.indexOf(':');
     String encoded = code.substring(at + 1, colon);
@@ -84,6 +92,7 @@ final class HubLogin {
       for (int i = 2; i < 34; i++) {
         fp.append(Character.forDigit((data[i] & 255) >>> 4, 16)).append(Character.forDigit(data[i] & 15, 16));
       }
+      if (addressOnly) return new HubLogin(host, port, fp.toString(), null);
       String key = password;
       if (password.length() == 22) {
         if (!encoder.encodeToString(Base64.getUrlDecoder().decode(password)).equals(password)) throw invalidCode();

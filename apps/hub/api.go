@@ -32,6 +32,9 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var management bool
 	switch r.URL.Path {
+	case "/v1/password":
+		h.passwordLogin(w, r)
+		return
 	case "/v1/devices":
 		method, management = http.MethodGet, true
 	case "/v1/register", "/v1/revoke":

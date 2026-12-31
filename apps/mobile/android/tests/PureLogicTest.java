@@ -198,6 +198,15 @@ public final class PureLogicTest {
     HubLogin shortLogin = HubLogin.parse("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA:AAECAwQFBgcICQoLDA0ODw");
     check(shortLogin.endpoint().equals("203.0.113.24:16003") && shortLogin.fingerprint.equals("ab".repeat(32)) &&
       shortLogin.key.equals("9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8"), "compact Hub login");
+    HubLogin target = HubLogin.passwordTarget("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA: 自定义:密码 # ");
+    check(target.key == null && target.endpoint().equals(shortLogin.endpoint()) &&
+      target.fingerprint.equals(shortLogin.fingerprint), "password exchange requires pinned destination");
+    try {
+      HubLogin.passwordTarget("alice@2fwAAAT6DB:password");
+      throw new AssertionError("unpinned Hub accepted");
+    } catch (BridgeException expected) {
+      check(expected.code.equals("bad_request"), "reject unpinned exchange");
+    }
     HubLogin login = HubLogin.parse("\uFEFF  " + code + "\n");
     check("203.0.113.24:16003".equals(login.endpoint()), "IP Hub login on shared port");
     check(fingerprint.equals(login.fingerprint) && key.equals(login.key), "Hub credentials retained in native parser");

@@ -15,6 +15,10 @@
 
 The self-hosted Hub embeds an [owner console](../../apps/hub/README.md#管理后台) at `/admin/` on the management origin. Verify owner-only access, user creation and profile edits, credential and device isolation across deletion and recreation, device renaming and revocation, logout and restart with `go test -race -run TestAdmin ./...` from `apps/hub`. In the browser, check the empty state, filtering, pagination, one-time credential display and confirmation before deletion. The normal portal only shows the console shortcut to the owner.
 
+In a fresh browser profile, save the console password, reload and check autofill, then change the password and check the update prompt. Verify that declining storage still allows sign-in. Failed login, recovery code use and member resets must not trigger an explicit save of the admin credential.
+
+Test owner password setup and recovery, member isolation, profile retention and revocation with `go test -race -run 'TestAdmin|TestMemberPasswordRotation' ./...`. Verify a new custom password with the web portal, desktop and Android, including passwords shaped like generated credentials. Check the short account before sharing the first device. The native clients must verify the certificate before exchanging the password and persist only the resulting member credential.
+
 ## Hub 管理 CLI
 
 [hubctl 使用说明](../../apps/hub/README.md#用-hubctl-管理多个-hub)。同一二进制支持 `hub ctl` 和 `hubctl`。多 Hub 配置与默认选择保存在 CLI 当前用户目录，独立于电脑和手机的登录状态。远程访问复用原有设备 API，普通用户的创建和停用仅操作服务器本机指定的数据目录。

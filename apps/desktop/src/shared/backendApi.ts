@@ -252,6 +252,7 @@ export type HubDevice = {
 }
 export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin?: string; ip?: true }
 export type HubStatus = {
+  member?: string
   hubFingerprint?: string
   portal?: boolean
   web?: HubWebStatus

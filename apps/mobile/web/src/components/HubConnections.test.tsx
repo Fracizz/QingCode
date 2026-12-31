@@ -87,6 +87,14 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+it('shows the signed-in short account before sharing the first device', async () => {
+  vi.spyOn(client, 'callDevice').mockImplementation(async method =>
+    method === 'hub.status' ? { endpoint: '127.0.0.1:16003' } : { devices: [], member: 'alice' })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  expect(host.querySelector('dialog[open]')?.textContent).toContain('alice@2fwAAAT6DB')
+})
+
 it.each([false, true])('signs in with the same password (preset %s)', async (preset) => {
   const native = mockHub(false)
   const profile = Buffer.concat([Buffer.from([62, 131]), Buffer.alloc(32, 171), Buffer.from('127.0.0.1')]).toString('base64url')

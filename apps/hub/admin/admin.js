@@ -58,6 +58,7 @@ async function api(path, body = {}) {
   if (response.status === 409) throw new Error(path === 'users/create' ? '登录名已存在。' : '账号已变更，请刷新列表。')
   if (response.status === 404) throw new Error('设备已移除，请刷新列表。')
   if (response.status === 429) throw new Error('操作频繁，请稍后重试。')
+  if (response.status === 400 && path === 'users/password') throw new Error('请输入与当前密码不同的新密码。')
   if (response.status === 400) throw new Error('请检查输入内容和长度。')
   if (!response.ok) throw new Error('操作失败，请检查 Hub 服务和数据目录。')
   return response.json()
@@ -122,7 +123,7 @@ function account(user) {
 function userCells(m) {
   return [
     node('b', account(m.user)), m.displayName || '—', m.total, m.online, m.note || '—',
-    [action('编辑', () => editUser(m)), action('设备', () => switchView('devices', m.user)),
+    [action('编辑', () => editUser(m)), action('修改密码', () => changePassword(m)), action('设备', () => switchView('devices', m.user)),
       action('删除', () => remove(m), true)],
   ]
 }
@@ -214,15 +215,19 @@ function editUser(m) {
   user.lastChild.readOnly = Boolean(m)
   const display = field('显示名', m?.displayName || '', 60)
   const note = field('备注', m?.note || '', 200)
+  const initial = passwordField('初始密码（留空自动生成）', false)
   const tip = m ? '账号固定，编辑资料不会变更密码。' : '小写字母开头，可含数字、下划线和短横线，最长 40 位。自动添加后缀 ' + data.suffix
-  dialog(m ? '编辑用户' : '新增用户', [user, node('small', tip), display, note], m ? '保存' : '创建', async () => {
+  dialog(m ? '编辑用户' : '新增用户', [user, node('small', tip), display, note,
+    ...(m ? [] : [initial, node('small', '自定义密码需要新版客户端。')])], m ? '保存' : '创建', async () => {
     const name = m?.user || user.lastChild.value.trim()
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new Error('请按提示填写登录名。')
+    const password = initial.lastChild.value
+    if (password && !password.trim()) throw new Error('密码不能全为空格。')
     const { code } = await api(m ? 'users/update' : 'users/create', {
-      user: name, version: m?.version, displayName: display.lastChild.value, note: note.lastChild.value,
+      user: name, password, version: m?.version, displayName: display.lastChild.value, note: note.lastChild.value,
     })
     if (m) return saved('用户资料已更新')
-    showCredentials(name, code, '已创建用户')
+    showCredentials(name, code, password)
     await refresh()
     switchView('users')
     page = Math.floor(data.users.findIndex(item => item.user === name) / pageSize) + 1
@@ -230,8 +235,8 @@ function editUser(m) {
   })
 }
 
-function showCredentials(name, code, title) {
-  const password = code.split(':')[1]
+function showCredentials(name, code, custom) {
+  const password = custom || code.split(':')[1]
   const pair = account(name) + '\n' + password
   const login = node('textarea', pair)
   login.readOnly = true
@@ -252,26 +257,56 @@ function showCredentials(name, code, title) {
   full.rows = 4
   full.setAttribute('aria-label', '完整登录码')
   more.append(node('summary', '兼容旧客户端的完整登录码'), full)
-  dialog(title, [node('p', '第一行是账号，第二行是密码。密码只显示一次，请妥善保存。'), login, copy, more], '我已保存')
+  dialog('已创建用户', [node('p', '第一行是账号，第二行是密码。密码只显示一次，请妥善保存。'), login, copy, code ? more : node('small', '请在新版客户端或网页版登录。')], '我已保存')
   el('submit').focus()
 }
 
-function changeOwnerPassword() {
-  const current = field('当前密码或管理员登录码', '', 2048, true)
-  const next = field('新密码', '', 256, true)
-  const confirm = field('确认新密码', '', 256, true)
-  for (const label of [current, next, confirm]) {
-    label.lastChild.type = 'password'
-    label.lastChild.autocomplete = label === current ? 'current-password' : 'new-password'
+function passwordField(label, required = true, current = false) {
+  const wrap = field(label, '', current ? 2048 : 256, required)
+  wrap.lastChild.type = 'password'
+  wrap.lastChild.autocomplete = current ? 'current-password' : 'new-password'
+  return wrap
+}
+
+// The console shares an origin with the member portal. Use a stable owner
+// label for the browser only, never as an authentication parameter.
+async function offerAdminPassword(password) {
+  if (password.trim().startsWith('qnhub://') || !window.PasswordCredential || !navigator.credentials?.store) return
+  try {
+    const id = el('adminUsername').defaultValue
+    await navigator.credentials.store(new PasswordCredential({ id, password }))
+  } catch {
+    // The browser may decline storage. Form-based autofill still works.
   }
-  dialog('修改管理员密码', [current, next, confirm,
-    node('p', '首次设置请用管理员登录码验证。保存后所有后台会话退出，管理员登录码仍可用于恢复。')], '保存并退出', async () => {
+}
+
+function changePassword(member) {
+  const username = el('adminUsername').cloneNode()
+  username.id = 'changeUsername'
+  if (member) username.value = account(member.user)
+  const current = passwordField('当前密码或管理员登录码', true, true)
+  const next = passwordField('新密码')
+  const confirm = passwordField('确认新密码')
+  current.lastChild.name = 'current-password'
+  next.lastChild.name = 'new-password'
+  confirm.lastChild.name = 'confirm-password'
+  const title = member ? '修改用户密码' : '修改管理员密码'
+  const warning = member
+    ? '旧密码和登录码将失效，所有已注册设备会被移除。请使用新版客户端重新登录并开启共享。'
+    : '首次设置请用管理员登录码验证。保存后所有后台会话退出，管理员登录码仍可用于恢复。'
+  dialog(title, [username, member ? node('b', username.value) : current, next, confirm,
+    node('p', warning)], member ? '确认修改' : '保存并退出', async () => {
     const password = next.lastChild.value
-    if (!password.trim() || password.trim().startsWith('qnhub://')) throw new Error('请输入有效的新密码。')
-    if (password === current.lastChild.value) throw new Error('新密码与当前密码相同。')
+    if (!password.trim() || (!member && password.trim().startsWith('qnhub://'))) throw new Error('请输入有效的新密码。')
     if (password !== confirm.lastChild.value) throw new Error('两次输入的新密码不一致。')
+    if (member) {
+      await api('users/password', { user: member.user, version: member.version, password })
+      return saved(account(member.user) + ' 的密码已更新。')
+    }
+    if (password === current.lastChild.value) throw new Error('新密码与当前密码相同。')
     await api('password', { current: current.lastChild.value, password })
     signedOut()
+    void offerAdminPassword(password)
     el('loginError').textContent = '管理员密码已更新，请重新登录。'
   })
 }
@@ -317,12 +352,13 @@ el('login').onsubmit = event => {
   event.preventDefault()
   run(async () => {
     const code = el('code').value
-    el('code').value = ''
     session = (await api('login', { code })).session
     await refresh()
     switchView('users')
     el('welcome').hidden = true
+    el('code').value = ''
     el('console').hidden = false
+    void offerAdminPassword(code)
   })
 }
 el('logout').onclick = () => run(async () => {
@@ -331,7 +367,7 @@ el('logout').onclick = () => run(async () => {
 el('refresh').onclick = () => run(refresh)
 el('users').onclick = () => switchView('users')
 el('devices').onclick = () => switchView('devices')
-el('ownerPassword').onclick = changeOwnerPassword
+el('ownerPassword').onclick = () => changePassword()
 el('add').onclick = () => editUser()
 el('cancel').onclick = () => modal.close()
 modal.oncancel = event => { if (busy) event.preventDefault() }

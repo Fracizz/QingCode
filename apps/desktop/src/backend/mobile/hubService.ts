@@ -35,6 +35,8 @@ function parseStoredConfig(plaintext: string): HubConfig {
   const { host, port, fingerprint, key } = value.account
   const params = new URLSearchParams({ host, port: String(port), fp: fingerprint, key })
   const account = parseHubLoginCode(`qnhub://login?${params}`)
+  const member = value.account.member
+  if (typeof member === 'string' && (member === '' || /^[a-z][a-z0-9_-]{0,39}$/.test(member))) account.member = member
   if (!value.registration) return { account, enabled: value.enabled }
   const { secret, device } = value.registration
   if (!isHubKey(secret)) throw new Error()
@@ -94,6 +96,7 @@ export class HubService {
     const device = registration?.device
     return {
       ...(account ? { endpoint: formatAddress(account.host, account.port) } : {}),
+      ...(account?.member !== undefined ? { member: account.member } : {}),
       ...(device ? { deviceId: device.id } : {}),
       ...(account && (device || this.portal) ? { hubFingerprint: account.fingerprint } : {}),
       ...(account && this.portal ? { portal: true } : {}),
@@ -109,14 +112,11 @@ export class HubService {
   login(code: unknown): Promise<HubStatus> {
     return this.enqueue(async () => {
       if (this.config) throw new HubError('请先退出登录，再连接其他 Hub 账号。')
-      const account = parseHubLoginCode(code)
-      const client = new HubClient(account)
-      await client.listDevices(account.key)
-      const name = typeof code === 'string' && /^([a-z][a-z0-9_-]{0,39})@/.exec(code.trim())?.[1]
-      if (name && client.member !== undefined && client.member !== name) throw new HubError('Hub 拒绝了访问请求。')
+      const { account, client } = await HubClient.signIn(code)
       this.portal = client.portal
       this.joinKey = client.joinKey
       this.joinTargets = client.joinTargets
+      if (client.member !== undefined) account.member = client.member
       await this.save({ account, enabled: false })
       this.error = undefined
       return this.status()
@@ -129,6 +129,7 @@ export class HubService {
     const client = new HubClient(config.account)
     const devices = await client.listDevices(config.account.key)
     if (this.config?.account !== config.account) return []
+    if (client.member !== undefined) config.account.member = client.member
     this.portal = client.portal
     this.joinKey = client.joinKey
     this.joinTargets = client.joinTargets

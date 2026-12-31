@@ -20,6 +20,6 @@ export function hubSignIn(input: string, password: string, server = hubServer())
   const offerPin = short && !invalidRoute && presetRoute(server) !== suffix
   const needsServer = plain && !server
   const member = compact ? account : plain && server ? account + '@' + server : ''
-  const code = legacy ? account : member && password.trim() ? member + ':' + password.trim() : ''
+  const code = legacy ? account : member && password.trim() ? member + ':' + password : ''
   return { code: invalidRoute ? '' : code, legacy, needsServer, invalidRoute, offerPin }
 }

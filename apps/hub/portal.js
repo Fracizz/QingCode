@@ -4,6 +4,13 @@ const account = byId('account')
 const password = byId('password')
 const remember = byId('remember')
 const message = byId('message')
+const changeForm = byId('changeForm')
+
+function closeChange() {
+  changeForm.reset()
+  changeForm.hidden = true
+}
+
 let desktop = location.pathname.includes('workbench') || new URLSearchParams(location.search).get('view') === 'desktop'
 let busy = false
 
@@ -14,9 +21,11 @@ function setView(value) {
 }
 
 function showLogin() {
+  closeChange()
   byId('chooser').hidden = true
   byId('devices').replaceChildren()
   byId('identity').textContent = ''
+  if (byId('login').hidden) remember.checked = remember.defaultChecked
   byId('login').hidden = false
   account.focus()
 }
@@ -31,6 +40,8 @@ async function api(action, body) {
     if (action === 'devices') return
     throw new Error(action === 'login' ? '请检查账号、密码和所属 Hub。' : '请重新登录。')
   }
+  if (action === 'password' && result.status === 403) throw new Error('当前密码或登录码不正确。')
+  if (action === 'password' && result.status === 400) throw new Error('请输入与当前密码不同的新密码。')
   if (action === 'select' && result.status === 409) throw new Error('请更新这台电脑的 QingCode，然后退出 Hub 重新登录。')
   if (action === 'select' && result.status === 410) throw new Error('这台电脑的登录已失效，请退出 Hub 重新登录。')
   if (!result.ok) throw new Error(action === 'select' ? '这台电脑已离线或不可用，请刷新后重试。' : '请求失败，请稍后重试。')
@@ -42,11 +53,11 @@ async function run(task) {
   busy = true
   message.textContent = '正在连接…'
   try {
-    await task()
-    message.textContent = ''
+    const result = await task()
+    message.textContent = typeof result === 'string' ? result : ''
   } catch (error) {
     message.textContent = error instanceof TypeError ? '连接失败，请检查网络后重试。' : error.message
-    if (byId('chooser').hidden) showLogin()
+    if (byId('chooser').hidden && changeForm.hidden) showLogin()
   } finally {
     busy = false
   }
@@ -55,6 +66,9 @@ async function run(task) {
 async function refresh() {
   const data = await api('devices')
   if (!data) return
+  closeChange()
+  byId('change').hidden = !data.account
+  byId('member').textContent = data.account + data.suffix
   byId('login').hidden = true
   byId('chooser').hidden = false
   byId('admin').hidden = data.account !== ''
@@ -83,16 +97,39 @@ async function refresh() {
   }
 }
 
+byId('change').onclick = () => {
+  byId('chooser').hidden = true
+  changeForm.hidden = false
+  byId('current').focus()
+}
+byId('cancel').onclick = () => {
+  if (busy) return
+  closeChange()
+  message.textContent = ''
+  byId('chooser').hidden = false
+}
+changeForm.onsubmit = event => {
+  event.preventDefault()
+  run(async () => {
+    const next = byId('nextPassword').value
+    if (!next.trim()) throw new Error('请输入新密码。')
+    if (next !== byId('confirmPassword').value) throw new Error('两次输入的新密码不一致。')
+    await api('password', { current: byId('current').value, password: next })
+    account.value = byId('member').textContent
+    showLogin()
+    password.focus()
+    return '密码已更新，请使用新密码登录。'
+  })
+}
+
 byId('desktop').onclick = () => setView(true)
 byId('mobile').onclick = () => setView(false)
 byId('admin').onclick = () => location.assign('/admin/')
 byId('refresh').onclick = () => run(refresh)
 byId('logout').onclick = () => run(async () => {
   await api('logout', {})
-  remember.setAttribute('aria-pressed', 'false')
   showLogin()
 })
-remember.onclick = () => remember.setAttribute('aria-pressed', String(remember.getAttribute('aria-pressed') !== 'true'))
 // Check the destination locally before posting a password. A switch is
 // always explicit and never includes form data, cookies or URL credentials.
 const switchHub = byId('switchHub')
@@ -147,7 +184,7 @@ byId('login').onsubmit = event => {
   event.preventDefault()
   run(async () => {
     checkDestination(account.value.trim())
-    await api('login', { account: account.value.trim(), password: password.value, remember: remember.getAttribute('aria-pressed') === 'true' })
+    await api('login', { account: account.value.trim(), password: password.value, remember: remember.checked })
     account.value = password.value = ''
     account.oninput()
     await refresh()
