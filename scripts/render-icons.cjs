@@ -109,9 +109,10 @@ app.whenReady().then(async () => {
     fs.mkdirSync(path.dirname(out), { recursive: true })
     fs.writeFileSync(out, await render(win, svg, size))
   }
-  // README 和官网都使用独立的静态资源，避免手动同步时遗漏。
+  // README、官网和 Hub 管理页都使用独立的静态资源，避免手动同步时遗漏。
   fs.writeFileSync(path.join(root, 'branding/icon.svg'), windowsSvg)
   fs.writeFileSync(path.join(root, 'apps/website/public/assets/icon.svg'), windowsSvg)
+  fs.writeFileSync(path.join(root, 'apps/hub/admin/icon.svg'), windowsSvg)
   fs.copyFileSync(path.join(root, 'branding/icon-512.png'), path.join(root, 'apps/website/public/assets/icon-512.png'))
   const artDir = path.join(root, 'apps/desktop/build/update-window')
   fs.mkdirSync(artDir, { recursive: true })

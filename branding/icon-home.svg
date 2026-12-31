@@ -9,9 +9,9 @@
       <stop offset="1" stop-color="#004750"/>
     </linearGradient>
     <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="243" y1="355.6" x2="436" y2="386.8">
-      <stop offset="0" stop-color="#009d8a"/>
-      <stop offset=".48" stop-color="#00caa0"/>
-      <stop offset="1" stop-color="#0ce2a5"/>
+      <stop offset="0" stop-color="#008376"/>
+      <stop offset=".48" stop-color="#00a081"/>
+      <stop offset="1" stop-color="#00a97f"/>
     </linearGradient>
     <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
       <stop stop-color="#002e36" stop-opacity="0"/>

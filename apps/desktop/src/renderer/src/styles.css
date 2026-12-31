@@ -2172,6 +2172,5 @@ html[data-theme="light"] .qn-app-logo {
 }
 html[data-theme="light"] .qn-update-logo {
   border-radius: 24%;
-  box-shadow: 0 0 0 1px var(--color-qn-border),
-    0 2px 4px color-mix(in srgb, var(--color-qn-fg) 10%, transparent);
+  box-shadow: 0 2px 4px color-mix(in srgb, var(--color-qn-fg) 10%, transparent);
 }

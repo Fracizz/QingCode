@@ -2,6 +2,8 @@
   <!-- 24–48 px 加粗折带，16 和 20 px 单独对齐像素并留出缺口。 -->
   <style>
     .medium, .small, .tiny { display: none }
+    .outline { fill: none; stroke: #003c38; stroke-opacity: .16; stroke-width: 8px }
+    @media (max-width: 128px) { .outline { stroke-width: 2px } #tile { vector-effect: non-scaling-stroke } }
     @media (max-width: 48px) { .detail { display: none } .medium { display: inline } }
     @media (max-width: 20px) { .medium { display: none } .small { display: inline } }
     @media (max-width: 16px) { .small { display: none } .tiny { display: inline } }
@@ -16,14 +18,17 @@
       <stop offset="1" stop-color="#004750"/>
     </linearGradient>
     <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="243" y1="355.6" x2="436" y2="386.8">
-      <stop offset="0" stop-color="#009d8a"/>
-      <stop offset=".48" stop-color="#00caa0"/>
-      <stop offset="1" stop-color="#0ce2a5"/>
+      <stop offset="0" stop-color="#008376"/>
+      <stop offset=".48" stop-color="#00a081"/>
+      <stop offset="1" stop-color="#00a97f"/>
     </linearGradient>
     <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
       <stop stop-color="#002e36" stop-opacity="0"/>
       <stop offset="1" stop-color="#002e36" stop-opacity=".63137255"/>
     </linearGradient>
+    <clipPath id="tileClip">
+      <use href="#tile"/>
+    </clipPath>
     <clipPath id="bend">
       <rect x="140" y="338" width="201" height="96"/>
     </clipPath>
@@ -37,12 +42,14 @@
       <stop offset="1" stop-color="#005b60"/>
     </linearGradient>
     <linearGradient id="tailMid" x1="0" y1=".2" x2="1" y2=".6">
-      <stop offset="0" stop-color="#008673"/>
-      <stop offset=".43" stop-color="#00b28d"/>
-      <stop offset="1" stop-color="#03c98f"/>
+      <stop offset="0" stop-color="#007a6b"/>
+      <stop offset=".43" stop-color="#009a7a"/>
+      <stop offset="1" stop-color="#00a97f"/>
     </linearGradient>
   </defs>
   <use href="#tile" fill="#ffffff"/>
+  <!-- A faint inner outline keeps the white tile visible on light backgrounds: 1 px up to 128 px, then proportional. -->
+  <use class="outline" href="#tile" clip-path="url(#tileClip)"/>
   <g class="detail">
     <g filter="url(#s)" transform="translate(256 256) scale(1.006679594914889) translate(-256 -256)">
       <path fill="url(#ring)" d="M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z"/>
