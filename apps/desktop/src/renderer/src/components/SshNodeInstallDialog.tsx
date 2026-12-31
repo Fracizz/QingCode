@@ -150,7 +150,7 @@ function InstallDialog({ request, onConnect }: { request: InstallRequest; onConn
         {phase && (
           <FeedbackRow
             message={cancelling ? t('正在取消安装…') : phaseLabel(phase)}
-            icon={<LoadingIcon size={15} />}
+            icon={<LoadingIcon size={14} />}
             className="rounded-lg bg-qn-inset px-2.5 py-2 text-ui leading-5 text-qn-muted"
           />
         )}

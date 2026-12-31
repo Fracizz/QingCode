@@ -137,7 +137,7 @@ function PaletteBody({ onError, registry }: Required<Pick<CommandPaletteProps, '
       <SearchField
         autoFocus
         label={t('搜索命令')}
-        icon={<Command size={15} className="text-qn-muted" />}
+        icon={<Command size={16} className="text-qn-muted" />}
         className="shrink-0 border-b border-qn-border px-3 py-2.5"
         inputClassName="text-ui-md"
         value={query}
@@ -198,7 +198,7 @@ function PaletteBody({ onError, registry }: Required<Pick<CommandPaletteProps, '
             </span>
             {item.recent && index === 0 && !normalizeQuery(query) && (
               <span className="flex shrink-0 items-center gap-1 text-ui-xs text-qn-dim">
-                <History size={11} />
+                <History size={12} />
                 {t('最近使用')}
               </span>
             )}

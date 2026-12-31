@@ -93,7 +93,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     return <li key={path}>
       <button type="button" className={rowClass} data-qn-tip={path} onClick={() => review(path)}
         aria-label={[t('审阅 {path}', { path }), changeKindLabel(kind), stat?.added && `+${stat.added}`, stat?.removed && `−${stat.removed}`].filter(Boolean).join(' ')}>
-        <FileDiff size={13} className="shrink-0 text-qn-muted" aria-hidden />
+        <FileDiff size={14} className="shrink-0 text-qn-muted" aria-hidden />
         <span className="flex-1 truncate" dir="auto">{basename(path) || path}</span>
         <ChangeKindBadge kind={kind} />
         <LineStats added={stat?.added} removed={stat?.removed} />
@@ -125,18 +125,18 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
           const Icon = question ? MessageCircleMore : ShieldAlert
           const title = translateMessage(source) || label
           return <button key={key} type="button" className={rowClass} data-qn-tip={title} onClick={() => onAttention(key)}>
-            <Icon size={13} className="shrink-0 text-qn-warn" aria-hidden />
+            <Icon size={14} className="shrink-0 text-qn-warn" aria-hidden />
             <span className="flex-1 truncate">{title}</span>
             <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
           </button>
         })}
         {questions.map(({ itemId, text }) => <button key={itemId} type="button" className={rowClass} data-qn-tip={text} onClick={() => onQuestion(itemId)}>
-          <MessageCircleMore size={13} className="shrink-0 text-qn-warn" aria-hidden />
+          <MessageCircleMore size={14} className="shrink-0 text-qn-warn" aria-hidden />
           <span className="flex-1 truncate">{text || t('待回答')}</span>
           <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
         </button>)}
         {turnError && <button type="button" className={`${rowClass} text-qn-danger`} onClick={() => onAttention('turn-error')}>
-          <CircleAlert size={13} className="shrink-0" aria-hidden />
+          <CircleAlert size={14} className="shrink-0" aria-hidden />
           <span className="flex-1 truncate">{t('本轮失败')}</span>
           <ChevronRight size={12} className="shrink-0" aria-hidden />
         </button>}

@@ -214,7 +214,7 @@ export function CodeEditor({ viewRef, tab, onChange, onSave, onLoadMore, onShowC
       </ContextMenu.Root>
       {readOnly && (
         <div className="pointer-events-none absolute right-3 top-2 inline-flex items-center gap-1 rounded-md bg-qn-panel/90 px-1.5 py-0.5 text-ui-xs text-qn-muted">
-          <LockKeyhole size={11} />
+          <LockKeyhole size={12} />
           {t('只读 · {reason}', { reason: readOnlyLabel(reason) })}
         </div>
       )}

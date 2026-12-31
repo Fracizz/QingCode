@@ -81,7 +81,7 @@ export function TerminalAttachmentsButton({ targetId, termKey, canPaste, onPrevi
         <button type="button" aria-label={label} data-qn-tip={label}
           className="qn-press inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-ui-xs text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
           onMouseDown={(event) => event.preventDefault()}>
-          <Images size={13} />
+          <Images size={14} />
           <span className="tabular-nums">{images && images === items.length ? t('图片 {count}', { count: images }) : t('附件 {count}', { count: items.length })}</span>
         </button>
       </PopoverTrigger>
@@ -113,13 +113,13 @@ export function TerminalAttachmentsButton({ targetId, termKey, canPaste, onPrevi
                 <span className="flex shrink-0 items-center">
                   <IconButton size="sm" label={t('粘贴路径到终端')} disabled={!canPaste}
                     onClick={() => { if (onPaste(item.path)) setOpen(false) }}>
-                    <ClipboardPaste size={13} />
+                    <ClipboardPaste size={14} />
                   </IconButton>
                   <IconButton size="sm" label={t('复制路径')} onClick={() => void copyPath(item.path)}>
-                    <Copy size={13} />
+                    <Copy size={14} />
                   </IconButton>
                   <IconButton size="sm" label={t('从列表移除')} onClick={() => remove(termKey, item.path)}>
-                    <X size={13} />
+                    <X size={14} />
                   </IconButton>
                 </span>
               </li>

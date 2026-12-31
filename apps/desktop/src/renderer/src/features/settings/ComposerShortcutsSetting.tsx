@@ -113,12 +113,12 @@ export function ComposerShortcutsSetting() {
                   move(shortcut.id, { id: anchor.id, after: direction > 0 })
                 }}
               >
-                <GripVertical size={15} aria-hidden />
+                <GripVertical size={14} aria-hidden />
               </IconButton>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5 text-ui font-medium text-qn-text">
                   <span className="truncate" data-qn-tip={shortcut.name}>{shortcut.name}</span>
-                  {shortcut.send && <Send size={13} className="shrink-0 text-qn-muted" aria-label={t('一键发送')} />}
+                  {shortcut.send && <Send size={14} className="shrink-0 text-qn-muted" aria-label={t('一键发送')} />}
                 </div>
                 <p className="truncate text-ui-sm text-qn-muted">{shortcut.text}</p>
               </div>

@@ -71,7 +71,7 @@ export function TerminalLive({ state, onTerminal, onCloseSide, onRespond, mobile
         <strong>{title}</strong>
         {panel.kind === 'sideQuestion' && onCloseSide &&
           <button type="button" disabled={state.sending} onClick={onCloseSide}>{t('关闭临时提问')}</button>}
-        <button type="button" onClick={onTerminal}><SquareTerminal size={15} aria-hidden />{action}</button>
+        <button type="button" onClick={onTerminal}><SquareTerminal size={14} aria-hidden />{action}</button>
       </div>
       <div className="qn-terminal-panel-body">{panel.text}</div>
     </section>

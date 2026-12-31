@@ -182,7 +182,7 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
             data-qn-disclosure
             onClick={showSideChat}
           >
-            <PanelRightOpen size={15} aria-hidden />
+            <PanelRightOpen size={16} aria-hidden />
           </IconButton>
         )}
         <ChatFindButton />
@@ -237,9 +237,9 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
       {feedback && (
         <div role={feedback.tone === 'error' ? 'alert' : 'status'}
           className="qn-no-drag qn-surface-float qn-chat-float pointer-events-none absolute right-4 top-full z-20 mt-1.5 flex max-w-72 items-start gap-2 px-3 py-2 text-ui-md @max-[28rem]:right-2">
-          {feedback.tone === 'progress' ? <LoadingIcon size={15} className="mt-0.5" />
-            : feedback.tone === 'ok' ? <Check size={15} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
-              : <CircleAlert size={15} className={feedback.tone === 'warn' ? 'mt-0.5 shrink-0 text-qn-warn' : 'mt-0.5 shrink-0 text-qn-danger'} aria-hidden />}
+          {feedback.tone === 'progress' ? <LoadingIcon size={14} className="mt-0.5" />
+            : feedback.tone === 'ok' ? <Check size={14} className="mt-0.5 shrink-0 text-qn-ok" aria-hidden />
+              : <CircleAlert size={14} className={feedback.tone === 'warn' ? 'mt-0.5 shrink-0 text-qn-warn' : 'mt-0.5 shrink-0 text-qn-danger'} aria-hidden />}
           <span className="min-w-0 break-words">{feedback.message}</span>
         </div>
       )}

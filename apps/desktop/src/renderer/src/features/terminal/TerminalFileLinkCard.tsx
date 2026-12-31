@@ -159,7 +159,7 @@ export function TerminalFileLinkCard({ hover, actions, onAction, onClose, cardPr
         <span className="min-w-0 flex-1 break-all font-mono text-ui-xs text-qn-text [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden"
           data-qn-tip={display}>{display}</span>
         <IconButton size="sm" label={t('复制路径')} onClick={() => void copyPath()}>
-          <Copy size={13} />
+          <Copy size={14} />
         </IconButton>
       </div>
       {actions.map((action) => {

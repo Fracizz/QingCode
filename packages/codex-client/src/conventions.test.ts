@@ -69,6 +69,15 @@ const rules: Rule[] = [
     good: ['<Select value={x}>', '<input type="text" />', '替代原生 <select>：'],
   },
   {
+    name: '电脑版图标只用 12、14、16px 三档',
+    source: 'docs/design/ui-shell.md 间距与尺寸',
+    roots: [desktopUi],
+    files: /\.tsx$/,
+    pattern: /\bsize=\{[^}]*(?<![\w.])(?:9|1[01357])(?![\w.])[^}]*\}/,
+    bad: ['<Copy size={13} />', '<X size={11} />', '<Icon size={mobile ? 16 : 15} />'],
+    good: ['<Copy size={14} />', '<Paperclip size={18} />', '<Icon size={size} />', '<Logo size={56} />'],
+  },
+  {
     name: '子进程输出不用 readline 切行',
     source: 'packages/server/src/workspace/fs/searchLogic.ts splitLines',
     roots: ['packages/server/src', 'apps/desktop/src/backend', 'apps/desktop/src/main'],

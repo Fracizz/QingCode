@@ -22,7 +22,7 @@ export function MermaidBlock({ code, file = false }: { code: string; file?: bool
       {src === undefined && <span>{t('加载中…')}</span>}
       {src === null && <span role="status">{t('无法绘制此图，已显示源码')}</span>}
       {!file && src && <IconButton label={source ? t('Mermaid 预览') : t('查看源码')} onClick={() => setSource(!source)}>
-        {source ? <Eye size={15} /> : <Code size={15} />}
+        {source ? <Eye size={16} /> : <Code size={16} />}
       </IconButton>}
     </div>
     {source || !src ? <CodeBlock code={code} lang="mermaid" streaming /> :

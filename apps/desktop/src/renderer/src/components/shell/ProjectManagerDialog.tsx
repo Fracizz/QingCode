@@ -122,7 +122,7 @@ export function ProjectManagerDialog({ initialLayout, onClose }: { initialLayout
                   setBatching(!batching)
                 }}
               >
-                <ListChecks size={13} className="shrink-0 text-qn-muted" aria-hidden />
+                <ListChecks size={14} className="shrink-0 text-qn-muted" aria-hidden />
                 {batch ? t('退出批量管理') : t('批量管理')}
               </button>
             </div>
@@ -184,7 +184,7 @@ function TargetProjects({ target, list: { projects, loading, error }, batch }: {
     <section aria-label={name}>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <h3 className="flex min-w-0 items-center gap-2 text-ui font-semibold text-qn-text" data-qn-tip={name}>
-          <HostIcon size={15} className="shrink-0 text-qn-muted" aria-hidden />
+          <HostIcon size={14} className="shrink-0 text-qn-muted" aria-hidden />
           <span className="truncate">{name}</span>
         </h3>
         {projects.length > 1 && <RecentSortButton onClick={() => sortByRecent(target.id)} />}
@@ -237,7 +237,7 @@ function MixedProjects({ targets, targetId, keyword, batch }: {
 function RecentSortButton({ onClick }: { onClick: () => void }) {
   return (
     <button type="button" className="qn-button-subtle qn-button-sm inline-flex shrink-0 items-center gap-1.5" onClick={onClick}>
-      <Clock size={13} className="shrink-0 text-qn-muted" aria-hidden />
+      <Clock size={14} className="shrink-0 text-qn-muted" aria-hidden />
       {t('按最近打开排序')}
     </button>
   )

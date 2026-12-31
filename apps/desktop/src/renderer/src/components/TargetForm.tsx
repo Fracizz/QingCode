@@ -536,7 +536,7 @@ export function TargetForm({
     <div className="qn-scroll mb-3 max-h-40 overflow-y-auto empty:hidden">
       <FeedbackRow
         message={passed}
-        icon={<CircleCheck size={15} />}
+        icon={<CircleCheck size={14} />}
         className="rounded-lg bg-qn-ok/10 px-3 py-2 text-ui leading-5 text-qn-ok"
       />
       {!directMode && !disabled && error && sshNodeInstallCommand(error) ? (
@@ -701,7 +701,7 @@ export function TargetForm({
                 onChange={(e) => patch({ keyPath: e.target.value })} />
               {/* 私钥在运行 QingCode 的电脑上，浏览器无法选取，只能填写路径。 */}
               {!isWebWorkbench() && <IconButton label={t('选择私钥文件')} onClick={() => void pickKey()}>
-                <Folder size={14} />
+                <Folder size={16} />
               </IconButton>}
             </div>
           )}

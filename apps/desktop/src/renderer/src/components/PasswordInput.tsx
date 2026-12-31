@@ -47,7 +47,7 @@ export function PasswordInput({ className, onReveal, value, onChange, ...props }
         onClick={() => void toggle()}
         className="absolute inset-y-0 right-1 my-auto inline-flex h-7 w-7 items-center justify-center rounded-md text-qn-muted hover:bg-qn-hover hover:text-qn-text"
       >
-        {visible ? <EyeOff size={15} /> : <Eye size={15} />}
+        {visible ? <EyeOff size={14} /> : <Eye size={14} />}
       </button>
     </div>
   )

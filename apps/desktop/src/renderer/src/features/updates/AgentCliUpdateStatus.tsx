@@ -182,8 +182,8 @@ export function AgentCliUpdateStatus() {
                 图标改为居中、不参与基线，按钮基线取自数字，与 CPU、内存读数对齐。
                 数字没有下伸部分，视觉中心比行框中心低约 0.06em，图标同步下移，否则看起来偏高。 */}
             {running ? <LoadingIcon size={12} className="translate-y-[0.06em] self-center" /> : failed
-              ? <CircleAlert size={13} className="translate-y-[0.06em] self-center text-qn-danger" aria-hidden />
-              : <Download size={13} className="translate-y-[0.06em] self-center" aria-hidden />}
+              ? <CircleAlert size={12} className="translate-y-[0.06em] self-center text-qn-danger" aria-hidden />
+              : <Download size={12} className="translate-y-[0.06em] self-center" aria-hidden />}
             <span className="text-qn-text">{rows.length}</span>
           </button>
         </PopoverTrigger>

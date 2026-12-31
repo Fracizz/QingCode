@@ -258,7 +258,7 @@ export function SelectionLayer({
                   clearDomSelection(root)
                 })}
               >
-                <MessageSquarePlus size={13} /> {t('批注')}
+                <MessageSquarePlus size={14} /> {t('批注')}
               </button>
               {showSideAction && (
                 <button
@@ -267,7 +267,7 @@ export function SelectionLayer({
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={openSide}
                 >
-                  <PanelRightOpen size={13} /> {t('在侧边聊天中提问')}
+                  <PanelRightOpen size={14} /> {t('在侧边聊天中提问')}
                 </button>
               )}
             </>

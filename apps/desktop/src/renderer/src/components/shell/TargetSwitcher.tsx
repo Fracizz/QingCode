@@ -194,7 +194,7 @@ export function ProjectHostPicker({
           <span className="min-w-0 truncate">
             {selectedTarget?.kind === 'local' ? localLabel : selectedTarget ? targetDisplayName(selectedTarget) : t('选择主机')}
           </span>
-          <ChevronDown size={15} className="shrink-0" aria-hidden />
+          <ChevronDown size={14} className="shrink-0" aria-hidden />
         </button>
       </PopoverTrigger>
       <PopoverContent
@@ -265,7 +265,7 @@ export function ProjectHostPicker({
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-ui text-qn-text outline-none hover:bg-qn-hover focus-visible:bg-qn-hover"
             onClick={() => run(actions.onAdd)}
           >
-            <Plus size={15} className="text-qn-muted" /> {t('添加 SSH 连接')}
+            <Plus size={14} className="text-qn-muted" /> {t('添加 SSH 连接')}
           </button>
         </div>
       </PopoverContent>
@@ -333,7 +333,7 @@ export function TargetSectionHeader({
           <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover:flex group-has-focus-visible:flex">
             {sortProps && <span className="flex size-5 items-center justify-center"><GripVertical size={14} /></span>}
             <span className="flex size-5 items-center justify-center">
-              <ChevronRight size={15} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
+              <ChevronRight size={14} className={`transition-transform ${collapsed ? '' : 'rotate-90'}`} />
             </span>
           </span>
         </button>

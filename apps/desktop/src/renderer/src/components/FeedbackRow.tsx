@@ -42,7 +42,7 @@ export function CopyErrorAction({ error }: { error: string }) {
       setCopied(error)
       window.setTimeout(() => setCopied(null), 1500)
     }}>
-      {done ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+      {done ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
     </FeedbackAction>
   )
 }
@@ -117,7 +117,7 @@ export function ErrorNote({
     <FeedbackRow
       message={message}
       role="alert"
-      icon={variant !== 'compact' && <CircleAlert size={15} />}
+      icon={variant !== 'compact' && <CircleAlert size={14} />}
       className={cn('bg-qn-danger/10 text-qn-danger', errorNoteVariants[variant], className)}
       actions={(actions || onRetry || copyable) && (
         <>
@@ -129,7 +129,7 @@ export function ErrorNote({
               aria-label={t('重试')}
               className={retryIcon ? undefined : 'underline underline-offset-2'}
             >
-              {retryIcon ? <RotateCw size={13} aria-hidden="true" /> : t('重试')}
+              {retryIcon ? <RotateCw size={14} aria-hidden="true" /> : t('重试')}
             </FeedbackAction>
           )}
         </>

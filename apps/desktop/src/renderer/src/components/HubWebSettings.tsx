@@ -24,16 +24,16 @@ function WebLink({ desktop, link }: { desktop: boolean; link: string }) {
   return (
     <div role="group" aria-label={label} className="min-w-0 space-y-1">
       <div className="flex flex-wrap items-center gap-1.5">
-        <Icon size={15} aria-hidden />
+        <Icon size={14} aria-hidden />
         <span className="mr-auto text-ui text-qn-text">{label}</span>
         <button type="button" className={button} disabled={!link} onClick={() => window.open(link, '_blank', 'noopener,noreferrer')}>
-          <ExternalLink size={13} aria-hidden />{t('打开网页')}
+          <ExternalLink size={14} aria-hidden />{t('打开网页')}
         </button>
         <button type="button" className={button} disabled={!link} onClick={async (event) => setCopied(await copyText(link, event.currentTarget))}>
-          <Copy size={13} aria-hidden />{copied ? t('已复制') : t('复制链接')}
+          <Copy size={14} aria-hidden />{copied ? t('已复制') : t('复制链接')}
         </button>
         {!desktop && <button type="button" className={button} disabled={!link} aria-expanded={qr} onClick={() => setQr(!qr)}>
-          <QrCode size={13} aria-hidden />{t('二维码')}
+          <QrCode size={14} aria-hidden />{t('二维码')}
         </button>}
       </div>
       {link && <p className="select-text break-all font-mono">{link}</p>}

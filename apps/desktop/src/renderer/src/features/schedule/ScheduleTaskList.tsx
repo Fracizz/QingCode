@@ -140,7 +140,7 @@ export function ScheduleTaskList({ targetId, tasks, busy, projectOf, showProject
                 {activeRun.status === 'waiting' && activeRun.threadId && <button type="button"
                   className="qn-button-subtle qn-button-xs inline-flex items-center gap-1.5"
                   onClick={() => openScheduleRun(targetId, project, task, { ...activeRun, threadId: activeRun.threadId! })}>
-                  <MessageSquare size={13} aria-hidden />{t('打开对话')}
+                  <MessageSquare size={14} aria-hidden />{t('打开对话')}
                 </button>}
               </div>}
               {task.waitingForIdle ? <p className="text-qn-warn">{t('等待空闲后发送')}</p> : rateLimited && !(once && !task.enabled)
@@ -239,6 +239,6 @@ function LastRun({ run, handled, now, onOpen }: { run: ScheduleRun; handled: boo
   return <button type="button" onClick={onOpen} data-qn-tip={t('运行记录')}
     className="qn-button-subtle qn-button-sm qn-button-quiet -mx-2.5 -my-1 flex max-w-[calc(100%+1.25rem)] items-start gap-1 text-left text-qn-muted">
     <ScheduleRunStatusText run={run} handled={handled} suffix={at === null ? undefined : describeTime(at, undefined, now)} />
-    <span className="grid h-lh shrink-0 place-items-center"><ChevronRight size={13} aria-hidden /></span>
+    <span className="grid h-lh shrink-0 place-items-center"><ChevronRight size={14} aria-hidden /></span>
   </button>
 }

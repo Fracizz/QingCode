@@ -36,11 +36,11 @@ export function AttachmentChip({
   const status =
     item.status === 'uploading' || item.status === 'pending' ? (
       <span className="flex items-center gap-1 text-qn-muted">
-        <LoadingIcon size={11} /> {t('上传中')}
+        <LoadingIcon size={12} /> {t('上传中')}
       </span>
     ) : item.status === 'error' ? (
       <span className="flex min-w-0 items-center gap-1 text-qn-danger">
-        <CircleAlert size={11} className="shrink-0" /> <span className="truncate">{item.error ? translateMessage(item.error) : t('上传失败')}</span>
+        <CircleAlert size={12} className="shrink-0" /> <span className="truncate">{item.error ? translateMessage(item.error) : t('上传失败')}</span>
       </span>
     ) : item.size !== undefined ? (
       <span className="text-qn-dim">{formatBytes(item.size)}</span>

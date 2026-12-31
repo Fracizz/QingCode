@@ -66,7 +66,7 @@ export function QuestionPanel({ mobile, width, title, summary, collapsed, toggle
           <MessageCircleQuestion size={16} className="shrink-0 text-qn-warn" aria-hidden />
           <span className={`truncate font-medium text-qn-warn ${collapsed ? 'max-w-[50%] shrink-0' : 'min-w-0'}`} aria-live="polite">{title}</span>
           {collapsed && <span className="min-w-0 flex-1 truncate text-qn-text">{summary}</span>}
-          <ChevronDown size={15} className={`shrink-0 transition-transform ${collapsed ? 'rotate-180' : ''}`} aria-hidden />
+          <ChevronDown size={14} className={`shrink-0 transition-transform ${collapsed ? 'rotate-180' : ''}`} aria-hidden />
         </button>
         {!collapsed && controls}
       </div>
@@ -87,7 +87,7 @@ export function QuestionContextButton({ onClick }: { onClick: () => void }) {
 export function QuestionRecord({ text, open }: { text: string; open: () => void }) {
   return <button type="button" onClick={open}
     className="flex w-full min-w-0 items-center gap-2 rounded-[var(--qn-block-radius,var(--radius-lg))] bg-qn-card px-3 py-2 text-left text-sm text-qn-muted hover:text-qn-text">
-    <MessageCircleQuestion size={15} className="shrink-0 text-qn-warn" aria-hidden />
+    <MessageCircleQuestion size={16} className="shrink-0 text-qn-warn" aria-hidden />
     <span className="shrink-0 text-qn-warn">{t('待回答')}</span>
     <span className="min-w-0 flex-1 truncate">{text}</span>
     <span className="inline-flex shrink-0 items-center gap-0.5 text-qn-text">{t('去回答')}<ChevronRight size={14} aria-hidden /></span>

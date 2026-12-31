@@ -48,7 +48,7 @@ const desktopControls: Omit<TerminalQueueControls, 'Editor'> = {
   More: DesktopMore,
   Remove: ({ disabled, onClick }) => <IconButton label={t('移除排队消息')} size="sm" disabled={disabled}
     tooltip={false} data-qn-tip={t('移除排队消息')} onClick={onClick}>
-    <X size={13} aria-hidden />
+    <X size={14} aria-hidden />
   </IconButton>,
 }
 

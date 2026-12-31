@@ -353,7 +353,7 @@ export function DirectoryPicker({
                   }`}
                   onClick={() => goTo(drive)}
                 >
-                  <HardDrive size={13} aria-hidden />
+                  <HardDrive size={14} aria-hidden />
                   {drive.slice(0, 2)}
                 </button>
               )
@@ -367,21 +367,21 @@ export function DirectoryPicker({
               disabled={navigationDisabled || !canGoBack(history)}
               onClick={() => move(goBack(history))}
             >
-              <ChevronLeft size={15} />
+              <ChevronLeft size={16} />
             </IconButton>
             <IconButton
               label={t('前进')}
               disabled={navigationDisabled || !canGoForward(history)}
               onClick={() => move(goForward(history))}
             >
-              <ChevronRight size={15} />
+              <ChevronRight size={16} />
             </IconButton>
             <IconButton
               label={t('上级目录')}
               disabled={navigationDisabled || !currentPath(history)}
               onClick={() => move(goUp(history))}
             >
-              <ArrowUp size={15} />
+              <ArrowUp size={16} />
             </IconButton>
             {loading && <Spinner label={t('读取目录…')} />}
           </div>
@@ -407,7 +407,7 @@ export function DirectoryPicker({
               disabled={!canEdit}
               onClick={() => startEdit()}
             >
-              <FolderPlus size={15} aria-hidden />
+              <FolderPlus size={14} aria-hidden />
               {t('新建目录')}
             </button>
           </div>
@@ -482,7 +482,7 @@ export function DirectoryPicker({
                   if (event.detail <= 1) enter(entry.name)
                 }}
               >
-                <Folder size={13} className="shrink-0 text-qn-warn" />
+                <Folder size={14} className="shrink-0 text-qn-warn" />
                 <span className="truncate">{entry.name}</span>
                 {entry.kind === 'symlink' && <span className="text-ui-xs text-qn-muted">{t('链接')}</span>}
               </button>
@@ -493,7 +493,7 @@ export function DirectoryPicker({
                 disabled={!canEdit}
                 onClick={() => startEdit(entry.name)}
               >
-                <Pencil size={13} aria-hidden />
+                <Pencil size={14} aria-hidden />
               </IconButton>
             </div>
           ))}

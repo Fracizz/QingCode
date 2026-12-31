@@ -165,7 +165,7 @@ export function CreateProjectDialog({
                 disabled={saving || !target}
                 onClick={() => target && onBrowse(target.id, name.trim() || undefined)}
               >
-                <FolderPlus size={15} aria-hidden />
+                <FolderPlus size={14} aria-hidden />
                 {path ? t('更换文件夹') : t('添加')}
               </button>
             </div>
@@ -177,7 +177,7 @@ export function CreateProjectDialog({
                 disabled={saving}
                 onClick={() => useProjectSources.getState().open()}
               >
-                <FolderInput size={15} aria-hidden />
+                <FolderInput size={14} aria-hidden />
                 {t('导入 Codex 和 Cursor 项目')}
               </button>
             )}
@@ -276,7 +276,7 @@ function GroupDirectory({ draft }: { draft: ProjectGroupDraft }) {
   return (
     <div className="space-y-2">
       <div className="flex items-start gap-2 rounded-lg bg-qn-active px-2.5 py-2">
-        <FolderTree size={15} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
+        <FolderTree size={14} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
         <div className="min-w-0 space-y-0.5 text-ui-sm">
           <p className="text-qn-muted">{t('项目组文件夹')}</p>
           <p className="wrap-anywhere font-mono text-qn-text">{draft.path}</p>

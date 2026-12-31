@@ -426,7 +426,7 @@ export default function TerminalView({
           className={fullChat && 'mr-1'} />
         {chatKey && agent && (compactChat ? <Menu>
           <MenuTrigger asChild><IconButton label={t('终端视图')} tooltipSide="bottom">
-            <SquareTerminal size={15} aria-hidden />
+            <SquareTerminal size={14} aria-hidden />
           </IconButton></MenuTrigger>
           <MenuContent align="end" className="qn-chat-float">
             {([
@@ -450,7 +450,7 @@ export default function TerminalView({
                   aria-label={label}
                   onMouseDown={(event) => event.preventDefault()} onClick={() => showView(view)}
                   className="inline-flex min-h-6 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-ui-xs hover:bg-qn-hover focus-visible:outline-qn-outline-hover">
-                  <Icon size={13} aria-hidden /><span className={fullChat ? '@max-[40rem]:sr-only' : undefined}>{label}</span>
+                  <Icon size={12} aria-hidden /><span className={fullChat ? '@max-[40rem]:sr-only' : undefined}>{label}</span>
                 </button>
               ))}
             </div>
@@ -458,7 +458,7 @@ export default function TerminalView({
           <ContextMenuContent aria-label={t('Claude 对话模式')} collisionPadding={8} onCloseAutoFocus={(event) => event.preventDefault()}>
             {(['terminal', 'chat', 'sdk'] as const).map((view) => (
               <ContextMenuItem key={view} disabled={!settingsLoaded || view === preferredView}
-                icon={view === 'terminal' ? <SquareTerminal size={16} /> : view === 'chat' ? <MessagesSquare size={16} /> : <Workflow size={16} />}
+                icon={view === 'terminal' ? <SquareTerminal size={14} /> : view === 'chat' ? <MessagesSquare size={14} /> : <Workflow size={14} />}
                 aria-current={view === preferredView || undefined}
                 hint={view === preferredView && <Check size={14} aria-hidden className="text-qn-accent" />}
                 onSelect={() => void useSettings.getState().update({ agents: { [targetId]: { [agent.kind]: { terminalView: view } } } })}>
@@ -473,13 +473,13 @@ export default function TerminalView({
             onPaste={(path) => session.current?.pastePaths([path]) ?? false} />
           <IconButton size="sm" label={t('将选中的终端输出添加到对话')} disabled={!hasSelection}
             onMouseDown={(event) => event.preventDefault()} onClick={() => quoteSelection()}>
-            <MessageSquarePlus size={13} />
+            <MessageSquarePlus size={14} />
           </IconButton>
           <IconButton size="sm" label={t('编辑长文本')} aria-expanded={composerOpen} onClick={() => setComposerOpen((open) => !open)}>
-            <SquarePen size={13} />
+            <SquarePen size={14} />
           </IconButton>
           <IconButton size="sm" label={t('搜索终端（Ctrl Shift F）')} aria-expanded={searchOpen} onClick={openSearch}>
-            <Search size={13} />
+            <Search size={14} />
           </IconButton>
         </>}
       </>, actionsTarget)}

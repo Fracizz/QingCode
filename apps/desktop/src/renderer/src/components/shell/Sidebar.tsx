@@ -315,7 +315,7 @@ export function Sidebar({
               }
             }}
           >
-            <Search size={15} aria-hidden />
+            <Search size={14} aria-hidden />
           </IconButton>
           <IconButton
             label={sortActionLabel}
@@ -326,14 +326,14 @@ export function Sidebar({
               else changeSort(recent ? 'manual' : 'recent')
             }}
           >
-            <Clock size={15} aria-hidden />
+            <Clock size={14} aria-hidden />
             {pendingRecency && <span className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-qn-brand" aria-hidden />}
           </IconButton>
           {/* 常用的搜索、排序和新增直接显示，其余操作收进菜单，标题栏在最窄侧栏里也放得下。 */}
           <Menu>
             <MenuTrigger asChild>
               <IconButton label={t('更多工作区操作')} className={`${workspaceButtonClass} data-[state=open]:bg-qn-active data-[state=open]:text-qn-text`}>
-                <Ellipsis size={15} aria-hidden />
+                <Ellipsis size={14} aria-hidden />
               </IconButton>
             </MenuTrigger>
             <MenuContent side="bottom" align="start">
@@ -348,7 +348,7 @@ export function Sidebar({
             </MenuContent>
           </Menu>
           <IconButton label={t('新增项目')} className={workspaceButtonClass} aria-haspopup="dialog" onClick={(event) => onAddProject(event.currentTarget)}>
-            <Plus size={15} aria-hidden />
+            <Plus size={14} aria-hidden />
           </IconButton>
         </div>
       </div>

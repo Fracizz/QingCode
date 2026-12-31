@@ -74,7 +74,7 @@ export function TitleBar({ showWorkspace = true }: { showWorkspace?: boolean }) 
                 }
               })}
             >
-              {mode === 'chat' ? <MessageSquare size={13} /> : <FolderOpen size={13} />}
+              {mode === 'chat' ? <MessageSquare size={14} /> : <FolderOpen size={14} />}
               {mode === 'chat' ? t('对话') : t('文件')}
             </button>
           ))}

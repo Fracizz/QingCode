@@ -373,7 +373,7 @@ export function Select({
           <RadixSelect.Value placeholder={placeholder} />
         </span>
         <RadixSelect.Icon className="shrink-0 text-qn-muted">
-          <ChevronDown size={15} />
+          <ChevronDown size={14} />
         </RadixSelect.Icon>
       </RadixSelect.Trigger>
       <RadixSelect.Portal>

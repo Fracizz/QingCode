@@ -145,7 +145,7 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                       setInstalling(agent)
                     }}
                   >
-                    <Download size={13} aria-hidden />{t('安装')}
+                    <Download size={14} aria-hidden />{t('安装')}
                   </button>
                 )}
                 {usable && selected !== agent && (

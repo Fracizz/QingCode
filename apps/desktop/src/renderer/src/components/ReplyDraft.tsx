@@ -32,7 +32,7 @@ export function ReplyDraft({ annotation, disabled, className, onRemove }: {
       <Reply size={14} className="shrink-0" aria-hidden />
       <span className="shrink-0 font-medium text-qn-text">{label}</span>
       <span className="min-w-0 flex-1 truncate">{annotationExcerpt({ ...annotation, quote: text })}</span>
-      <IconButton label={t('取消回复')} size="sm" disabled={disabled} onClick={onRemove}><X size={13} aria-hidden /></IconButton>
+      <IconButton label={t('取消回复')} size="sm" disabled={disabled} onClick={onRemove}><X size={14} aria-hidden /></IconButton>
     </div>
   )
 }

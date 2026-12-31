@@ -20,7 +20,7 @@ export function LegacyBanner() {
           {t('检测到旧版 QingCode 数据（约 {total} 条连接与项目）', { total })}
         </span>
         <IconButton label={t('不再提示')} size="sm" onClick={dismiss}>
-          <X size={13} />
+          <X size={14} />
         </IconButton>
       </div>
       {/* 一次性提示用次级按钮，不抢发送、新对话等主操作的视觉焦点。 */}
@@ -119,7 +119,7 @@ export function LegacyDialog() {
                 <ul className="max-h-32 space-y-1 overflow-y-auto">
                   {result.skipped.map((item, index) => (
                     <li key={`${item.kind}-${item.name}-${index}`} className="flex gap-2">
-                      <X size={11} className="mt-0.5 shrink-0 text-qn-danger" />
+                      <X size={12} className="mt-0.5 shrink-0 text-qn-danger" />
                       <span className="min-w-0 flex-1">
                         [{item.kind}] {t('{name}：{reason}', { name: translateMessage(item.name), reason: translateMessage(item.reason) })}
                       </span>

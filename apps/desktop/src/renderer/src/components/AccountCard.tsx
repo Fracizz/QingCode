@@ -93,7 +93,7 @@ export function AccountCard(props: Props) {
           {!ready ? t('未连接') : loading ? t('检测中…') : agentAuthStatusLabel(status ?? 'unknown')}
         </span>
         <button type="button" aria-label={t('刷新账户')} className="qn-button-subtle shrink-0" disabled={!ready || loading || (needsProvider && !provider)}
-          onClick={() => setCheck((value) => value + 1)}><RefreshCw aria-hidden size={15} className={loading ? 'animate-spin' : ''} /></button>
+          onClick={() => setCheck((value) => value + 1)}><RefreshCw aria-hidden size={14} className={loading ? 'animate-spin' : ''} /></button>
       </div>
       {ready && needsProvider && <form className="flex gap-2" onSubmit={(event) => {
         event.preventDefault()
@@ -119,7 +119,7 @@ export function AccountCard(props: Props) {
       </dl>
       {ready && <div className="flex flex-wrap gap-2">
         <button type="button" className={action} onClick={() => setMode('login')}>
-          <SquareTerminal size={15} aria-hidden />{status === 'required' ? t('前往登录') : t('管理登录')}
+          <SquareTerminal size={14} aria-hidden />{status === 'required' ? t('前往登录') : t('管理登录')}
         </button>
         {status !== 'required' && <button type="button" className={action} onClick={() => setMode('logout')}>{t('前往登出')}</button>}
       </div>}

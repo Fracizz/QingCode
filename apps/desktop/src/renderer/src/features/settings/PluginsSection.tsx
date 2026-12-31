@@ -177,7 +177,7 @@ function OfflineToolCard({ target, targetName, ready, catalogRevision, installat
             {status?.platform && <span className="font-mono text-ui-xs text-qn-muted">{status.platform}</span>}
           </div>
           <IconButton label={t('刷新 {tool} 状态', { tool })} disabled={!ready || pending} onClick={refresh}>
-            <RotateCw size={15} />
+            <RotateCw size={16} />
           </IconButton>
         </div>
         <p className="text-ui-sm text-qn-muted">
@@ -230,7 +230,7 @@ function OfflineToolCard({ target, targetName, ready, catalogRevision, installat
                 <IconButton size="sm" disabled={pending} label={t('清除 {platform} 离线包', { platform: pack.platform })} onClick={() => void run(async () => {
                   await call('plugins.forget', isRg ? { platform: pack.platform } : { platform: pack.platform, tool })
                   setPackages((previous) => previous.filter((entry) => entry.platform !== pack.platform))
-                })}><Trash2 size={13} /></IconButton>
+                })}><Trash2 size={14} /></IconButton>
               </div>
             </li>
           ))}

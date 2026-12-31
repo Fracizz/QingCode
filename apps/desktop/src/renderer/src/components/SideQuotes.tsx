@@ -35,10 +35,10 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
     <li className="relative rounded-lg bg-qn-panel">
       <details className="qn-details group">
         <summary className="group/disclosure flex list-none items-center gap-2 rounded-lg py-2 pl-2.5 pr-9 text-ui-sm text-qn-muted focus-visible:outline-2 focus-visible:outline-qn-outline-hover [&::-webkit-details-marker]:hidden">
-          <Quote size={13} className="shrink-0" aria-hidden />
+          <Quote size={14} className="shrink-0" aria-hidden />
           <span className="shrink-0 font-medium text-qn-text">{t('引用')}</span>
           <span className="flex-1 truncate">{excerpt}</span>
-          <ChevronDown size={13} className="ml-auto shrink-0 transition-transform group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
+          <ChevronDown size={14} className="ml-auto shrink-0 transition-transform group-open:rotate-180 group-hover/disclosure:text-qn-text" aria-hidden />
         </summary>
         <div className="border-t border-qn-border p-2">
           <textarea
@@ -52,7 +52,7 @@ function SideQuote({ annotation, disabled, onEdit, onRemove }: {
         </div>
       </details>
       <IconButton label={t('移除引用 {excerpt}', { excerpt })} size="sm" tooltip={false} className="absolute top-1 right-1" disabled={disabled} onClick={onRemove}>
-        <X size={13} />
+        <X size={14} />
       </IconButton>
     </li>
   )

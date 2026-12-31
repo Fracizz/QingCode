@@ -122,7 +122,7 @@ export function QuickOpen({
               onMouseEnter={() => setSelected(index)}
               onClick={() => choose(hit.path)}
             >
-              <FileIcon size={13} className="shrink-0 text-qn-muted" />
+              <FileIcon size={14} className="shrink-0 text-qn-muted" />
               <span className="shrink-0 truncate font-medium">{baseName(hit.path)}</span>
               <span className="min-w-0 flex-1 truncate font-mono text-ui-xs text-qn-dim">
                 {hit.relative}

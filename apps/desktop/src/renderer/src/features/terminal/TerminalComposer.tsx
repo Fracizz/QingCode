@@ -174,20 +174,20 @@ export function TerminalComposer({ draftKey, seed, onClose, onFill, canFillMulti
     >
       <div className="flex h-8 shrink-0 items-center gap-1 border-b border-qn-border pl-2 pr-1">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch text-ui-sm text-qn-muted" onPointerDown={startMove}>
-          <GripHorizontal size={13} aria-hidden />
+          <GripHorizontal size={14} aria-hidden />
           <span className="truncate">{t('编辑长文本')}</span>
         </div>
         <IconButton size="sm" label={t('添加附件')} disabled={attaching} onClick={() => picker.current?.click()}>
-          <Paperclip size={13} />
+          <Paperclip size={14} />
         </IconButton>
         <IconButton size="sm" label={t('复制')} disabled={!text} onClick={() => void copy()}>
-          <Copy size={13} />
+          <Copy size={14} />
         </IconButton>
         <IconButton size="sm" label={t('清空')} disabled={!text} onClick={() => setText('')}>
-          <Eraser size={13} />
+          <Eraser size={14} />
         </IconButton>
         <IconButton size="sm" label={t('关闭')} onClick={onClose}>
-          <X size={13} />
+          <X size={14} />
         </IconButton>
       </div>
       <textarea
@@ -203,7 +203,7 @@ export function TerminalComposer({ draftKey, seed, onClose, onFill, canFillMulti
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-qn-border px-2 py-1.5">
         <span className="truncate text-ui-xs text-qn-muted">{attaching ? t('正在上传附件…') : window.qn?.platform === 'darwin' ? t('⌘Enter 填入，不会自动发送') : t('Ctrl+Enter 填入，不会自动发送')}</span>
         <button type="button" className="qn-button flex items-center gap-1.5" disabled={!text} onClick={fill}>
-          <ClipboardPaste size={13} aria-hidden />
+          <ClipboardPaste size={14} aria-hidden />
           {t('填入终端')}
         </button>
       </div>

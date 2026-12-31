@@ -64,7 +64,7 @@ function QueueGrip({ id, mobile }: { id: string; mobile?: boolean }) {
       aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" data-qn-tip={mobile ? undefined : t('拖动排序，或聚焦拖柄后按 Alt+↑/↓')}
       className={mobile ? 'qn-queue-grip' : '-ml-1 inline-flex h-6 w-4 shrink-0 touch-none items-center justify-center rounded-sm text-qn-muted outline-none hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover aria-disabled:opacity-40'}
       {...props}>
-      <GripVertical size={mobile ? 16 : 13} aria-hidden />
+      <GripVertical size={mobile ? 16 : 14} aria-hidden />
     </button>
   )
 }
@@ -88,7 +88,7 @@ export function ChatQueueCard({ count, mobile, widthClass = '', paused, status, 
     <section className="qn-queue" aria-label={t('发送队列')}>
       <details className="qn-details qn-queue-details" open>
         <summary>
-          <ListOrdered size={15} className="mr-1.5 shrink-0" aria-hidden />
+          <ListOrdered size={14} className="mr-1.5 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1 truncate">{count === 1 ? t('1 条消息排队') : t('{count} 条消息排队', { count })}</span>
           {badge}
         </summary>

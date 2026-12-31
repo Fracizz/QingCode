@@ -83,7 +83,7 @@ function AccessRow({
         </button>
         <button type="button" className="qn-button-subtle flex items-center gap-1.5"
           aria-label={qrLabel} aria-expanded={expanded} disabled={disabled || loading} onClick={onQr}>
-          <QrCode size={15} aria-hidden /> {t('二维码')}
+          <QrCode size={14} aria-hidden /> {t('二维码')}
         </button>
       </div>
     </div>
@@ -345,14 +345,14 @@ export function MobileSettings() {
                       className="h-[36px] w-[36px]"
                       onClick={() => setShowPassword((value) => !value)}
                     >
-                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </IconButton>
                   </div>
                 )}
               </FormField>
             </div>
             <div className="border-t border-qn-border pt-3">
-              <Section title={<><Smartphone size={15} />{t('Android 配对')}</>} action={
+              <Section title={<><Smartphone size={14} />{t('Android 配对')}</>} action={
                 <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={showAddresses}>
                   {t('管理地址')}
                 </button>
@@ -393,7 +393,7 @@ export function MobileSettings() {
               </Section>
             </div>
             <div className="border-t border-qn-border pt-3">
-              <Section title={<><Globe size={15} />{t('手机网页版')}</>} action={
+              <Section title={<><Globe size={14} />{t('手机网页版')}</>} action={
                 <button type="button" className="text-ui-sm text-qn-accent hover:underline" onClick={showAddresses}>
                   {t('网页版外部地址')}
                 </button>

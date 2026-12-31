@@ -87,7 +87,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                 {tab.dirty && <StatusDot className="bg-qn-warn" title={t('未保存')} />}
                 {tab.diskChanged && (
                   <span className="shrink-0" data-qn-tip={t('磁盘已更改')} aria-label={t('磁盘已更改')}>
-                    <TriangleAlert size={11} className="text-qn-danger" />
+                    <TriangleAlert size={12} className="text-qn-danger" />
                   </span>
                 )}
                 <span className="truncate">{name}</span>
@@ -103,7 +103,7 @@ export function FileTabs({ tabs, activeId }: { tabs: Tab[]; activeId: string | u
                     requestClose(tab.id)
                   }}
                 >
-                  <X size={11} />
+                  <X size={12} />
                 </IconButton>
               </div>
             </ContextMenu.Trigger>

@@ -15,7 +15,7 @@ export function ChatMainHeaderFrame({ project, children, terminal }: {
     className={cn(PANEL_HEADER_CLASS, 'qn-toolbar relative flex shrink-0 items-center gap-2 px-4 text-ui-md @max-[28rem]:gap-1 @max-[28rem]:px-2')}>
     {project && <span className="flex max-w-[min(25%,16rem)] shrink-0 items-center gap-1 text-ui text-qn-muted"
       data-qn-tip={`${project.name}\n${project.path}`}>
-      <FolderGit2 size={13} className="shrink-0" aria-hidden />
+      <FolderGit2 size={14} className="shrink-0" aria-hidden />
       <span className="truncate @max-[32rem]:sr-only">{project.name}</span>
     </span>}
     {children}

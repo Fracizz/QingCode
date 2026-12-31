@@ -95,7 +95,7 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
       <div className="flex shrink-0 items-center justify-between border-b border-qn-border px-2 py-1.5">
         <span className="text-ui-sm text-qn-muted">{t('提交历史')}</span>
         <IconButton label={t('刷新历史')} className="h-7 w-7" onClick={() => void refresh(targetId, cwd)}>
-          <RefreshIcon size={13} loading={state.loading} />
+          <RefreshIcon size={14} loading={state.loading} />
         </IconButton>
       </div>
 
@@ -145,7 +145,7 @@ export function GitHistory({ targetId, cwd }: { targetId: string; cwd: string })
             aria-disabled={state.logLoading}
             onClick={() => { if (!state.logLoading) void loadMore(targetId, cwd) }}
           >
-            {state.logLoading ? <RefreshIcon size={13} loading /> : <GitCommitHorizontal size={13} />}
+            {state.logLoading ? <RefreshIcon size={14} loading /> : <GitCommitHorizontal size={14} />}
             {state.logLoading ? t('加载更多提交…') : t('加载更多')}
           </button>
         )}
@@ -201,9 +201,9 @@ const CommitRow = memo(function CommitRow({
           data-qn-tip={description ? `${item.hash}\n${description}` : item.hash}
         >
           {open ? (
-            <ChevronDown size={13} className="mt-0.5 shrink-0 text-qn-dim" />
+            <ChevronDown size={14} className="mt-0.5 shrink-0 text-qn-dim" />
           ) : (
-            <ChevronRight size={13} className="mt-0.5 shrink-0 text-qn-dim" />
+            <ChevronRight size={14} className="mt-0.5 shrink-0 text-qn-dim" />
           )}
           <span className="@container min-w-0 flex-1">
             <span className="flex items-center gap-1.5 text-ui-sm leading-5 text-qn-text">

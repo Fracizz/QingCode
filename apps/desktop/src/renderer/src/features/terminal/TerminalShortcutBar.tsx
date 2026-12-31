@@ -157,7 +157,7 @@ export function TerminalShortcutBarExpand({ className }: { className?: string })
       className={cn('absolute bottom-1 right-3 z-10 bg-qn-panel/80', className)}
       onMouseDown={(event) => event.preventDefault()}
       onClick={() => void setTerminalShortcutBarCollapsed(false)}>
-      <ChevronUp size={13} />
+      <ChevronUp size={14} />
     </IconButton>
   )
 }

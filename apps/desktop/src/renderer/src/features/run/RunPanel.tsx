@@ -330,25 +330,25 @@ function TrustedRunPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                 <div className="flex shrink-0 items-center">
                   {running ? (
                     <IconButton label={t('停止')} size="sm" danger disabled={isBusy} onClick={() => void act(config, 'stop')}>
-                      <Square size={13} />
+                      <Square size={14} />
                     </IconButton>
                   ) : (
                     <IconButton label={t('启动')} size="sm" disabled={isBusy || !view.platform} onClick={() => void act(config, 'start')}>
-                      <Play size={13} />
+                      <Play size={14} />
                     </IconButton>
                   )}
                   <IconButton label={t('重启')} size="sm" disabled={isBusy || !view.platform} onClick={() => void act(config, 'restart')}>
-                    <RotateCcw size={13} />
+                    <RotateCcw size={14} />
                   </IconButton>
                   <div className="flex items-center opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                     <IconButton label={t('编辑')} size="sm" disabled={!canEdit} onClick={() => setEditing({ config, isNew: false })}>
-                      <Pencil size={13} />
+                      <Pencil size={14} />
                     </IconButton>
                     <IconButton label={t('复制配置')} size="sm" disabled={!canEdit} onClick={() => void duplicate(config)}>
-                      <CopyPlus size={13} />
+                      <CopyPlus size={14} />
                     </IconButton>
                     <IconButton label={t('删除')} size="sm" danger disabled={!canEdit} onClick={() => setDeleting(config)}>
-                      <Trash2 size={13} />
+                      <Trash2 size={14} />
                     </IconButton>
                   </div>
                 </div>
@@ -491,7 +491,7 @@ function DiscoveryPanel({
       <div className="flex items-center gap-2">
         <span className="flex-1 text-ui-sm text-qn-muted">{t('从项目中发现（只生成建议，确认后才写入）')}</span>
         <IconButton label={t('关闭')} size="sm" onClick={onClose}>
-          <X size={13} />
+          <X size={14} />
         </IconButton>
       </div>
       <ErrorNote message={error} onClose={() => setError(null)} />
@@ -648,7 +648,7 @@ function RunOutputArea({
           {previewUrl && (
             <IconButton label={t('在内置浏览器中打开 {url}', { url: previewUrl })} size="sm"
               onClick={() => openBrowserPreview(targetId, active.cwd, previewUrl)}>
-              <Globe size={13} />
+              <Globe size={14} />
             </IconButton>
           )}
           <IconButton
@@ -657,17 +657,17 @@ function RunOutputArea({
             className={autoScroll ? 'text-qn-accent' : ''}
             onClick={() => setAutoScroll((on) => !on)}
           >
-            <ArrowDownToLine size={13} />
+            <ArrowDownToLine size={14} />
           </IconButton>
           <IconButton label={t('清空输出')} size="sm" onClick={() => clear(active.runId)}>
-            <Eraser size={13} />
+            <Eraser size={14} />
           </IconButton>
           <IconButton label={copied ? t('已复制') : t('复制全部输出')} size="sm" onClick={() => void copyAll()}>
-            <Copy size={13} />
+            <Copy size={14} />
           </IconButton>
           {running && (
             <IconButton label={t('停止')} size="sm" danger onClick={() => onStop(active.runId)}>
-              <Square size={13} />
+              <Square size={14} />
             </IconButton>
           )}
         </div>

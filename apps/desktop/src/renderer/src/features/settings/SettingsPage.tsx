@@ -59,29 +59,29 @@ export type SettingsPageProps = {
 function SectionIcon({ id }: { id: SettingsSectionId }) {
   switch (id) {
     case 'general':
-      return <SlidersHorizontal size={15} />
+      return <SlidersHorizontal size={16} />
     case 'appearance':
-      return <Palette size={15} />
+      return <Palette size={16} />
     case 'agents':
-      return <Bot size={15} />
+      return <Bot size={16} />
     case 'translation':
-      return <Languages size={15} />
+      return <Languages size={16} />
     case 'terminal':
-      return <SquareTerminal size={15} />
+      return <SquareTerminal size={16} />
     case 'connections':
-      return <Network size={15} />
+      return <Network size={16} />
     case 'plugins':
-      return <Puzzle size={15} />
+      return <Puzzle size={16} />
     case 'usage':
-      return <ChartColumn size={15} />
+      return <ChartColumn size={16} />
     case 'storage':
-      return <HardDrive size={15} />
+      return <HardDrive size={16} />
     case 'mobile':
-      return <Smartphone size={15} />
+      return <Smartphone size={16} />
     case 'transfer':
-      return <FolderSync size={15} />
+      return <FolderSync size={16} />
     case 'about':
-      return <Info size={15} />
+      return <Info size={16} />
   }
 }
 
@@ -186,7 +186,7 @@ export function SettingsPage({
               className="qn-press flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-qn-muted hover:bg-qn-hover hover:text-qn-text focus-visible:outline-2 focus-visible:outline-qn-outline-hover"
               onClick={closeSettings}
             >
-              <ArrowLeft size={15} className="shrink-0" aria-hidden="true" />
+              <ArrowLeft size={16} className="shrink-0" aria-hidden="true" />
               {t('返回工作区')}
             </button>
             <SearchField
@@ -264,7 +264,7 @@ export function SettingsPage({
                           className="qn-button-subtle ml-auto flex shrink-0 items-center gap-1.5"
                           onClick={(event) => onAddTarget(event.currentTarget)}
                         >
-                          <Plus size={15} aria-hidden />
+                          <Plus size={14} aria-hidden />
                           {t('新增连接')}
                         </button>
                       )}

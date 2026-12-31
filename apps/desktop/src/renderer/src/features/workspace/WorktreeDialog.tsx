@@ -120,7 +120,7 @@ export function WorktreeDialog({ project, onClose, onNewDraft }: {
           {rows.map((worktree) => (
             <li className="rounded-lg bg-qn-panel px-3 py-2" key={worktree.id}>
               <div className="flex flex-wrap items-center gap-2">
-                <GitBranch size={15} className="text-qn-muted" aria-hidden />
+                <GitBranch size={14} className="text-qn-muted" aria-hidden />
                 <span className="min-w-0 flex-1 wrap-anywhere font-mono text-ui-sm">{worktree.branch}</span>
                 {project.trusted && <>
                   <LandedBadge targetId={targetId} cwd={cwd} id={worktree.id} targetRef={target === 'auto' ? undefined : target} />

@@ -81,7 +81,7 @@ export function CodeBlock({ code, lang, streaming = false }: { code: string; lan
           onClick={() => void copy()}
           aria-label={t('复制代码')}
         >
-          {copied ? <Check size={13} className="text-qn-ok" /> : <Copy size={13} />}
+          {copied ? <Check size={14} className="text-qn-ok" /> : <Copy size={14} />}
           {copied ? t('已复制') : t('复制')}
         </button>
       </div>

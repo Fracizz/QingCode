@@ -29,7 +29,7 @@ export function GitCommitRefs({ refs }: { refs: GitCommitRef[] }) {
             data-qn-tip={commitRefLabel(ref)}
             className={cn('flex min-w-0 max-w-40 items-center gap-0.5 rounded-sm px-1', index > 0 && '@max-[17rem]:shrink-0', chip)}
           >
-            <Icon size={10} className={cn('shrink-0', tone)} />
+            <Icon size={12} className={cn('shrink-0', tone)} />
             <span className={cn('truncate', index > 0 && '@max-[17rem]:hidden')}>{ref.name}</span>
           </span>
         )

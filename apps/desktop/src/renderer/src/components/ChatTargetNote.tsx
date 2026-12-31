@@ -18,7 +18,7 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
   const error = useTargets((s) => s.connectErrors[targetId])
   const state = connection?.state ?? 'idle'
   if (isTargetDisabled(target)) {
-    return <FeedbackRow message={t('目标已禁用，请在电脑的连接设置中启用。')} icon={<WifiOff size={15} />} className={statusClassName} />
+    return <FeedbackRow message={t('目标已禁用，请在电脑的连接设置中启用。')} icon={<WifiOff size={14} />} className={statusClassName} />
   }
   if (state === 'ready') return null
 
@@ -27,7 +27,7 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
     const message = state === 'deploying' && name
       ? t('正在准备「{name}」上的服务…', { name })
       : name ? t('正在连接「{name}」…', { name }) : t('正在连接…')
-    return <FeedbackRow message={message} icon={<LoadingIcon size={15} />} className={statusClassName} />
+    return <FeedbackRow message={message} icon={<LoadingIcon size={14} />} className={statusClassName} />
   }
 
   const failed = state === 'error'
@@ -46,7 +46,7 @@ export function ChatTargetNote({ targetId, onConnect }: { targetId: string; onCo
       {needsPassword ? t('输入 SSH 密码') : failed ? t('重新连接') : t('连接')}
     </FeedbackAction>
   )
-  if (!failed) return <FeedbackRow message={heading} icon={<WifiOff size={15} />} actions={actions} className={statusClassName} />
+  if (!failed) return <FeedbackRow message={heading} icon={<WifiOff size={14} />} actions={actions} className={statusClassName} />
   return <ErrorNote
     message={detail ? `${heading}\n${translateMessage(detail)}` : heading}
     actions={actions}

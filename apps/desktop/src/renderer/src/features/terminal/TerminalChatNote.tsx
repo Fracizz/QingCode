@@ -22,7 +22,7 @@ export function TerminalChatNote({ lock, targetId, cwd, agent, threadId }: {
     return (
       <FeedbackRow
         className={noteClassName}
-        icon={<SquareTerminal size={15} className="text-qn-ok" />}
+        icon={<SquareTerminal size={14} className="text-qn-ok" />}
         message={t('这个对话正在终端里运行，这里只读，避免与 CLI 同时写入。')}
         actions={(
           <FeedbackAction className={actionClassName}
@@ -36,7 +36,7 @@ export function TerminalChatNote({ lock, targetId, cwd, agent, threadId }: {
   return (
     <FeedbackRow
       className={noteClassName}
-      icon={<SquareTerminal size={15} />}
+      icon={<SquareTerminal size={14} />}
       message={t('这个对话来自终端，CLI 已退出，这里只读。')}
       actions={(
         <>

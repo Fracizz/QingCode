@@ -315,9 +315,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <Menu>
             <MenuTrigger asChild><IconButton label={t('对话命令')} tooltipSide="bottom"><MoreHorizontal size={16} /></IconButton></MenuTrigger>
             <MenuContent align="end">
-              {canFork && <MenuItem icon={<GitBranch size={15} />} disabled={offline || side.busy || side.ending || side.restoring}
+              {canFork && <MenuItem icon={<GitBranch size={14} />} disabled={offline || side.busy || side.ending || side.restoring}
                 onSelect={() => void useCodex.getState().forkThread(sideThreadId, sideAgent)}>{t('创建分支对话')}</MenuItem>}
-              {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={15} />} disabled={offline}
+              {capabilities.threadGoals && side.forked && <MenuItem icon={<Target size={14} />} disabled={offline}
                 onSelect={() => setGoalOpen(true)}>{t('对话目标')}</MenuItem>}
             </MenuContent>
           </Menu>
@@ -326,7 +326,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           <IconButton label={t('在主区打开分支')} tooltip={false} data-qn-tip={promotionBlock ?? t('在主区打开分支')}
             aria-disabled={!!promotionBlock} className="aria-disabled:opacity-40"
             onClick={() => { if (!promotionBlock) void useCodex.getState().promoteSideChat() }}>
-            <Maximize2 size={15} />
+            <Maximize2 size={16} />
           </IconButton>
         )}
         <IconButton label={t('新建侧边对话')} tooltipSide="bottom" onClick={() => useCodex.getState().addSideChat()}>

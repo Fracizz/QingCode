@@ -106,12 +106,12 @@ function HtmlPreview({ content, title, onOpenInBrowser, onRun }: {
         <span className="min-w-0 flex-1">{t('页面脚本已停用，交互和脚本生成的内容不会显示')}</span>
         {onOpenInBrowser ? (
           <button type="button" className="qn-button-subtle qn-button-sm inline-flex items-center gap-1.5" onClick={onOpenInBrowser}>
-            <ExternalLink size={13} aria-hidden />
+            <ExternalLink size={14} aria-hidden />
             {t('在默认浏览器中打开')}
           </button>
         ) : onRun && (
           <button type="button" className="qn-button-subtle qn-button-sm inline-flex items-center gap-1.5" onClick={onRun}>
-            <Globe size={13} aria-hidden />
+            <Globe size={14} aria-hidden />
             {t('在网页预览中运行')}
           </button>
         )}
@@ -352,13 +352,13 @@ export function FilePane({ className, scope, primary = false }: {
                     useTargets.setState({ notice: t('请先打开当前项目的对话') })
                   }
                 }}>
-                  <MessageSquarePlus size={13} />
+                  <MessageSquarePlus size={14} />
                 </IconButton>
               )}
               {scope && inProject(active) && active.kind === 'file' && !isOnThisComputer(active.targetId) && !image && (
                 <IconButton label={t('下载远程磁盘文件到本机')} size="sm"
                   onClick={() => void downloadProjectFile(active.targetId, scope.cwd, active.path)}>
-                  <Download size={13} />
+                  <Download size={14} />
                 </IconButton>
               )}
               {sourceVisible && (
@@ -370,34 +370,34 @@ export function FilePane({ className, scope, primary = false }: {
                     if (view) openSearchPanel(view)
                   }}
                 >
-                  <Search size={13} />
+                  <Search size={14} />
                 </IconButton>
               )}
               {textReady && (
                 <IconButton label={t('复制全文')} size="sm" disabled={!active.content} onClick={() => copyContent(active)}>
-                  <Copy size={13} />
+                  <Copy size={14} />
                 </IconButton>
               )}
               {image && <>
                 <IconButton label={t('复制图片')} size="sm"
                   onClick={() => void copyImageSource(imageDataUrl(image.content, image.path))}>
-                  <Copy size={13} />
+                  <Copy size={14} />
                 </IconButton>
                 <IconButton label={t('图片另存为…')} size="sm"
                   onClick={() => saveImageUrl(imageDataUrl(image.content, image.path), basename(image.path))}>
-                  <Download size={13} />
+                  <Download size={14} />
                 </IconButton>
               </>}
               {!active.review && <IconButton label={t('复制路径')} size="sm" onClick={() => copyPath(active.path)}>
-                <Link2 size={13} />
+                <Link2 size={14} />
               </IconButton>}
               {inProject(active) && active.kind === 'file' && (
                 <IconButton label={t('在资源管理器中定位')} size="sm" onClick={() => revealInExplorer(active.targetId, active.path)}>
-                  <LocateFixed size={13} />
+                  <LocateFixed size={14} />
                 </IconButton>
               )}
               <IconButton label={t('刷新（有未保存改动时会先确认）')} size="sm" onClick={() => refresh(active.id)}>
-                <RotateCw size={13} />
+                <RotateCw size={14} />
               </IconButton>
               {active.kind === 'file' && !reason && active.dirty && (
                 <IconButton
@@ -406,7 +406,7 @@ export function FilePane({ className, scope, primary = false }: {
                   disabled={active.saving}
                   onClick={() => void save(active.id)}
                 >
-                  <Save size={13} />
+                  <Save size={14} />
                 </IconButton>
               )}
               {(markdown || mermaid || csv || json) && (
@@ -416,16 +416,16 @@ export function FilePane({ className, scope, primary = false }: {
                   size="sm"
                   onClick={() => setView(active.id, active.view === 'preview' ? 'source' : 'preview')}
                 >
-                  {active.view === 'preview' ? <Code size={13} /> : csv ? <Table2 size={13} /> : json ? <ListTree size={13} /> : <Eye size={13} />}
+                  {active.view === 'preview' ? <Code size={14} /> : csv ? <Table2 size={14} /> : json ? <ListTree size={14} /> : <Eye size={14} />}
                 </IconButton>
               )}
               <IconButton label={t('关闭全部标签')} size="sm" onClick={() => requestCloseAll(tabs.map((tab) => tab.id))}>
-                <X size={13} />
+                <X size={14} />
               </IconButton>
             </>
           )}
           {!primary && <IconButton label={t('收起文件查看面板')} size="sm" onClick={() => setOpen(false)}>
-            <PanelRightClose size={13} />
+            <PanelRightClose size={14} />
           </IconButton>}
         </div>
       </div>
@@ -436,27 +436,27 @@ export function FilePane({ className, scope, primary = false }: {
             <button type="button" aria-pressed={active.view === 'preview'}
               className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
               onClick={() => setView(active.id, 'preview')}>
-              <Eye size={13} aria-hidden />
+              <Eye size={14} aria-hidden />
               {t('HTML 预览')}
             </button>
             <button type="button" aria-pressed={active.view === 'source'}
               className="inline-flex min-h-6 items-center justify-center gap-1.5 whitespace-nowrap px-2 text-ui-sm"
               onClick={() => setView(active.id, 'source')}>
-              <Code size={13} aria-hidden />
+              <Code size={14} aria-hidden />
               {t('查看源码')}
             </button>
           </div>
           <div className="ml-auto flex items-center gap-0.5">
             {canOpenInBrowser(active) && (
               <IconButton label={t('在默认浏览器中打开')} size="sm" onClick={() => void openInBrowser(active)}>
-                <ExternalLink size={13} />
+                <ExternalLink size={14} />
               </IconButton>
             )}
             {/* 内嵌预览停用脚本；网页预览在隔离页面里运行，内容取编辑器当前文本。 */}
             {window.qn?.browserPreview && fitsHtmlRunLimit(active) && (
               <IconButton label={t('在网页预览中运行')} size="sm"
                 onClick={() => runInWebPreview(active, inProject(active) ? scope?.cwd ?? null : null)}>
-                <Globe size={13} />
+                <Globe size={14} />
               </IconButton>
             )}
           </div>

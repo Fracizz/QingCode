@@ -27,7 +27,7 @@ function ApprovalChanges({ changes }: { changes: readonly ApprovalChange[] }) {
             <LineStats added={added} removed={removed} />
             {context && kind !== 'add' && <IconButton size="sm" label={t('打开文件')}
               onClick={() => openFile({ targetId: context.targetId, path: parseFileHref(path, context.cwd)?.path ?? path })}>
-              <FileText size={13} />
+              <FileText size={14} />
             </IconButton>}
           </div>
           {diff && !emptied ? <div className="font-mono text-ui-sm leading-5"><PatchView diff={diff} path={path} wrap numbered={context?.agent === 'codex'} /></div>
@@ -57,7 +57,7 @@ export function ApprovalCard({
     return (
       <div className="rounded-lg bg-qn-panel p-3">
         <div className="mb-2 flex items-center gap-2">
-          <ListTodo size={15} className="text-qn-accent" aria-hidden />
+          <ListTodo size={16} className="text-qn-accent" aria-hidden />
           <span className="text-ui-md font-medium">{t('计划待批准')}</span>
           <Badge tone="warn">{submitting ? t('提交中…') : t('等待处理')}</Badge>
         </div>

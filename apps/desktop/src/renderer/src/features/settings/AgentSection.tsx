@@ -207,7 +207,7 @@ function AgentRow({
     >
       <summary className={disclosureClass}>
         <ChevronRight size={14} className={`${disclosureChevronClass} group-open/agent:rotate-90`} aria-hidden />
-        <AgentIcon agent={info.id} size={15} />
+        <AgentIcon agent={info.id} size={16} />
         <span className="flex min-w-0 flex-1 items-baseline gap-2">
           <span className="shrink-0 font-medium text-qn-text">{info.label}</span>
           {!probe.busy && probe.result?.found && probe.result.version && (
@@ -230,7 +230,7 @@ function AgentRow({
               setInstallOpen(true)
             }}
           >
-            <Download size={13} aria-hidden />
+            <Download size={12} aria-hidden />
             {t('安装')}
           </button>
         )}
@@ -298,7 +298,7 @@ function AgentRow({
             disabled={!connected || probe.busy || checkingAuth || restart.busy}
             onClick={() => void detect()}
           >
-            <RefreshIcon size={13} loading={probe.busy} />
+            <RefreshIcon size={14} loading={probe.busy} />
             {t('检测安装')}
           </button>
           <button
@@ -307,7 +307,7 @@ function AgentRow({
             disabled={!connected || probe.busy || checkingAuth || restart.busy}
             onClick={() => void detectAuth()}
           >
-            <RefreshIcon size={13} loading={checkingAuth} />
+            <RefreshIcon size={14} loading={checkingAuth} />
             {t('检测认证')}
           </button>
           {notInstalled && restartAllowed && connected && open && (
@@ -318,7 +318,7 @@ function AgentRow({
               disabled={restart.busy}
               onClick={() => setInstallOpen(true)}
             >
-              <Download size={13} aria-hidden />
+              <Download size={14} aria-hidden />
               {t('安装')}
             </button>
           )}
@@ -477,7 +477,7 @@ function AgentRow({
         >
           {restart.error && (
             <p role="alert" className="flex items-start gap-1.5 text-qn-text">
-              <CircleAlert size={15} className="mt-0.5 shrink-0 text-qn-danger" aria-hidden />
+              <CircleAlert size={14} className="mt-0.5 shrink-0 text-qn-danger" aria-hidden />
               {restart.error}
             </p>
           )}
@@ -553,7 +553,7 @@ function TargetCard({
   return (
     <section aria-label={name} className="space-y-2">
       <header className="flex min-h-9 items-center gap-2 border-b border-qn-card-divider pb-2">
-        <TargetIcon size={15} className="shrink-0 text-qn-muted" aria-hidden />
+        <TargetIcon size={14} className="shrink-0 text-qn-muted" aria-hidden />
         <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
           <span className="min-w-0 truncate font-medium text-qn-text">{name}</span>
           {address && <span className="min-w-0 truncate text-ui-sm text-qn-muted">{address}</span>}

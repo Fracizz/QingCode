@@ -58,7 +58,7 @@ function ValueColumns({ chart, onToggle }: { chart: Chart; onToggle: (index: num
         <MenuTrigger aria-label={`${t('数值列')}: ${valueSummary}`}
           className="qn-select-trigger flex items-center justify-between gap-2 text-left">
           <span className="min-w-0 flex-1 truncate">{valueSummary}</span>
-          <ChevronDown size={15} className="shrink-0 text-qn-muted" aria-hidden />
+          <ChevronDown size={14} className="shrink-0 text-qn-muted" aria-hidden />
         </MenuTrigger>
         <MenuContent className="qn-scroll max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] min-w-[var(--radix-dropdown-menu-trigger-width)] max-w-80 overflow-y-auto">
           {values.map((value) => (

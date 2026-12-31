@@ -57,7 +57,7 @@ function TerminalRow({ row, ending, onEnd }: { row: ResourceRow; ending: boolean
             <IconButton size="sm" danger label={t('结束「{name}」', { name: row.label })}
               className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
               onClick={() => setConfirming(true)}>
-              <X size={13} aria-hidden />
+              <X size={14} aria-hidden />
             </IconButton>
           )}
         </>
@@ -77,7 +77,7 @@ function Group({ group, expanded, onToggle, endingId, onEnd }: {
     <li>
       <button type="button" aria-expanded={expanded} onClick={onToggle}
         className="flex h-7 w-full items-center gap-1.5 rounded-md pl-1 pr-8 text-left hover:bg-qn-hover">
-        <ChevronRight size={13} className={`shrink-0 text-qn-muted transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden />
+        <ChevronRight size={14} className={`shrink-0 text-qn-muted transition-transform ${expanded ? 'rotate-90' : ''}`} aria-hidden />
         <span className="min-w-0 flex-1 truncate font-medium text-qn-text" data-qn-tip={group.path}>{group.label}</span>
         <Usage usage={group.usage} strong />
       </button>
@@ -257,7 +257,7 @@ export function ResourcePanel({
           onRefreshMetrics?.()
           setRevision((value) => value + 1)
         }}>
-          <RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden />
+          <RefreshCw size={14} className={loading ? 'animate-spin motion-reduce:animate-none' : ''} aria-hidden />
         </IconButton>
       </div>
       <div className="qn-scroll min-h-0 overflow-y-auto overscroll-contain">

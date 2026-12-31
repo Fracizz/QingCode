@@ -59,7 +59,7 @@ export function StorageSection() {
       <div className="rounded-xl bg-qn-inset p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <HardDrive size={18} className="text-qn-muted" aria-hidden />
+            <HardDrive size={16} className="text-qn-muted" aria-hidden />
             <span>{t('本机日志与缓存')}</span>
             <strong className="text-ui-lg tabular-nums">{formatBytes(total)}</strong>
           </div>

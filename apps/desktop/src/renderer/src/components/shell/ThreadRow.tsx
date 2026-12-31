@@ -63,12 +63,12 @@ type ThreadRowStatus = Exclude<SessionStatus, 'idle' | 'completed'> | 'opening'
 
 const statusIcons: Record<ThreadRowStatus, ReactNode> = {
   running: <LoadingIcon />,
-  pending: <ShieldAlert size={13} className="text-qn-warn" aria-hidden />,
-  input: <MessageSquare size={13} className="text-qn-warn" aria-hidden />,
-  failed: <CircleAlert size={13} className="text-qn-danger" aria-hidden />,
-  interrupted: <CirclePause size={13} className="text-qn-muted" aria-hidden />,
+  pending: <ShieldAlert size={14} className="text-qn-warn" aria-hidden />,
+  input: <MessageSquare size={14} className="text-qn-warn" aria-hidden />,
+  failed: <CircleAlert size={14} className="text-qn-danger" aria-hidden />,
+  interrupted: <CirclePause size={14} className="text-qn-muted" aria-hidden />,
   // 与失败、中断同用圆形图标，侧栏状态更统一。
-  unread: <CircleCheck size={13} className="text-qn-ok" aria-hidden />,
+  unread: <CircleCheck size={14} className="text-qn-ok" aria-hidden />,
   opening: <LoadingIcon />,
 }
 
@@ -100,7 +100,7 @@ function UnsentMark({ className }: { className?: string }) {
   const label = t('有未发送的草稿')
   return (
     <Tip label={label}>
-      <span role="img" aria-label={label} className={cn('flex shrink-0 text-qn-brand', className)}><PenLine size={13} aria-hidden /></span>
+      <span role="img" aria-label={label} className={cn('flex shrink-0 text-qn-brand', className)}><PenLine size={14} aria-hidden /></span>
     </Tip>
   )
 }
@@ -169,7 +169,7 @@ function DraftPreview({ owner }: { owner: Parameters<typeof threadDraftExcerpt>[
   return (
     <span className="grid gap-1">
       <span className="flex items-center gap-1.5 text-ui-xs text-qn-brand">
-        <PenLine size={13} className="shrink-0" aria-hidden />{side ? t('侧边对话有未发送的草稿') : t('有未发送的草稿')}
+        <PenLine size={12} className="shrink-0" aria-hidden />{side ? t('侧边对话有未发送的草稿') : t('有未发送的草稿')}
       </span>
       {text && <span className="line-clamp-3 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line">{text}</span>}
     </span>
@@ -359,7 +359,7 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
       </Tip>
       <span data-sort-actions className="hidden shrink-0 items-center group-hover/thread-row:flex group-has-focus-visible/thread-row:flex" onClick={(e) => e.stopPropagation()}>
         <IconButton label={t('仅关闭终端')} size="sm" onClick={requestClose}>
-          <SquareX size={13} />
+          <SquareX size={14} />
         </IconButton>
       </span>
       {unsent && (launching || status !== 'idle') && <UnsentMark className={HIDE_ON_ROW_ACTIONS} />}
@@ -711,7 +711,7 @@ export const ThreadRow = memo(function ThreadRow({
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
                 {git.info && <GitWorkspaceIcon />}
-                {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
+                {pinned && <Pin size={12} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
                   <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
                     <GripVertical size={14} aria-hidden />
@@ -729,7 +729,7 @@ export const ThreadRow = memo(function ThreadRow({
                   onClick={() => void openSide()}
                 >
                   {sideSpinner && <LoadingIcon />}
-                  <PanelRightOpen size={12} aria-hidden />
+                  <PanelRightOpen size={14} aria-hidden />
                 </IconButton>
               </span>
             )}
@@ -739,15 +739,15 @@ export const ThreadRow = memo(function ThreadRow({
                 className="h-6 w-6"
                 onClick={() => setPinned(targetId, key, !pinned)}
               >
-                {pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                {pinned ? <PinOff size={14} /> : <Pin size={14} />}
               </IconButton>
               {terminalLink && (
                 <IconButton label={t('仅关闭终端')} disabled={opening || endingTerminal} className="h-6 w-6" onClick={requestEndTerminal}>
-                  <SquareX size={13} />
+                  <SquareX size={14} />
                 </IconButton>
               )}
               <IconButton label={t('归档')} disabled={opening} size="sm" className="enabled:hover:bg-qn-archive-active enabled:hover:text-qn-archive-text" onClick={archive}>
-                <Archive size={13} />
+                <Archive size={14} />
               </IconButton>
             </span>
             {trailingUnsent && <UnsentMark className={HIDE_ON_ROW_ACTIONS} />}

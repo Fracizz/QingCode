@@ -21,7 +21,7 @@ export function ChatRequestCard({ mobile, kind, title, status, busy, children, p
       : question ? 'min-w-0 rounded-lg bg-qn-accent/10 p-3' : 'min-w-0 rounded-lg bg-qn-warn/10 p-3'}
       aria-labelledby={titleId} aria-busy={busy || undefined} data-pending-card={pending ? '' : undefined}>
       <div className={`flex items-center gap-2 ${compact ? 'mb-1' : question && !mobile ? 'mb-3' : 'mb-2'}`}>
-        <Icon size={mobile ? 16 : 15} className={question ? 'shrink-0 text-qn-accent' : 'shrink-0 text-qn-warn'} aria-hidden />
+        <Icon size={16} className={question ? 'shrink-0 text-qn-accent' : 'shrink-0 text-qn-warn'} aria-hidden />
         <span id={titleId} className={`min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere font-medium ${mobile ? 'text-sm' : 'text-ui-md'}`}>{title}</span>
         {status && <span className={mobile ? 'qn-badge text-qn-warn' : 'inline-flex shrink-0 items-center rounded-md bg-qn-warn/12 px-1.5 text-ui-xs leading-5 text-qn-warn'}
           role={busy ? 'status' : undefined}>{status}</span>}
@@ -61,7 +61,7 @@ export function ChatAnswerField({ mobile, choice, className = '', value, ...prop
 function ChoiceMark({ selected, square }: { selected?: boolean; square?: boolean }) {
   return <span aria-hidden className={`inline-flex size-4 shrink-0 items-center justify-center border ${square ? 'rounded-sm' : 'rounded-full'} ${
     selected ? 'border-qn-accent bg-qn-accent text-qn-bg' : 'border-qn-outline-hover'}`}>
-    {selected && <Check size={11} strokeWidth={3.5} />}
+    {selected && <Check size={12} strokeWidth={3.5} />}
   </span>
 }
 

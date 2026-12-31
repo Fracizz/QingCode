@@ -99,7 +99,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
       <div className="sticky top-0 z-10 flex h-8 items-center gap-1.5 bg-qn-panel px-2">
         <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} data-qn-tip={file.path}
           className="flex min-w-0 flex-1 items-center gap-1.5 text-start text-ui-sm">
-          <ChevronRight size={13} aria-hidden className={cn('shrink-0 text-qn-muted transition-transform', open && 'rotate-90')} />
+          <ChevronRight size={14} aria-hidden className={cn('shrink-0 text-qn-muted transition-transform', open && 'rotate-90')} />
           <ChangedPath path={file.path} cwd={cwd} />
         </button>
         <ChangeKindBadge kind={file.kind} />
@@ -107,7 +107,7 @@ function ReviewSection({ file, shown, root, layout, targetId, cwd, referencePath
           data-qn-tip={t('缺少完整改动记录，可能包含本次对话之前未提交的内容')}>{t('与 HEAD 对比')}</span>}
         <LineStats added={added} removed={removed} />
         {file.kind !== 'delete' && isAbsolutePath(file.path) && <IconButton size="sm" label={t('打开文件')} onClick={() => openFile({ targetId, path: file.path })}>
-          <FileText size={13} />
+          <FileText size={14} />
         </IconButton>}
       </div>
       {open && <>

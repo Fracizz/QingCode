@@ -82,7 +82,7 @@ function CodexPluginList({ targetId, codexHome, canStart }: { targetId: string; 
         {state.kind === 'idle'
           ? <button type="button" className="qn-button-subtle" onClick={() => refresh(false)}>{t('读取已安装插件')}</button>
           : <IconButton label={t('刷新 Codex 插件')} disabled={state.kind === 'loading'} onClick={() => refresh(false)}>
-            <RotateCw size={15} />
+            <RotateCw size={16} />
           </IconButton>}
       </div>
       {state.kind === 'idle' && <p className="text-ui-sm text-qn-muted">{t('读取时，Codex 可能同步此账号已安装的插件。')}</p>}

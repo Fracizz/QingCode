@@ -59,9 +59,9 @@ export function PlanPanel({ plan, running, contentWidthClassName = CHAT_CONTENT_
               <li key={index} className="flex items-start gap-1.5 py-0.5">
                 <span className="mt-0.5 shrink-0" role="img"
                   aria-label={item.status === 'completed' ? t('已完成') : item.status === 'inProgress' ? t('进行中') : t('未开始')}>
-                  {item.status === 'completed' ? <Check size={13} className="text-qn-ok" />
-                    : item.status === 'inProgress' ? (running ? <LoadingIcon size={13} /> : <CircleDot size={13} className="text-qn-brand" />)
-                      : <Circle size={13} className="text-qn-dim" />}
+                  {item.status === 'completed' ? <Check size={14} className="text-qn-ok" />
+                    : item.status === 'inProgress' ? (running ? <LoadingIcon size={14} /> : <CircleDot size={14} className="text-qn-brand" />)
+                      : <Circle size={14} className="text-qn-dim" />}
                 </span>
                 <span className={cn('min-w-0 wrap-anywhere', item.status === 'completed' ? 'text-qn-muted line-through' : 'text-qn-text')}>
                   {item.step}

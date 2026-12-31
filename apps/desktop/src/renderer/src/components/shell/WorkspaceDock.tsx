@@ -129,12 +129,12 @@ function PanelPicker() {
     <div ref={listRef} role="group" aria-label={t('选择面板')} className="qn-scroll flex min-h-0 flex-1 flex-col gap-0.5 overflow-auto p-1.5 text-ui"
       onKeyDown={onKeyDown}>
       {projectReason && <p className="px-2.5 pb-1 pt-0.5 text-ui-sm text-qn-muted">{projectReason}</p>}
-      {canPreview && item('preview', t('浏览器'), <Globe size={15} aria-hidden />, openWorkspaceBrowser, { disabled: !targetId || !cwd })}
+      {canPreview && item('preview', t('浏览器'), <Globe size={16} aria-hidden />, openWorkspaceBrowser, { disabled: !targetId || !cwd })}
       {DOCK_TOOLS.map(({ id, label, icon, hint }) => item(id, label, icon, () => useDock.getState().showTool(id),
         { hint, disabled: id !== 'schedule' && !!projectReason }))}
       {(hasFiles || threadId) && <div className="mx-1 my-1 h-px shrink-0 bg-qn-border" />}
-      {hasFiles && item('files', t('已打开的文件'), <FileText size={15} aria-hidden />, openFiles)}
-      {threadId && item('sideChat', t('侧边对话'), <PanelRightOpen size={15} aria-hidden />, openSideChat)}
+      {hasFiles && item('files', t('已打开的文件'), <FileText size={16} aria-hidden />, openFiles)}
+      {threadId && item('sideChat', t('侧边对话'), <PanelRightOpen size={16} aria-hidden />, openSideChat)}
     </div>
   )
 }
@@ -197,7 +197,7 @@ export function WorkspaceDock() {
           />}
           <RightPanelTabs title={meta ? meta.label : t('选择面板')} trailing={
             <IconButton label={t('收起')} className="h-7 w-7 shrink-0 rounded-md" onClick={() => useDock.getState().hideTool()}>
-              <X size={14} />
+              <X size={16} />
             </IconButton>
           } />
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">

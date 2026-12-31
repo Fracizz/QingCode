@@ -116,7 +116,7 @@ export function McpStatusDialog({ agent, targetId, threadId, rpc, onClose }: {
       <div className="mb-1 flex min-h-8 items-center justify-between gap-2">
         <span className="min-w-0 break-words text-ui text-qn-muted">{target && targetDisplayName(target)}</span>
         <IconButton label={t('刷新 MCP 状态')} disabled={loading || reloading || controlling} onClick={refresh}>
-          <RotateCw size={15} aria-hidden />
+          <RotateCw size={16} aria-hidden />
         </IconButton>
       </div>
       {loading && <Spinner label={t('正在读取 MCP 服务状态…')} />}

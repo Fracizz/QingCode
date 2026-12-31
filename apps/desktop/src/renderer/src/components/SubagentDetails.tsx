@@ -155,7 +155,7 @@ export function SubagentLauncher({ entries, threads, rpc, inDeliveryCard, ...ren
           <ChevronRight size={12} className="shrink-0 text-qn-muted" aria-hidden />
         </button> : <IconButton label={t('子代理')} tooltipSide="bottom"
           className={entries.length ? 'w-auto gap-1.5 px-2 text-qn-accent' : undefined}>
-          <Bot size={17} strokeWidth={1.8} aria-hidden />
+          <Bot size={16} strokeWidth={1.8} aria-hidden />
           {entries.length > 0 && <span className="text-ui-sm tabular-nums" aria-hidden>{entries.length}</span>}
           {active > 0 && <StatusDot className="bg-qn-accent" />}
         </IconButton>}
@@ -187,7 +187,7 @@ export function SubagentLauncher({ entries, threads, rpc, inDeliveryCard, ...ren
                         {subagentUsageLabel(item.usage)}
                       </span>}
                     </span>
-                    <ChevronRight size={13} className="shrink-0 text-qn-dim" aria-hidden />
+                    <ChevronRight size={14} className="shrink-0 text-qn-dim" aria-hidden />
                   </button>
                 ))}
               </div>
@@ -222,7 +222,7 @@ export function SubagentDetails({ item, ...renderers }: {
         <span className="min-w-0 flex-1 truncate">{item.title}{entries.length > 1 ? ` · ${entries.length}` : ''}</span>
         {item.status && <AgentBadge status={item.status} />}
         <StepDuration item={item} />
-        <ChevronRight size={15} className="shrink-0 text-qn-dim" aria-hidden />
+        <ChevronRight size={14} className="shrink-0 text-qn-dim" aria-hidden />
       </button>
       {selected !== null && (
         <Modal title={item.title} width="max-w-3xl" onClose={() => setSelected(null)}>

@@ -287,7 +287,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
                   <blockquote className="qn-sent-quote whitespace-pre-wrap">{view.text}</blockquote>
                   <IconButton label={t('删除引用')} size="sm" className="absolute right-1 top-1" disabled={saving}
                     onClick={() => setQuotes((current) => current.filter((_, position) => position !== index))}>
-                    <X size={13} />
+                    <X size={14} />
                   </IconButton>
                 </figure>
                 <label className="qn-sent-comment qn-message-edit block rounded-md">
@@ -391,7 +391,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           {retryAction && (
             <button type="button" disabled={retryAction.disabled} onClick={retryAction.onClick}
               className="qn-press inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-qn-text outline-none hover:bg-qn-hover focus-visible:ring-1 focus-visible:ring-qn-outline-hover disabled:opacity-40">
-              <RotateCcw size={13} aria-hidden />{t('重新发送')}
+              <RotateCcw size={14} aria-hidden />{t('重新发送')}
             </button>
           )}
         </span>

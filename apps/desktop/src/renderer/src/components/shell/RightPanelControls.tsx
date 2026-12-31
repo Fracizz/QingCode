@@ -106,7 +106,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
         <Tip label={t('右侧面板菜单')} side="bottom">
           <MenuTrigger asChild>
             <IconButton label={t('右侧面板菜单')} tooltip={false} className="h-7 w-5 rounded-md">
-              <ChevronDown size={13} aria-hidden />
+              <ChevronDown size={14} aria-hidden />
             </IconButton>
           </MenuTrigger>
         </Tip>
@@ -117,7 +117,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
           ])}
           <MenuSeparator />
           <MenuSub>
-            <MenuSubTrigger icon={<Pin size={15} aria-hidden />}>{t('固定到标题栏')}</MenuSubTrigger>
+            <MenuSubTrigger icon={<Pin size={16} aria-hidden />}>{t('固定到标题栏')}</MenuSubTrigger>
             <MenuSubContent>
               {rightPanelMeta().map(({ id, icon, label }) => {
                 if (id === 'sideChat') return null

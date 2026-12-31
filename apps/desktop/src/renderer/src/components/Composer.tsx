@@ -337,12 +337,12 @@ export function Composer({
               )}>
                 {toolsDisabled ? (
                   <>
-                    <ShieldOff size={13} className="shrink-0" aria-hidden />
+                    <ShieldOff size={14} className="shrink-0" aria-hidden />
                     <span>{t('此侧聊已禁用工具')}</span>
                   </>
                 ) : (
                   <>
-                    <ShieldAlert size={13} className="shrink-0" aria-hidden />
+                    <ShieldAlert size={14} className="shrink-0" aria-hidden />
                     <span className="font-medium">{t('无审批')}</span>
                     <span className="text-qn-muted">{t('· 工具直接执行')}</span>
                   </>
@@ -524,7 +524,7 @@ export function Composer({
               <div className="ml-auto flex items-center gap-1.5">
                 {attachmentPicker}
                 <IconButton label={t('移除排队消息')} danger onClick={queuedEdit.remove}>
-                  <Trash2 size={15} aria-hidden />
+                  <Trash2 size={16} aria-hidden />
                 </IconButton>
                 <button type="button" className="qn-button-subtle" aria-keyshortcuts="Escape" onClick={queuedEdit.cancel}>{t('取消')}</button>
                 <button type="button" className="qn-button" aria-keyshortcuts={queuedSaveAriaKeys}
@@ -547,7 +547,7 @@ export function Composer({
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
                 <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',
                   terminalScope ? 'pr-2.5 @max-[28rem]:sr-only' : 'pr-1')}>
-                  {!terminalScope && <ListTodo size={13} className="shrink-0 text-qn-accent" aria-hidden />}
+                  {!terminalScope && <ListTodo size={14} className="shrink-0 text-qn-accent" aria-hidden />}
                   {t('计划模式')}
                   {/* CLI 只上报当前档位，退出时由用户在权限菜单明确选下一档。 */}
                   {accessAddress && <button

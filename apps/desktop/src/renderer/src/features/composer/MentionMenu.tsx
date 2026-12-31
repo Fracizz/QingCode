@@ -34,7 +34,7 @@ export function MentionMenu({
       confirmHint={getLocale() === 'en' ? 'Mention' : '引用'}
       trailingHint={searching && items.length > 0 && (
         <span className="ml-auto flex items-center gap-1">
-          <LoadingIcon size={11} /> {t('搜索中')}
+          <LoadingIcon size={12} /> {t('搜索中')}
         </span>
       )}
     >

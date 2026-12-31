@@ -60,7 +60,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
   }, [shortcuts])
 
   const overflow = shortcuts.slice(visibleCount)
-  const more = <>{t('更多')}<ChevronDown size={13} className="shrink-0" aria-hidden /></>
+  const more = <>{t('更多')}<ChevronDown size={14} className="shrink-0" aria-hidden /></>
 
   return (
     <div className="relative mb-1.5 min-w-0">
@@ -86,7 +86,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                   if (event.detail <= 1) onActivate(shortcut)
                 }}
               >
-                {shortcut.send && <Send size={13} className="shrink-0" aria-hidden />}
+                {shortcut.send && <Send size={14} className="shrink-0" aria-hidden />}
                 <span className="truncate">{shortcut.name}</span>
               </button>
             </Tip>
@@ -112,7 +112,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
                   <MenuItem
                     disabled={disabled || pendingId === shortcut.id}
                     textValue={shortcut.name}
-                    icon={shortcut.send ? <Send size={13} aria-hidden /> : undefined}
+                    icon={shortcut.send ? <Send size={14} aria-hidden /> : undefined}
                     hint={actionLabel(actionFor(shortcut))}
                     onSelect={() => { selectedFromMenu.current = onActivate(shortcut) }}
                   ><span className="truncate">{shortcut.name}</span></MenuItem>
@@ -126,7 +126,7 @@ export function ComposerShortcutBar({ shortcuts, disabled, pendingId, actionFor,
         <div ref={probeRef} className="flex w-max gap-1.5">
           {shortcuts.map((shortcut) => (
             <span key={shortcut.id} className={chipClass}>
-              {shortcut.send && <Send size={13} className="shrink-0" />}
+              {shortcut.send && <Send size={14} className="shrink-0" />}
               <span className="truncate">{shortcut.name}</span>
             </span>
           ))}

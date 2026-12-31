@@ -454,7 +454,7 @@ export function FileExplorer({
             className="shrink-0 rounded-md p-0.5 text-qn-ok hover:bg-qn-hover"
             onClick={() => void commitEditing()}
           >
-            <Check size={13} />
+            <Check size={14} />
           </button>
           <button
             type="button"
@@ -462,7 +462,7 @@ export function FileExplorer({
             className="shrink-0 rounded-md p-0.5 text-qn-muted hover:bg-qn-hover"
             onClick={() => setEditing(null)}
           >
-            <X size={13} />
+            <X size={14} />
           </button>
           {editing?.error && (
             <span className="truncate text-qn-danger" style={{ fontSize: detailFontSize }}>{editing.error}</span>
@@ -531,20 +531,20 @@ export function FileExplorer({
     <div ref={panelRef} className={cn('flex min-h-0 flex-col bg-qn-sidebar text-qn-text', className)}>
       <div className="flex shrink-0 items-center gap-0.5 border-b border-qn-border px-2 py-1.5">
         <IconButton label={t('刷新')} onClick={() => void actions.refresh(targetId, root)}>
-          <RotateCw size={14} />
+          <RotateCw size={16} />
         </IconButton>
         <IconButton label={t('折叠全部')} onClick={() => actions.collapse(targetId, root)}>
-          <ChevronsDownUp size={14} />
+          <ChevronsDownUp size={16} />
         </IconButton>
         <IconButton label={t('在文件树中定位当前文件')} disabled={!activeFilePath || locating || !!editing}
           onClick={() => { if (activeFilePath) void locate(activeFilePath) }}>
-          <LocateFixed size={14} />
+          <LocateFixed size={16} />
         </IconButton>
         <IconButton
           label={tree.showHidden ? t('隐藏隐藏文件') : t('显示隐藏文件')}
           onClick={() => actions.setHidden(targetId, root, !tree.showHidden)}
         >
-          {tree.showHidden ? <Eye size={14} /> : <EyeOff size={14} />}
+          {tree.showHidden ? <Eye size={16} /> : <EyeOff size={16} />}
         </IconButton>
       </div>
       <div className="truncate border-b border-qn-border px-3 py-1 font-mono text-qn-dim" style={{ fontSize: detailFontSize }} data-qn-tip={root}>

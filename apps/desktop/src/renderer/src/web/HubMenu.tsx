@@ -34,7 +34,7 @@ export function HubMenu({ id, name }: { id: string; name: string }) {
             <MenuLabel className="truncate">{data.account ? data.account + data.suffix : t('管理员')}</MenuLabel>
             {data.devices.map(device => (
               <MenuItem key={device.id} disabled={!device.online}
-                icon={device.id === id ? <Check size={15} aria-hidden /> : <Monitor size={15} aria-hidden />}
+                icon={device.id === id ? <Check size={14} aria-hidden /> : <Monitor size={14} aria-hidden />}
                 hint={device.online ? t('在线') : t('离线')}
                 onSelect={() => { if (device.id !== id) openHubDevice(device.id) }}>{device.name}</MenuItem>
             ))}
@@ -47,9 +47,9 @@ export function HubMenu({ id, name }: { id: string; name: string }) {
             </MenuRadioGroup>
             <MenuSeparator />
             {data.account
-              ? <MenuItem icon={<KeyRound size={15} aria-hidden />} onSelect={() => location.assign(hubChooser + '?change=1')}>{t('修改密码')}</MenuItem>
-              : <MenuItem icon={<Shield size={15} aria-hidden />} onSelect={() => location.assign('/admin/')}>{t('管理后台')}</MenuItem>}
-            <MenuItem danger icon={<LogOut size={15} aria-hidden />} onSelect={event => {
+              ? <MenuItem icon={<KeyRound size={14} aria-hidden />} onSelect={() => location.assign(hubChooser + '?change=1')}>{t('修改密码')}</MenuItem>
+              : <MenuItem icon={<Shield size={14} aria-hidden />} onSelect={() => location.assign('/admin/')}>{t('管理后台')}</MenuItem>}
+            <MenuItem danger icon={<LogOut size={14} aria-hidden />} onSelect={event => {
               event.preventDefault()
               void signOutHub().catch(() => setError(true))
             }}>{t('退出登录')}</MenuItem>

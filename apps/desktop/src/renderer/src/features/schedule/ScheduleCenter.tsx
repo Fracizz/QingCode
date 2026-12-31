@@ -82,7 +82,7 @@ export function ScheduleCenter() {
       <header className="flex items-center gap-2">
         <IconButton className="-ml-2" label={t('返回对话')}
           onClick={() => transitionLayout('content', () => useDock.getState().setView('chat'))}>
-          <ArrowLeft size={15} aria-hidden />
+          <ArrowLeft size={16} aria-hidden />
         </IconButton>
         <div className="min-w-0 flex-1">
           <h1 className="text-lg font-semibold text-qn-text">{t('定时任务')}</h1>
@@ -90,7 +90,7 @@ export function ScheduleCenter() {
         </div>
         <IconButton label={t('刷新')} disabled={!ready.length} aria-busy={refreshing}
           onClick={() => { for (const target of ready) void load(target.id) }}>
-          <RefreshIcon loading={refreshing} size={15} />
+          <RefreshIcon loading={refreshing} size={16} />
         </IconButton>
         <button type="button" className="qn-button inline-flex shrink-0 items-center gap-1.5" disabled={!trusted.length}
           onClick={() => setCreating(true)}>

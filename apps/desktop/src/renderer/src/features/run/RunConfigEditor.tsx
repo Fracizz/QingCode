@@ -119,7 +119,7 @@ export function RunConfigEditor({
             className="qn-button-subtle qn-button-sm flex items-center gap-1"
             onClick={() => setDraft((d) => ({ ...d, tasks: [...d.tasks, emptyTaskDraft()] }))}
           >
-            <Plus size={13} /> {t('添加任务')}
+            <Plus size={14} /> {t('添加任务')}
           </button>
         </div>
 
@@ -271,7 +271,7 @@ function EnvTable({ rows, onChange }: { rows: TaskDraft['env']; onChange: (rows:
             onChange={(event) => update(index, { value: event.target.value })}
           />
           <IconButton label={t('删除变量')} size="sm" tooltip={false} onClick={() => onChange(rows.filter((_, i) => i !== index))}>
-            <X size={13} />
+            <X size={14} />
           </IconButton>
         </div>
       ))}

@@ -75,7 +75,7 @@ export function MessageActions({
       <Menu>
         <MenuTrigger asChild>
           <IconButton label={t('更多操作')} size="sm">
-            <MoreHorizontal size={15} />
+            <MoreHorizontal size={14} />
           </IconButton>
         </MenuTrigger>
         <MenuContent className="qn-chat-float">

@@ -203,7 +203,7 @@ function SavedConnections({
                   else onConnectTarget?.(target.id)
                 }}
               >
-                <ConnectionIcon size={13} aria-hidden />
+                <ConnectionIcon size={14} aria-hidden />
                 {connectionLabel}
               </button>
             )}
@@ -214,7 +214,7 @@ function SavedConnections({
                 disabled={status?.serverUpToDate === true}
                 onClick={(event) => openForceUpdate(target, event.currentTarget)}
               >
-                <Download size={13} aria-hidden /> {t('强制更新 Server')}
+                <Download size={14} aria-hidden /> {t('强制更新 Server')}
               </button>
             )}
             {target.kind !== 'local' && !accountNode && onEditTarget && (
@@ -223,7 +223,7 @@ function SavedConnections({
                 className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1"
                 onClick={(event) => onEditTarget(target, event.currentTarget)}
               >
-                <Pencil size={13} /> {t('编辑')}
+                <Pencil size={14} /> {t('编辑')}
               </button>
             )}
             {target.kind !== 'local' && !accountNode && onRemoveTarget && (
@@ -232,7 +232,7 @@ function SavedConnections({
                 className="qn-button-subtle qn-button-sm flex shrink-0 items-center gap-1 text-qn-danger"
                 onClick={() => onRemoveTarget(target.id)}
               >
-                <Trash2 size={13} /> {t('删除')}
+                <Trash2 size={14} /> {t('删除')}
               </button>
             )}
             {!disabled && target.kind !== 'local' && state === 'error' && (target.kind === 'ssh' && needsNode ? (

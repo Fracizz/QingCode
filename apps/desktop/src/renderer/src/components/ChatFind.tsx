@@ -219,14 +219,14 @@ export function ChatFind({ searchKey, children, header, openRef, tools, register
         {pause && <button type="button" aria-label={t('继续查找历史')} data-qn-tip={status} onClick={() => {
           scanned.current.clear()
           setPause(undefined)
-        }}><RotateCw size={15} aria-hidden /></button>}
+        }}><RotateCw size={16} aria-hidden /></button>}
         <button type="button" aria-label={t('上条匹配消息')} disabled={!matches.length} onClick={() => move(-1)}><ArrowUp size={16} aria-hidden /></button>
         <button type="button" aria-label={t('下条匹配消息')} disabled={!matches.length} onClick={() => move(1)}><ArrowDown size={16} aria-hidden /></button>
         <button type="button" aria-label={t('关闭对话查找')} onClick={close}><X size={16} aria-hidden /></button>
       </> : <>
         {tools}
         {showInlineButton && <button type="button" ref={opener} aria-label={t('查找对话正文')} data-qn-tip={t('查找对话正文')} onClick={() => open()}>
-          <Search size={15} aria-hidden />
+          <Search size={16} aria-hidden />
         </button>}
       </>}
     </div>}

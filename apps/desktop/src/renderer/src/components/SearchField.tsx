@@ -7,7 +7,7 @@ export function SearchField({
   label,
   className,
   inputClassName,
-  icon = <Search size={15} />,
+  icon = <Search size={14} />,
   boxed,
   onClear,
   ...props

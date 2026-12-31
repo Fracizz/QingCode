@@ -57,11 +57,11 @@ export function MessageTable({ children }: { children: ReactNode }) {
 
   const actions = <>
     <IconButton label={t('图表')} aria-pressed={chartOpen} className="qn-table-chart-toggle"
-      onClick={() => setChartOpen((open) => !open)}><ChartColumn size={15} aria-hidden /></IconButton>
+      onClick={() => setChartOpen((open) => !open)}><ChartColumn size={16} aria-hidden /></IconButton>
     <IconButton label={t('复制表格')} onClick={(event) => void copy(event)}>
-      {feedback === 'copied' ? <Check size={15} className="text-qn-ok" aria-hidden /> : <Copy size={15} aria-hidden />}
+      {feedback === 'copied' ? <Check size={16} className="text-qn-ok" aria-hidden /> : <Copy size={16} aria-hidden />}
     </IconButton>
-    <IconButton label={t('下载 CSV')} onClick={download}><Download size={15} aria-hidden /></IconButton>
+    <IconButton label={t('下载 CSV')} onClick={download}><Download size={16} aria-hidden /></IconButton>
   </>
   const feedbackLine = <div data-image-skip role="status" className={status && feedback !== 'copied'
     ? 'px-3 py-1 text-ui-sm text-qn-danger' : 'sr-only'}>{status}</div>
@@ -73,7 +73,7 @@ export function MessageTable({ children }: { children: ReactNode }) {
         <div className="flex items-center gap-0.5">
           {actions}
           <IconButton ref={expand} label={t('展开表格')} aria-haspopup="dialog"
-            onClick={() => setExpanded(true)}><Maximize2 size={15} aria-hidden /></IconButton>
+            onClick={() => setExpanded(true)}><Maximize2 size={16} aria-hidden /></IconButton>
         </div>
       </div>
       {!expanded && feedbackLine}

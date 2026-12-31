@@ -483,7 +483,7 @@ function ProjectRow({
         <span className="min-w-0 flex-1 truncate">{project.name}</span>
         {project.group && <FolderTree size={12} className="shrink-0 text-qn-dim" aria-label={t('项目组')} />}
         {showRunningDot && <span className="sr-only">{runningLabel}</span>}
-        {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
+        {pinned && <Pin size={12} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
         <span aria-hidden className="hidden shrink-0 items-center text-qn-muted group-hover/project:flex group-has-focus-visible/project:flex">
           {sortProps && (
             <span className="flex h-7 w-5 items-center justify-center">
@@ -517,7 +517,7 @@ function ProjectRow({
               aria-label={t('更多操作')}
               className={`flex items-center justify-center rounded-md text-qn-muted outline-none hover:bg-qn-hover hover:text-qn-text focus-visible:ring-1 focus-visible:ring-qn-outline-hover data-[state=open]:text-qn-text ${hostActions ? 'size-6' : 'size-7'}`}
             >
-              <Ellipsis size={15} />
+              <Ellipsis size={14} />
             </button>
           </MenuTrigger>
           <MenuContent
@@ -836,7 +836,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
       {later.length > 0 && <>
         <button type="button" aria-expanded={showLater} className="qn-button-subtle qn-button-quiet qn-button-sm ml-(--qn-tree-title-start) flex items-center gap-1 text-qn-muted"
           onClick={() => setShowLater(!showLater)}>
-          {showLater ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{t('稍后')} · {later.length}
+          {showLater ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{t('稍后')} · {later.length}
         </button>
         {showLater && later.map((thread) => <ThreadRow key={threadKey(thread.agent, thread.id)} thread={thread}
           targetId={targetId} projectCwd={cwd} showGit={ready && project.trusted} current={threadKey(thread.agent, thread.id) === currentKey} onActivate={onActivate} />)}

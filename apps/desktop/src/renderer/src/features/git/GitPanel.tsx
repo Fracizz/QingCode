@@ -263,7 +263,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
             >
               <GitBranch size={14} className="shrink-0 text-qn-muted" />
               <span className="truncate">{branchLabel(current)}</span>
-              <ChevronDown size={13} className="shrink-0 text-qn-dim" />
+              <ChevronDown size={14} className="shrink-0 text-qn-dim" />
             </button>
           </PopoverTrigger>
           <PopoverContent className="flex max-h-[min(70vh,480px,var(--radix-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] flex-col overflow-hidden p-0" align="start">
@@ -288,7 +288,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
                   onClick={() => void selectBranch(branch.name, false)}
                 >
                   <span className="min-w-0 flex-1 truncate">{branch.name}</span>
-                  {branch.name === current && <Check size={13} className="shrink-0 text-qn-brand" />}
+                  {branch.name === current && <Check size={14} className="shrink-0 text-qn-brand" />}
                 </ListOption>
               ))}
               <div className="mt-1 border-t border-qn-border px-2.5 py-1 text-ui-xs text-qn-dim">{t('远端分支')}</div>
@@ -379,11 +379,11 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
             {/* 面板拖到最窄时让出图标的位置，文字不换行。 */}
             <SegmentTabsList aria-label={t('源代码管理')} className="@container min-w-0 flex-1">
               <SegmentTabsTrigger value="changes" className="whitespace-nowrap @max-[13rem]:gap-1 @max-[13rem]:px-0.5">
-                <Diff size={13} className="@max-[13rem]:hidden" /> {t('变更')}
+                <Diff size={14} className="@max-[13rem]:hidden" /> {t('变更')}
                 {total > 0 && <Badge tone="accent">{total}</Badge>}
               </SegmentTabsTrigger>
               <SegmentTabsTrigger value="history" className="whitespace-nowrap @max-[13rem]:px-0.5">
-                <History size={13} className="@max-[13rem]:hidden" /> {t('历史')}
+                <History size={14} className="@max-[13rem]:hidden" /> {t('历史')}
               </SegmentTabsTrigger>
             </SegmentTabsList>
             {/* 历史页没有排布可切换，保留占位，避免标签宽度随切换跳动。 */}
@@ -446,13 +446,13 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
               </ContextMenu.Trigger>
               {menu && (
                 <ContextMenuContent collisionPadding={8}>
-                  <ContextMenuItem icon={<FileText size={13} />} onSelect={() => openFile({ targetId, path: joinRepoPath(root, menu.file.path) })}>
+                  <ContextMenuItem icon={<FileText size={14} />} onSelect={() => openFile({ targetId, path: joinRepoPath(root, menu.file.path) })}>
                     {t('打开文件')}
                   </ContextMenuItem>
-                  <ContextMenuItem icon={<Copy size={13} />} onSelect={() => void copyText(joinRepoPath(root, menu.file.path))}>
+                  <ContextMenuItem icon={<Copy size={14} />} onSelect={() => void copyText(joinRepoPath(root, menu.file.path))}>
                     {t('复制路径')}
                   </ContextMenuItem>
-                  <ContextMenuItem icon={<Diff size={13} />} onSelect={() => openRowDiff(menu.file, menu.group)}>
+                  <ContextMenuItem icon={<Diff size={14} />} onSelect={() => openRowDiff(menu.file, menu.group)}>
                     {t('查看差异')}
                   </ContextMenuItem>
                 </ContextMenuContent>
@@ -495,7 +495,7 @@ export function GitPanel({ targetId, cwd }: { targetId: string; cwd: string }) {
             {discardPrompt(discardFiles)}
           </pre>
           <div className="mt-3 flex items-center gap-1.5 text-ui-sm text-qn-danger">
-            <CircleAlert size={13} /> {t('放弃前请确认没有需要保留的改动')}
+            <CircleAlert size={14} /> {t('放弃前请确认没有需要保留的改动')}
           </div>
         </Modal>
       )}
@@ -561,9 +561,9 @@ function CommitBox({
             onClick={() => void submit()}
           >
             {committing ? (
-              <LoadingIcon size={13} />
+              <LoadingIcon size={14} />
             ) : (
-              <GitCommitHorizontal size={13} />
+              <GitCommitHorizontal size={14} />
             )}
             {t('提交')}
           </button>
@@ -629,12 +629,12 @@ function FileGroup({
           />
           {groupKey !== 'staged' && (
             <IconButton label={t('全部暂存{group}', { group: label })} className="h-6 w-6" disabled={busy} onClick={onStageAll}>
-              <Plus size={13} />
+              <Plus size={14} />
             </IconButton>
           )}
           {groupKey === 'staged' && (
             <IconButton label={t('全部取消暂存')} className="h-6 w-6" disabled={busy} onClick={onUnstageAll}>
-              <Minus size={13} />
+              <Minus size={14} />
             </IconButton>
           )}
         </div>
@@ -709,7 +709,7 @@ const DirRow = memo(function DirRow({
       data-qn-tip={path}
       onClick={() => onToggle(id)}
     >
-      <span className="flex w-4 shrink-0 justify-center"><Chevron size={13} /></span>
+      <span className="flex w-4 shrink-0 justify-center"><Chevron size={14} /></span>
       <span className="min-w-0 flex-1 truncate">{name}</span>
     </button>
   )
@@ -769,17 +769,17 @@ const FileRow = memo(function FileRow({
         <span className="col-start-1 row-start-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-has-focus-visible:opacity-100">
           {group !== 'staged' && (
             <IconButton label={t('暂存')} className="h-6 w-6" disabled={busy} onClick={() => onStage(file)}>
-              <Plus size={12} />
+              <Plus size={14} />
             </IconButton>
           )}
           {group === 'staged' && (
             <IconButton label={t('取消暂存')} className="h-6 w-6" disabled={busy} onClick={() => onUnstage(file)}>
-              <Minus size={12} />
+              <Minus size={14} />
             </IconButton>
           )}
           {canDiscard(file, group, supportsDiscardUnstaged) && (
             <IconButton label={t('放弃更改')} danger className="h-6 w-6" disabled={busy} onClick={() => onDiscard(file)}>
-              <RotateCcw size={12} />
+              <RotateCcw size={14} />
             </IconButton>
           )}
         </span>

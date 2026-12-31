@@ -19,10 +19,10 @@ import { SidebarNavItem } from './SidebarNavItem'
 
 /** 与侧栏对话行的状态图标一致。 */
 const statusIcons = {
-  pending: <ShieldAlert size={15} className="text-qn-warn" aria-hidden />,
-  input: <MessageSquare size={15} className="text-qn-warn" aria-hidden />,
-  failed: <CircleAlert size={15} className="text-qn-danger" aria-hidden />,
-  interrupted: <CirclePause size={15} className="text-qn-muted" aria-hidden />,
+  pending: <ShieldAlert size={14} className="text-qn-warn" aria-hidden />,
+  input: <MessageSquare size={14} className="text-qn-warn" aria-hidden />,
+  failed: <CircleAlert size={14} className="text-qn-danger" aria-hidden />,
+  interrupted: <CirclePause size={14} className="text-qn-muted" aria-hidden />,
 } satisfies Record<AttentionRow['status'], unknown>
 
 function useAttentionRows(): AttentionRow[] {

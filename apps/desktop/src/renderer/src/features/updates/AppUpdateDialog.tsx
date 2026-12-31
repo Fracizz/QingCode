@@ -168,7 +168,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
           {status && <div className="space-y-2.5 rounded-lg bg-qn-fg/[0.05] px-3 py-2.5">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <div role="status" className="flex items-center gap-2 text-ui font-medium text-qn-text">
-                {installing || downloading ? <LoadingIcon size={15} /> : <Check size={15} aria-hidden="true" className="text-qn-ok" />}
+                {installing || downloading ? <LoadingIcon size={14} /> : <Check size={14} aria-hidden="true" className="text-qn-ok" />}
                 {status}
               </div>
               {percent !== undefined && <span aria-hidden="true" className="text-ui tabular-nums text-qn-muted">{percent}%</span>}

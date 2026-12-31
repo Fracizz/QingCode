@@ -709,13 +709,13 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
         <IconButton size="sm"
           label={quickAgent ? t('在终端中启动 {agent}', { agent: AGENT_LABELS[quickAgent] }) : t('新建终端')}
           disabled={disabled} onClick={() => void create(quickAgent ? { kind: quickAgent } : undefined)}>
-          <Plus size={15} />
+          <Plus size={14} />
         </IconButton>
         {launchable.length > 0 && (
           <Menu>
             <MenuTrigger asChild>
               <IconButton size="sm" label={t('在终端中启动 Agent')} disabled={disabled}>
-                <ChevronDown size={13} />
+                <ChevronDown size={14} />
               </IconButton>
             </MenuTrigger>
             <MenuContent align="end">

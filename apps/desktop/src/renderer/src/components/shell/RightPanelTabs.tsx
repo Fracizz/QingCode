@@ -47,7 +47,7 @@ export function RightPanelTabs({ title, trailing }: { title?: string; trailing?:
             <Tip label={t('更多面板')} side="bottom">
               <MenuTrigger asChild>
                 <IconButton label={t('更多面板')} tooltip={false} className={tabClass}>
-                  <MoreHorizontal size={15} aria-hidden />
+                  <MoreHorizontal size={16} aria-hidden />
                 </IconButton>
               </MenuTrigger>
             </Tip>

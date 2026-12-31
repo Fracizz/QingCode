@@ -69,7 +69,7 @@ export function WelcomePane({ onConnect, onAddTarget, excludeThreadKey }: Welcom
             >
               <Folder size={16} className="shrink-0" />
               <span className="truncate">{project?.name ?? t('选择项目')}</span>
-              <ChevronDown size={15} className="shrink-0" />
+              <ChevronDown size={14} className="shrink-0" />
             </button>
           </MenuTrigger>
           <MenuContent align="center" className="qn-chat-float max-h-[min(420px,60vh)] w-72 overflow-y-auto">
@@ -156,7 +156,7 @@ function RecentThread({ targetId, thread, showAgent }: { targetId: string; threa
         className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-ui-lg text-qn-muted outline-none enabled:hover:bg-qn-hover enabled:hover:text-qn-text disabled:opacity-100! disabled:cursor-default! focus-visible:ring-1 focus-visible:ring-qn-outline-hover"
         onClick={() => openListedThread(thread)}
       >
-        {showAgent && <AgentIcon agent={thread.agent} size={13} />}
+        {showAgent && <AgentIcon agent={thread.agent} size={14} />}
         <span className="min-w-0 flex-1 truncate">{thread.title || t('未命名对话')}</span>
         <span className={cn('shrink-0 text-ui-sm', !changeLabel && 'text-qn-dim')}>{changeLabel ?? formatRelative(thread.updatedAt)}</span>
       </button>

@@ -39,13 +39,13 @@ export function SideChatTabs({ tabs, activeKey, onSelect, onClose }: {
               data-qn-tip={label} data-qn-tip-size="compact"
               className="qn-button-subtle qn-button-sm flex w-full min-w-0 items-center gap-1.5"
               onClick={() => { if (!selected) onSelect(key) }}>
-              {status === 'running' ? <LoadingIcon size={11} />
+              {status === 'running' ? <LoadingIcon size={12} />
                 : status && attention[status] && <span className={cn('size-1.5 shrink-0 rounded-full', attention[status])} aria-hidden />}
               <span className="mr-5 truncate" dir="auto">{name}</span>
             </button>
             <IconButton label={t('关闭 {name}', { name })} size="sm" danger className="absolute right-0.5 top-0.5"
               disabled={closeDisabled} onClick={() => onClose({ key, name })}>
-              <X size={13} />
+              <X size={12} />
             </IconButton>
           </div>
         )

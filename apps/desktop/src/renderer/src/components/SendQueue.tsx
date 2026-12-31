@@ -39,7 +39,7 @@ function attachmentPreviews(input: readonly UserInput[], imageNames: readonly st
       <IconButton key={index} label={label} size="sm" disabled={!path}
         className="bg-qn-panel"
         onClick={() => { if (path) openFile({ targetId, path }) }}>
-        <Icon size={13} aria-hidden />
+        <Icon size={14} aria-hidden />
       </IconButton>
     )
   })
@@ -271,7 +271,7 @@ export function SendQueue({
                   )}
                   {!editing && (
                     <IconButton label={t('移除排队消息')} size="sm" disabled={item.sending} onClick={() => remove(chat, item.id)}>
-                      <X size={13} aria-hidden />
+                      <X size={14} aria-hidden />
                     </IconButton>
                   )}
               </>}>

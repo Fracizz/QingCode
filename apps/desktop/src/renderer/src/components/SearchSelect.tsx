@@ -110,7 +110,7 @@ export function SearchSelect({ label, options, value, placeholder, searchLabel, 
         }}
       >
         <span id={valueId} className={cn('min-w-0 flex-1 truncate', !selectedLabel && 'text-qn-muted')}>{selectedLabel || placeholder}</span>
-        <ChevronDown size={15} className="shrink-0 text-qn-muted" aria-hidden />
+        <ChevronDown size={14} className="shrink-0 text-qn-muted" aria-hidden />
       </PopoverTrigger>
       <PopoverContent
         aria-label={label}

@@ -49,7 +49,7 @@ export function AnnotationBar({
                   <figcaption className="qn-sent-label text-ui-xs"><Quote size={12} aria-hidden />{t('引用原文')}</figcaption>
                   <blockquote className="qn-sent-quote whitespace-pre-wrap">{annotation.quote}</blockquote>
                   <IconButton label={t('删除注释')} size="sm" className="absolute top-1 right-1" danger onClick={() => onRemove(annotation.id)}>
-                    <X size={13} aria-hidden />
+                    <X size={14} aria-hidden />
                   </IconButton>
                 </figure>
                 {annotation.comment && (

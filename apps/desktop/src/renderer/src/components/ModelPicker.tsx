@@ -283,7 +283,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
           data-qn-tip-align="start"
         >
           {loading && models.length === 0 ? (
-            <LoadingIcon size={13} />
+            <LoadingIcon size={14} />
           ) : selectedSpeed && selectedSpeed.boltCount > 0 && (
             <span className="inline-flex shrink-0 text-qn-warn" aria-hidden>
               {selectedSpeed.boltCount === 2 ? (
@@ -291,7 +291,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
                   stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                   <path d={ULTRAFAST_BOLT_PATH} />
                 </svg>
-              ) : <Zap size={13} />}
+              ) : <Zap size={14} />}
             </span>
           )}
           <span className="truncate">{name}</span>
@@ -350,7 +350,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
               disabled={loading}
               onClick={() => reload(true)}
             >
-              <RotateCw size={13} className={cn(loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+              <RotateCw size={14} className={cn(loading && 'animate-spin motion-reduce:animate-none')} aria-hidden />
             </IconButton>
             <button
               type="button"
@@ -361,7 +361,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
               )}
               onClick={() => setManaging((value) => !value)}
             >
-              {managing ? t('完成') : <><SlidersHorizontal size={13} aria-hidden /> {t('管理模型')}</>}
+              {managing ? t('完成') : <><SlidersHorizontal size={14} aria-hidden /> {t('管理模型')}</>}
             </button>
             </span>
           </div>
@@ -400,7 +400,7 @@ export function ModelPickerPopover({ agent, open, setOpen, models, selectedModel
                 onClick={() => toggleHidden(model.model)}
               >
                 <span className={cn('min-w-0 flex-1 truncate text-ui', hidden ? 'text-qn-muted line-through' : 'font-medium text-qn-text')}>{name}</span>
-                {hidden ? <EyeOff size={15} className="shrink-0 text-qn-muted" aria-hidden /> : <Eye size={15} className="shrink-0 text-qn-text" aria-hidden />}
+                {hidden ? <EyeOff size={14} className="shrink-0 text-qn-muted" aria-hidden /> : <Eye size={14} className="shrink-0 text-qn-text" aria-hidden />}
               </button>
             )
           })}

@@ -45,7 +45,7 @@ function TurnErrorDetails({ error, retrying = false, retry, interrupted, continu
   return (
     <div role={retrying ? 'status' : 'alert'} className={`rounded-lg px-3 py-2.5 text-ui leading-5 ${retrying ? 'bg-qn-warn/10' : 'bg-qn-danger/10'}`}>
       <div className="flex items-start gap-2">
-        <CircleAlert size={15} className={`mt-0.5 shrink-0 ${tone}`} aria-hidden />
+        <CircleAlert size={14} className={`mt-0.5 shrink-0 ${tone}`} aria-hidden />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className={`font-medium ${tone}`}>{title}</span>

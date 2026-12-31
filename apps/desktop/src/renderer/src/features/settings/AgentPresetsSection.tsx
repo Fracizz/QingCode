@@ -39,11 +39,11 @@ export function AgentPresetsSection({ targetId }: { targetId: string }) {
             sessionAccessOptions(preset.agent).find((option) => option.mode === preset.accessMode)?.label].filter(Boolean).join(' · ')}</p>
         </div>
         <IconButton label={t('编辑预设 {name}', { name: preset.name })} disabled={saving} onClick={() => setEdit(preset)}>
-          <Pencil size={14} aria-hidden />
+          <Pencil size={16} aria-hidden />
         </IconButton>
         <IconButton label={t('移除预设 {name}', { name: preset.name })} disabled={saving}
           onClick={() => void update({ agentPresets: { [targetId]: presets.filter(({ id }) => id !== preset.id) } })}>
-          <Trash2 size={14} aria-hidden />
+          <Trash2 size={16} aria-hidden />
         </IconButton>
       </li>)}
     </ul>}

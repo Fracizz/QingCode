@@ -26,10 +26,10 @@ export type RightPanelItem = {
 /** 全部面板的名称与图标，按标题栏和菜单的显示顺序排列；没有浏览器能力时不含浏览器。 */
 export function rightPanelMeta(): Array<Omit<RightPanelItem, 'checked'>> {
   return [
-    ...(window.qn?.browserPreview ? [{ id: 'preview' as const, label: t('浏览器'), icon: <Globe size={15} aria-hidden />, group: 'tool' as const }] : []),
+    ...(window.qn?.browserPreview ? [{ id: 'preview' as const, label: t('浏览器'), icon: <Globe size={16} aria-hidden />, group: 'tool' as const }] : []),
     ...DOCK_TOOLS.map(({ id, label, icon, hint }) => ({ id, label, icon, hint, group: 'tool' as const })),
-    { id: 'files', label: t('已打开的文件'), icon: <FileText size={15} aria-hidden />, group: 'chat' },
-    { id: 'sideChat', label: t('侧边对话'), icon: <PanelRightOpen size={15} aria-hidden />, group: 'chat' },
+    { id: 'files', label: t('已打开的文件'), icon: <FileText size={16} aria-hidden />, group: 'chat' },
+    { id: 'sideChat', label: t('侧边对话'), icon: <PanelRightOpen size={16} aria-hidden />, group: 'chat' },
   ]
 }
 

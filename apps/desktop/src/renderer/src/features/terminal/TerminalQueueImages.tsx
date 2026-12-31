@@ -20,7 +20,7 @@ function QueueImage({ targetId, path, name, index }: { targetId: string; path: s
   // 读取中、读不到或图片过大时仍可在文件面板打开。
   const openLabel = `${t('打开附件')} ${name}`
   return <IconButton label={openLabel} size="sm" tooltip={false} data-qn-tip={openLabel} className="bg-qn-panel" onClick={() => openFile({ targetId, path })}>
-    <ImageIcon size={13} aria-hidden />
+    <ImageIcon size={14} aria-hidden />
   </IconButton>
 }
 

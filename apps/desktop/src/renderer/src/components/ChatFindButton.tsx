@@ -8,7 +8,7 @@ export function ChatFindButton() {
   const trigger = useContext(ChatFindTrigger)
   return trigger && (
     <IconButton {...trigger} label={t('查找对话正文')} tooltipSide="bottom" aria-keyshortcuts="Control+f Meta+f">
-      <Search size={15} aria-hidden />
+      <Search size={16} aria-hidden />
     </IconButton>
   )
 }

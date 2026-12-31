@@ -247,7 +247,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
           {SETTINGS_AGENTS.map(agent => (
             <div key={agent} className="flex items-center justify-between gap-2 @min-[22rem]:justify-end">
               <span className="inline-flex items-center gap-1.5 text-ui text-qn-text">
-                <AgentIcon agent={agent} size={15} />{agentLabel(agent)}
+                <AgentIcon agent={agent} size={16} />{agentLabel(agent)}
               </span>
               <Switch label={t('{agent} 消息翻译', { agent: agentLabel(agent) })} checked={draft.enabledAgents?.includes(agent) === true}
                 onChange={checked => change({

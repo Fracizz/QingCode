@@ -304,7 +304,7 @@ export const WorkGroup = memo(function WorkGroup({
         <WorkTimeLegend time={shown} />
         {timeline && <button type="button" aria-expanded={chart} onClick={() => setChart(!chart)}
           className="qn-button-subtle qn-button-quiet qn-button-xs inline-flex items-center gap-1 text-qn-muted">
-          <ChartNoAxesGantt size={13} aria-hidden />{chart ? t('收起时间线') : t('步骤时间线')}
+          <ChartNoAxesGantt size={12} aria-hidden />{chart ? t('收起时间线') : t('步骤时间线')}
         </button>}
       </div>}
       {shown && timeline && <Collapse open={chart}><WorkTimelineChart timeline={timeline} /></Collapse>}

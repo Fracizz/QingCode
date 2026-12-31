@@ -208,8 +208,8 @@ export function RateLimitBadge({
           className="flex h-6 items-center gap-1.5 rounded-md px-2 text-ui-sm leading-4 text-qn-muted hover:bg-qn-active data-[state=open]:bg-qn-active"
           aria-label={t('查看 {agent} 用量详情', { agent: agentLabel(agent) })}
         >
-          <AgentIcon agent={agent} size={13} />
-          {remaining !== null && <ProgressRing percent={remaining} size={13} />}
+          <AgentIcon agent={agent} size={14} />
+          {remaining !== null && <ProgressRing percent={remaining} size={14} />}
           {parts.length > 0 ? parts.map((part, index) => (
             <span key={part.label} className="flex items-center gap-1.5">
               {index > 0 && <span className="text-qn-dim">·</span>}

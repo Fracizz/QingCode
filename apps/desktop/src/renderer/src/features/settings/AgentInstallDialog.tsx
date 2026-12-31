@@ -109,7 +109,7 @@ export function AgentInstallDialog({
         {error && (
           <div role="alert" className="space-y-1.5">
             <p className="flex items-start gap-1.5 text-qn-text">
-              <CircleAlert size={15} className="mt-0.5 shrink-0 text-qn-danger" aria-hidden />
+              <CircleAlert size={14} className="mt-0.5 shrink-0 text-qn-danger" aria-hidden />
               {error.message}
             </p>
             {error.detail && (

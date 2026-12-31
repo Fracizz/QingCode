@@ -90,7 +90,7 @@ function ConflictDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'confl
             data-qn-tip={prompt.diskText === undefined ? t('未能读取磁盘内容') : undefined}
             onClick={() => useFiles.getState().resolveConflict('compare')}
           >
-            <GitCompareArrows size={13} /> {t('对比')}
+            <GitCompareArrows size={14} /> {t('对比')}
           </button>
           <button type="button" className="qn-button" onClick={() => useFiles.getState().resolveConflict('overwrite')}>
             {t('覆盖')}
@@ -100,7 +100,7 @@ function ConflictDialog({ prompt }: { prompt: Extract<FilePrompt, { kind: 'confl
     >
       <div className="flex flex-col gap-2 text-ui leading-6 text-qn-muted">
         <div className="flex items-start gap-2 rounded-lg bg-qn-warn/10 px-3 py-2 text-qn-warn">
-          <TriangleAlert size={15} className="mt-1 shrink-0" />
+          <TriangleAlert size={14} className="mt-1 shrink-0" />
           <span>{t('磁盘上的版本与打开时不同（可能由 Agent 或其他编辑器修改）。')}</span>
         </div>
         <div className="truncate font-mono text-ui-sm text-qn-dim">{tab?.path}</div>
