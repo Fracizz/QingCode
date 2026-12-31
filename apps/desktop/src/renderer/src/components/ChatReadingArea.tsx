@@ -11,7 +11,7 @@ import { ErrorNote } from './ui'
 import type { useChatHistory } from './useChatHistory'
 
 type History = ReturnType<typeof useChatHistory>
-type Selection = Pick<ComponentProps<typeof SelectionLayer>, 'label' | 'layoutKey' | 'onAdd' | 'onSide'>
+type Selection = Pick<ComponentProps<typeof SelectionLayer>, 'label' | 'layoutKey' | 'onAdd' | 'onSend' | 'onSide'>
 
 const jumpClass = 'qn-appear qn-surface-float qn-chat-float pointer-events-auto flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-ui-sm hover:bg-qn-hover'
 

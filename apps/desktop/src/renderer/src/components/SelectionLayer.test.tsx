@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, type ComponentProps } from 'react'
+import { act, useState, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { SelectionLayer } from './SelectionLayer'
@@ -90,7 +90,7 @@ it('评论输入时保留有效选区，正文被移除后关闭工具条', asyn
   document.dispatchEvent(new Event('selectionchange'))
   await nextFrame()
   expect(document.getSelection()?.isCollapsed).toBe(true)
-  expect(toolbar()?.querySelector('input')).not.toBeNull()
+  expect(toolbar()?.querySelector('textarea')).not.toBeNull()
   paragraph.remove()
   await nextFrame()
   expect(toolbar()).toBeNull()
@@ -104,13 +104,38 @@ it('点击对话区外的空白会关闭评论工具条', async () => {
   expect(toolbar()).toBeNull()
 })
 
-it('批注框提示可直接回车引用，留空按 Enter 只添加原文', async () => {
+it('批注可留空，按 Enter 只添加原文', async () => {
   await selectMessage()
   await act(() => toolbar()!.querySelector('button')!.click())
-  const input = toolbar()!.querySelector('input')!
-  expect(input.placeholder).toBe('写下批注，或直接回车引用')
+  const input = toolbar()!.querySelector('textarea')!
+  expect(input.placeholder).toBe('添加批注（可选）…')
+  expect(toolbar()!.textContent).not.toContain('发送')
   await act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
   expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '')
+  expect(toolbar()).toBeNull()
+})
+
+it('发送前先提交批注，Shift+Enter 换行，输入法选词时不发送', async () => {
+  const calls: string[] = []
+  function Chat() {
+    const [count, setCount] = useState(0)
+    return <SelectionLayer onAdd={() => setCount((value) => value + 1)} onSend={() => calls.push(host.querySelector('output')!.textContent!)}>
+      <p style={{ overflowX: 'visible', overflowY: 'visible' }}>要引用的一行文字</p><output>{count}</output>
+    </SelectionLayer>
+  }
+  await act(() => root.render(<Chat key="send" />))
+  Object.defineProperties(host.firstElementChild!, { clientWidth: { value: 400 }, clientHeight: { value: 260 } })
+  await selectMessage()
+  await act(() => toolbar()!.querySelector('button')!.click())
+  const press = (init: KeyboardEventInit) => act(() => {
+    toolbar()!.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }))
+  })
+  await press({ shiftKey: true })
+  await press({ ctrlKey: true, isComposing: true })
+  expect(calls).toEqual([])
+  expect(toolbar()).not.toBeNull()
+  await press({ ctrlKey: true })
+  expect(calls).toEqual(['1'])
   expect(toolbar()).toBeNull()
 })
 
@@ -123,7 +148,7 @@ it('输入评论时标出原文，引用完成后取消标记和选区', async (
   expect(annotate.textContent?.trim()).toBe('批注')
   await act(() => annotate.click())
   expect(registry.get('qn-chat-annotation')?.size).toBe(1)
-  await act(() => toolbar()!.querySelector<HTMLButtonElement>('[aria-label="确认批注（Enter）"]')!.click())
+  await act(() => [...toolbar()!.querySelectorAll('button')].find((button) => button.textContent?.startsWith('保存'))!.click())
   expect(onAdd).toHaveBeenCalledExactlyOnceWith('要引用的一行文字', '')
   expect(toolbar()).toBeNull()
   expect(registry.size).toBe(0)
@@ -173,7 +198,7 @@ it('流式追加、收尾重排后保留反向选区和批注，原文改变后�
   await act(() => toolbar()!.querySelector('button')!.click())
   await show('第一段回复还在继续。后文', true)
   await nextFrame()
-  expect(toolbar()?.querySelector('input')).not.toBeNull()
+  expect(toolbar()?.querySelector('textarea')).not.toBeNull()
   expect(selection.isCollapsed).toBe(true)
   await show('第二段文字已替换', true)
   await nextFrame()

@@ -2333,6 +2333,69 @@ it('手输已加载的技能会发送 skill 输入，未知名称和路径保留
   const initialSkills = useSkills.getState()
   const send = vi.fn<typeof initialState.send>().mockResolvedValue(true)
   const targetId = 'local'
+it('划词批注点「发送」后连同草稿立即发出，并清空草稿', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initialState = useCodex.getState()
+  const send = vi.fn<typeof initialState.send>().mockResolvedValue(true)
+  const key = sessionKey('local', 'codex')
+  const transport = new BackendCodexTransport('local', 'codex')
+  const view: ThreadView = { id: 'thread', status: 'idle', activeTurnId: null, pendingApprovals: [],
+    items: [{ id: 'reply', kind: 'agent', text: '要批注的回复', streaming: false }] }
+  useCodex.setState({
+    currentTargetId: 'local', currentAgent: 'codex', currentCwd: '/work', currentThreadId: view.id, send,
+    sessions: { [key]: {
+      key, targetId: 'local', agent: 'codex', rpc: new CodexRpc(transport), transport, state: { threads: { [view.id]: view } },
+      threadsAwaitingResume: new Set(), opened: false, openedConfig: null,
+      opening: false, openError: null, openFailure: null, agentVersion: null, lastSeq: null,
+    } },
+  })
+  const rangeRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+  Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(30, 300, 150, 18)] })
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(800)
+  const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(600)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const type = (input: HTMLTextAreaElement, text: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, text)
+    input.dispatchEvent(new InputEvent('input', { bubbles: true }))
+  })
+  const popup = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('[data-qn-selection] button')]
+    .find((button) => button.textContent?.trim().startsWith(label))!
+  try {
+    await act(() => root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>))
+    const composer = host.querySelector<HTMLTextAreaElement>('.qn-vt-composer textarea')!
+    await type(composer, '补充说明')
+    const reply = host.querySelector('[data-chat-item="reply"]')!
+    for (let element: Element | null = reply; element && !element.matches('.qn-chat-selection'); element = element.parentElement) {
+      (element as HTMLElement).style.overflow = 'visible'
+    }
+    const source = [...reply.querySelectorAll<HTMLElement>('.qn-markdown *')].find((element) => element.textContent === '要批注的回复')!
+    const range = document.createRange()
+    range.selectNodeContents(source)
+    document.getSelection()!.removeAllRanges()
+    document.getSelection()!.addRange(range)
+    await act(() => source.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })))
+    await act(() => popup('批注').click())
+    await type(host.querySelector<HTMLTextAreaElement>('[data-qn-selection] textarea')!, '请解释')
+    await act(() => popup('发送').click())
+    expect(send).toHaveBeenCalledOnce()
+    const message = send.mock.calls[0]![0]
+    for (const part of ['要批注的回复', '请解释', '补充说明']) expect(message).toContain(part)
+    expect(composer.value).toBe('')
+    expect(host.querySelector('[data-qn-selection]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    width.mockRestore()
+    height.mockRestore()
+    if (rangeRects) Object.defineProperty(Range.prototype, 'getClientRects', rangeRects)
+    else Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    useCodex.setState(initialState, true)
+    vi.unstubAllGlobals()
+  }
+})
+
   const cwd = '/work'
   const agent = 'codex'
   const key = sessionKey(targetId, agent)

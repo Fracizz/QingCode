@@ -9,7 +9,8 @@ import {
   type RefObject,
   type UIEvent,
 } from 'react'
-import { Check, MessageSquarePlus, PanelRightOpen, X } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { CornerDownLeft, MessageSquarePlus, PanelRightOpen } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import {
   captureSelection,
@@ -19,7 +20,10 @@ import {
   type ToolbarPosition,
 } from '../lib/selection'
 import { PreserveReplySelection } from './PreserveReplySelection'
-import { IconButton } from './ui'
+import { cn } from '../lib/cn'
+import { annotationKeyAction } from '../features/browserPreview/previewModel'
+import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
+import { useSetting } from '../features/settings/settingsStore'
 
 const annotationHighlightName = 'qn-chat-annotation'
 type ActiveSelection = { snapshot: SelectionSnapshot; position: ToolbarPosition }
@@ -27,10 +31,20 @@ type ActiveSelection = { snapshot: SelectionSnapshot; position: ToolbarPosition 
 const inToolbar = (target: EventTarget | null): boolean =>
   target instanceof Element && target.closest('[data-qn-selection]') !== null
 
+/** Shows Enter as an icon, keeping any modifier as text, e.g. `Ctrl+↵`. */
+function ShortcutHint({ shortcut, className }: { shortcut: string; className?: string }) {
+  return (
+    <span aria-hidden className={cn('inline-flex items-center text-ui-sm', className)}>
+      {shortcut.replace('Enter', '')}<CornerDownLeft size={12} />
+    </span>
+  )
+}
+
 export function SelectionLayer({
   children,
   label,
   onAdd,
+  onSend,
   onSide,
   onScroll,
   className = '',
@@ -41,6 +55,8 @@ export function SelectionLayer({
   children: ReactNode
   label?: string
   onAdd: (quote: string, comment: string) => void
+  /** Submits the chat draft right after the annotation is added. Without it, annotations can only be saved. */
+  onSend?: () => void
   onSide?: (quote: string, itemId?: string) => void
   onScroll?: (event: UIEvent<HTMLDivElement>) => void
   className?: string
@@ -52,6 +68,8 @@ export function SelectionLayer({
   const [active, setActive] = useState<ActiveSelection | null>(null)
   const [commenting, setCommenting] = useState(false)
   const [comment, setComment] = useState('')
+  const sendKey = useSetting((settings) => settings.general.sendKey)
+  const keys = SEND_KEY_BINDINGS[sendKey]
   const snapshot = active?.snapshot
   const commentRange = commenting ? snapshot?.range : undefined
 
@@ -155,9 +173,13 @@ export function SelectionLayer({
     else dismiss(false)
   }
 
-  const confirm = () => withSelection((snapshot) => {
-    onAdd(snapshot.text, comment.trim())
-    dismiss()
+  const confirm = (send = false) => withSelection((snapshot) => {
+    // The composer submits what it last rendered, so the new annotation must be committed first.
+    flushSync(() => {
+      onAdd(snapshot.text, comment.trim())
+      dismiss()
+    })
+    if (send) onSend?.()
   })
 
   const openSide = () => withSelection((snapshot) => {
@@ -165,14 +187,22 @@ export function SelectionLayer({
     dismiss()
   })
 
-  const commentKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      confirm()
-    } else if (event.key === 'Escape') {
+  const commentKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229
+    if (event.key === 'Escape' && !composing) {
       event.preventDefault()
       dismiss()
+      return
+    }
+    const action = annotationKeyAction(event, sendKey, composing)
+    if (!action) return
+    event.preventDefault()
+    if (action === 'newline') {
+      const area = event.currentTarget
+      area.setRangeText('\n', area.selectionStart, area.selectionEnd, 'end')
+      setComment(area.value)
+    } else if (!event.repeat && (action === 'confirm' || onSend)) {
+      confirm(action === 'submitAll')
     }
   }
 
@@ -206,21 +236,24 @@ export function SelectionLayer({
       {active && (
         <div
           data-qn-selection
-          className="absolute z-30 select-none"
+          className={cn('absolute z-30 select-none', commenting && 'w-[min(400px,calc(100%-16px))]')}
           style={{
             top: active.position.top,
             left: active.position.left,
             transform: active.position.above ? 'translateY(-100%)' : undefined,
           }}
         >
-        <div className="qn-pop qn-surface-float qn-chat-float flex items-center gap-1 p-1 text-ui-sm">
+        <div className={cn('qn-pop qn-surface-float qn-chat-float',
+          commenting ? 'qn-annotation-card grid gap-1.5 p-2' : 'flex items-center gap-1 p-1 text-ui-sm')}>
           {!commenting ? (
             <>
               <button
                 type="button"
                 className="flex h-7 items-center gap-1.5 rounded-lg px-2.5 hover:bg-qn-hover"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => withSelection((_, root) => {
+                onClick={() => withSelection((snapshot, root) => {
+                  const position = selectionPosition(root, snapshot, true)
+                  if (position) setActive({ snapshot, position })
                   setCommenting(true)
                   clearDomSelection(root)
                 })}
@@ -240,31 +273,28 @@ export function SelectionLayer({
             </>
           ) : (
             <>
-              <input
+              <textarea
                 autoFocus
-                className="qn-input h-7 w-52 select-text px-2.5 py-0 text-ui-sm"
+                rows={3}
+                className="qn-scroll block max-h-36 min-h-18 w-full resize-none select-text bg-transparent px-2 py-1.5 text-ui leading-5 text-qn-text outline-none [field-sizing:content] placeholder:text-qn-muted"
                 aria-label={t('批注')}
-                placeholder={t('写下批注，或直接回车引用')}
+                placeholder={t('添加批注（可选）…')}
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
                 onKeyDown={commentKeyDown}
               />
-              <IconButton
-                label={t('确认批注（Enter）')}
-                className="h-7 w-7 text-qn-ok"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={confirm}
-              >
-                <Check size={14} />
-              </IconButton>
-              <IconButton
-                label={t('取消（Esc）')}
-                className="h-7 w-7"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => dismiss()}
-              >
-                <X size={14} />
-              </IconButton>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                <button type="button" className="qn-button-subtle qn-button-quiet" onClick={() => dismiss()}>{t('取消')}</button>
+                <button type="button" className="qn-button inline-flex items-center gap-2"
+                  onClick={() => confirm()}>
+                  {t('保存')}<ShortcutHint shortcut={keys.send} />
+                </button>
+                {onSend && (
+                  <button type="button" className="qn-button-subtle inline-flex items-center gap-2" onClick={() => confirm(true)}>
+                    {t('发送')}<ShortcutHint shortcut={keys.alternate} className="text-qn-muted" />
+                  </button>
+                )}
+              </div>
             </>
           )}
         </div>

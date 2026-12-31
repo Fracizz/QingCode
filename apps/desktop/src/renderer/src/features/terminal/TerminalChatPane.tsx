@@ -231,6 +231,7 @@ export function TerminalChatPane({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const beforePage = useRef<{ cursor?: string; reveal: () => void } | null>(null)
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
+  const composerSubmit = useRef<(() => void) | null>(null)
   const chatWidth = useUi((s) => s.chatWidth)
   const width = CHAT_CONTENT_WIDTH_CLASS[chatWidth]
   const showTurnDelivery = useSetting((settings) => settings.general.showTurnDelivery)
@@ -859,7 +860,8 @@ export function TerminalChatPane({
           onAdd={(quote, comment) => {
             addAnnotation(quote, comment)
             textarea.current?.focus()
-          }}>
+          }}
+          onSend={ready && !editing ? () => composerSubmit.current?.() : undefined}>
           {showWelcome ? <WelcomePane {...welcome} excludeThreadKey={threadKey(agent, sessionId)} /> : (
             <ChatHistoryWindow history={filling ? { ...reading, hasEarlier: false } : reading} disabled={!ready || state?.loading} latest={<>
               {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
@@ -879,7 +881,7 @@ export function TerminalChatPane({
       <ChatInputArea questions={question?.panel} composer={<Composer
           agent={agent} terminalScope={{ targetId, cwd, canStop: writable, canQueue, canSteer, canInsert, inputRef: textarea,
             inPlanMode: state?.permissionMode === 'plan' }}
-          contentWidthClassName={width} suggestionBoundaryRef={scroll}
+          contentWidthClassName={width} suggestionBoundaryRef={scroll} submitRef={composerSubmit}
           compact={compact}
           queuedEdit={editing && { id: editing.index, canSave: queueEdit.canSave && !editBlocked, cancel: queueEdit.cancel,
             remove: () => void queueEdit.remove(), save: () => void queueEdit.save() }}

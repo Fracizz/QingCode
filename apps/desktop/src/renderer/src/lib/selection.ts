@@ -13,6 +13,9 @@ export type ToolbarPosition = { top: number; left: number; above: boolean }
 export const MAX_SELECTION_LENGTH = 4000
 export const TOOLBAR_WIDTH = 268
 export const TOOLBAR_HEIGHT = 34
+/** Annotation editor size. The height covers the textarea at its maximum, so typing never pushes the card out of view. */
+export const COMMENT_WIDTH = 400
+export const COMMENT_HEIGHT = 208
 
 export function normalizeSelectionText(raw: string): string {
   const text = raw.replace(/\r\n?/g, '\n').trim()
@@ -113,6 +116,6 @@ export function selectionPosition(root: HTMLElement, snapshot: SelectionSnapshot
   if (!first) return null
   const position = toolbarPosition({
     ...first, top: first.top + viewport.top - base.top, left: first.left + viewport.left - base.left,
-  }, root.clientWidth)
+  }, root.clientWidth, ...(commenting ? [Math.min(COMMENT_WIDTH, root.clientWidth - 16), COMMENT_HEIGHT] : []))
   return { ...position, top: position.top + root.scrollTop, left: position.left + root.scrollLeft }
 }

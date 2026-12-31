@@ -122,6 +122,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const skillList = useSkills((s) => skillKey ? s.lists[skillKey] : undefined)
   const [scheduleAction, setScheduleAction] = useState<ScheduleSendAction>()
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const composerSubmit = useRef<(() => void) | null>(null)
   const sendingMessage = useCodex((s) => s.sendingMessage?.key === chatKey ? s.sendingMessage : null)
   const queueLength = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.length : 0)
   const queueHead = useCodex((s) => chatKey ? s.pendingSends[chatKey]?.[0] : undefined)
@@ -371,7 +372,8 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
       )}
       <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
         floatingTasks={backgroundTasks}
-        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}>
+        layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={addSideAnnotation}
+        onSend={editing || side.expired || side.ending ? undefined : () => composerSubmit.current?.()}>
         {!side.expired && targetState !== 'ready' && <ChatTargetNote key={sideTargetId} targetId={sideTargetId} onConnect={onConnect} />}
         {targetState === 'ready' && openError && !isMissingPiExecutable(openError) && (
           <ErrorNote key={sessionId} className="mb-3" message={openError} />
@@ -423,6 +425,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           sideScope={{ key: ownerKey, targetId: sideTargetId, cwd: side.cwd, threadId: sideThreadId, draftAccess: accessMode }}
           autoFocus
           inputRef={composerInput}
+          submitRef={composerSubmit}
           annotationCount={editing ? 0 : annotationCount}
           context={!editing && <SideQuotes annotations={side.annotations} disabled={side.busy} onEdit={editSideAnnotation} onRemove={removeSideAnnotation} />}
           toolsDisabled={capabilities.ephemeralNoTools && !!sideThreadId && !side.forked}

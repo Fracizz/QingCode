@@ -4,7 +4,7 @@ import { TranslationButton } from './Translation'
 import { Modal } from './ui'
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useStopSendGuard } from '../features/composer/useStopSendGuard'
-import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
 import { ArrowUp, CalendarClock, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
@@ -89,6 +89,7 @@ export function Composer({
   placeholder,
   autoFocus,
   inputRef,
+  submitRef,
   leading,
   model,
   trailing,
@@ -136,6 +137,8 @@ export function Composer({
   placeholder?: string
   autoFocus?: boolean
   inputRef?: RefObject<HTMLTextAreaElement | null>
+  /** Lets the reading area submit the draft with the same checks and send mode as the send button. */
+  submitRef?: RefObject<(() => void) | null>
   leading?: ReactNode
   model?: ReactNode
   trailing?: ReactNode
@@ -234,6 +237,7 @@ export function Composer({
     targetId, root, terminalScope, inputRef, inPlanMode, annotationCount, onProjectQuote, projectQuoteKey, onQueuedEditFileReference, fontSize, fontFamily,
     attach, slash, shortcuts, promptSuggestion, suggestionBoundaryRef, queuedEdit,
   })
+  useImperativeHandle(submitRef, () => () => submit())
   const editorHost = useAtomicComposer(areaRef, mirrorRef, syncCaret)
   const acceptsFileDrop = !!targetId && !!attach?.onAddFiles && !disabled && !sending
   const [draggingFiles, setDraggingFiles] = useState(false)

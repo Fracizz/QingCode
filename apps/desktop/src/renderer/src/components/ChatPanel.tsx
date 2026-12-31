@@ -302,6 +302,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const editing = queueEdit.active
   const [scheduleAction, setScheduleAction] = useState<ScheduleSendAction>()
   const composerInput = useRef<HTMLTextAreaElement>(null)
+  const composerSubmit = useRef<(() => void) | null>(null)
   let previewAnnotationBlock: string | undefined
   if (browserPreview && !browserPreview.document) {
     if (!currentTargetId || !currentCwd) previewAnnotationBlock = t('请先打开项目，再标注网页元素。')
@@ -428,6 +429,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
       <ChatReadingArea history={history} areaRef={messageArea} turns={currentThreadId ? flow : noFlow}
         layoutKey={JSON.stringify([chatWidth, draftKey])} contentWidthClassName={contentWidthClassName}
         queued={queued} onAdd={addAnnotation}
+        onSend={editing || confirmingCurrentThread || terminalLock ? undefined : () => composerSubmit.current?.()}
         onSide={currentThreadId && !confirmingCurrentThread ? (text, itemId) => {
           if (browserPreview) closeBrowserPreview()
           openSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
@@ -575,6 +577,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
         onChange={editing ? queueEdit.change : setDraft}
         agent={currentAgent}
         inputRef={composerInput}
+        submitRef={composerSubmit}
         annotationCount={editing ? 0 : annotations.length}
         onProjectQuote={editing ? undefined : (quote, comment) => addAnnotation(quote, comment ?? '')}
         projectQuoteKey={draftKey}
