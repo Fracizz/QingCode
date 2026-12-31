@@ -690,9 +690,9 @@ it.each([false, true])('终端占位行只能关闭终端（工作中=%s 时先�
   const root = createRoot(host)
   const activate = vi.fn()
   try {
-    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} title="新对话" suffix="#test" targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
+    await act(() => root.render(<TooltipProvider><TerminalPendingThreadRow entry={entry} title="新对话" targetId="local" projectCwd="/project" onActivate={activate} /></TooltipProvider>))
     expect(host.querySelector('[aria-label="归档"]')).toBeNull()
-    expect(host.textContent).toContain('新对话#test')
+    expect(host.querySelector('button')?.textContent).toBe('新对话')
     if (busy) {
       await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
       const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
@@ -811,8 +811,9 @@ it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久
   const root = createRoot(host)
   try {
     await act(() => root.render(<TooltipProvider>
-      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} suffix="#abcd" />
+      <ThreadRow thread={thread} targetId="local" current={false} onActivate={() => {}} deleteTitleSuffix="#abcd" />
     </TooltipProvider>))
+    expect(host.querySelector('button')?.textContent).toBe('终端对话')
     await act(() => host.querySelector('button')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.startsWith('永久删除'))!
     expect(item.hasAttribute('data-disabled')).toBe(terminalView !== 'sdk')
@@ -837,6 +838,62 @@ it.each(['terminal', 'chat', 'sdk'] as const)('Claude %s 模式仅 SDK 可永久
     useAgentTerminals.setState(terminals)
     useSettings.setState(settings)
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows Git markers and preview details only for linked worktrees', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const calls = vi.spyOn(backend, 'call').mockImplementation(async (_method, params) => {
+    if (!params || !('method' in params) || params.method !== 'git.workspaceInfo') throw new Error('unexpected call')
+    const { cwd } = params.params as { cwd: string }
+    if (cwd === '/plain') return null
+    return cwd === '/repo'
+      ? { root: cwd, branch: 'main', linked: false }
+      : { root: '/other', branch: 'feature/topic', linked: true }
+  })
+  const render = (showGit: boolean) => root.render(<TooltipProvider delayDuration={tooltipDelay}>
+    {(['claude', 'codex', 'pi'] as const).map((agent) => <ThreadRow key={agent} targetId="local"
+      thread={{ agent, id: 'one', cwd: '/other/src', title: agent, preview: 'Example', updatedAt: 0 }}
+      projectCwd="/repo" showGit={showGit} current={false} onActivate={() => {}} />)}
+    {['/repo', '/plain'].map((cwd) => <ThreadRow key={cwd} targetId="local"
+      thread={{ agent: 'codex', id: cwd, cwd, title: cwd === '/repo' ? 'Primary' : 'Plain', preview: '', updatedAt: 0 }}
+      projectCwd={cwd} showGit={showGit} current={false} onActivate={() => {}} />)}
+  </TooltipProvider>)
+  try {
+    await act(() => render(false))
+    expect(calls).not.toHaveBeenCalled()
+    await act(() => render(true))
+    expect(calls).toHaveBeenCalledTimes(3)
+    expect(host.querySelectorAll('[aria-label="Git 关联工作树"]')).toHaveLength(3)
+    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeNull()
+    expect(host.textContent).not.toContain('feature/topic')
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+    const linked = host.querySelector('button')!
+    await act(() => {
+      linked.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, cancelable: true }))
+      vi.advanceTimersByTime(tooltipDelay)
+    })
+    expect(tooltip()).toContain('feature/topic')
+    expect(tooltip()).toContain('/other')
+    expect(tooltip()).toContain('Example')
+    const primary = [...host.querySelectorAll('button')].find((button) => button.textContent === 'Primary')!
+    await act(() => primary.focus())
+    expect(tooltip()).toContain('Primary')
+    expect(tooltip()).not.toContain('/repo')
+    expect(tooltip()).not.toContain('Git 仓库')
+    await act(() => linked.focus())
+    expect(tooltip()).toContain('feature/topic')
+    await act(() => render(false))
+    expect(host.querySelector('[aria-label="Git 关联工作树"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    calls.mockRestore()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

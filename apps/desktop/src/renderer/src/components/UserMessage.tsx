@@ -1,3 +1,6 @@
+import { SendModeBadge } from './SendModeBadge'
+import { TranslationToggle, useTranslationView } from './ReplyTranslation'
+import { TranslationProgress } from './Translation'
 import { FindQuote } from './ChatFind'
 import { insertNewline } from '@codemirror/commands'
 import { EditorView } from '@codemirror/view'
@@ -22,6 +25,7 @@ import { openFile } from '../features/workspace/openers'
 import { basename, imagePlaceholder, splitUserText, type SkillRef } from '../lib/attachments'
 import { cn } from '../lib/cn'
 import { ImagePreviewGroup } from './ImagePreview'
+import { SlowSendNotice } from './SlowSendNotice'
 import { LoadingIcon } from './LoadingIcon'
 import { MessageImage } from './MessageImage'
 import { Tip } from './primitives'
@@ -33,7 +37,7 @@ export type ContinueAction = { disabled: boolean; onClick: () => void }
 export type EditMessage = (text: string, input: UserInput[], removedImages?: readonly number[], addedImages?: readonly AddedImage[]) => Promise<boolean>
 
 /** 用户消息：右侧灰色气泡，技能随原文显示；图片缩略图与附件标签放在气泡上方。 */
-export function UserMessage({ item, attachmentContext, availableSkills, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
+export function UserMessage({ item, attachmentContext, availableSkills, onEdit, imageSupport, editNote, revisionScope, stopWaiting, onRewind, onOpenRewindMenu, continueAction, retryAction }: {
   item: Extract<ItemView, { kind: 'user' }>
   attachmentContext?: LinkContext
   availableSkills?: readonly SkillRef[]
@@ -42,6 +46,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   /** 编辑时能否粘贴图片。未提供时不接收图片。 */
   imageSupport?: ImageSupport
   editNote?: MessageRevisionNote
+  stopWaiting?: () => void
   revisionScope?: string
   onRewind?: () => void
   onOpenRewindMenu?: () => void
@@ -86,10 +91,13 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
+  const translated = item.translation?.text
+  const view = useTranslationView(item.text, translated)
+  const displayed = view.text === item.text ? parsed : splitUserText(view.text, item.skills, item.images?.length, item.imageNames)
   const files = userFileReferences(item, parsed)
   const { skills } = parsed
   // 开头的技能命令会从正文拆出，复制时要补回。
-  const copyable = userMessageDraft(parsed)
+  const copyable = userMessageDraft(displayed)
   const skillInputs = item.inputExtras?.filter((entry) => entry.type === 'skill')
   const images = item.images ?? []
   const visible = images.flatMap((src, index) => src.startsWith('data:image/')
@@ -116,7 +124,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon,
       preview: () => imagePreviewTriggers.current.get(index)?.click() })
   })
-  const parts = sentMessageParts(parsed.text, skills, item.answeredQuestions)
+  const answers = view.original ? item.answeredQuestions : item.translation?.answeredQuestions ?? item.answeredQuestions
+  const parts = sentMessageParts(displayed.text, displayed.skills, answers)
   const draft = edit === null ? null : joinDraftQuotes(edit.quotes, edit.body, skills)
   const addedImages = edit?.addedImages ?? []
   const revision = draft === null ? null : editUserMessage(item, draft, edit?.removedImages, addedImages)
@@ -153,8 +162,8 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
   const canSave = Boolean(!editNote?.blocked && onEdit && revision && !edit?.readingImages?.length && (hasText || revision.attachments.length))
   const timestamp = formatSentTime(item.sentAt)
   // 中断可能早于正文回显，已受理的普通消息仍保留占位供合并。引导要等实际读取。
-  const pendingLabel = item.pendingSteer ? t('等待读取引导…')
-    : item.pending && !item.accepted && !item.sendError ? t('正在发送…') : undefined
+  const pendingLabel = item.pending && !item.pendingSteer && !item.sendMode && !item.accepted && !item.sendError
+    ? t('正在发送…') : undefined
 
   const attachmentPattern = attachmentTextPattern(attachmentLinks.keys())
   const skillTokens = skills.map((name) => ({ name }))
@@ -230,9 +239,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
 
   return (
     <div className="group/msg flex flex-col items-end gap-1">
-      {!item.pendingSteer && item.steering && <span className="text-ui-sm text-qn-muted">
-        {item.steering === 'nextTurn' ? t('引导 · 下一轮') : t('引导 · 当前轮')}
-      </span>}
+      <SendModeBadge item={item} waiting={!!stopWaiting} />
       {!editing && visible.length > 0 && (
         <div className="flex max-w-[80%] flex-wrap justify-end gap-2">
           <ImagePreviewGroup>
@@ -389,11 +396,11 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
           )}
         </span>
       )}
-      {edit === null && (pendingLabel || timestamp || copyable.trim() || visible.length > 0 || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
-        // 与回复一致：发送时间和操作平时隐藏，悬停消息时显出；等待引导或可继续时常驻。
-        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !pendingLabel && !continueAction && !copied &&
-          'opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100')}>
-          {pendingLabel && (
+      {edit === null && (stopWaiting || pendingLabel || item.translatingSince !== undefined || timestamp || copyable.trim() || visible.length > 0 || translated || onEdit || onRewind || onOpenRewindMenu || continueAction) && (
+        // Keep the translation control visible while the message awaits its echo.
+        <div className={cn('-mt-1 mb-(--qn-message-actions-overlap,0px) flex h-6 items-center gap-1 text-ui-sm text-qn-muted', !stopWaiting && item.translatingSince === undefined && !pendingLabel && !(item.pending && translated) && !continueAction && !copied &&
+          'opacity-0 transition-opacity focus-within:opacity-100 group-hover/msg:opacity-100 has-[[aria-expanded=true]]:opacity-100')}>
+          {stopWaiting ? <SlowSendNotice stop={stopWaiting} /> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : pendingLabel && (
             <Tip label={pendingLabel}>
               <span role="status" tabIndex={0} className="inline-flex size-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-2 focus-visible:outline-qn-outline-hover">
                 <LoadingIcon size={14} />
@@ -412,6 +419,7 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
               {copied ? <Check size={14} /> : <Copy size={14} />}
             </IconButton>
           )}
+          {translated && <TranslationToggle original={view.original} toggle={view.toggle} />}
           {onEdit && (
             <IconButton label={t('编辑消息')} size="sm" onClick={() => begin(parsed.text, skills)}>
               <Pencil size={14} />

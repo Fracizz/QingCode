@@ -131,7 +131,7 @@ it('首次使用时一个输入框既能登录 Hub 也能加入账户，三步�
   others['mobile.hubPairingInfo'] = { link: 'x', text: 'x', rows: ['1'] }
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   await render()
-  expect(step()).toContain('粘贴登录码')
+  expect(step()).toContain('账号和密码')
   await act(async () => Array.from(host.querySelectorAll('button')).find((item) => item.textContent?.includes('AI 提示词'))!.click())
   expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/Fracizz/QingCode/blob/test/apps/hub/README.md', '_blank', 'noopener,noreferrer')
   open.mockRestore()
@@ -327,17 +327,16 @@ it('同一台手机的配对和账户身份合成一行，移除只有一个入�
   expect(calls('mobile.revokeDevice')).toEqual([{ id: 'web' }])
 })
 
-it('完整工作台在说明后果并确认后才开启，收回不用确认', async () => {
+it('直连电脑网页版在说明后果并确认后才开启，收回不用确认', async () => {
   phones = [device('web', { name: 'Safari' })]
   await render()
-  await choose('Safari', '允许使用完整工作台')
+  await choose('Safari', '允许使用电脑网页版')
   expect(row('Safari').textContent).toContain('等同于坐在这台电脑前')
   expect(calls('mobile.setDeviceWorkbench')).toEqual([])
   phones = [device('web', { name: 'Safari', workbench: true })]
   await click('确认允许')
   expect(calls('mobile.setDeviceWorkbench')).toEqual([{ id: 'web', enabled: true }])
-  expect(row('Safari').textContent).toContain('完整工作台')
-  await choose('Safari', '收回完整工作台')
+  await choose('Safari', '收回电脑网页版')
   expect(calls('mobile.setDeviceWorkbench')).toHaveLength(2)
 })
 
@@ -597,4 +596,80 @@ it('加入链接在新电脑加入后收起，还没取得账户密钥时看不�
   expect(calls('account.leave')).toEqual([])
   await click('确认退出')
   expect(calls('account.leave')).toHaveLength(1)
+})
+
+const webHost = 'w-' + 'a'.repeat(32) + '.relay.example.test'
+const webDevice: HubDevice = {
+  id: 'share', name: 'PC', host: webHost.slice(2), port: 16003, fingerprint: 'f', online: true, lastSeenAt: 1, bytes: 0,
+}
+
+it.each([
+  [signedOut, '登录 Hub 后'],
+  [signedIn, '请开启'],
+  [sharing, '请升级 Hub'],
+] as const)('keeps both browser entries visible when unavailable (%s)', async (state, reason) => {
+  hub = state
+  hubDevices = [webDevice]
+  await render()
+  const section = host.querySelector('section[aria-label="网页版访问"]')!
+  expect(section.textContent).toContain(reason)
+  expect(section.textContent).toContain('电脑网页版')
+  expect(section.textContent).toContain('手机网页版')
+  expect(section.querySelectorAll('button:disabled')).toHaveLength(5)
+  expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
+})
+
+it('opens both Hub views without legacy browser pairing or a second desktop grant', async () => {
+  hub = { ...sharing, portal: true }
+  hubDevices = [webDevice]
+  phones = [device('Chrome', { browser: true, portal: true, online: true }), device('Pixel')]
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  try {
+    await render()
+    const section = host.querySelector('section[aria-label="网页版访问"]')!
+    const mobile = section.querySelector('[aria-label="手机网页版"]')!
+    const desktop = section.querySelector('[aria-label="电脑网页版"]')!
+    expect(section.textContent).toContain('浏览器设备（1/1 在线）')
+    expect(section.textContent).toContain('Chrome')
+    expect(section.textContent).not.toMatch(/Pixel|配对浏览器|网页版密码|完整工作台|单独授权/)
+    await click('打开网页', mobile)
+    await click('打开网页', desktop)
+    expect(open.mock.calls.map(([url]) => url)).toEqual(['https://hub:1/web/?view=mobile', 'https://hub:1/web/?view=desktop'])
+    await click('复制链接', mobile)
+    expect(vi.mocked(copyText).mock.calls[0]?.[0]).toBe('https://hub:1/web/?view=mobile')
+    await click('二维码', mobile)
+    expect(section.querySelector('[aria-label="手机网页版二维码"]')).toBeTruthy()
+    expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
+    await choose('Chrome', '移除')
+    await click('确认移除')
+    expect(calls('mobile.revokeDevice')).toEqual([{ id: 'Chrome' }])
+  } finally {
+    open.mockRestore()
+  }
+})
+
+it.each(['preset', 'v1', 'v2'])('routes a member login to the shared portal (%s)', async (mode) => {
+  const profile = Buffer.concat([Buffer.from([62, 131]), Buffer.alloc(32, 171), Buffer.from('127.0.0.1')]).toString('base64url')
+  if (mode === 'preset') vi.stubGlobal('__QN_HUB_SERVER__', profile)
+  hub = signedOut
+  account = none
+  others['mobile.hubLogin'] = () => { hub = { ...sharing, endpoint: '127.0.0.1:16003' }; return hub }
+  others['account.autoCreate'] = () => { account = ready; return { result: 'created' } }
+  hubDevices = [{ ...webDevice, portal: true }]
+  await render()
+  const name = 'alice@' + profile
+  await type(host.querySelector('input')!, mode === 'v2' ? 'alice@2fwAAAT6DB' : mode === 'preset' ? 'alice' : name)
+  if (mode === 'v2') await type(host.querySelectorAll('input')[2]!, 'ab'.repeat(32))
+  await type(host.querySelectorAll('input')[1]!, 'a'.repeat(22))
+  await click('继续')
+  expect(calls('mobile.hubLogin')).toEqual([{ code: name + ':' + 'a'.repeat(22) }])
+  expect(calls('account.join')).toHaveLength(0)
+  expect(host.textContent).toContain('https://127.0.0.1:16003/web/')
+})
+
+it('shows the signed-in short account before sharing the first device', async () => {
+  hub = { ...signedIn, member: 'alice', endpoint: '127.0.0.1:16003' }
+  hubDevices = []
+  await render()
+  expect(host.textContent).toContain('alice@2fwAAAT6DB')
 })

@@ -181,21 +181,32 @@ function deviceLabel(device: Device, devices: Device[]) {
 }
 
 export function DeviceSort({ devices }: { devices: Device[] }) {
+  return <DeviceSortDialog devices={devices} itemKey={(item) => item.id} icon={deviceIcon}
+    label={(device) => deviceLabel(device, devices)} onChange={(items) => saveDeviceOrder(items.map((item) => item.id))} />
+}
+
+export function DeviceSortDialog<T>({ devices, itemKey, icon, label, onChange }: {
+  devices: T[]
+  itemKey: (item: T) => string
+  icon: (item: T) => typeof ComputerIcon
+  label: (item: T) => string
+  onChange: (items: T[]) => void
+}) {
   const [open, setOpen] = useState(false)
   if (devices.length < 2) return null
   const move = (from: number, to: number) => {
-    if (to >= 0 && to < devices.length) saveDeviceOrder(reorder(devices, from, to).map((item) => item.id))
+    if (to >= 0 && to < devices.length) onChange(reorder(devices, from, to))
   }
   return <>
     <Button variant="ghost" className="shrink-0" aria-haspopup="dialog" onClick={() => setOpen(true)}>{t('排序')}</Button>
     {open && <Dialog title={t('设备排序')} onClose={() => setOpen(false)}>
       <p className="qn-hint mb-3">{t('长按右侧手柄上下拖动，顺序仅保存在本设备。')}</p>
       <div className="qn-scroll max-h-[55dvh] overflow-y-auto overscroll-contain">
-        <SortableList items={devices} itemKey={(item) => item.id} label={t('设备排序')} handle="[data-device-grip]"
+        <SortableList items={devices} itemKey={itemKey} label={t('设备排序')} handle="[data-device-grip]"
           onMove={move}>
           {(device) => {
-            const Icon = deviceIcon(device)
-            const name = deviceLabel(device, devices)
+            const Icon = icon(device)
+            const name = label(device)
             return <div className="flex min-h-13 items-center gap-3 pl-4">
               <Icon size={20} aria-hidden />
               <span className="min-w-0 flex-1 truncate">{name}</span>

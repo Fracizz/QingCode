@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react'
-import { t, translateMessage } from '@qn/codex-client'
+import { hubAccountLabel, t, translateMessage } from '@qn/codex-client'
 import { Copy, Link2 } from 'lucide-react'
 import type { HubDevice, HubPairingInfo, HubStatus } from '../../../shared/backendApi'
 import { SwitchField } from '../features/settings/fields'
@@ -7,8 +7,6 @@ import { call } from '../lib/backend'
 import { copyText } from '../lib/clipboard'
 import { useMobile } from '../store/mobile'
 import { ConnectionQr } from './ConnectionQr'
-import { Disclosure } from './DeviceRow'
-import { HubWebSettings } from './HubWebSettings'
 import { Badge, ErrorNote } from './ui'
 
 const REFRESH_MS = 5000
@@ -66,6 +64,8 @@ export function useHub(busy: boolean, refreshId: number) {
 export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
   status: HubStatus; devices: HubDevice[]; busy: boolean; onEnabled: (enabled: boolean) => void; onLogout: () => void
 }) {
+  const member = devices[0]?.user
+  const label = hubAccountLabel(status.endpoint, status.member ?? (devices.every(device => device.user === member) ? member : undefined))
   const online = status.enabled && status.address && devices.some((device) => device.id === status.deviceId && device.online)
   const connection = online ? 'online' : status.connection
   return (
@@ -73,7 +73,7 @@ export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
       <div className="flex flex-wrap items-center gap-2 text-ui">
         <Link2 size={16} className="shrink-0 text-qn-accent" aria-hidden />
         <span>QingCode Hub</span>
-        <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{status.endpoint}</span>
+        <span className="min-w-0 flex-1 break-all font-mono text-ui-sm text-qn-muted">{label}</span>
         <button className="qn-button-subtle qn-button-sm shrink-0" type="button" disabled={busy} onClick={onLogout}>{t('退出登录')}</button>
       </div>
       <SwitchField label={t('通过 Hub 共享这台电脑')} checked={status.enabled} disabled={busy} onChange={onEnabled}
@@ -84,8 +84,8 @@ export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
 }
 
 /** 添加手机：一枚单次配对码，手机扫码或粘贴。 */
-export function PhonePairing({ status, pairing, busy, note, onRegenerate }: {
-  status: HubStatus; pairing: HubPairingInfo | null; busy: boolean; note?: string; onRegenerate: () => void
+export function PhonePairing({ pairing, busy, note, onRegenerate }: {
+  pairing: HubPairingInfo | null; busy: boolean; note?: string; onRegenerate: () => void
 }) {
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
@@ -117,7 +117,6 @@ export function PhonePairing({ status, pairing, busy, note, onRegenerate }: {
       </div>
       {manual && pairing && <textarea aria-label={t('配对信息')} className="qn-input h-28 resize-none font-mono text-ui-sm"
         readOnly value={translateMessage(pairing.text)} onFocus={(event) => event.currentTarget.select()} />}
-      {status.enabled && status.web && <Disclosure title={t('iPhone 或浏览器')}><HubWebSettings web={status.web} /></Disclosure>}
     </>
   )
 }

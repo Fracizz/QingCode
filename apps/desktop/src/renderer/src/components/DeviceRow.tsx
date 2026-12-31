@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ACCOUNT_MAX_NAME_LENGTH, t } from '@qn/codex-client'
+import { ACCOUNT_MAX_NAME_LENGTH, hubSignIn, t } from '@qn/codex-client'
 import { ChevronDown, MoreHorizontal, type LucideIcon } from 'lucide-react'
 import { FormField } from './FormField'
 import { Menu, MenuContent, MenuTrigger } from './primitives'
@@ -91,20 +91,37 @@ export function ConfirmBar({ text, label, danger, busy, onCancel, onConfirm }: {
 }
 
 /** 粘贴登录码、加入链接或恢复码。内容等同于凭据，按密码显示。 */
-export function CodeForm({ label, hint, placeholder, submit, busy, onSubmit }: {
-  label: string; hint: string; placeholder: string; submit: string; busy: boolean; onSubmit: (code: string) => void
+export function CodeForm({ label, hint, hubLogin, placeholder, submit, busy, onSubmit }: {
+  hubLogin?: boolean; label: string; hint: string; placeholder: string; submit: string; busy: boolean; onSubmit: (code: string, fingerprint?: string) => void
 }) {
   const [code, setCode] = useState('')
-  const value = code.trim()
+  const [password, setPassword] = useState('')
+  const [fingerprint, setFingerprint] = useState('')
+  const login = hubLogin ? hubSignIn(code, password) : null
+  const value = login?.code ?? code.trim()
+  const username = login && !login.legacy
   return (
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault()
-      if (!busy && value) onSubmit(value)
+      if (!busy && value) onSubmit(value, login?.offerPin ? fingerprint : '')
     }}>
       <FormField label={label} hint={hint}>
-        {(control) => <input {...control} type="password" autoComplete="off" className="qn-input" placeholder={placeholder}
-          maxLength={4096} value={code} disabled={busy} onChange={(event) => setCode(event.target.value)} />}
+        {(control) => <input {...control} type={username ? 'text' : 'password'} autoComplete={username ? 'username' : 'off'}
+          autoCapitalize="none" spellCheck={false} className="qn-input" placeholder={placeholder}
+          maxLength={4096} value={code} disabled={busy} onChange={(event) => { setCode(event.target.value); setPassword(''); setFingerprint('') }} />}
       </FormField>
+      {login?.invalidRoute && <p className="text-ui-sm text-qn-muted">{t('Hub 短账号校验失败，请检查账号。')}</p>}
+      {login?.needsServer && <p className="text-ui-sm text-qn-muted">{t('请使用管理员提供的短账号或旧登录码。')}</p>}
+      {username && <FormField label={t('Hub 密码')}>
+        {(control) => <input {...control} className="qn-input" type="password" autoComplete="current-password"
+          value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />}
+      </FormField>}
+      {login?.offerPin && <Disclosure title={t('自签名证书 · 首次连接')}>
+        <FormField label={t('管理员提供的 SHA-256 证书指纹')}>
+          {(control) => <input {...control} className="qn-input" autoComplete="off" spellCheck={false}
+            maxLength={128} value={fingerprint} disabled={busy} onChange={event => setFingerprint(event.target.value)} />}
+        </FormField>
+      </Disclosure>}
       <button className="qn-button" type="submit" disabled={busy || !value}>{submit}</button>
     </form>
   )

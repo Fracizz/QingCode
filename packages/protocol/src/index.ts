@@ -1,3 +1,4 @@
+export * from './translation'
 export { PROTOCOL_VERSION, MIN_CLIENT_PROTOCOL, MIN_SERVER_PROTOCOL, MAX_FRAME_BYTES } from './constants'
 export { acceptServerProtocol, describeServerProtocolIssue, isProtocolNumber, negotiateClientProtocol } from './protocolCompat'
 export type { ProtocolCompat, ProtocolIssue } from './protocolCompat'
@@ -12,7 +13,7 @@ export { classifyJsonRpc, isJsonRpcRequest, isJsonRpcNotification, isJsonRpcResp
 export { agentInteractionFields, isRemoteAgentEvent, remoteAgentReply } from './remoteAgent'
 export { mcpFormFields } from './mcpForm'
 export { CODEX_THREAD_ACTION_FIELDS, isCodexThreadActionMethod, validCodexThreadActionParams } from './codexThreadActions'
-export { asyncQuestionId, parseAsyncQuestionReply } from './asyncQuestions'
+export { ASYNC_QUESTION_REPLY_START, asyncQuestionId, encodeAsyncQuestionReply, parseAsyncQuestionReply } from './asyncQuestions'
 export { toolTarget } from './toolTarget'
 export type {
   JsonRpcId,
@@ -29,6 +30,7 @@ export type {
   DiskUsage,
   NotificationSnapshot,
   AgentAuthStatus,
+  AgentAccountDetails,
   BackgroundTask,
   BackgroundTaskSnapshot,
   WakeupSummary,
@@ -109,6 +111,7 @@ export type {
   FsRepoScan,
   GitFileStatus,
   GitBranchStatus,
+  GitWorkspaceInfo,
   GitStatusResult,
   GitBranch,
   GitHandoffPackage,

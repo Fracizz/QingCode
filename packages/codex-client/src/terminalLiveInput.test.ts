@@ -156,6 +156,7 @@ it('队列行引导立即显示正文，确认后保留气泡和相邻队列，�
   expect(state().queueItems?.map(({ text }) => text)).toEqual(['继续排队'])
   expect(terminalSubmittingId(state())).toBeUndefined()
   expect(shown().map((item) => item.id)).toEqual(['original', id])
+  expect(shown().at(-1)).toMatchObject({ pendingSteer: true, sendMode: 'steer' })
 
   page.after = 'typed-and-tool'
   page.enqueueDigest = undefined

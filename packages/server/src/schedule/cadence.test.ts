@@ -5,7 +5,7 @@ const next = (rule: unknown, after: string) => new Date(nextScheduleAt(parseCade
 
 describe('定时规则', () => {
   it('墙钟时刻由任务时区决定，周末与已触发的时刻跳过', () => {
-    expect(next({ frequency: 'weekdays', time: '09:00', timeZone: 'Asia/Shanghai' }, '2026-11-27T01:00:00Z'))
+    expect(next({ frequency: 'weekdays', time: '09:00', timeZone: 'Etc/GMT-8' }, '2026-11-27T01:00:00Z'))
       .toBe('2026-11-30T01:00:00.000Z')
     expect(next({ frequency: 'weekly', time: '18:15', timeZone: 'Asia/Kathmandu', weekday: 6 }, '2026-11-27T00:00:00Z'))
       .toBe('2026-11-28T12:30:00.000Z')

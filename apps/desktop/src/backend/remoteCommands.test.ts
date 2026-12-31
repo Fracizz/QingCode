@@ -12,6 +12,7 @@ import {
   buildEnsureCommand,
   buildMkdirCommand,
   buildProbeCommand,
+  runningServerCommands,
   buildServerCommand,
   buildWindowsServerCommand,
   parseJsonLine,
@@ -373,4 +374,22 @@ describe('内置 Node 运行时', () => {
       `chmod 755 ${posixQuote(node + '.tmp')} && mv -f ${posixQuote(node + '.tmp')} ${posixQuote(node)}`
     )
   })
+})
+
+it.skipIf(process.platform === 'win32')('reads a live IPC endpoint without an installed server script', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'qn-live-'))
+  const dir = join(home, '.qingcode-next/server/run')
+  try {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'daemon.json'), JSON.stringify({ pid: process.pid, version: '1.0.0' }))
+    writeFileSync(join(dir, 'token'), TOKEN)
+    const { probe, bridge } = runningServerCommands({ os: 'Linux', home, nodePath: process.execPath,
+      nodeVersion: process.version, arch: process.arch, sha256sumPath: '' })
+    const { stdout } = await promisify(execFile)('sh', ['-c', probe], { env: { ...process.env, HOME: home } })
+    expect(parseEnsureResult(stdout)).toEqual({ pid: process.pid, version: '1.0.0', token: TOKEN,
+      endpoint: join(dir, 'daemon.sock'), started: false })
+    expect(bridge).not.toContain(TOKEN)
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
 })

@@ -1,3 +1,4 @@
+import { AccountEmail } from './AccountCard'
 import { useId, useState } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { displayedResetCredits, hasQuotaReading, resetCreditExpiry, resetCreditText, t, unlistedResetCredits, type ResetCredit } from '@qn/codex-client'
@@ -113,7 +114,7 @@ export function ResetCredits({ targetId, entry, opened, now }: {
                 <div>{resetCreditExpiry(pending.credit.expiresAt, now)}</div>
               </>
               : <div>{t('由 Codex 选择下一张可用的卡。')}</div>}
-            {entry?.account?.email && <div className="break-all">{t('账号：{email}', { email: entry.account.email })}</div>}
+            {entry?.account?.email && <div className="break-all"><AccountEmail key={entry.account.email} email={entry.account.email} /></div>}
           </div>
         </Modal>
       )}

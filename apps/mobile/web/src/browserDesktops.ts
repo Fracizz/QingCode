@@ -14,17 +14,26 @@ export function browserDesktopLink(value: unknown, currentOrigin: string): strin
   }
 }
 
-export function readBrowserDesktops(): string[] {
+export type BrowserDesktop = { link: string; name: string }
+
+export function readBrowserDesktops(): BrowserDesktop[] {
   try {
     const stored: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]')
     if (!Array.isArray(stored)) return []
-    const links = stored.flatMap((value) => browserDesktopLink(value, location.origin) ?? [])
-    return [...new Set(links)].slice(0, MAX_BROWSER_DESKTOPS)
+    const result: BrowserDesktop[] = []
+    for (const item of stored) {
+      // Older versions saved an array of URL strings.
+      const link = browserDesktopLink(typeof item === 'string' ? item : item?.link, location.origin)
+      if (!link || result.some((entry) => entry.link === link)) continue
+      result.push({ link, name: typeof item?.name === 'string' ? item.name.trim() : '' })
+      if (result.length === MAX_BROWSER_DESKTOPS) break
+    }
+    return result
   } catch {
     return []
   }
 }
 
-export function saveBrowserDesktops(links: string[]): void {
+export function saveBrowserDesktops(links: BrowserDesktop[]): void {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(links))
 }

@@ -25,7 +25,8 @@ export type AccountTargets = {
 export type AccountHubAccess = {
   status(): Pick<HubStatus, 'endpoint' | 'deviceId'>
   accountHub(): AccountHub | undefined
-  loginProof(message: string): string | undefined
+  loginProof(message: string, target?: string): string | undefined
+  alternateJoinProof?(message: string): Promise<string | undefined>
   registerNode(node: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }>
   revoke(id: string): Promise<unknown>
   devices(): Promise<HubDevice[]>

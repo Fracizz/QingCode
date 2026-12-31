@@ -92,6 +92,33 @@ describe('配对纯逻辑', () => {
 })
 
 describe('DeviceStore', () => {
+  it('expires portal grants across restarts while retaining legacy browser pairings', async () => {
+    const file = deviceFilePath(await tempDir())
+    let now = 10
+    const store = new DeviceStore(file, () => now)
+    const { token, device } = await store.add({ name: 'Portal', browser: true, ip: 'hub', portalExpiresAt: 100 })
+    await store.add({ name: 'Legacy', browser: true, ip: 'hub' })
+    expect(device.portal).toBe(true)
+    expect(store.canUseWorkbench(device.id)).toBe(true)
+    expect(await store.setWorkbench(device.id, false)).toBe(false)
+    now = 101
+    expect(store.canUseWorkbench(device.id)).toBe(false)
+    const restored = new DeviceStore(file, () => now)
+    expect(await restored.authenticate(token, 'hub')).toBeNull()
+    expect(await restored.list()).toMatchObject([{ name: 'Legacy' }])
+  })
+
+  it('recognizes legacy browser pairings by cookie use and persists their type without changing access', async () => {
+    const file = deviceFilePath(await tempDir())
+    const store = new DeviceStore(file)
+    const { token } = await store.add({ name: 'Chrome', ip: 'hub' })
+    expect((await store.authenticate(token, 'hub'))?.browser).toBeUndefined()
+    await store.authenticate(token, 'hub', 1000, { browser: true })
+    const [saved] = await new DeviceStore(file).list()
+    expect(saved?.browser).toBe(true)
+    expect(saved?.workbench).toBeUndefined()
+  })
+
   it('完整工作台默认关闭，授权随设备保存，收回和撤销后失效', async () => {
     const file = deviceFilePath(await tempDir())
     const store = new DeviceStore(file)
@@ -143,8 +170,8 @@ describe('DeviceStore', () => {
     })
     // 旧记录沿用原名，手机上报机型后更新并持久化。
     expect(await store.authenticate(token, '10.0.0.1', 2100)).toMatchObject({ name: '手机 A' })
-    expect(await store.authenticate(token, '10.0.0.1', 2200, 'Xiaomi 14')).toMatchObject({ id: device.id, name: 'Xiaomi 14' })
-    expect(await new DeviceStore(file).list()).toMatchObject([{ name: 'Xiaomi 14' }])
+    expect(await store.authenticate(token, '10.0.0.1', 2200, { name: 'Example Phone 14' })).toMatchObject({ id: device.id, name: 'Example Phone 14' })
+    expect(await new DeviceStore(file).list()).toMatchObject([{ name: 'Example Phone 14' }])
     expect(await store.authenticate('c'.repeat(64), '10.0.0.1', 3000)).toBeNull()
     expect(await store.touch(device.id, '10.0.0.2', 4000)).toBe(true)
     expect(await store.revoke(device.id)).toBe(true)

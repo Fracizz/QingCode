@@ -20,7 +20,8 @@ import { parsePairingLink } from './link'
 import { useMobileAppearance } from './mobilePreferences'
 import { startNotificationNavigation } from './notificationNavigation'
 import { getWindowNativePort, inLaunchSafeMode } from './native'
-import { useApp } from './store'
+import { pendingConversation, useApp } from './store'
+import { OpeningConversation } from './components/OpeningConversation'
 import { closeTopSheet, startWorkspaceObserver, useWorkspace } from './workspace'
 
 const loadChatPage = () => import('./components/ChatPage').then(({ ChatPage }) => ({ default: ChatPage }))
@@ -130,7 +131,8 @@ export function App() {
   }, [activeId])
 
   const browserLogin = browserBuild && (!paired || needsRepair)
-  const page = browserLogin ? 'connections' : currentPage
+  const selection = useApp(pendingConversation)
+  const page = browserLogin ? 'connections' : selection ? 'chat' : currentPage
   useMobileAppearance(page !== 'chat')
   const workspace = paired && page === 'workspace'
   const showConnections = page === 'connections' || (workspace && tab === 'connections')
@@ -162,7 +164,7 @@ export function App() {
         </div>
       )}
       <div key={pageKey} ref={pageRef} className={page === 'chat' ? 'qn-page' : 'qn-page qn-grouped'} data-motion={nav.key === pageKey ? nav.motion : 'none'}>
-        <Suspense fallback={<div className="qn-body"><Loading /></div>}>
+        <Suspense fallback={selection && !browserLogin ? <OpeningConversation selection={selection} /> : <div className="qn-body"><Loading /></div>}>
           {showConnections && <ConnectionsPage />}
           {workspace && !showConnections && (tab === 'usage' ? <UsageHome /> : <WorkspaceHome />)}
           {page === 'form' && <ConnectionFormPage />}

@@ -75,11 +75,26 @@ export async function refreshOpenCodeGoQuota(
   if (entry.pending) return entry.pending
   if (Date.now() - entry.at < minutes * 60_000) return
   entry.at = Date.now()
-  entry.pending = requestOpenCodeGoQuota(rpc, provider).then((quota) => {
+  const pending = requestOpenCodeGoQuota(rpc, provider).then((quota) => {
+    if (entry.pending !== pending) return
     entry.value = quota
     for (const listener of entry.listeners) listener(quota)
-  }).finally(() => { entry.pending = undefined })
-  return entry.pending
+  }).finally(() => { if (entry.pending === pending) entry.pending = undefined })
+  entry.pending = pending
+  return pending
+}
+
+export async function recheckProviderQuota(rpc: CodexRpcLike, provider?: string): Promise<void> {
+  if (isOpenCodeGoProvider(provider)) await refreshOpenCodeGoQuota(rpc, provider, 0)
+}
+
+export function clearOpenCodeGoQuota(rpc: CodexRpcLike, provider?: string): void {
+  if (!isOpenCodeGoProvider(provider)) return
+  const entry = entryFor(rpc, provider)
+  entry.pending = undefined
+  entry.value = undefined
+  entry.at = -Infinity
+  for (const listener of entry.listeners) listener(null)
 }
 
 export function watchOpenCodeGoQuota(

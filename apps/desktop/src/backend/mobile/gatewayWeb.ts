@@ -58,7 +58,7 @@ export function webCookie(token: string | null, origin: string): string {
   return `${cookieName(origin)}=${token ?? ''}; ${attrs}; SameSite=Strict; Max-Age=${token ? COOKIE_MAX_AGE : 0}`
 }
 
-export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, path: string, root: string): Promise<void> {
+export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, path: string, root: string, hub: boolean): Promise<void> {
   const asset = path === '/web/' ? 'index.html' : path.slice('/web/'.length)
   const isRootAsset = ['manifest.webmanifest', 'icon.png', 'icon-home.png', 'push-sw.js'].includes(asset)
   const isBundleAsset = /^assets\/[\w-]+\.(?:js|css|png)$/.test(asset)
@@ -85,10 +85,13 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
   const compressible = isBundleAsset && /\.(?:js|css)$/.test(asset)
   const gzip = root && compressible && acceptsGzip(req.headers['accept-encoding'])
     ? await readFile(join(root, asset + '.gz')).catch(() => null) : null
-  const data = gzip ?? (root ? await readFile(join(root, asset)).catch(() => null) : null)
+  let data = gzip ?? (root ? await readFile(join(root, asset)).catch(() => null) : null)
   if (!data) {
     if (asset === 'index.html') return sendMobileWebPage(req, res, 503)
     return sendError(res, root ? 404 : 503, 'web_unavailable', '手机网页资源不可用')
+  }
+  if (hub && asset === 'index.html') {
+    data = Buffer.from(data.toString().replace('</head>', '<meta name="qingcode-hub" content="true"></head>'))
   }
   res.writeHead(200, {
     'Content-Type': CONTENT_TYPES[extname(asset)]!,

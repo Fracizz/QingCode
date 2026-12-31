@@ -1,5 +1,5 @@
 import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Reply, Split } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { claudeModelName, replyQuote, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
@@ -25,9 +25,10 @@ export function MessageCopyButton({ text, label, className }: { text: string | (
   </Button>
 }
 
-export function MessageActions({ text, model, onQuote, onReply, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false }: {
+export function MessageActions({ text, model, onQuote, onReply, getPlainText, onEdit, onFork, open: controlledOpen, onOpenChange, hideTrigger = false, translationAction }: {
   text: string; model?: string; onQuote?: (text: string) => void; onReply?: (quote: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
   open?: boolean; onOpenChange?: (open: boolean) => void; hideTrigger?: boolean
+  translationAction?: ReactNode
 }) {
   const [ownOpen, setOwnOpen] = useState(false)
   const open = controlledOpen ?? ownOpen
@@ -46,6 +47,7 @@ export function MessageActions({ text, model, onQuote, onReply, getPlainText, on
     <div className="qn-message-actions" data-reply={getPlainText ? true : undefined}>
       {!hideTrigger && <>
         {hasText && getPlainText && <MessageCopyButton text={text} label={t('复制 Markdown 源文')} className="qn-reply-action" />}
+        {translationAction}
         <Button variant="ghost" className={`qn-icon-button ${getPlainText ? 'qn-reply-action' : 'qn-message-more'}`} aria-label={t('消息操作')}
           aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Ellipsis size={16} aria-hidden /></Button>
       </>}

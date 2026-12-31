@@ -206,7 +206,7 @@ export async function startNodeGateway(options: NodeGatewayOptions) {
   const hubPort = await gateway.openHubListener(certificate, {
     ...config.device, name: config.name, fingerprint: certificate.fingerprint, online: true, lastSeenAt: 0, bytes: 0,
   })
-  const hub = new HubClient(config.hub)
+  const hub = new HubClient(config.hub, 'node')
   report()
   void runHubRelay(relay.signal, {
     prepare: async () => ({ client: hub, secret: config.secret, port: hubPort }),

@@ -1,3 +1,4 @@
+import { MobileAccount } from './MobileAccount'
 import { useDisplayTargets } from '../devices'
 import {
   CLAUDE_WAITING_FOR_QUOTA,
@@ -356,21 +357,23 @@ function AgentUsage({ target, agent }: { target: Target; agent?: AgentKind }) {
       {reportReadFailed && <p className="qn-usage-error" role="status">{t('无法读取已导入的用量报表')}</p>}
       {agent === 'codex' && (
         <UsageCard agent="codex">
+          <MobileAccount targetId={target.id} agent="codex" ready={available} revision={reportRevision} />
           <CodexQuotaSection targetId={target.id} available={available} opened={opened} onRead={refresh} />
           {showAccountUsage
             ? <CodexUsageSection targetId={target.id} opened={opened} />
             : <UsageHistorySection report={reports?.codex} loading={reportsLoading} />}
-          <CodexAccountSection targetId={target.id} />
         </UsageCard>
       )}
       {agent === 'claude' && (
         <UsageCard agent="claude">
+          <MobileAccount targetId={target.id} agent="claude" ready={available} revision={reportRevision} />
           <ClaudeQuotaSection targetId={target.id} opened={opened} failed={claudeFailed && available} />
           <UsageHistorySection report={reports?.claude} loading={reportsLoading} installHint={installHint('claude')} />
         </UsageCard>
       )}
       {agent === 'pi' && (
         <UsageCard agent="pi">
+          <MobileAccount targetId={target.id} agent="pi" ready={available} revision={reportRevision} />
           <UsageSection agent="pi" title={t('额度')}>
             {go ? <OpenCodeGoDetails view={go} /> : <p className="qn-usage-empty-text">{t('打开使用 OpenCode Go 的 pi 对话后，可在此查看额度。')}</p>}
           </UsageSection>
@@ -537,30 +540,6 @@ function UsageStats({ usage, today, now }: {
       {days.length > 0 && <DailyChart days={days} now={now} />}
       {chart.latest && <UsageCharts chart={chart} />}
     </>
-  )
-}
-
-function CodexAccountSection({ targetId }: { targetId: string }) {
-  const entry = useApp((s) => s.rateLimits[targetId])
-  const account = entry?.account ?? null
-  const rows: Array<[string, string]> = account ? [
-    [t('账号'), account.email ?? account.type],
-    [t('套餐'), account.planType ?? '—'],
-    ...(account.workspaceName ? [[t('工作区'), account.workspaceName] as [string, string]] : []),
-  ] : []
-  const accountUpdatedAt = entry?.accountUpdatedAt
-  const updated = accountUpdatedAt ? new Date(accountUpdatedAt).toLocaleTimeString(getLocale() === 'en' ? 'en-US' : 'zh-CN') : '—'
-  return (
-    <UsageSection title={t('账号')}>
-      {account ? (
-        <dl className="qn-usage-rows">
-          {rows.map(([label, value]) => (
-            <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
-          ))}
-          <div><dt>{t('最后更新')}</dt><dd>{updated}</dd></div>
-        </dl>
-      ) : <p className="qn-usage-empty-text">{t('账号信息不可用')}</p>}
-    </UsageSection>
   )
 }
 

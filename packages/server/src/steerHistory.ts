@@ -12,7 +12,7 @@ export function isSteerPlacement(value: unknown): value is SteerPlacement {
 export class SteerHistoryStore<T> {
   constructor(
     private readonly stateDir: string | undefined,
-    private readonly agent: 'claude' | 'pi',
+    private readonly agent: 'claude' | 'pi' | 'sendMode',
     private readonly parse: (value: unknown) => T | undefined,
     private readonly log: (message: string) => void,
   ) {}
@@ -47,6 +47,13 @@ export class SteerHistoryStore<T> {
     } catch {
       this.log(`${this.agent} 引导历史保存失败`) // i18n-ignore: 仅进日志
     }
+  }
+
+  remove(threadId: string) {
+    const file = this.file(threadId)
+    if (!file) return
+    try { fs.rmSync(file, { force: true }) }
+    catch { this.log('Could not remove message metadata') }
   }
 
   private file(threadId: string, scope?: string): string | undefined {

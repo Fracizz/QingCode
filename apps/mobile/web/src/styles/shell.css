@@ -565,6 +565,7 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   opacity: 0.6;
 }
 
+.qn-button-subtle,
 .qn-button {
   display: inline-flex;
   align-items: center;

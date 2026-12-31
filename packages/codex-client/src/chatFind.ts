@@ -14,10 +14,15 @@ export function findChatMessages(
   for (let index = 0; index < end; index++) {
     const item = items[index]!
     if ((item.kind !== 'user' && item.kind !== 'agent') || (visible && !visible.has(item.id))) continue
-    const text = before !== undefined && item.kind === 'user' && item.text.startsWith('> ')
-      ? sentMessageParts(item.text, []).map((part) => part.text).join('\n')
-      : item.text
-    if (normalize(text).includes(needle) || (item.kind === 'agent' && normalize(text.replace(/\*\*|__|`/gu, '')).includes(needle))) {
+    const translated = item.kind === 'agent' ? item.replyTranslation : item.translation?.text
+    const matchesText = (text: string) => {
+      const prose = before !== undefined && item.kind === 'user' && text.startsWith('> ')
+        ? sentMessageParts(text, []).map((part) => part.text).join('\n')
+        : text
+      return normalize(prose).includes(needle)
+    }
+    if (matchesText(item.text) || (translated && matchesText(translated)) ||
+      (item.kind === 'agent' && normalize(item.text.replace(/\*\*|__|`/gu, '')).includes(needle))) {
       matches.push(item.id)
     }
   }

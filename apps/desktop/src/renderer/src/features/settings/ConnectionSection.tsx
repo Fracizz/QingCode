@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Download, Pencil, RotateCw, Trash2, Unplug, Wifi, X } from 'lucide-react'
+import type { ServerResult } from '@qn/protocol'
+import { call } from '../../lib/backend'
 import { isTargetDisabled, t, translateMessage } from '@qn/codex-client'
 import type { DirectTarget, SshTarget, Target } from '../../../../shared/backendApi'
 import { sshNodeInstallCommand } from '../../../../shared/sshNodeInstall'
@@ -8,7 +10,7 @@ import { openSshNodeInstall } from '../../components/SshNodeInstallDialog'
 import { SshNodeInstallNotice } from '../../components/SshNodeInstallNotice'
 import { targetDisplayName } from '../../components/targetName'
 import { Checkbox, EmptyState, ErrorNote } from '../../components/ui'
-import { canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
+import { serverUpdateSummary, canShowServerUpdate, isServerUpdatePending, isTargetBusy, targetStateLabel } from '../../lib/targetStatus'
 import { needsSshPassword, useTargets } from '../../store/targets'
 import { hostComputerName } from '../../lib/webWorkbench'
 import { SettingRow, Switch } from './fields'
@@ -25,6 +27,26 @@ function addressOf(target: Target): string {
   if (target.kind === 'local') return hostComputerName(t('本机进程'))
   if (target.kind === 'direct' && target.node) return t('自动选择局域网或 Hub')
   return `${target.host}:${target.port}`
+}
+
+function ServerUpdateStatus({ targetId }: { targetId: string }) {
+  const [info, setInfo] = useState<ServerResult<'ping'>>()
+  useEffect(() => {
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const refresh = async () => {
+      try {
+        const result = await call('server.req', { targetId, method: 'ping' }) as ServerResult<'ping'>
+        if (!stopped) setInfo(result)
+      } catch {
+        // Target state owns reconnects and will unmount this indicator on disconnect.
+      }
+      if (!stopped) timer = setTimeout(refresh, 5000)
+    }
+    void refresh()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [targetId])
+  return <span className="wrap-anywhere text-ui-xs text-qn-muted">{serverUpdateSummary(info)}</span>
 }
 
 function AutoConnectCheckbox({ target }: { target: SshTarget }) {
@@ -162,7 +184,7 @@ function SavedConnections({
                     {translateMessage(status?.detail || targetStateLabel[state])}
                   </span>
                 )}
-                {isServerUpdatePending(status) && <span className="text-ui-xs text-qn-muted">{t('Server 待更新')}</span>}
+                {isServerUpdatePending(status) && <ServerUpdateStatus targetId={target.id} />}
                 {needsPassword && <span className="text-ui-xs text-qn-muted">{t('自动连接需要已保存的 SSH 密码')}</span>}
               </div>
               {target.kind !== 'local' && target.note && (

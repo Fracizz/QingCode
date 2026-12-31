@@ -4,21 +4,93 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.SocketTimeoutException;
+import java.security.MessageDigest;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
 
 final class NativeHub {
   private final SecureStorage storage;
+  private volatile JoinKeys joinKeys;
+
+  private static final class JoinKeys {
+    final String original;
+    final String additional;
+    final Set<String> targets = new HashSet<>();
+
+    JoinKeys(String original, String additional) {
+      this.original = original;
+      this.additional = additional;
+    }
+  }
 
   NativeHub(SecureStorage storage) {
     this.storage = storage;
   }
 
+  // First use without an administrator pin. Verify the system trust chain
+  // and IP SAN before handing back the public leaf fingerprint.
+  static JSONObject trustedCertificate(String host, int port) throws BridgeException {
+    if (port < 1 || port > 65535 || !host.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}") || !HubLogin.validHost(host)) {
+      throw new BridgeException("bad_request", "Hub 短账号校验失败，请检查账号。");
+    }
+    try (Socket tcp = new Socket()) {
+      tcp.connect(new InetSocketAddress(host, port), 8000);
+      tcp.setSoTimeout(8000);
+      SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
+      try (SSLSocket tls = (SSLSocket) factory.createSocket(tcp, host, port, true)) {
+        SSLParameters parameters = tls.getSSLParameters();
+        parameters.setEndpointIdentificationAlgorithm("HTTPS");
+        tls.setSSLParameters(parameters);
+        tls.startHandshake();
+        byte[] cert = tls.getSession().getPeerCertificates()[0].getEncoded();
+        StringBuilder pin = new StringBuilder();
+        for (byte b : MessageDigest.getInstance("SHA-256").digest(cert)) {
+          pin.append(Character.forDigit((b & 255) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
+        }
+        return new JSONObject().put("fingerprint", pin.toString());
+      }
+    } catch (Exception failure) {
+      throw new BridgeException("fingerprint", "无法验证 Hub 证书。自签名证书请填写管理员提供的完整指纹。");
+    }
+  }
+
   JSONObject login(Object code) throws Exception {
-    HubLogin next = HubLogin.parse(code);
     if (readLogin() != null) throw new BridgeException("bad_request", "请先退出登录，再连接其他 Hub 账号。");
-    devices(next);
-    saveLogin((String) code);
+    String value = code instanceof String ? (String) code : "";
+    int at = value.indexOf('@');
+    String user = at > 0 && value.substring(0, at).matches("[a-z][a-z0-9_-]{0,39}") ? value.substring(0, at) : null;
+    HubLogin next = null;
+    try {
+      if (user == null || value.equals(value.trim())) next = HubLogin.parse(value);
+    } catch (BridgeException invalid) {
+      if (user == null) throw invalid;
+    }
+    if (next != null) {
+      try {
+        devices(next, user);
+      } catch (BridgeException error) {
+        if (user == null || !"unauthorized".equals(error.code)) throw error;
+        next = null;
+      }
+    }
+    if (next == null) {
+      HubLogin target = HubLogin.passwordTarget(value);
+      int split = value.indexOf(':');
+      JSONObject body = new JSONObject().put("user", user).put("password", value.substring(split + 1));
+      String key = exchange(target, "/v1/password", body).optString("key", "");
+      if (!key.matches("[A-Za-z0-9_-]{43}")) throw invalidResponse();
+      value = value.substring(0, split + 1) + key;
+      next = HubLogin.parse(value);
+      devices(next, user);
+    }
+    saveLogin(value);
     return session(next);
   }
 
@@ -28,11 +100,12 @@ final class NativeHub {
 
   JSONObject logout() throws Exception {
     saveLogin(null);
+    joinKeys = null;
     return session(null);
   }
 
   JSONObject devices() throws Exception {
-    return devices(requireLogin());
+    return devices(requireLogin(), null);
   }
 
   JSONObject revoke(Object raw) throws Exception {
@@ -46,21 +119,41 @@ final class NativeHub {
 
   /** 向电脑证明本机持有同一个 Hub 登录码，登录 key 不交给页面。 */
   JSONObject proof(Object data) throws Exception {
-    String proof = AccountRules.joinProof(requireLogin().key, data instanceof String ? (String) data : null);
+    String key = requireLogin().key;
+    String message = data instanceof String ? (String) data : null;
+    JoinKeys keys = joinKeys;
+    if (message != null && message.length() <= AccountRules.MAX_SIGN_BYTES && keys != null && key.equals(keys.original)) {
+      String[] parts = message.split("\n", 3);
+      if (parts.length == 3 && keys.targets.contains(parts[1])) key = keys.additional;
+    }
+    String proof = AccountRules.joinProof(key, message);
     if (proof == null) throw new BridgeException("bad_request", "只能证明加入申请");
     return new JSONObject().put("proof", proof);
   }
 
-  private static JSONObject devices(HubLogin login) throws Exception {
-    JSONArray raw = exchange(login, "/v1/devices", null).optJSONArray("devices");
+  private JSONObject devices(HubLogin login, String expectedUser) throws Exception {
+    JSONObject response = exchange(login, "/v1/devices", null);
+    String user = response.optString("account", "");
+    if (expectedUser != null && response.has("account") && !expectedUser.equals(user)) {
+      throw new BridgeException("unauthorized", "Hub 拒绝了访问请求。");
+    }
+    String additional = AccountRules.additionalJoinKey(login.key, user, response.optString("joinSalt", ""));
+    JoinKeys keys = additional == null ? null : new JoinKeys(login.key, additional);
+    JSONArray raw = response.optJSONArray("devices");
     if (raw == null) throw invalidResponse();
     JSONArray devices = new JSONArray();
     for (int i = 0; i < raw.length(); i++) {
       JSONObject row = raw.optJSONObject(i);
       if (row == null) throw invalidResponse();
       devices.put(device(row, login.key));
+      if (keys != null && Boolean.TRUE.equals(row.opt("additional"))) keys.targets.add(row.getString("fingerprint"));
     }
-    return new JSONObject().put("devices", devices);
+    joinKeys = keys;
+    JSONObject result = new JSONObject().put("devices", devices);
+    if (response.has("account") && (user.isEmpty() || user.matches("[a-z][a-z0-9_-]{0,39}"))) {
+      result.put("member", user);
+    }
+    return result;
   }
 
   private static JSONObject exchange(HubLogin login, String path, JSONObject body) throws BridgeException {
@@ -151,7 +244,7 @@ final class NativeHub {
 
   private static JSONObject session(HubLogin login) throws JSONException {
     JSONObject result = new JSONObject();
-    if (login != null) result.put("endpoint", login.endpoint());
+    if (login != null) result.put("endpoint", login.endpoint()).put("hubFingerprint", login.fingerprint);
     return result;
   }
 

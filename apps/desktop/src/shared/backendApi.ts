@@ -222,6 +222,8 @@ export type MobileSettingsInput = {
   publicAddresses?: string[]
 }
 export type MobileDevice = {
+  portal?: boolean
+  browser?: boolean
   id: string
   name: string
   pairedAt: number
@@ -236,6 +238,8 @@ export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
 export type MobileRegenerateResult = { fingerprint: string }
 export type HubDevice = {
+  portal?: boolean
+  webHttp?: boolean
   user?: string
   id: string
   name: string
@@ -246,8 +250,11 @@ export type HubDevice = {
   lastSeenAt: number
   bytes: number
 }
-export type HubWebStatus = { origin: string; certFile: string; keyFile: string; ready: boolean }
+export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin?: string; ip?: true }
 export type HubStatus = {
+  member?: string
+  hubFingerprint?: string
+  portal?: boolean
   web?: HubWebStatus
   endpoint?: string
   deviceId?: string
@@ -425,7 +432,7 @@ export type AppSettings = {
     keepAwake: boolean
     /** 用户在模型选择器里隐藏的模型 id，按 Agent 各一份；没有隐藏项时省略。手机经网关只读。 */
     hiddenModels?: HiddenModels
-    /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过中国镜像才写入。 */
+    /** 设置页一键安装 Agent 用的 npm 源；缺省为官方源，选过npm 镜像才写入。 */
     agentInstallSource?: AgentInstallSource
     /** 终端 GPU 加速档位；缺省即 auto；auto 不写入，保持旧设置文件形状。 */
     terminalGpuAcceleration?: TerminalGpuAcceleration
@@ -569,6 +576,7 @@ export interface BackendMethods {
   'mobile.setDeviceWorkbench': { params: { id: string; enabled: boolean }; result: void }
   'mobile.regenerateCert': { params: void; result: MobileRegenerateResult }
   'mobile.hubStatus': { params: void; result: HubStatus }
+  'mobile.hubCertificate': { params: { host: string; port: number }; result: { fingerprint: string } }
   'mobile.hubLogin': { params: { code: string }; result: HubStatus }
   'mobile.hubDevices': { params: void; result: HubDevice[] }
   'mobile.hubSetEnabled': { params: { enabled: boolean }; result: HubStatus }

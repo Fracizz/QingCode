@@ -79,6 +79,7 @@ export interface StreamMessageHandler {
 
 export interface Gateway {
   browser?: {
+    history?: import('./browserHistory').BrowserHistory
     readSession(): Promise<Connection | null>
     pair(code: string, fingerprint?: string): Promise<void>
     signOut(connection: Connection): Promise<void>

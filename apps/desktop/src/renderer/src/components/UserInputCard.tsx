@@ -33,17 +33,20 @@ function savedDrafts(questions: readonly UserInputQuestion[], answers: Record<st
   }))
 }
 
+const originalText = (text: string) => text
+
 /**
  * 两端共用，回答 Agent 的提问（含 Claude 的 AskUserQuestion、pi 扩展对话框与 MCP 表单）。
  * 固定面板高度有限，多个问题分页显示，一次只看一题；"跳过"或"拒绝"提交空答案。
  */
-export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, savedAnswers, mobile, draftKey, embedded }: {
+export function UserInputCard({ approval, submitting = false, offline = false, onSubmit, savedAnswers, mobile, draftKey, embedded, displayText = originalText }: {
   approval: Pick<ApprovalView, 'title' | 'questions' | 'intro' | 'skipLabel'>
   submitting?: boolean
   offline?: boolean
   mobile?: boolean
   draftKey?: QuestionDraftKey
   embedded?: boolean
+  displayText?: (text: string) => string
   onSubmit: (answers: Record<string, string[]>) => void
   /** 已提交但未送出的答案，本窗口没有草稿时用来回填。 */
   savedAnswers?: Record<string, string>
@@ -86,7 +89,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                 className={mobile ? `qn-chip shrink-0${position === index ? ' qn-chip-active' : ''}`
                   : `inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-ui-sm ${position === index ? 'bg-qn-accent/15 text-qn-accent' : 'text-qn-muted hover:bg-qn-hover'}`} onClick={() => setStep(position)}>
                 {answers[question.id]?.length ? <Check size={12} strokeWidth={2.75} className="shrink-0 text-qn-ok" aria-label={t('已回答')} /> : null}
-                <span className="max-w-32 truncate">{question.header || t('第 {index} 题', { index: position + 1 })}</span>
+                <span className="max-w-32 truncate">{(question.isSecret ? question.header : displayText(question.header)) || t('第 {index} 题', { index: position + 1 })}</span>
               </button>
             ))}
           </div>
@@ -94,13 +97,16 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
         <div>
           {questions.slice(index, index + 1).map((question) => {
             const draft = drafts[question.id] ?? initialUserInputDraft(question)
+            const display = question.isSecret ? originalText : displayText
+            const prompt = display(question.question)
             const options = question.options.map((option) => ({ ...option,
-              text: (question.localizedOptions ? translateMessage(option.label) : option.label) + (option.recommended ? t('（推荐）') : '') }))
+              description: display(option.description),
+              text: (question.localizedOptions ? translateMessage(option.label) : display(option.label)) + (option.recommended ? t('（推荐）') : '') }))
             return (
               <fieldset key={question.id} className="min-w-0" disabled={mobile ? submitting : disabled}>
                 <legend className={`mb-2 whitespace-pre-wrap break-words ${mobile ? 'text-sm' : 'text-ui-md'}`}>
-                  {!paged && question.header && <span className="mr-2 text-xs text-qn-muted">{question.header}</span>}
-                  {question.question}
+                  {!paged && question.header && <span className="mr-2 text-xs text-qn-muted">{display(question.header)}</span>}
+                  {prompt}
                   {/* 标记不折行：宁可整体换到下一行，也不拆成「可多 / 选」。 */}
                   {question.multiSelect && <span className="ml-1 whitespace-nowrap text-xs text-qn-muted">{t('（可多选）')}</span>}
                   {question.optional && <span className="ml-1 whitespace-nowrap text-xs text-qn-muted">{t('（选填）')}</span>}
@@ -135,7 +141,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                   <textarea
                     className={`qn-input qn-answer-field min-h-24 w-full py-2 font-mono${question.options.length > 0 ? ' mt-1.5' : ''}`}
                     value={draft.other}
-                    aria-label={question.question}
+                    aria-label={prompt}
                     onChange={(event) => update(question, (value) => typeUserInputOther(question, value, event.target.value))}
                   />
                 )}
@@ -145,7 +151,7 @@ export function UserInputCard({ approval, submitting = false, offline = false, o
                     type={question.isSecret ? 'password' : 'text'}
                     value={draft.other}
                     placeholder={question.options.length > 0 ? t('其他（自行输入）') : t('输入你的回答')}
-                    aria-label={question.question}
+                    aria-label={prompt}
                     enterKeyHint="done"
                     onKeyDown={(event) => {
                       if (!mobile && event.key === 'Enter' && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !disabled && !event.repeat) {

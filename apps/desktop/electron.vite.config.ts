@@ -72,7 +72,7 @@ export default defineConfig({
     },
   },
   renderer: {
-    define: updateDefines,
+    define: { ...updateDefines, __QN_HUB_SERVER__: JSON.stringify(process.env.QINGCODE_HUB_SERVER ?? '') },
     plugins: [react(), tailwindcss(), devCspPlugin(), { ...markdownWorkerDependencies(), apply: 'serve' }],
     worker: { plugins: () => [markdownWorkerDependencies()] },
     build: { minify: true },

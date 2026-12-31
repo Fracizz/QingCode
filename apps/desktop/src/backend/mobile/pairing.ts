@@ -13,9 +13,11 @@ export type PairFailureState = {
 }
 
 export type MobileDeviceRecord = {
+  browser?: true
   id: string
   name: string
   tokenHash: string
+  portalExpiresAt?: number
   pairedAt: number
   lastSeenAt: number
   lastIp: string
@@ -23,7 +25,7 @@ export type MobileDeviceRecord = {
   workbench?: true
 }
 
-export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash'>
+export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash' | 'portalExpiresAt'> & { portal?: true }
 
 type JsonRecord = Record<string, unknown>
 
@@ -112,7 +114,8 @@ export function publicDevice(device: MobileDeviceRecord): MobileDevice {
     pairedAt: device.pairedAt,
     lastSeenAt: device.lastSeenAt,
     lastIp: device.lastIp,
-    ...(device.workbench ? { workbench: true as const } : {}),
+    ...(device.browser ? { browser: true as const } : {}),
+    ...(device.portalExpiresAt !== undefined ? { portal: true as const } : device.workbench ? { workbench: true as const } : {}),
   }
 }
 
@@ -137,6 +140,8 @@ export function parseDeviceRecords(raw: unknown): MobileDeviceRecord[] {
       pairedAt,
       lastSeenAt,
       lastIp: typeof lastIp === 'string' ? lastIp : '',
+      ...(typeof item.portalExpiresAt === 'number' ? { portalExpiresAt: item.portalExpiresAt } : {}),
+      ...(item.browser === true ? { browser: true as const } : {}),
       ...(workbench === true ? { workbench: true as const } : {}),
     })
   }
@@ -174,7 +179,12 @@ export class DeviceStore {
   }
 
   private exclusive<T>(fn: (devices: MobileDeviceRecord[]) => Promise<T> | T): Promise<T> {
-    const task = this.queue.catch(() => undefined).then(async () => fn(await this.load()))
+    const task = this.queue.catch(() => undefined).then(async () => {
+      const stored = await this.load()
+      const devices = stored.filter((device) => device.portalExpiresAt === undefined || device.portalExpiresAt > this.now())
+      if (devices.length !== stored.length) await this.commit(devices)
+      return fn(devices)
+    })
     this.queue = task.then(() => undefined, () => undefined)
     return task
   }
@@ -187,7 +197,7 @@ export class DeviceStore {
     )
   }
 
-  async add(input: { name: unknown; ip: string; now?: number; token?: string }): Promise<{
+  async add(input: { portalExpiresAt?: number; browser?: boolean; name: unknown; ip: string; now?: number; token?: string }): Promise<{
     token: string
     device: MobileDevice
   }> {
@@ -198,6 +208,8 @@ export class DeviceStore {
         now: input.now ?? this.now(),
         ...(input.token ? { token: input.token } : {}),
       })
+      if (input.browser) created.device.browser = true
+      if (input.portalExpiresAt) created.device.portalExpiresAt = input.portalExpiresAt
       await this.commit([...devices, created.device])
       return { token: created.token, device: publicDevice(created.device) }
     })
@@ -219,7 +231,7 @@ export class DeviceStore {
    * 全表比较而不提前返回，避免令牌摘要的命中位置泄漏时间信息。
    * name 是手机本次上报的机型，旧配对记录据此更新名称，无需重新配对。
    */
-  async authenticate(token: string, ip: string, now = this.now(), name?: string): Promise<MobileDevice | null> {
+  async authenticate(token: string, ip: string, now = this.now(), { name, browser }: { name?: string; browser?: boolean } = {}): Promise<MobileDevice | null> {
     const presented = hashToken(token.toLowerCase())
     return this.exclusive(async (devices) => {
       let matchIndex = -1
@@ -231,6 +243,7 @@ export class DeviceStore {
       const matched = matchIndex >= 0 ? devices[matchIndex] : undefined
       if (!matched) return null
       const updated: MobileDeviceRecord = {
+        ...(browser ? { browser: true } : {}),
         ...matched, lastSeenAt: now, lastIp: ip, ...(name ? { name: cleanDeviceName(name) } : {}),
       }
       const next = [...devices]
@@ -254,17 +267,17 @@ export class DeviceStore {
 
   /** 已认证请求继续处理前，可同步核对设备是否仍在配对表中。 */
   isPaired(id: string): boolean {
-    return this.cache?.some((device) => device.id === id) ?? false
+    return this.cache?.some((device) => device.id === id && (device.portalExpiresAt === undefined || device.portalExpiresAt > this.now())) ?? false
   }
 
   /** 请求处理期间授权可能刚被收回，执行前同步核对。 */
   canUseWorkbench(id: string): boolean {
-    return this.cache?.some((device) => device.id === id && device.workbench === true) ?? false
+    return this.isPaired(id) && (this.cache?.some((device) => device.id === id && (device.portalExpiresAt !== undefined || device.workbench === true)) ?? false)
   }
 
   async setWorkbench(id: string, enabled: boolean): Promise<boolean> {
     return this.exclusive(async (devices) => {
-      if (!devices.some((device) => device.id === id)) return false
+      if (!devices.some((device) => device.id === id && device.portalExpiresAt === undefined)) return false
       await this.commit(devices.map((device) => {
         if (device.id !== id) return device
         const { workbench: _previous, ...rest } = device

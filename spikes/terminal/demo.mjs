@@ -83,7 +83,7 @@ process.on('exit', restore)
 
 await pty.waitReady()
 pty.write(
-  `printf '\\033[1;36mQingCode Next 终端原型\\033[0m  backend=%s size=%sx%s\\n' '${pty.backend}' '${lastSize.cols}' '${lastSize.rows}'\n`,
+  `printf '\\033[1;36mQingCode 终端原型\\033[0m  backend=%s size=%sx%s\\n' '${pty.backend}' '${lastSize.cols}' '${lastSize.rows}'\n`,
 )
 diag('已就绪。试试 `vim`/`vi`、`less`、`top`、中文输入、Ctrl+C；`exit` 退出。')
 

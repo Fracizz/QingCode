@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { GitBranch, GitBranchStatus, GitCommit, GitDiffStat, GitRemoteAddress, GitStatusResult } from '@qn/protocol'
+import type { GitBranch, GitBranchStatus, GitCommit, GitDiffStat, GitRemoteAddress, GitStatusResult, GitWorkspaceInfo } from '@qn/protocol'
+import { fromWindowsSftpPath } from '../paths'
 import { WorkspaceError } from '../registry'
 import { isEmptyRepoError, isMissingObjectError, mergeOutput } from './errors'
 import {
@@ -165,6 +166,26 @@ export async function gitStatus(params: Params): Promise<GitStatusResult> {
     { readOnly: true },
   )
   return { root, ...parseStatus(pathOutput(res)), supportsDiscardUnstaged: true, supportsLiteralPaths: true }
+}
+
+// Conversation lists need the current checkout even before the first commit.
+// Avoid touching the index, enumerating files, or resolving a remote.
+export async function gitWorkspaceInfo(params: Params): Promise<GitWorkspaceInfo | null> {
+  const cwd = requireCwd(params)
+  // Relative Git paths are based on the physical directory, even through symlinks.
+  const dir = await fs.promises.realpath(process.platform === 'win32' ? fromWindowsSftpPath(cwd) : cwd)
+  const repo = await runGit(dir, ['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'],
+    { readOnly: true, okCodes: [0, 128] })
+  if (repo.code !== 0 || repo.truncated) return null
+  const paths = repo.stdout.replace(/\r?\n$/, '').split(/\r?\n/)
+  const [root, gitDir, commonDir] = paths
+  if (paths.length !== 3 || !root || !gitDir || !commonDir) return null
+  const head = await runGit(dir, ['symbolic-ref', '--quiet', 'HEAD'], { readOnly: true, okCodes: [0, 1] })
+  return {
+    root: path.resolve(root),
+    branch: head.code === 0 ? head.stdout.trim().replace(/^refs\/heads\//, '') : null,
+    linked: path.resolve(dir, gitDir) !== path.resolve(dir, commonDir),
+  }
 }
 
 export async function gitBranchStatus(params: Params): Promise<GitBranchStatus> {

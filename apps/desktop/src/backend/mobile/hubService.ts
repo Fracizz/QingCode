@@ -7,7 +7,7 @@ import type { HubDevice, HubPairingInfo, HubStatus } from '../../shared/backendA
 import { writeFileAtomically } from '../fileMutation'
 import type { SecretCipher } from '../secretStore'
 import type { MobileCertificate } from './cert'
-import { HubClient, HubError, isHubKey, parseHubDevice, parseHubLoginCode, type HubCredentials } from './hubClient'
+import { HubClient, HubError, isHubKey, parseHubDevice, parseHubLoginCode, publicHubHost, type HubCredentials } from './hubClient'
 import { runHubRelay, type HubRelay } from './hubRelay'
 import { buildConnectionInfo, formatAddress, parseAddress } from './link'
 
@@ -29,17 +29,14 @@ export function isHubLanAddress(address: string): boolean {
   return first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168)
 }
 
-function publicHost(device: HubDevice): string {
-  const ip = device.host.slice(device.id.length + 1, -'.qnhub.invalid'.length)
-  return device.host === device.id + '.' + ip + '.qnhub.invalid' && isIPv4(ip) ? ip : device.host
-}
-
 function parseStoredConfig(plaintext: string): HubConfig {
   const value = JSON.parse(plaintext) as Partial<HubConfig> | null
   if (!value?.account || typeof value.enabled !== 'boolean') throw new Error()
   const { host, port, fingerprint, key } = value.account
   const params = new URLSearchParams({ host, port: String(port), fp: fingerprint, key })
   const account = parseHubLoginCode(`qnhub://login?${params}`)
+  const member = value.account.member
+  if (typeof member === 'string' && (member === '' || /^[a-z][a-z0-9_-]{0,39}$/.test(member))) account.member = member
   if (!value.registration) return { account, enabled: value.enabled }
   const { secret, device } = value.registration
   if (!isHubKey(secret)) throw new Error()
@@ -52,6 +49,9 @@ export class HubService {
   private certificate: MobileCertificate | null = null
   private controller: AbortController | null = null
   private listening = false
+  private portal = false
+  private joinKey?: string
+  private joinTargets = new Set<string>()
   private connection: HubStatus['connection'] = 'disabled'
   private error: string | undefined
   private queue: Promise<unknown> = Promise.resolve()
@@ -96,9 +96,12 @@ export class HubService {
     const device = registration?.device
     return {
       ...(account ? { endpoint: formatAddress(account.host, account.port) } : {}),
+      ...(account?.member !== undefined ? { member: account.member } : {}),
       ...(device ? { deviceId: device.id } : {}),
+      ...(account && (device || this.portal) ? { hubFingerprint: account.fingerprint } : {}),
+      ...(account && this.portal ? { portal: true } : {}),
       ...(device && enabled && this.listening && device.fingerprint === this.certificate?.fingerprint
-        ? { address: formatAddress(publicHost(device), device.port) }
+        ? { address: formatAddress(publicHubHost(device), device.port) }
         : {}),
       enabled: enabled === true,
       connection: this.connection,
@@ -109,8 +112,11 @@ export class HubService {
   login(code: unknown): Promise<HubStatus> {
     return this.enqueue(async () => {
       if (this.config) throw new HubError('请先退出登录，再连接其他 Hub 账号。')
-      const account = parseHubLoginCode(code)
-      await new HubClient(account).listDevices(account.key)
+      const { account, client } = await HubClient.signIn(code)
+      this.portal = client.portal
+      this.joinKey = client.joinKey
+      this.joinTargets = client.joinTargets
+      if (client.member !== undefined) account.member = client.member
       await this.save({ account, enabled: false })
       this.error = undefined
       return this.status()
@@ -120,8 +126,13 @@ export class HubService {
   async devices(): Promise<HubDevice[]> {
     const config = this.config
     if (!config) return []
-    const devices = await new HubClient(config.account).listDevices(config.account.key)
+    const client = new HubClient(config.account)
+    const devices = await client.listDevices(config.account.key)
     if (this.config?.account !== config.account) return []
+    if (client.member !== undefined) config.account.member = client.member
+    this.portal = client.portal
+    this.joinKey = client.joinKey
+    this.joinTargets = client.joinTargets
     if (this.listening && devices.some((device) => device.id === this.config?.registration?.device.id && device.online)) {
       this.connection = 'online'
       this.error = undefined
@@ -137,8 +148,24 @@ export class HubService {
   }
 
   /** 账户互联：证明本机持有同一个 Hub 登录码，不交出登录 key。没有登录时返回 undefined。 */
-  loginProof(message: string): string | undefined {
+  loginProof(message: string, target?: string): string | undefined {
+    if (this.config && this.joinKey && target && this.joinTargets.has(target)) {
+      return createHmac('sha256', this.joinKey).update(message).digest('base64url')
+    }
     return this.config ? createHmac('sha256', this.config.account.key).update(message).digest('base64url') : undefined
+  }
+
+  private joinRefreshAt = 0
+
+  async alternateJoinProof(message: string): Promise<string | undefined> {
+    const account = this.config?.account
+    if (!account) return
+    if (!this.joinKey && Date.now() >= this.joinRefreshAt) {
+      this.joinRefreshAt = Date.now() + 30_000
+      await this.devices().catch(() => undefined)
+    }
+    if (account !== this.config?.account || !this.joinKey) return
+    return createHmac('sha256', this.joinKey).update(message).digest('base64url')
   }
 
   /** 账户互联：用本机的 Hub 登录为一台机器登记设备，返回只属于该设备的密钥。撤销沿用 revoke。 */
@@ -202,6 +229,9 @@ export class HubService {
         throw new HubError('无法移除已保存的 Hub 登录信息。')
       }
       this.config = null
+      this.portal = false
+      this.joinKey = undefined
+      this.joinTargets.clear()
       if (config?.registration) {
         const { account, registration } = config
         await new HubClient(account).revokeDevice(account.key, registration.device.id, AbortSignal.timeout(2_000)).catch((error: unknown) => {
@@ -230,7 +260,7 @@ export class HubService {
         rows = encodeWebQr(output.link)
       }
       // 链接保留设备路由标识，展示给用户的地址使用可拨号的 IP。
-      return { ...output, text: output.text.replace(formatAddress(device.host, device.port), formatAddress(publicHost(device), device.port)), rows: rows ?? [] }
+      return { ...output, text: output.text.replace(formatAddress(device.host, device.port), formatAddress(publicHubHost(device), device.port)), rows: rows ?? [] }
     })
   }
 

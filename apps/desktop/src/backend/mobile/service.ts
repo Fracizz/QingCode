@@ -76,6 +76,7 @@ export class MobileService {
       router: options.router,
       devices: this.deviceStore,
       getPairingCode: () => this.settings.getPassword(),
+      hubLoginProof: (message) => this.hub.loginProof(message),
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',
       hubWebDirectory: this.settings.directory,
@@ -260,10 +261,10 @@ export class MobileService {
       ...DEFAULT_MOBILE_SETTINGS,
       publicAddresses: [],
     }
-    let hasPassword = false
+    let passwords = { hasPassword: false }
     if (this.ready) {
       settings = await this.settings.read()
-      hasPassword = await this.settings.hasPassword()
+      passwords = await this.settings.passwordStatus()
       if (!this.certificate) {
         try {
           this.certificate = await this.certificateNow()
@@ -283,7 +284,7 @@ export class MobileService {
         webHttpAddresses: [...new Set([...lanAddresses, ...settings.publicAddresses])].map((address) => `http://${address}/web/`),
       } : {}),
       port: settings.port,
-      hasPassword,
+      ...passwords,
       publicAddresses: [...settings.publicAddresses],
       lanAddresses,
       fingerprint: this.certificate?.fingerprint ?? '',

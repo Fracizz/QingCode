@@ -25,6 +25,9 @@ const (
 )
 
 type Device struct {
+	Additional  bool   `json:"additional,omitempty"`
+	Portal      bool   `json:"portal,omitempty"`
+	WebHTTP     bool   `json:"webHttp,omitempty"`
 	User        string `json:"user,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
@@ -59,10 +62,17 @@ type relayStream struct {
 }
 
 type hub struct {
-	cfg         config
-	path        string
-	accountHash [32]byte
-	users       map[string]string
+	cfg           config
+	path          string
+	fingerprint   string
+	sessions      map[string]*portalSession
+	adminSessions map[string]time.Time
+	adminAuthMu   sync.Mutex // Serialize password verification and session issuance with password changes.
+	passwordMu    sync.Mutex // Bound password derivation without blocking relay traffic.
+	membersMu     sync.Mutex // Serialize account file changes with the periodic reload.
+	accountHash   [32]byte
+	users         map[string]string
+	passwords     map[string]memberPassword
 
 	mu         sync.Mutex
 	devices    map[string]*deviceState
@@ -91,7 +101,8 @@ var (
 
 func openHub(cfg config, account string) (*hub, error) {
 	h := &hub{
-		cfg: cfg, path: filepath.Join(cfg.data, "devices.json"), accountHash: sha256.Sum256([]byte(account)),
+		adminSessions: make(map[string]time.Time),
+		sessions:      make(map[string]*portalSession), cfg: cfg, path: filepath.Join(cfg.data, "devices.json"), accountHash: sha256.Sum256([]byte(account)),
 		devices: make(map[string]*deviceState), byPort: make(map[int]*deviceState),
 		bySecret: make(map[[32]byte]*deviceState), publicSlots: make(chan struct{}, maxPublicConns),
 		publicRate: newIPLimiter(16, 64), controlRate: newIPLimiter(12, 48), events: newEventLog(),
@@ -140,7 +151,7 @@ func (h *hub) describeLocked(d *deviceState, now time.Time) Device {
 		host, port = d.ID+"."+h.cfg.domain, h.cfg.firstPort
 	}
 	return Device{
-		User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
+		Additional: d.Additional, Portal: true, WebHTTP: h.cfg.domainWebHTTP() || h.cfg.webDevice == d.ID, User: h.users[d.Scope], ID: d.ID, Name: d.Name, Port: port, Host: host, Fingerprint: d.Fingerprint,
 		Online: d.onlineLocked(now), LastSeenAt: d.LastSeenAt, Bytes: d.Bytes,
 	}
 }
@@ -164,7 +175,7 @@ func (h *hub) listDevices(scope string) []Device {
 	return devices
 }
 
-func (h *hub) register(scope, name, fingerprint string) (Device, string, error) {
+func (h *hub) register(scope, name, fingerprint string, additional bool) (Device, string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -207,7 +218,7 @@ func (h *hub) register(scope, name, fingerprint string) (Device, string, error) 
 		return Device{}, "", err
 	}
 	digest := sha256.Sum256([]byte(secret))
-	saved := diskDevice{Scope: scope,
+	saved := diskDevice{Scope: scope, Additional: additional,
 		ID: id, Name: name, Port: port, Fingerprint: fingerprint, SecretHash: hex.EncodeToString(digest[:]),
 	}
 	d := h.addDeviceLocked(saved, digest)
@@ -400,6 +411,7 @@ func (h *hub) stop() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.closed = true
+	h.sweepPortalLocked()
 	for _, d := range h.devices {
 		d.notifyLocked()
 		for _, stream := range d.streams {

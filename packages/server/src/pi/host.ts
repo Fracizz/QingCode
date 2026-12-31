@@ -15,6 +15,7 @@ import {
   type AgentOpenOptions,
   type AgentOpenResult,
 } from '../agentHost'
+import { savedReplyPreview } from '../historyPreview'
 import {
   asRecord,
   buildTurn,
@@ -35,6 +36,7 @@ import { piExtraDirsLaunchArgs } from './extraDirs'
 import { logId, redact } from '../log'
 import { assertTemporarySessionCanClose, setThreadArchived } from '../adapterSessions'
 import { ArchiveStore } from '../archiveStore'
+import { scopeKey } from '../translation/history'
 import { SteerHistoryStore } from '../steerHistory'
 import { nativeAgentCwd } from '../workspace/paths'
 import { AgentRpcError, SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from '../agentRpcError'
@@ -159,11 +161,31 @@ export class PiHost extends JsonRpcAgentHost {
   ) {
     super(hub, 'pi-rpc', 'pi')
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
-    this.steerHistory = new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg))
-    this.archives = new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg))
+    this.steerHistory = this.sharedStore('steerHistory', () => new SteerHistoryStore(options.stateDir, 'pi', parsePiSteer, (msg) => this.hub.log(msg)))
+    this.archives = this.sharedStore('archives', () => new ArchiveStore(options.stateDir, 'pi', (msg) => this.hub.log(msg)))
     this.models = new PiModelCatalog(options.stateDir, (message) => this.hub.log(message), () => {
       if (this.opened) this.notify({ method: 'qingcode/models/updated', params: {} })
     }, options.createRpc)
+  }
+
+  get hasPrivateSessions() {
+    return [...this.sessions.values()].some(s => s.meta.ephemeral)
+  }
+
+  get hasUnsavedSessions() {
+    return [...this.sessions.values()].some(s => s.unsaved || s.starting || s.compacting || s.stopping)
+  }
+
+  releaseThread(id: string) {
+    if (!this.canReleaseThread(id)) return false
+    const session = this.sessions.get(id)
+    if (!session) return true
+    if (session.meta.ephemeral || session.unsaved || session.runActive || session.turnId || session.starting ||
+      session.preparingTurn || session.compacting || session.stopping || id.startsWith(PENDING_PREFIX)) return false
+    if (session.idleTimer) clearTimeout(session.idleTimer)
+    this.closeRpc(session)
+    this.sessions.delete(id)
+    return true
   }
 
   busyInWorkspace(matches: (cwd?: string) => boolean): boolean {
@@ -309,6 +331,12 @@ export class PiHost extends JsonRpcAgentHost {
         return this.threadFork(params)
       case 'thread/revert':
         return this.threadRevert(params)
+      case 'qingcode/history/preview': {
+        const id = scalarText(params.threadId)
+        const meta = this.metas.get(id)
+        if (!meta || meta.ephemeral || this.sessions.get(id)?.turnId) return { data: [] }
+        return savedReplyPreview('pi', id, meta.sessionFile)
+      }
       case 'thread/resume':
       case 'thread/read':
       case 'thread/turns/list':
@@ -458,7 +486,7 @@ export class PiHost extends JsonRpcAgentHost {
       this.metas.set(id, branch)
       const branchSession = this.sessionFor(id, branch)
       branchSession.userItemIds = new Map(source.userItemIds)
-      if ([...branchSession.userItemIds.values()].some((identity) => identity?.steering)) this.persistSteers(branchSession)
+      if ([...branchSession.userItemIds.values()].some((identity) => identity?.steering || identity?.inserted || identity?.translated)) this.persistSteers(branchSession)
       const messages = params.excludeTurns === true ? [] : await readPiMessages(rpc)
       const thread = messagesToThread(branch, messages, branchSession.userItemIds).thread
       this.notify({ method: 'thread/started', params: { thread } })
@@ -594,7 +622,10 @@ export class PiHost extends JsonRpcAgentHost {
       if (session.turnId || session.stopping?.forcing) throw busyError()
       session.turnId = turnId
       delete session.promptSuggestion
-      session.pendingUserItem = { id: userItemId, clientId, ...(checkpoint ? { checkpoint: true } : {}) }
+      const translated = clientId && this.hub.translation?.history.hasTranslation(scopeKey('pi', threadId), clientId)
+      const inserted = clientId && this.hub.sendModes?.inserting('pi', threadId, clientId)
+      session.pendingUserItem = { id: userItemId, clientId, ...(inserted ? { inserted: true } : {}),
+        ...(checkpoint ? { checkpoint: true } : {}), ...(translated ? { translated: true } : {}) }
       session.state = emptyMapState()
       session.state.items[userItemId] = userItem
       session.state.order.push(userItemId)
@@ -1236,12 +1267,12 @@ export class PiHost extends JsonRpcAgentHost {
     const key = String(timestamp)
     const previous = session.userItemIds.get(key)
     session.userItemIds.set(key, previous === undefined ? identity : null)
-    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint) this.persistSteers(session)
+    if (identity.steering || previous?.steering || identity.checkpoint || previous?.checkpoint || identity.translated || previous?.translated || identity.inserted || previous?.inserted) this.persistSteers(session)
   }
 
   private persistSteers(session: PiSession): void {
     if (session.meta.ephemeral) return
-    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint ? [[key, identity] as const] : [])
+    const entries = [...session.userItemIds].flatMap(([key, identity]) => identity?.steering || identity?.checkpoint || identity?.translated || identity?.inserted ? [[key, identity] as const] : [])
     this.steerHistory.write(session.meta.id, entries)
   }
 

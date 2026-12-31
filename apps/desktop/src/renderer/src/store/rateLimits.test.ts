@@ -1,4 +1,4 @@
-import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS, toModelOptions } from '@qn/codex-client'
+import { ACCOUNT_USAGE_MIN_INTERVAL_MS, QUOTA_ACTIVITY_EVENT, QUOTA_IDLE_MS, observeCodexAccount, toModelOptions } from '@qn/codex-client'
 import { expect, it, vi } from 'vitest'
 import { useSettings } from '../features/settings/settingsStore'
 import { useModels } from './models'
@@ -221,4 +221,56 @@ it('桌面 Pi 未打开详情时也随目标活动刷新，空闲后停止', asy
     useModels.setState(previous, true)
     vi.useRealTimers()
   }
+})
+
+it('explicit logout clears persisted quota and cancels a late reply, but an unavailable status preserves the last account', async () => {
+  const store = useRateLimits.getState()
+  const key = quotaReadingKey('local', 'codex', undefined)
+  store.reset('local')
+  const quota = { rateLimits: { primary: { usedPercent: 30 } } }
+  const refresh = () => store.refresh('local', 'codex', 'revalidate')
+  backend.request.mockResolvedValueOnce(quota).mockResolvedValueOnce({
+    account: { type: 'chatgpt', email: 'dev@example.test' }, requiresOpenaiAuth: true,
+  })
+  await refresh()
+  expect(backend.request).toHaveBeenLastCalledWith('account/read', { refreshToken: false })
+  expect(useRateLimits.getState().quotaReadings[key]).toBeTruthy()
+  backend.request.mockResolvedValueOnce(quota).mockRejectedValueOnce(new Error('offline'))
+  await refresh()
+  expect(useRateLimits.getState().byTarget.local?.account?.email).toBe('dev@example.test')
+  backend.request.mockResolvedValueOnce(quota).mockResolvedValueOnce({ account: null, requiresOpenaiAuth: true })
+  await refresh()
+  expect(useRateLimits.getState().byTarget.local).toMatchObject({ snapshot: null, account: null, loading: false })
+  expect(useRateLimits.getState().quotaReadings[key]).toBeUndefined()
+  let finish!: (value: unknown) => void
+  backend.request.mockReturnValueOnce(new Promise((resolve) => { finish = resolve }))
+    .mockResolvedValueOnce({ account: { type: 'chatgpt', email: 'old@example.test' } })
+  const pending = refresh()
+  await Promise.resolve()
+  store.clearAccount('local', 'codex')
+  finish(quota)
+  await pending
+  expect(useRateLimits.getState().byTarget.local?.account).toBeNull()
+  expect(useRateLimits.getState().quotaReadings[key]).toBeUndefined()
+})
+
+it('drops old Codex quota pushes and reads until the account matches again', async () => {
+  const rpc = backend.sessions['codex:local']!.rpc
+  const store = useRateLimits.getState()
+  store.clearAccount('local', 'codex')
+  const push = () => store.handleNotification('local', 'codex', {
+    method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 63 } } },
+  })
+  observeCodexAccount(rpc, { status: 'loggedIn', outOfSync: true })
+  try {
+    const before = backend.request.mock.calls.length
+    push()
+    await store.refresh('local', 'codex', 'revalidate')
+    expect(backend.request).toHaveBeenCalledTimes(before)
+    expect(useRateLimits.getState().byTarget.local?.snapshot).toBeNull()
+  } finally {
+    observeCodexAccount(rpc, { status: 'loggedIn' })
+  }
+  push()
+  expect(useRateLimits.getState().byTarget.local?.snapshot?.primary?.usedPercent).toBe(63)
 })

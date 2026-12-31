@@ -29,10 +29,12 @@ type config struct {
 	listen      string
 	host        string
 	domain      string
+	webDevice   string
 	data        string
 	firstPort   int
 	lastPort    int
 	loginCode   bool
+	short       bool
 	user        string
 	disableUser string
 }
@@ -45,14 +47,16 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.host, "host", "", "public IP or hostname for the Hub")
 	flags.StringVar(&ports, "ports", "", "phone relay port or range (default: share -listen)")
 	flags.StringVar(&c.domain, "domain", "", "optional wildcard DNS suffix for the shared relay port")
+	flags.StringVar(&c.webDevice, "web-device", "", "device ID to serve at the Hub's IP web address")
 	flags.StringVar(&c.data, "data", "./hub-data", "private identity and device state directory")
 	flags.StringVar(&c.user, "user", "", "create an isolated user with -login-code (print once)")
 	flags.StringVar(&c.disableUser, "disable-user", "", "revoke a user and all of their devices")
+	flags.BoolVar(&c.short, "short", false, "generate a compact member login with -login-code -user NAME")
 	flags.BoolVar(&c.loginCode, "login-code", false, "print the owner login code for an initialized Hub and exit")
 	if err := flags.Parse(args); err != nil {
 		return c, err
 	}
-	if (c.user != "" && (!c.loginCode || !userName.MatchString(c.user))) ||
+	if (c.short && c.user == "") || (c.user != "" && (!c.loginCode || !userName.MatchString(c.user))) ||
 		(c.disableUser != "" && (c.loginCode || !userName.MatchString(c.disableUser))) {
 		return c, errors.New("use -login-code -user NAME or -disable-user NAME with a lowercase name")
 	}
@@ -100,6 +104,12 @@ func parseConfig(args []string) (config, error) {
 	}
 	if port := parsePort(controlPort); port >= c.firstPort && port <= c.lastPort && !c.sharedPort() {
 		return c, errors.New("-listen port overlaps -ports")
+	}
+	if c.webDevice != "" {
+		if _, ok := decodeHex(c.webDevice, 16); !ok || net.ParseIP(c.host) == nil ||
+			(c.domain != "" && c.domain != c.host+".qnhub.invalid") {
+			return c, errors.New("-web-device requires a device ID and an IP relay without wildcard DNS")
+		}
 	}
 	return c, nil
 }
@@ -186,6 +196,18 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if cfg.short {
+			_, port, _ := net.SplitHostPort(cfg.listen)
+			code, key, err := newShortLogin(cfg.user, hubLogin{host: cfg.host, port: port, fingerprint: identity.fingerprint})
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := publishMember(cfg.data, cfg.user, key); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(code)
+			return
+		}
 		if cfg.user != "" {
 			identity.account, err = createMember(cfg.data, cfg.user)
 			if err != nil {
@@ -237,6 +259,7 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	h.fingerprint = identity.fingerprint
 	server := &http.Server{
 		Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192,

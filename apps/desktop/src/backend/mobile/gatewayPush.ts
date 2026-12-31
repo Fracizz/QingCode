@@ -142,7 +142,7 @@ export class MobileWebPush {
   private queue = Promise.resolve<unknown>(undefined)
   private seen = new Map<string, number>()
   private sending = new Map<string, AbortController>()
-  private generation = 0
+  private readonly origins = new Map<string, AbortController>()
   private readonly now: () => number
   private readonly send: typeof fetch
 
@@ -262,23 +262,35 @@ export class MobileWebPush {
     }).catch(() => undefined)
   }
 
-  abortDeliveries(): void {
-    this.generation += 1
-    for (const controller of this.sending.values()) controller.abort()
+  abortDeliveries(origin?: string): void {
+    for (const [address, controller] of this.origins) {
+      if (origin !== undefined && address !== origin) continue
+      controller.abort()
+      this.origins.delete(address)
+    }
   }
 
-  observe(name: string, payload: unknown, origin: string): void {
-    if (!this.options.directory || !origin.startsWith('https:')) return
+  observe(name: string, payload: unknown, ...origins: (string | undefined)[]): void {
+    if (!this.options.directory) return
     const event = notificationEvent(name, payload)
-    if (event) void this.broadcast(event, origin, this.generation).catch(() => undefined)
+    if (!event) return
+    const active = new Map<string, AbortSignal>()
+    for (const origin of origins) {
+      if (!origin?.startsWith('https:')) continue
+      const controller = this.origins.get(origin) ?? new AbortController()
+      this.origins.set(origin, controller)
+      active.set(origin, controller.signal)
+    }
+    if (active.size) void this.broadcast(event, active).catch(() => undefined)
   }
 
-  private async broadcast(event: PushEvent, origin: string, generation: number): Promise<void> {
+  private async broadcast(event: PushEvent, active: Map<string, AbortSignal>): Promise<void> {
     const state = await this.exclusive(() => this.load(false))
-    if (!state || generation !== this.generation) return
+    if (!state) return
     for (const [deviceId, device] of state.devices) {
+      const signal = active.get(device.origin)
       const watch = device.watch
-      if (device.origin !== origin || watch?.targetId !== event.watch.targetId || watch.agent !== event.watch.agent || watch.threadId !== event.watch.threadId) continue
+      if (!signal || signal.aborted || watch?.targetId !== event.watch.targetId || watch.agent !== event.watch.agent || watch.threadId !== event.watch.threadId) continue
       const key = JSON.stringify([deviceId, watch.targetId, watch.agent, watch.threadId, event.kind, event.id])
       if (this.sending.has(deviceId) || this.seen.has(key)) continue
       const now = this.now()
@@ -287,22 +299,22 @@ export class MobileWebPush {
         else break
       }
       this.seen.set(key, now)
-      void this.deliver(state.privateKey, deviceId, device, event.kind).catch(() => undefined)
+      void this.deliver(state.privateKey, deviceId, device, event.kind, signal).catch(() => undefined)
     }
   }
 
-  private async deliver(privateKey: KeyObject, deviceId: string, device: PushDevice, kind: PushEvent['kind']): Promise<void> {
+  private async deliver(privateKey: KeyObject, deviceId: string, device: PushDevice, kind: PushEvent['kind'], signal: AbortSignal): Promise<void> {
     const endpoint = webPushEndpoint(device.subscription.endpoint)
     if (!endpoint) return
     const controller = new AbortController()
     this.sending.set(deviceId, controller)
     try {
-      if (!await this.options.isPaired(deviceId) || controller.signal.aborted) return
+      if (!await this.options.isPaired(deviceId) || controller.signal.aborted || signal.aborted) return
       // 只把通用通知种类和语言发给推送服务，不带文件、消息、线程或身份信息。
       const message = Buffer.from(JSON.stringify({ kind, language: device.language }))
       const body = encryptPush(message, Buffer.from(device.subscription.p256dh, 'base64url'), Buffer.from(device.subscription.auth, 'base64url'))
       const response = await this.send(endpoint, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(PUSH_TIMEOUT)]),
+        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, controller.signal, AbortSignal.timeout(PUSH_TIMEOUT)]),
         headers: {
           Authorization: vapidAuthorization(privateKey, endpoint.origin, device.origin, this.now()),
           TTL: String(PUSH_TTL), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',

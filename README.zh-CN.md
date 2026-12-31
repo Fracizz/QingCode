@@ -143,7 +143,7 @@ flowchart LR
 
 - **macOS：** 安装包采用临时签名，首次打开时可能被 Gatekeeper 拦截。
 - **Ubuntu：** 如果系统限制非特权用户命名空间，需要为 `qingcode` 可执行文件配置 AppArmor 规则，见 [Ubuntu 说明](https://github.com/ubuntu/ubuntu-release-notes/blob/main/docs/24.04/index.md#unprivileged-user-namespace-restrictions)。
-- **Android：** 未上架应用商店，APK 也可从 [Gitee 镜像](https://gitee.com/FrancizTest_admin/qing-code/releases)下载。镜像上的 Windows 文件是供应用内更新使用的分片，完整安装包请从 GitHub 下载。
+- **Android：** APK 可从 [GitHub 发布页](https://github.com/Fracizz/QingCode/releases)下载。
 - **SSH 主机：** 优先复用主机上的 Node.js 18 或更高版本。缺少时，电脑版自动准备 QingCode 专用运行时，仅写入远端用户的 `~/.qingcode-next/runtimes/`，不修改系统 Node、PATH 或 Shell 配置。终端、项目及 Agent 使用用户自己的开发环境。标准版由电脑按需从 GitHub 归档下载运行时，失败时改用 Node.js 官网，校验通过后缓存。集成版额外内置 Windows x64 和 Linux x64（glibc）运行时，其他平台与标准版相同。两种版本共用远端缓存，远端无需联网。完全离线时，可按连接提示把指定版本的官方压缩包原样放入电脑应用数据目录下的 `node-runtime/`。
 - **远端 Server 更新**　带发布公钥的 Server 启用 TLS 直连或账户节点后，会定期检查 GitHub 正式版。连接新版桌面端时也会检查更新。目标机无法联网时，桌面端可经 TLS 或 Hub 补传签名包。Server 在空闲时切换，启动失败会尝试恢复旧版。旧主机首次启用此功能需通过本机或 SSH 安装一次带公钥的版本。
 - **Hub 服务端：** 下载 `*-hub-linux-x64.tar.gz` 或 `*-hub-linux-arm64.tar.gz`，按 [Hub 部署说明](./apps/hub/README.md)操作。
@@ -154,7 +154,7 @@ flowchart LR
 
 <br />
 
-Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。设置中可查看上次检查时间、结果及下次检查时间。可在设置的「软件更新」中分别关闭或调整间隔。同一版本在 GitHub 和 Gitee 都有时，可以选择下载来源，下载中也能改选。更新经你确认后才会安装。
+Windows 和 Android 默认在每次启动时检查更新，运行期间每 6 小时检查一次。自动检查失败时，15 分钟后仅重试一次。设置中可查看上次检查时间、结果及下次检查时间。可在设置的「软件更新」中分别关闭或调整间隔。配置的发布镜像提供同一版本时，可切换下载来源，下载中也能改选。更新经你确认后才会安装。
 
 正式版接收正式更新，Beta 版可接收更新的 Beta 或正式版。Windows 应用内更新保留安装类型，集成版只从 GitHub 获取正式版更新。macOS 和 Linux 请从发布页下载新版。
 
@@ -210,5 +210,5 @@ pnpm check    # 类型检查和测试
 
 - [Orca](https://github.com/stablyai/orca)、[Paseo](https://github.com/getpaseo/paseo)、[T3 Code](https://github.com/pingdotgg/t3code) 和 Codex 官方客户端，为 QingCode 的功能与交互提供了启发。
 - QingCode 通过 [Codex App Server](https://learn.chatgpt.com/docs/app-server)、[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript) 与 [Claude Code CLI](https://code.claude.com/docs/en/cli-reference)，以及 [pi 的 RPC 模式](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/rpc.md)接入 Agent。
-- 历史用量可读取 [ccusage](https://github.com/ccusage/ccusage) 生成的报表。开发联调时使用 [magpie](https://github.com/yetone/magpie)，让三种 Agent 接入同一测试模型。
+- 历史用量可读取 [ccusage](https://github.com/ccusage/ccusage) 生成的报表。
 - 移动端界面参考了 Android 的 [Material Design 3 指南](https://developer.android.com/design/ui/mobile/guides/components/material-overview)。

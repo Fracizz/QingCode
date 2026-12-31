@@ -6,6 +6,7 @@ import {
   FolderSync,
   HardDrive,
   Info,
+  Languages,
   Network,
   Palette,
   Plus,
@@ -28,6 +29,7 @@ import { ConnectionSection } from './ConnectionSection'
 import { GeneralSection } from './GeneralSection'
 import { PluginsSection } from './PluginsSection'
 import { StorageSection } from './StorageSection'
+import { TranslationSection } from './TranslationSection'
 import { TerminalSection } from './TerminalSection'
 import { UsageReportsSection } from './UsageReportsSection'
 import { closeSettings, openSettings, useSettingsDialog } from './dialogState'
@@ -36,6 +38,7 @@ import {
   SETTINGS_SECTIONS,
   SETTING_ITEMS,
   filterSettings,
+  settingsSection,
   type SettingsSectionId,
 } from './settingsModel'
 import { useSettings } from './settingsStore'
@@ -61,6 +64,8 @@ function SectionIcon({ id }: { id: SettingsSectionId }) {
       return <Palette size={15} />
     case 'agents':
       return <Bot size={15} />
+    case 'translation':
+      return <Languages size={15} />
     case 'terminal':
       return <SquareTerminal size={15} />
     case 'connections':
@@ -118,12 +123,15 @@ export function SettingsPage({
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [active, filter.query])
 
+  const currentSection = settingsSection(active)
   const shown = searching
     ? filter.sections
-    : SETTINGS_SECTIONS.filter((section) => section.id === active).map((section) => ({
-        id: section.id,
-        itemIds: SETTING_ITEMS.filter((item) => item.section === section.id).map((item) => item.id),
-      }))
+    : currentSection
+      ? [{
+          id: currentSection.id,
+          itemIds: SETTING_ITEMS.filter((item) => item.section === currentSection.id).map((item) => item.id),
+        }]
+      : []
 
   const renderSection = (id: SettingsSectionId, visible: (itemId: string) => boolean): ReactNode => {
     switch (id) {
@@ -133,6 +141,8 @@ export function SettingsPage({
         return <AppearanceSection visible={visible} />
       case 'agents':
         return <AgentSection visible={visible} searching={searching} onCheckAgents={onCheckAgents} />
+      case 'translation':
+        return <TranslationSection onConnectTarget={onConnectTarget} />
       case 'terminal':
         return <TerminalSection visible={visible} />
       case 'connections':
@@ -240,7 +250,7 @@ export function SettingsPage({
               <EmptyState>{t('没有匹配的设置项，试试别的关键词。')}</EmptyState>
             ) : (
               shown.map(({ id, itemIds }) => {
-                const section = SETTINGS_SECTIONS.find((item) => item.id === id)
+                const section = settingsSection(id)
                 const content = renderSection(id, (itemId) => itemIds.includes(itemId))
                 return (
                   <section key={id} className="mb-8 last:mb-0">

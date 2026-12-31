@@ -1,5 +1,5 @@
-import { getLocale, t } from '@qn/codex-client'
-import { appReleasePages, githubRepositoryUrl, orderUpdateSources } from '../../../../../../../packages/protocol/src/appUpdates'
+import { t, updateSourceLabel } from '@qn/codex-client'
+import { appReleasePages, githubRepositoryUrl } from '../../../../../../../packages/protocol/src/appUpdates'
 import { WebLink } from '../files/LinkMenu'
 import { useSettings } from './settingsStore'
 import { InfoBlock, SettingRow } from './fields'
@@ -26,8 +26,8 @@ export function AboutSection({ visible }: { visible: (id: string) => boolean }) 
         <>
           <SettingRow title={t('发行版下载')}>
             <div className="flex flex-wrap gap-2 sm:justify-end">
-              {orderUpdateSources(appReleasePages, getLocale()).map(({ source, url }) => (
-                <WebLink key={source} className="qn-button-subtle" href={url}>{source}</WebLink>
+              {appReleasePages.map(({ source, url }) => (
+                <WebLink key={source} className="qn-button-subtle" href={url}>{updateSourceLabel(source)}</WebLink>
               ))}
             </div>
           </SettingRow>

@@ -4,6 +4,7 @@ import { outputSpeedLabel } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
+import { ReplyTranslation } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { FileActionsContext, Markdown } from './MessageMarkdown'
@@ -106,7 +107,7 @@ export function MessageItem({
   revisionScope?: string
   /** 编辑时显示的历史回退说明。 */
   resendNote?: MessageRevisionNote
-  submission?: { onCancel?: () => void }
+  submission?: { onCancel?: () => void; stopWaiting?: () => void }
   continueAction?: ContinueAction
   retryAction?: ContinueAction
   /** 从这条回复所在轮次分叉；仅回复消息使用。 */
@@ -124,12 +125,17 @@ export function MessageItem({
       return (
         <div className="px-1 py-1" aria-label={agentName}>
           {!replyTimeInSummary && !item.streaming && item.completedAtMs !== undefined && item.text.trim() && <ReplyTime completedAtMs={item.completedAtMs} />}
-          <div ref={markdownRef} className="qn-markdown break-words text-sm">
-            <Markdown text={item.text} streaming={item.streaming === true} />
-          </div>
-          {showActions && !item.streaming && (
-            <MessageActions text={item.text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? item.text} onFork={onFork} />
-          )}
+          <ReplyTranslation key={item.id} item={item} mobile>
+            {(text, translationAction) => <>
+              <div ref={markdownRef} className="qn-markdown break-words text-sm">
+                <Markdown text={text} streaming={item.streaming === true} />
+              </div>
+              {showActions && !item.streaming
+                ? <MessageActions text={text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? text}
+                  onFork={onFork} translationAction={translationAction} />
+                : translationAction}
+            </>}
+          </ReplyTranslation>
         </div>
       )
     case 'reasoning':

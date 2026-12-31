@@ -7,6 +7,7 @@ import { restoreQueues, serializeQueues, type QueuedSend } from '../queuedSends'
 import { useApp } from '../store'
 import { clearToasts, useToasts } from '../toast'
 import * as browserImages from '../browserImages'
+import * as clipboard from '../clipboard'
 import { QueuedMessages } from './QueuedMessages'
 
 vi.mock('../browserGateway', async (importOriginal) => ({
@@ -78,6 +79,45 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 运行中关闭暂停提示后�
   } finally {
     await act(() => root.unmount())
     useApp.setState(initial)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Codex 对话占用在队列内提示继续发送，并可复制原始错误', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const initial = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const copy = vi.spyOn(clipboard, 'copyWithFeedback').mockResolvedValue(true)
+  const retry = vi.fn().mockResolvedValue(undefined)
+  const threadId = '01a2c65c-a382-7e41-a308-0118fac41407'
+  const key = JSON.stringify(['desktop', 'local', 'codex', threadId])
+  const error = `thread ${threadId} already has an active writer`
+  const message: QueuedSend = { id: 'pending', text: '待发送的正文', annotations: [], delegate: false, overrides: {}, attachments: [], error }
+  const hint = () => host.querySelector('[role="status"]')?.textContent
+  try {
+    await act(() => {
+      useApp.setState({
+        activeId: 'desktop', selectedTargetId: 'local', selectedAgent: 'codex', selectedThreadId: threadId,
+        eventsConnected: true, queuedSends: { [key]: [message] }, retryQueuedSend: retry,
+      })
+      root.render(<QueuedMessages running={false} canSteer={false} />)
+    })
+    expect(hint()).toContain('另一个 Codex 正在使用此对话')
+    expect(host.textContent).toContain(message.text)
+    expect(host.textContent).not.toContain(threadId)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="复制原始错误"]')!.click())
+    expect(copy).toHaveBeenCalledExactlyOnceWith(error, expect.anything())
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="关闭提示"]')!.click())
+    expect(hint()).toBeUndefined()
+    const resume = [...host.querySelectorAll('button')].find((button) => button.textContent === '继续发送')!
+    await act(() => resume.click())
+    expect(retry).toHaveBeenCalledExactlyOnceWith(undefined)
+    expect(hint()).toContain('另一个 Codex 正在使用此对话')
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(initial)
+    copy.mockRestore()
     vi.unstubAllGlobals()
   }
 })

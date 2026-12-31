@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import { execFile, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
@@ -5,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
+import { OUTGOING_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD, PROJECT_BRIDGE, PROTOCOL_VERSION, QUOTA_ACTIVITY_EVENT, UNFINISHED_TURN_MESSAGE, FrameDecoder, encodeFrame } from '@qn/protocol'
 import type { SystemProcessesResult } from '@qn/protocol'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -698,6 +699,94 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
     { work: 'terminal', force: true, label: '强制更新时中断活跃终端并重启' },
     { work: 'run', force: true, label: '保留运行配置，强制更新时终止整个进程组' },
   ].filter(({ work }) => work === 'idle' || (work === 'run' ? process.platform !== 'win32' : hasPythonPty))
+  it('routes live and new conversations to separate server builds on one connection', async () => {
+    const dir = fs.mkdtempSync(path.join(root, 'rolling-'))
+    const state = path.join(dir, 'state')
+    const install = async (version: string) => {
+      const file = path.join(dir, version + '.cjs')
+      await build({
+        entryPoints: [mainEntry], outfile: file, bundle: true, platform: 'node', target: 'node18',
+        format: 'cjs', logLevel: 'silent', banner: { js: '/* qn-session-abi=1 */' },
+        define: { __QN_RELEASE_VERSION__: JSON.stringify(version) },
+      })
+      const result = spawnSync(process.execPath, [file, 'ensure', '--state-dir', state],
+        { encoding: 'utf8', timeout: 30_000, windowsHide: true })
+      expect(result.status).toBe(0)
+      return JSON.parse(result.stdout) as { pid: number; token: string }
+    }
+    const old = await install('1.0.0')
+    const bridge = new Bridge(bundle, state)
+    const fake = path.join(dir, 'provider.cjs')
+    fs.writeFileSync(fake, `
+      const send = m => console.log(JSON.stringify(m))
+      const threadId = 't-' + process.pid
+      const turn = { id: 'turn-' + process.pid, status: 'inProgress' }
+      require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+        const { method, id, result, params } = JSON.parse(line)
+        if (method === 'thread/resume') {
+          send({ id, result: { thread: { id: params.threadId } } })
+        } else if (method === 'turn/start') {
+          send({ id, result: { pid: process.pid } })
+        } else if (method === 'thread/start') {
+          send({ id, result: { thread: { id: threadId } } })
+          send({ method: 'turn/started', params: { threadId, turn } })
+          send({ id: 1, method: 'item/commandExecution/requestApproval', params: { threadId, turnId: turn.id } })
+        } else if (id === 1 && result) {
+          send({ method: 'turn/completed', params: { threadId, turn: { ...turn, status: 'completed' } } })
+        } else if (id) send({ id, result: { pid: process.pid } })
+      })
+    `)
+    const start = async (id: string) => {
+      bridge.send({ t: 'codex.send', msg: { id, method: 'thread/start', params: { cwd: dir } } })
+      const approval = await bridge.take(f => recvMsg(f).method === 'item/commandExecution/requestApproval')
+      return recvMsg(approval)
+    }
+    try {
+      await bridge.hello(old.token, PROTOCOL_VERSION, 8000, '1.1.0')
+      await bridge.req('codex.open', { codexPath: JSON.stringify([process.execPath, fake]) })
+      await bridge.req('codex.attach', { sinceSeq: 0 })
+      const terminal = hasPythonPty ? await bridge.req('term.open', { cwd: dir, shell: '/bin/sh', backend: 'python' }) : null
+      const first = await start('a')
+      expect(first.id).toBe(1)
+      const oldPid = (await bridge.req('codex.status')).pid
+      expect((await install('1.1.0')).pid).toBe(old.pid)
+      await until(async () => ((await bridge.req('ping')).sessionAgents as string[] | undefined)?.includes('codex') === true)
+      const newPid = (await bridge.req('codex.status')).pid
+      expect(newPid).not.toBe(oldPid)
+      const second = await start('b')
+      expect(second.id).not.toEqual(first.id)
+      expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 2 })
+      const replay = await bridge.req('codex.replay', { sinceSeq: 0 })
+      expect(replay.pendingInteractionIds).toEqual([first.id, second.id])
+      expect(await bridge.req('ping')).toMatchObject({ previousTurns: 1, previousTerminals: terminal ? 1 : 0 })
+      if (terminal) {
+        const next = await bridge.req('term.open', { cwd: dir, shell: '/bin/sh', backend: 'python' })
+        expect(await bridge.req('term.attach', { termId: terminal.termId, sinceSeq: 0 })).toMatchObject({ alive: true })
+        expect(await bridge.req('ping')).toMatchObject({ previousTerminals: 1 })
+        await bridge.req('term.close', { termId: terminal.termId })
+        await bridge.req('term.close', { termId: next.termId })
+      }
+      for (const [approval, pid] of [[first, oldPid], [second, newPid]] as const) {
+        bridge.send({ t: 'codex.send', msg: { id: approval.id, result: { decision: 'decline' } } })
+        expect(recvMsg(await bridge.take(f => recvMsg(f).method === 'turn/completed')).params)
+          .toMatchObject({ threadId: 't-' + String(pid) })
+        if (pid === oldPid) {
+          await until(() => !alive(Number(oldPid)), 12_000)
+          expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 1 })
+          bridge.send({ t: 'codex.send', msg: { id: 'continued', method: 'turn/start',
+            params: { threadId: 't-' + String(oldPid), input: [] } } })
+          expect(recvMsg(await bridge.take(f => recvMsg(f).id === 'continued')).result).toMatchObject({ pid: newPid })
+        }
+      }
+      await bridge.req('server.awaitIdle')
+      expect(await bridge.req('codex.status')).toMatchObject({ activeTurns: 0 })
+    } finally {
+      await bridge.req('server.shutdown').catch(() => {})
+      bridge.close()
+      await until(() => !alive(old.pid)).catch(() => { if (alive(old.pid)) process.kill(old.pid) })
+    }
+  }, 60_000)
+
   it.each(replaceCases)('ensure 版本不同时 $label', async ({ work, force }) => {
     const oldRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'qn-server-replace-'))
     const oldBundle = path.join(oldRoot, 'qn-server-old.cjs')
@@ -911,6 +1000,86 @@ describe('server 端到端（daemon + connect --stdio + codex 中继）', () => 
       fs.rmSync(oldRoot, { recursive: true, force: true })
     }
   }, 90_000)
+
+  it('translates on the daemon and restores the original over a second connection', async () => {
+    const dir = path.join(root, 'translate')
+    const started = spawnSync(process.execPath, [bundle, 'ensure', '--state-dir', dir], {
+      encoding: 'utf8', timeout: 15_000, windowsHide: true,
+    })
+    const info = JSON.parse(started.stdout) as { pid: number; token: string }
+    const a = new Bridge(bundle, dir)
+    const b = new Bridge(bundle, dir)
+    const calls: string[] = []
+    let completeTranslation!: () => void
+    const translationResponse = new Promise<void>(resolve => { completeTranslation = resolve })
+    const api = createServer(async (request, response) => {
+      let body = ''
+      for await (const piece of request) body += piece
+      calls.push(JSON.parse(body).messages[1].content)
+      await translationResponse
+      const content = calls.at(-1) === 'Done.' ? '已完成。' : 'Check the login page.'
+      response.end(JSON.stringify({ choices: [{ message: { content } }] }))
+    })
+    try {
+      await new Promise<void>(resolve => api.listen(0, '127.0.0.1', resolve))
+      const address = api.address()
+      if (!address || typeof address === 'string') throw new Error('Missing test address')
+      await a.hello(info.token)
+      await b.hello(info.token)
+      expect(await a.req('codex.open', { codexPath })).toMatchObject({ capabilities: { messageTranslation: true } })
+      await b.req('codex.open', { codexPath })
+      await b.req('codex.attach', { sinceSeq: 0 })
+      await a.req('codex.attach', { sinceSeq: 0 })
+      const threadId = 'translation-test'
+      const clientUserMessageId = 'aa65e642-dcdc-4482-bc1e-ab3e54acc74b'
+      const original = '检查登录页面。'
+      const apiKey = 'not-for-client-readback'
+      await a.req('translation.configure', { agent: 'codex', baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+        model: 'test', language: 'English', apiKey, enabled: true, translateReplies: true, replyMode: 'manual' })
+      expect(await b.req('translation.read', { threadId })).toMatchObject({ active: true, hasKey: true })
+      a.send({ t: 'codex.send', msg: { id: 78, method: 'turn/start', params: {
+        threadId, clientUserMessageId,
+        input: [{ type: 'text', text: original, text_elements: [] }],
+      } } })
+      const began = await b.take(f => recvMsg(f).method === OUTGOING_TRANSLATION_METHOD)
+      expect(recvMsg(began)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: expect.any(Number) } })
+      expect(b.all.some(f => recvMsg(f).method === 'item/completed')).toBe(false)
+      completeTranslation()
+      const finished = await b.take(f => recvMsg(f).method === OUTGOING_TRANSLATION_METHOD)
+      expect(recvMsg(finished)).toMatchObject({ params: { threadId, clientUserMessageId, startedAt: null,
+        translation: { text: 'Check the login page.', language: 'English', model: 'test' } } })
+      const frame = await b.take(f => recvMsg(f).method === 'item/completed')
+      expect(Number(frame.seq)).toBeGreaterThan(Number(finished.seq))
+      const item = { content: [{ type: 'text', text: 'Check the login page.' }], qingcodeTranslation: { original } }
+      expect(recvMsg(frame)).toMatchObject({ params: { item } })
+      b.send({ t: 'codex.send', msg: { id: 88, method: 'thread/turns/list', params: { threadId } } })
+      const answer = { id: 'answer', text: 'Done.' }
+      expect(recvMsg(await b.take(f => recvMsg(f).id === 88))).toMatchObject({ result: { data: [{ items: [item, answer] }] } })
+      expect(calls).toEqual([original])
+      const request = { threadId, turnId: 'translation-turn', itemId: answer.id, text: answer.text, agent: 'codex' }
+      expect(await b.req('translation.reply', request)).toMatchObject({ accepted: true })
+      for (const client of [a, b]) {
+        const translated = await client.take(f => {
+          const msg = recvMsg(f)
+          return msg.method === REPLY_TRANSLATION_METHOD && isRecord(msg.params) && msg.params.status === 'ready'
+        })
+        expect(recvMsg(translated)).toMatchObject({ params: { threadId, itemId: 'answer', translation: '已完成。' } })
+      }
+      await a.req('translation.reply', request)
+      expect(calls).toEqual([original, answer.text])
+      expect(JSON.stringify(b.all)).not.toContain(apiKey)
+      const log = fs.readFileSync(path.join(dir, 'run', 'daemon.log'), 'utf8')
+      expect(log).not.toContain(original)
+      expect(log).not.toContain(apiKey)
+    } finally {
+      completeTranslation()
+      api.close()
+      await a.req('server.shutdown').catch(() => undefined)
+      a.close()
+      b.close()
+      await until(() => !alive(info.pid), 5_000).catch(() => null)
+    }
+  }, 30000)
 
   it.each([false, true])('Codex 定时会话等待用户审批并保留记录（继续已有对话=%s）', async (continuing) => {
     const scheduledState = path.join(root, `schedule-state-${continuing}`)

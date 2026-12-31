@@ -71,8 +71,8 @@ export function createCodexTurns({ get, set }: CodexStore, {
       view: () => get().sessions[session.key]?.state.threads[threadId],
       slow: (stop?: () => void) => set(state => {
         const slowSends = { ...state.slowSends }
-        if (stop) slowSends[key] = stop
-        else delete slowSends[key]
+        if (stop) slowSends[key] = { clientId, stop }
+        else if (slowSends[key]?.clientId === clientId) delete slowSends[key]
         return { slowSends }
       }),
     }
@@ -80,7 +80,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
 
   async function startTurn(
     session: TargetSession, threadId: string, input: UserInput[], overrides: TurnOverrides, pendingUser: PendingUser,
-    onSubmit?: () => void, late?: (message: string) => void,
+    onSubmit?: () => void, late?: (message: string) => void, skipTranslation = false,
   ) {
     const quotaCheck = useRateLimits.getState().confirmExpiredQuota(session.targetId, session.agent)
     if (quotaCheck) await quotaCheck
@@ -132,11 +132,13 @@ export function createCodexTurns({ get, set }: CodexStore, {
           !live.threadsAwaitingResume.has(threadId) && currentMode() === mode && viewingThread(get(), chat) &&
           current?.status === 'idle' && current.items.some(item => item.id === clientUserMessageId && item.kind === 'user' && item.pending)
       }
+      const insert = pendingUser.sendMode === 'insert'
       const { turn, turnId } = await sendWithReceipt({ ...receipt, recoverUnsent }, () => access
         ? session.rpc.request('turn/start', {
-          threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId,
+          threadId, input: adaptedInput, ...overrides, ...access, clientUserMessageId, ...(insert && { qingcodeInsert: true }),
+          ...(skipTranslation && { qingcodeSkipTranslation: true }),
         })
-        : sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId))
+        : sendInput(session.rpc, threadId, adaptedInput, overrides, clientUserMessageId, skipTranslation, insert))
       if (get().sessions[session.key]?.rpc !== session.rpc) return turnId
       if (confirmed) {
         patchSession(session.key, (value) => ({
@@ -171,6 +173,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
     let unsubscribe = () => {}
     let timer: ReturnType<typeof setTimeout> | undefined
     let stopped = false
+    let interrupted = false
     const finished = new Promise<boolean>((resolve) => {
       unsubscribe = session.rpc.onNotification((note) => {
         if (mode === 'end' && note.method === 'thread/closed' && note.params.threadId === threadId) {
@@ -178,7 +181,8 @@ export function createCodexTurns({ get, set }: CodexStore, {
           resolve(true)
         }
         if (note.method === 'turn/completed' && note.params?.threadId === threadId && note.params.turn?.id === turnId) {
-          stopped = mode === 'end' || note.params.turn.status === 'completed' || note.params.turn.status === 'interrupted'
+          interrupted = note.params.turn.status === 'interrupted'
+          stopped = mode === 'end' || note.params.turn.status === 'completed' || interrupted
           resolve(stopped)
         }
       })
@@ -192,6 +196,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
         if (!stopped) throw err
       }
       if (!(await finished)) throw new Error(t('未确认当前一轮已停止，请检查对话后重试'))
+      return interrupted
     } finally {
       clearTimeout(timer)
       unsubscribe()

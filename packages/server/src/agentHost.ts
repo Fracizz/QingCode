@@ -1,8 +1,10 @@
+import { TranslationError } from './translation/provider'
+import type { TranslationCall } from './translation/history'
 import path from 'node:path'
 import type { WorktreeCheckpoints } from './workspace/git/checkpoints'
 import { randomUUID } from 'node:crypto'
 import type { NotificationSnapshot } from '@qn/protocol'
-import { AGENT_CAPABILITIES, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
+import { AGENT_CAPABILITIES, OUTGOING_TRANSLATION_METHOD, QUESTION_TRANSLATION_METHOD, isAgentKind, agentInteractionFields, classifyJsonRpc, FrameError, remoteAgentReply, type AgentReplayCursor, type AgentReplayPage, type BackgroundTaskSnapshot, type JsonRpcId, type ServerMessage } from '@qn/protocol'
 import { isRecord } from './agentV2'
 import { directAgentRequest, DIRECT_AGENT_FORBIDDEN } from './direct/agentPolicy'
 import { IdMapper, type ForwardedRequest } from './idMapper'
@@ -13,7 +15,27 @@ import { ThreadUsage } from './threadUsage'
 import { TurnTiming } from './turnTiming'
 import { markUnfinishedHistory, type UnfinishedTurn } from './unfinishedTurns'
 
+// Shared across both versions of one agent. The daemon remains the only writer.
+export class AgentStream {
+  readonly instance = randomUUID()
+  readonly submissions = new Map<string, { requestId: string; expires: number }>()
+  readonly pending = new Set<PendingRequests>()
+  readonly stores = new Map<string, unknown>()
+  usage?: ThreadUsage
+
+  requests() {
+    return [...this.pending].flatMap((requests) => requests.snapshot()).sort((a, b) => a.seq - b.seq)
+  }
+}
+
 export interface AgentHostHub {
+  sendModes?: import('./sendModeHistory').SendModeHistory
+  translation?: import('./translation/service').TranslationService
+  stream?: AgentStream
+  namespace?: string
+  claim?(threadId: string): void
+  loaded?(threadId: string): void
+  listStatus?(data: unknown[]): unknown[]
   checkpoints?: Pick<WorktreeCheckpoints, 'prepare'> & Partial<Pick<WorktreeCheckpoints, 'reserveRewind'>>
   replay?: ReplayBuffer
   send(clientId: number, msg: ServerMessage): void
@@ -51,6 +73,11 @@ export interface AgentOpenOptions {
 export interface AgentHost {
   readonly lastSeq: number
   readonly activeTurns: number
+  readonly hasOutstandingRequests?: boolean
+  shutdownForUpgrade?(): Promise<void>
+  releaseThread?(id: string): boolean | Promise<boolean>
+  readonly hasPrivateSessions?: boolean
+  readonly hasUnsavedSessions?: boolean
   busyInWorkspace?(matches: (cwd?: string) => boolean): boolean
   readonly hasPendingTurns?: boolean
   /** 已经在等待下一轮的进程内任务，空闲退出和自动升级须等它结束。 */
@@ -132,6 +159,7 @@ export const OVERSIZE_RESPONSE = {
   data: 'response_too_large',
 }
 const REPLAY_PAGE_BYTES = 512 * 1024
+const HISTORY_PREVIEW_BYTES = 64 * 1024
 
 /**
  * 一个 agent 独占一套 id 映射 / 回放缓冲 / 未决请求 / turn 计数。
@@ -142,10 +170,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   private closed = false
   private readonly ids = new IdMapper()
   // 只保留短期标识，不缓存正文、附件或跨连接复用旧轮次状态。断开客户端时仍须挡住同一次重投。
-  private readonly submissions = new Map<string, { requestId: string; expires: number }>()
+  private readonly stream: AgentStream
+  private readonly originalIds = new Map<JsonRpcId, JsonRpcId>()
+  private get submissions() { return this.stream.submissions }
   private readonly buffer: ReplayBuffer
   private readonly pending = new PendingRequests()
-  private readonly instance = randomUUID()
+  private get instance() { return this.stream.instance }
   private readonly runningThreads = new Set<string>()
   private readonly completedSeq = new Map<string, number>()
   protected readonly turnTiming: TurnTiming
@@ -161,7 +191,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.turnTiming = new TurnTiming(eventName, isAgentKind(eventName) && AGENT_CAPABILITIES[eventName].tokenSpeed
       ? (note) => this.emit(note) : undefined)
     this.buffer = hub.replay ?? new ReplayBuffer()
-    this.threadUsage = new ThreadUsage({ stateDir: usageStateDir, agent: eventName, log: (message) => hub.log(message) })
+    this.stream = hub.stream ?? new AgentStream()
+    this.stream.pending.add(this.pending)
+    this.threadUsage = this.stream.usage ??= new ThreadUsage({ stateDir: usageStateDir, agent: eventName, log: (message) => hub.log(message) })
   }
 
   get lastSeq(): number {
@@ -170,6 +202,20 @@ export abstract class JsonRpcAgentHost implements AgentHost {
 
   get activeTurns(): number {
     return this.turns
+  }
+
+  get hasOutstandingRequests(): boolean {
+    return this.hasPendingActivity
+  }
+
+  protected sharedStore<T>(name: string, create: () => T): T {
+    if (!this.stream.stores.has(name)) this.stream.stores.set(name, create())
+    return this.stream.stores.get(name) as T
+  }
+
+  protected canReleaseThread(id: string) {
+    return !this.ids.size && !this.runningThreads.has(id) && !this.pending.snapshot().some(({ msg }) =>
+      !isRecord(msg.params) || !msg.params.threadId || msg.params.threadId === id)
   }
 
   protected get hasPendingActivity(): boolean {
@@ -216,7 +262,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       sent.add(entry.seq)
       this.hub.send(clientId, { t: 'codex.recv', seq: entry.seq, msg: entry.msg })
     }
-    for (const request of this.pending.snapshot()) {
+    for (const request of this.stream.requests()) {
       if (sent.has(request.seq)) continue
       this.hub.send(clientId, { t: 'codex.recv', seq: request.seq, msg: request.msg })
     }
@@ -224,7 +270,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   pendingInteractionIds(): JsonRpcId[] | undefined {
-    const ids = this.pending.snapshot().flatMap(({ id, msg }) =>
+    const ids = this.stream.requests().flatMap(({ id, msg }) =>
       typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [id] : [])
     // 留出帧空间。请求编号过大时省略整份快照，避免把省略的请求误当成已处理。
     return Buffer.byteLength(JSON.stringify(ids)) <= 64 * 1024 ? ids : undefined
@@ -234,7 +280,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     return {
       instance: this.instance, through: this.lastSeq,
       running: [...this.runningThreads], completed: [...this.completedSeq.values()],
-      requests: this.pending.snapshot().flatMap(({ msg, seq }) =>
+      requests: this.stream.requests().flatMap(({ msg, seq }) =>
         typeof msg.method === 'string' && agentInteractionFields(msg.method) ? [seq] : []),
     }
   }
@@ -251,7 +297,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     const included = new Set(page.messages.map(({ seq }) => seq))
     let bytes = page.bytes
     let after = approvalsAfter ?? 0
-    for (const { seq, msg } of this.pending.snapshot()) {
+    for (const { seq, msg } of this.stream.requests()) {
       if (seq <= after || seq > lastSeq || included.has(seq)) continue
       const size = Buffer.byteLength(JSON.stringify(msg)) + 64
       if (page.messages.length && bytes + size > budget) return {
@@ -275,7 +321,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (kind === 'request') {
       const originalId = msg.id as JsonRpcId
       const method = msg.method as string
-      const outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
+      let outgoing = direct ? directAgentRequest(this.eventName, method, msg) : msg
       if (!outgoing) {
         this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: DIRECT_AGENT_FORBIDDEN } })
         return
@@ -297,11 +343,30 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         })
         return
       }
+      const historyPreview = method === 'qingcode/history/preview'
+      if (historyPreview && isAgentKind(this.eventName) && AGENT_CAPABILITIES[this.eventName].historyPreview === 'turnSummary') {
+        const threadId = isRecord(outgoing.params) ? outgoing.params.threadId : undefined
+        if (typeof threadId !== 'string' || !threadId) {
+          this.hub.send(clientId, { t: 'codex.recv', seq: null, msg: { id: originalId, error: { code: -32602, message: 'Invalid thread ID' } } })
+          return
+        }
+        outgoing = { method: 'thread/turns/list', params: { threadId, limit: 1, cursor: null, sortDirection: 'desc', itemsView: 'summary' } }
+      }
+      let insert = false
+      let skipTranslation = false
+      // Keep QingCode delivery and translation metadata out of the native request.
+      if (method === 'turn/start' && isRecord(outgoing.params) && ('qingcodeSkipTranslation' in outgoing.params || 'qingcodeInsert' in outgoing.params)) {
+        const { qingcodeSkipTranslation, qingcodeInsert, ...params } = outgoing.params
+        insert = qingcodeInsert === true
+        skipTranslation = qingcodeSkipTranslation === true
+        outgoing = { ...outgoing, params }
+      }
       const params = isRecord(outgoing.params) ? outgoing.params : undefined
       const threadId = params?.threadId
       // 仅读取会话路径的请求也会传 includeTurns: false，不能借此在非 SDK 模式下读取正文。
       const metadata = (method === 'thread/resume' && params?.excludeTurns === true) ||
         (method === 'thread/read' && params?.includeTurns === false && params.qingcodeStoragePathOnly !== true)
+      if (method === 'thread/name/set' && typeof threadId === 'string') this.hub.translation?.manualTitle(this.eventName, threadId)
       const userId = params?.clientUserMessageId
       const submissionKey = method === 'turn/start' && typeof threadId === 'string' && threadId.length <= 512 &&
         typeof userId === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(userId)
@@ -312,10 +377,23 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         } } })
         return
       }
+      if ((method === 'turn/start' || method === 'turn/steer') && typeof threadId === 'string' && typeof userId === 'string') {
+        this.hub.sendModes?.track(this.eventName, threadId, userId, insert,
+          this.eventName === 'codex' && method === 'turn/steer' && typeof params?.expectedTurnId === 'string' ? params.expectedTurnId : undefined)
+      }
+      const translation: TranslationCall | undefined = (this.hub.translation || this.hub.sendModes) &&
+        (method.startsWith('thread/') || method === 'turn/start' || method === 'turn/steer')
+        ? { method, threadId: typeof threadId === 'string' ? threadId : '',
+          id: typeof userId === 'string' ? userId : undefined, ephemeral: params?.ephemeral === true,
+          lastTurnId: typeof params?.lastTurnId === 'string' ? params.lastTurnId : undefined } : undefined
       const daemonId = this.ids.allocate(clientId, originalId, {
+        translation,
+        threadList: method === 'thread/list',
+        claimsThread: method === 'thread/start' || method === 'thread/fork' || method === 'thread/resume',
         submissionKey,
         remoteMethod: direct ? method : undefined,
-        historyThreadId: method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
+        historyThreadId: outgoing.method === 'thread/turns/list' && typeof threadId === 'string' ? threadId : undefined,
+        historyPreview,
         firstPage: metadata && historyPageSize && typeof threadId === 'string' && threadId.trim()
           ? { threadId, limit: historyPageSize, bytes: historyPageBytes } : undefined,
         historyPage: historyPage(outgoing, historyPageBytes),
@@ -325,7 +403,30 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         this.submissions.set(submissionKey, { requestId: daemonId, expires: Date.now() + 120_000 })
         if (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value!)
       }
-      this.sendToAgent({ ...outgoing, id: daemonId })
+      if (typeof threadId === 'string' && (method === 'thread/resume' || method === 'turn/start')) this.hub.claim?.(threadId)
+      const prepared = clientId >= 0 && translation && params && (method === 'turn/start' || method === 'turn/steer')
+        ? this.hub.translation?.prepare(this.eventName, translation, params, skipTranslation, (startedAt, result) => {
+          this.emit({ method: OUTGOING_TRANSLATION_METHOD, params: {
+            threadId: translation.threadId, clientUserMessageId: translation.id, startedAt,
+            ...(result && !this.closed && this.ids.has(daemonId) && { translation: result }),
+          } })
+        }) : undefined
+      if (prepared) {
+        const release = () => {
+          if (submissionKey && this.submissions.get(submissionKey)?.requestId === daemonId) this.submissions.delete(submissionKey)
+        }
+        void prepared.then(input => {
+          // A detached client has lost its submit intent. Do not start a new turn in the background.
+          if (this.closed || !this.ids.has(daemonId)) return release()
+          this.sendToAgent({ ...outgoing, params: input, id: daemonId })
+        }).catch(error => {
+          release()
+          if (this.closed || !this.ids.has(daemonId)) return
+          const detail = error instanceof TranslationError ? error.message : '请检查节点翻译配置和存储'
+          this.emit({ id: daemonId, error: { code: -32000,
+            message: `翻译失败，未发送。${detail}`, data: { code: 'translation_failed' } } })
+        })
+      } else this.sendToAgent({ ...outgoing, id: daemonId })
       return
     }
     if (this.closed) return
@@ -347,7 +448,9 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (guard !== undefined && (!isRecord(guard) || guard.instance !== this.instance ||
       !Number.isSafeInteger(guard.seq) || this.pending.get(id)?.seq !== guard.seq)) return
     if (!this.pending.resolve(id)) return
-    this.sendToAgent(guard === undefined ? msg : { id, result: msg.result })
+    const original = this.originalIds.get(id) ?? id
+    this.originalIds.delete(id)
+    this.sendToAgent(guard === undefined ? { ...msg, id: original } : { id: original, result: msg.result })
   }
 
   detach(clientId: number): void {
@@ -360,10 +463,12 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.runningThreads.clear()
     this.completedSeq.clear()
     this.pending.clear()
+    this.originalIds.clear()
     this.ids.clear()
-    this.submissions.clear()
+    this.stream.pending.delete(this.pending)
+    if (!this.stream.pending.size) this.submissions.clear()
     this.turnTiming.clear()
-    this.threadUsage.clear()
+    if (!this.stream.pending.size) this.threadUsage.clear()
     this.closeAgent()
   }
 
@@ -371,9 +476,10 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     if (!this.closed) {
       this.emitExit({ code: null, signal: null }, true, accountChanged)
       this.closed = true
+      this.stream.pending.delete(this.pending)
       // 客户端保留回放游标，下一实例继续使用同一套递增序号。
       this.clearReplay()
-      this.threadUsage.clear()
+      if (!this.stream.pending.size) this.threadUsage.clear()
     }
     return this.stopAgentForRestart()
   }
@@ -390,15 +496,34 @@ export abstract class JsonRpcAgentHost implements AgentHost {
       const forwarded = this.ids.take(msg.id)
       if (!forwarded) return
       // 明确拒绝后允许原队列项重试。过期请求的回包不能释放新请求的标识。
+      if (forwarded.claimsThread && isRecord(msg.result) && isRecord(msg.result.thread) && typeof msg.result.thread.id === 'string') {
+        this.hub.claim?.(msg.result.thread.id)
+        this.hub.loaded?.(msg.result.thread.id)
+      }
+      if (forwarded.threadList && this.hub.listStatus && isRecord(msg.result) && Array.isArray(msg.result.data)) {
+        msg = { ...msg, result: { ...msg.result, data: this.hub.listStatus(msg.result.data) } }
+      }
       const key = forwarded.submissionKey
       if (key && msg.error && this.submissions.get(key)?.requestId === forwarded.daemonId) this.submissions.delete(key)
       const result = this.decorateHistory(
         this.threadUsage.history(this.turnTiming.history(this.markLostTurn(msg.result, forwarded.historyThreadId), forwarded.historyThreadId)),
         forwarded.historyThreadId,
       )
+      const call = forwarded.translation ?? (forwarded.historyThreadId
+        ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
+      if (call && !msg.error) {
+        this.hub.sendModes?.response(this.eventName, call, result)
+        try { this.hub.translation?.response(this.eventName, call, result, note => queueMicrotask(() => this.emit(note))) }
+        catch { this.hub.log('Translation history could not be loaded', 'warn') }
+      }
       const response = remoteAgentReply(forwarded.remoteMethod, {
         ...msg, id: forwarded.originalId, ...(result === msg.result ? {} : { result }),
       })
+      // Even a one-turn Codex summary can contain full image data. The regular page is already in flight.
+      if (forwarded.historyPreview && Buffer.byteLength(JSON.stringify(response)) > HISTORY_PREVIEW_BYTES) {
+        this.hub.send(forwarded.clientId, { t: 'codex.recv', seq: null, msg: { id: forwarded.originalId, error: OVERSIZE_RESPONSE } })
+        return
+      }
       if (forwarded.firstPage && this.requestFirstPage(forwarded, response)) return
       if (this.shrinkHistoryPage(forwarded, response)) return
       const { clientId, metadata } = forwarded
@@ -419,15 +544,56 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     }
 
     if (kind === 'notification') {
+      if (msg.method === 'item/started' || msg.method === 'item/completed' ||
+        msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' || msg.method === 'thread/deleted' ||
+        msg.method === 'thread/name/updated') {
+        this.hub.sendModes?.notification(this.eventName, msg)
+        try { this.hub.translation?.notification(this.eventName, msg, note => queueMicrotask(() => this.emit(note))) }
+        catch { this.hub.log('Translation history could not be updated', 'warn') }
+      }
       msg = this.turnTiming.notification(msg)
       this.threadUsage.notification(msg)
     } else if (kind === 'request' && isRecord(msg.params)) {
       // 暂停可产生最后一份测速通知，先发完再为审批分配序号。
       this.turnTiming.meter(msg.params)?.pause()
     }
+    const params = isRecord(msg.params) ? msg.params : undefined
+    if (msg.method === 'thread/started' && isRecord(params?.thread) && typeof params.thread.id === 'string') {
+      this.hub.claim?.(params.thread.id)
+    }
+    if ((msg.method === 'turn/started' || msg.method === 'thread/goal/updated' || kind === 'request') && typeof params?.threadId === 'string') this.hub.claim?.(params.threadId)
+    // Both providers may independently allocate request #1. Keep the native id
+    // private until the winning client reply is sent to that provider.
+    if (this.hub.namespace) {
+      const publicId = (id: JsonRpcId) => this.hub.namespace + JSON.stringify(id)
+      if (kind === 'request') {
+        const native = msg.id as JsonRpcId
+        const id = publicId(native)
+        this.originalIds.set(id, native)
+        msg = { ...msg, id }
+      } else if (msg.method === 'serverRequest/resolved' && params) {
+        const key = params.requestId === undefined ? 'id' : 'requestId'
+        const native = params[key]
+        if (typeof native === 'string' || typeof native === 'number') {
+          const id = publicId(native)
+          this.originalIds.delete(id)
+          msg = { ...msg, params: { ...params, [key]: id } }
+        }
+      }
+    }
     const seq = this.buffer.push(msg).seq
     if (kind === 'request') {
-      this.pending.add(msg.id as JsonRpcId, msg, seq)
+      const requestId = msg.id as JsonRpcId
+      this.pending.add(requestId, msg, seq)
+      if (params) this.hub.translation?.questionRequest(this.eventName, msg, translation => {
+        const pending = this.pending.get(requestId)
+        if (!translation.length || pending?.seq !== seq) return
+        // Keep the translated display fields on the pending snapshot for clients that missed the broadcast.
+        pending.msg = { ...msg, params: { ...params, qingcodeQuestionTranslation: translation } }
+        this.emit({ method: QUESTION_TRANSLATION_METHOD, params: {
+          threadId: params.threadId, itemId: params.itemId, requestId, translation,
+        } })
+      })
     }
     this.trackTurn(msg)
     if (
@@ -504,6 +670,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
     this.runningThreads.clear()
     this.completedSeq.clear()
     this.pending.clear()
+    this.originalIds.clear()
     this.turnTiming.clearRunning()
     for (const forwarded of this.ids.clear()) {
       this.hub.send(forwarded.clientId, {
@@ -528,7 +695,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
   }
 
   protected clearReplay(): void {
-    this.buffer.clear()
+    if (this.stream.pending.size < 2) this.buffer.clear()
     this.turnTiming.clear()
   }
 

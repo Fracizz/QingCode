@@ -1434,7 +1434,7 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
     expect(row('codex:a').getAttribute('aria-current')).toBe('true')
     expect(row('claude:b').getAttribute('aria-current')).toBeNull()
 
-    // 同名占位行使用终端短码区分，切换到占位行不会同时选中底层聊天。
+    // Same-title placeholders display the same label while keeping selection tied to the active terminal.
     await act(() => {
       useTerminalDock.setState({ openScopes: new Set([conversationScope]) })
       useTerminalDock.getState().remember(conversationScope, { activeId: 't2' })
@@ -1443,8 +1443,8 @@ it('最大化 Agent 终端时高亮可见会话，收起时恢复普通对话', 
         { termId: 't2', kind: 'claude', cwd, windows: false, startedAt: 2 },
       ] } })
     })
-    expect(host.querySelector('[data-term-row="t2"] button')?.textContent).toBe('新对话#t2')
-    expect(host.querySelector('[data-term-row="t3"] button')?.textContent).toBe('新对话#t3')
+    expect(host.querySelector('[data-term-row="t2"] button')?.textContent).toBe('新对话')
+    expect(host.querySelector('[data-term-row="t3"] button')?.textContent).toBe('新对话')
     expect(host.querySelectorAll('button[aria-current="true"]')).toHaveLength(1)
     expect(row('codex:a').getAttribute('aria-current')).toBeNull()
     await act(() => {

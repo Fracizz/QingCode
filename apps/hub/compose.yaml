@@ -11,6 +11,8 @@ services:
       - ${HUB_HOST:?Set HUB_HOST to the public IP}
       - -listen
       - :16003
+      - -web-device
+      - ${HUB_WEB_DEVICE:-}
       - -data
       - /data
     ports:

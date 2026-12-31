@@ -1,4 +1,7 @@
 import {
+  accountSignedOut,
+  staleCodexAccount,
+  clearOpenCodeGoQuota,
   ACCOUNT_USAGE_MIN_INTERVAL_MS,
   applyRateLimitsUpdate,
   cachedQuotaReadAt,
@@ -19,6 +22,7 @@ import {
   QuotaRefreshPolicy,
   requestClaudeRateLimits,
   t,
+  type AgentKind,
   type AccountSummary,
   type AccountUsage,
   type ClaudeRateLimitSnapshot,
@@ -86,7 +90,7 @@ export function quotaReadAt(state: AppState, targetId: string, agent: 'codex' | 
   return (agent === 'codex' ? state.rateLimits[targetId]?.updatedAt : state.claudeRateLimits[targetId]?.observedAt) ?? null
 }
 
-export function piQuotaProvider(s: AppState, targetId: string) {
+export function piAccountModel(s: AppState, targetId: string) {
   const key = sessionKey(targetId, 'pi')
   const models = s.models[key]?.models ?? []
   const selected = s.selectedAgent === 'pi' && s.selectedTargetId === targetId
@@ -95,10 +99,15 @@ export function piQuotaProvider(s: AppState, targetId: string) {
   const draft = selected && s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined
   const prefs = prefsFor(s.modelPrefs, 'pi', key, threadId, models, thread?.lastTurnConfig ?? thread?.savedConfig)
   const model = draft?.prefs?.model ?? draft?.preset?.model ?? prefs.model ?? resolveSelection(models, prefs).model?.model
-  return openCodeGoProvider(model)
+  return model
+}
+
+export function piQuotaProvider(s: AppState, targetId: string) {
+  return openCodeGoProvider(piAccountModel(s, targetId))
 }
 
 export type QuotaActions = {
+  clearAccount: (targetId: string, agent: AgentKind, provider?: string) => void
   refreshPiQuota: (targetId: string) => Promise<void>
   refreshRateLimits: (targetId: string, reason?: QuotaRefreshReason) => Promise<void>
   refreshClaudeRateLimits: (targetId: string, reason?: ClaudeQuotaRefreshReason) => Promise<boolean>
@@ -187,6 +196,7 @@ export function createMobileQuota({
     const record = isRecord(msg) ? msg : null
     if (!record) return
     if (record.method === 'account/rateLimits/updated') {
+      if (staleCodexAccount(get().sessions[sessionKey(targetId, 'codex')]?.rpc)) return
       const current = get().rateLimits[targetId]?.snapshot ?? null
       const snapshot = applyRateLimitsUpdate(current, msg)
       if (snapshot === current) return
@@ -275,6 +285,17 @@ export function createMobileQuota({
   }
 
   const actions: QuotaActions = {
+    clearAccount: (targetId, agent, provider) => {
+      if (agent === 'codex') clearCodexQuota(targetId, true)
+      if (agent === 'claude') {
+        clearClaudeQuota(targetId)
+        remember(targetId, 'claude', null)
+      }
+      if (agent === 'pi') {
+        const rpc = get().sessions[sessionKey(targetId, agent)]?.rpc
+        if (rpc) clearOpenCodeGoQuota(rpc, provider)
+      }
+    },
     refreshPiQuota: async (targetId) => {
       const state = get()
       const session = state.sessions[sessionKey(targetId, 'pi')]
@@ -289,7 +310,7 @@ export function createMobileQuota({
       const { sessions, eventsConnected } = get()
       const session = sessions[sessionKey(targetId, 'codex')]
       if (!eventsConnected || !session?.opened || session.linkInterrupted
-        || !quotaRefreshPolicy.begin(session.key, 'codex', reason, !inBackground())) return
+        || staleCodexAccount(session.rpc) || !quotaRefreshPolicy.begin(session.key, 'codex', reason, !inBackground())) return
       const epoch = desktopEpoch()
       const previous = get().rateLimits[targetId]?.snapshot
       const isCurrent = () => epoch === desktopEpoch() && rateRefresh.get(targetId) === task && get().sessions[session.key]?.rpc === session.rpc
@@ -299,11 +320,15 @@ export function createMobileQuota({
           // 账号读取失败不应挡住额度显示，两个请求彼此独立。
           const [limits, account] = await Promise.allSettled([
             session.rpc.request('account/rateLimits/read', {}),
-            session.rpc.request('account/read', {}),
+            session.rpc.request('account/read', { refreshToken: false }),
           ])
           if (!isCurrent()) return
           const unchanged = (get().rateLimits[targetId]?.snapshot ?? null) === (previous ?? null)
           const snapshot = limits.status === 'fulfilled' && unchanged ? pickSnapshot(limits.value) : null
+          if (account.status === 'fulfilled' && accountSignedOut(account.value)) {
+            clearCodexQuota(targetId, true)
+            return
+          }
           const accountInfo = account.status === 'fulfilled' ? pickAccount(account.value) : null
           const changes: Partial<RateLimitEntry> = {
             loading: false,
@@ -334,7 +359,7 @@ export function createMobileQuota({
       const session = sessions[sessionKey(targetId, 'codex')]
       // 不为读用量单独启动 Codex（Agent 适配规范 R9），未打开时保持现状。
       if (!eventsConnected || !session?.opened || session.linkInterrupted
-        || !quotaRefreshPolicy.allows(session.key, 'codex', reason, !inBackground())) return
+        || staleCodexAccount(session.rpc) || !quotaRefreshPolicy.allows(session.key, 'codex', reason, !inBackground())) return
       const startedAt = Date.now()
       if (busy && startedAt - busy.startedAt < ACCOUNT_USAGE_MIN_INTERVAL_MS) return
       const epoch = desktopEpoch()
@@ -361,7 +386,7 @@ export function createMobileQuota({
 
     consumeResetCredit: async (targetId, creditId) => {
       const session = get().sessions[sessionKey(targetId, 'codex')]
-      if (!session?.opened || !get().eventsConnected || get().rateLimits[targetId]?.resetting) return
+      if (!session?.opened || staleCodexAccount(session.rpc) || !get().eventsConnected || get().rateLimits[targetId]?.resetting) return
       const epoch = desktopEpoch()
       patchRate(targetId, { resetting: true, resetNotice: null })
       // 幂等键按电脑和目标区分，切换电脑后不串用。

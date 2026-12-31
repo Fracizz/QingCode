@@ -1,4 +1,5 @@
-import { ASYNC_QUESTION_REPLY_END, ASYNC_QUESTION_REPLY_START, asyncQuestionId, parseAsyncQuestionReply, type AnsweredQuestion } from '../../protocol/src/asyncQuestions'
+import { asyncQuestionId, encodeAsyncQuestionReply, parseAsyncQuestionReply, type AnsweredQuestion } from '../../protocol/src/asyncQuestions'
+import type { OutgoingMessageTranslation } from '../../protocol/src/translation'
 import { parseUserInputQuestions, type UserInputQuestion } from './userInput'
 import type { ApprovalView, ItemView } from './conversationState'
 
@@ -39,7 +40,7 @@ export function asyncQuestionReply(questions: readonly UserInputQuestion[], answ
   }
   if (!replies.length) return ''
   if (replies.some(({ questionItemId }) => encoder.encode(questionItemId).length > FIELD_BYTES)) return formatAsyncQuestionReplies(replies)
-  return `${ASYNC_QUESTION_REPLY_START}\n${JSON.stringify(replies)}\n${ASYNC_QUESTION_REPLY_END}`
+  return encodeAsyncQuestionReply(replies)
 }
 
 export function formatAsyncQuestionReplies(replies: readonly AnsweredQuestion[]): string {
@@ -49,6 +50,13 @@ export function formatAsyncQuestionReplies(replies: readonly AnsweredQuestion[])
 export function displayAsyncQuestionReply(text: string): string {
   const replies = parseAsyncQuestionReply(text)
   return replies ? formatAsyncQuestionReplies(replies) : text
+}
+
+export function displayOutgoingTranslation(translation: OutgoingMessageTranslation) {
+  const answeredQuestions = parseAsyncQuestionReply(translation.text)
+  return answeredQuestions
+    ? { ...translation, text: formatAsyncQuestionReplies(answeredQuestions), answeredQuestions }
+    : translation
 }
 
 /** accepted 是 pending 中 Agent 已受理的部分，dismissed 是用户关闭的题。 */
@@ -115,6 +123,7 @@ export function chatQuestions(
       const target = questions.every(({ id }) => accepted.has(id)) ? settling : groups
       target.push({
         key: JSON.stringify(['message', item.id]), itemId: item.id, questions, submitting,
+        questionTranslation: item.questionTranslation,
         ...(kept.length ? { retained: {
           queueIds: kept.map(({ id }) => id),
           answers: Object.fromEntries(kept.flatMap(({ replies }) => replies.map(({ questionItemId, answer }) => [questionItemId, answer]))),
@@ -131,6 +140,7 @@ export type QuestionGroup = {
   request?: ApprovalView
   itemId?: string
   questions: UserInputQuestion[]
+  questionTranslation?: Extract<ItemView, { kind: 'agent' }>['questionTranslation']
   submitting?: boolean
   /** 答案停在暂停的队列里，可以修改后重新提交，替换原排队项。 */
   retained?: { queueIds: QueuedAnswer['id'][]; answers: Record<string, string> }

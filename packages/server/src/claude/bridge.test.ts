@@ -8,11 +8,13 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
+import { SendModeHistory } from '../sendModeHistory'
 import { AgentHostError, type AgentHostHub } from '../agentHost'
 import { AsyncQueue, ClaudeBridge, type ClaudeBridgeOptions, type ClaudeDeps, type QueryLike } from './bridge'
 import type { Json } from '../agentV2'
 import { ProjectExtraDirs } from '../projectDirs'
 import { UnfinishedTurns } from '../unfinishedTurns'
+import { ClaudeHistoryCutStore } from './historyCut'
 import type { ClaudeAgentsSkills } from './agentsSkills'
 
 const mockSdk = vi.hoisted(() => ({ query: vi.fn<ClaudeDeps['query']>() }))
@@ -334,6 +336,7 @@ function harness(options: {
   const events: Harness['events'] = []
   const queries: FakeQuery[] = []
   const hub: AgentHostHub = {
+    sendModes: options.stateDir ? new SendModeHistory(options.stateDir, vi.fn()) : undefined,
     send: (clientId, msg) => sent.push({ clientId, msg }),
     broadcastRecv: (seq, msg) => recv.push({ seq, msg }),
     broadcastEvt: (name, payload) => events.push({ name, payload }),
@@ -443,6 +446,39 @@ it('Claude 存储路径优先使用会话 Hook，重启后仍能定位文件名�
   } finally {
     h.bridge.shutdown()
     restarted.bridge.shutdown()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('previews the last main Claude reply without reading the entire SDK session or crossing a rollback', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'qn-claude-preview-'))
+  const sessionId = '00000000-0000-4000-8000-0000000000aa'
+  const project = path.join(root, 'projects', '-work')
+  const file = path.join(project, sessionId + '.jsonl')
+  const messages = vi.fn(async () => [])
+  const h = harness({ stateDir: root, listSessions: async () => [{ sessionId, cwd: '/work', summary: 'Test' }], getSessionMessages: messages })
+  const reply = { sessionId, type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn',
+    content: [{ type: 'thinking', thinking: 'hidden' }, { type: 'text', text: 'Saved answer' }] } }
+  const preview = async (id: string, text: string) => {
+    writeFileSync(file, text)
+    request(h, id, 'qingcode/history/preview', { threadId: sessionId })
+    return (await response(h, id)).result
+  }
+  try {
+    mkdirSync(project, { recursive: true })
+    await h.bridge.open({ claudeConfigDir: root })
+    request(h, 'list', 'thread/list', {})
+    await response(h, 'list')
+    const text = JSON.stringify(reply)
+    expect(await preview('ok', text)).toMatchObject({ data: [{ items: [{ text: 'Saved answer' }] }] })
+    expect(await preview('partial', text + '\n{')).toEqual({ data: [] })
+    expect(await preview('side', JSON.stringify({ ...reply, isSidechain: true }))).toEqual({ data: [] })
+    new ClaudeHistoryCutStore(root).write(sessionId, root, { beforeId: 'later', keepThroughId: 'earlier' })
+    expect(await preview('cut', text)).toEqual({ data: [] })
+    expect(messages).not.toHaveBeenCalled()
+    expect(h.queries).toHaveLength(0)
+  } finally {
+    h.bridge.shutdown()
     rmSync(root, { recursive: true, force: true })
   }
 })
@@ -778,7 +814,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
     const notifications = (method: string) => h.recv.filter(({ msg }) => msg.method === method).map(({ msg }) => msg.params as Json)
     try {
       await h.bridge.open({})
-      request(h, 'start-steer-test', 'turn/start', { threadId, input: input('开始'), clientUserMessageId: first })
+      request(h, 'start-steer-test', 'turn/start', { threadId, input: input('开始'), clientUserMessageId: first, qingcodeInsert: true })
       const turnId = ((await response(h, 'start-steer-test')).result as { turn: { id: string } }).turn.id
       const query = h.queries[0]!
       expect(query.options?.extraArgs).toMatchObject({ 'replay-user-messages': null })
@@ -838,7 +874,7 @@ describe('ClaudeBridge 端到端（假 query 工厂）', () => {
       await restarted.bridge.open({})
       request(restarted, 'steer-history', 'thread/read', { threadId })
       expect((await response(restarted, 'steer-history')).result).toMatchObject({ thread: { turns: [
-        { items: [{ id: first }, { id: same, steering: 'currentTurn' }] },
+        { items: [{ id: first, sendMode: 'insert' }, { id: same, steering: 'currentTurn' }] },
         { items: [{ id: next, steering: 'nextTurn' }] },
       ] } })
     } finally {

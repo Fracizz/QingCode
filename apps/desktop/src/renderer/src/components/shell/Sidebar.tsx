@@ -40,6 +40,7 @@ import { useSidebarSort } from './useSidebarSort'
 import { startConversation } from '../../features/terminal/agentConversation'
 import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDockExpanded } from '../../features/terminal/dockState'
+import { HubMenu } from '../../web/HubMenu'
 import { isWebWorkbench } from '../../lib/webWorkbench'
 
 const COLLAPSED_KEY = 'qn-sidebar-collapsed-targets'
@@ -459,6 +460,7 @@ export function Sidebar({
         <LegacyBanner />
       </div>
 
+      {window.qn?.web?.hubDeviceId && <HubMenu id={window.qn.web.hubDeviceId} name={window.qn.web.desktopName} />}
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
           {!isWebWorkbench() && <IconButton label={t('远程访问')} size="sm" onClick={onMobile}>

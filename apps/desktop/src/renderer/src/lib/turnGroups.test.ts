@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { includeWorkSummary, interruptedErrorTitle, UNFINISHED_TURN_MESSAGE, type ItemView, type ThreadView, type TurnMeta } from '@qn/codex-client'
-import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, hasPendingSubmission, isGroupRunning, needsTurnProgress, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
+import { formatDuration, formatStoppedDuration, groupFlow, groupTurns, isGroupRunning, needsTurnProgress, showsRunningCommand, streamingReplyId, summarizeTools, turnTimeline } from './turnGroups'
 
 const user = (id: string) => ({ kind: 'user', id, text: 'hi' }) as unknown as ItemView
 const agent = (id: string) => ({ kind: 'agent', id, text: 'ok', streaming: false }) as unknown as ItemView
@@ -10,21 +10,6 @@ const file = (id: string, n = 1) =>
   ({ kind: 'fileChange', id, status: 'completed', changes: Array.from({ length: n }, (_, i) => ({ path: `f${i}`, kind: 'update' })) }) as unknown as ItemView
 const think = (id: string, streaming = false, summary = '分析问题'): ItemView =>
   ({ kind: 'reasoning', id, summary, streaming })
-
-describe('hasPendingSubmission', () => {
-  const pendingUser: ItemView = { kind: 'user', id: 'new-user', text: '新问题', pending: true }
-
-  it('提交时立即显示占位，上一轮回复不影响新一轮', () => {
-    const items = [user('u'), agent('old-reply'), pendingUser]
-    expect(hasPendingSubmission(items, true)).toBe(true)
-    expect(hasPendingSubmission(items, false)).toBe(false)
-  })
-
-  it('已有实际回显时结束本地提交占位', () => {
-    expect(hasPendingSubmission([user('u'), think('r')], true)).toBe(false)
-    expect(hasPendingSubmission([pendingUser, agent('a')], true)).toBe(false)
-  })
-})
 
 describe('streamingReplyId', () => {
   const stale: ItemView = { kind: 'agent', id: 'old', text: '检查了文件', streaming: true }

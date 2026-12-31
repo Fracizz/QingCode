@@ -48,12 +48,14 @@ func (h *hub) servePublic(listener net.Listener, port int) error {
 }
 
 func (h *hub) acceptPublic(conn net.Conn, d *deviceState) {
-	head := readTLSFirstByte(conn)
+	head := readFirstByte(conn)
 	if head == nil {
 		_ = conn.Close()
 		return
 	}
-	if h.cfg.domain != "" {
+	if head[0] != 0x16 {
+		d, head = h.readWebRoute(conn, head, d)
+	} else if h.cfg.domain != "" {
 		name, buffered, parsed := readServerName(conn, head)
 		if parsed {
 			d = h.deviceForSNI(name)
@@ -63,15 +65,72 @@ func (h *hub) acceptPublic(conn net.Conn, d *deviceState) {
 	h.queuePublic(conn, d, head)
 }
 
-func readTLSFirstByte(conn net.Conn) []byte {
+func readFirstByte(conn net.Conn) []byte {
 	if err := conn.SetReadDeadline(time.Now().Add(probeTimeout)); err != nil {
 		return nil
 	}
 	var prefix [1]byte
-	if _, err := io.ReadFull(conn, prefix[:]); err != nil || prefix[0] != 0x16 {
+	if _, err := io.ReadFull(conn, prefix[:]); err != nil {
 		return nil
 	}
 	return prefix[:]
+}
+
+func (c config) domainWebHTTP() bool {
+	return c.domain != "" && !strings.HasSuffix(c.domain, ".qnhub.invalid")
+}
+
+// Inspect only the first request headers for routing. Replay all bytes, including
+// any body or WebSocket data already buffered, through the existing relay.
+func (h *hub) readWebRoute(conn net.Conn, first []byte, deviceOnPort *deviceState) (*deviceState, []byte) {
+	domain := h.cfg.domainWebHTTP()
+	if (!domain && h.cfg.webDevice == "") || first[0] < 'A' || first[0] > 'Z' {
+		return nil, nil
+	}
+	var captured bytes.Buffer
+	input := io.LimitReader(io.MultiReader(bytes.NewReader(first), conn), 64*1024)
+	req, err := http.ReadRequest(bufio.NewReader(io.TeeReader(input, &captured)))
+	if err != nil || req.URL.IsAbs() {
+		return nil, nil
+	}
+	entry := !domain && req.URL.Path == "/" && (req.Method == http.MethodGet || req.Method == http.MethodHead)
+	if !entry && req.URL.Path != "/web" && !strings.HasPrefix(req.URL.Path, "/web/") {
+		return nil, nil
+	}
+	if !domain {
+		// An IP origin belongs to one configured device, even when that device is offline.
+		h.mu.Lock()
+		device := h.devices[h.cfg.webDevice]
+		h.mu.Unlock()
+		if device == nil || (h.cfg.domain == "" && device != deviceOnPort) {
+			return nil, nil
+		}
+		port := h.cfg.firstPort
+		if deviceOnPort != nil {
+			port = deviceOnPort.Port
+		}
+		if !matchesIPWebHost(req.Host, h.cfg.host, port) {
+			return nil, nil
+		}
+		return device, captured.Bytes()
+	}
+	host, _, _ := strings.Cut(strings.ToLower(req.Host), ":")
+	if !strings.HasPrefix(host, "w-") {
+		return nil, nil
+	}
+	return h.deviceForSNI(host), captured.Bytes()
+}
+
+func matchesIPWebHost(authority, ip string, port int) bool {
+	host, value, err := net.SplitHostPort(authority)
+	if err != nil {
+		if port != 80 {
+			return false
+		}
+		host, value = strings.TrimSuffix(strings.TrimPrefix(authority, "["), "]"), "80"
+	}
+	actual := net.ParseIP(host)
+	return actual != nil && value == strconv.Itoa(port) && actual.Equal(net.ParseIP(ip))
 }
 
 func (h *hub) deviceForSNI(name string) *deviceState {

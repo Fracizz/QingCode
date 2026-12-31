@@ -6,6 +6,14 @@ const origin = new URL('https://qingcode.example.test:8443')
 
 afterEach(() => vi.unstubAllGlobals())
 
+it('keeps the selected Hub computer separate from the browser device ID', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json(SESSION, {
+    headers: { 'X-QingCode-Hub-Device': 'office' },
+  })))
+  const connection = await new BrowserGateway(origin).browser.readSession()
+  expect(connection).toMatchObject({ id: SESSION.id, hubDeviceId: 'office' })
+})
+
 it('以同源 Cookie 恢复会话并向 RPC 绑定当前设备', async () => {
   const fetcher = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json({ ok: false, error: { code: 'unauthorized', message: '未配对' } }, { status: 401 }))

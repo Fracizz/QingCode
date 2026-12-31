@@ -47,8 +47,8 @@ const table = () => [...host.querySelectorAll('tr')].map((row) => [...row.childr
 
 describe('CSV 表格', () => {
   it('默认显示表格并补齐列数，切到源码编辑后表格跟随未保存的内容', async () => {
-    await open('/repo/data.csv', 'name,note\n张三,"a,b",多出的列\n\n')
-    expect(table()).toEqual([['1', 'name', 'note', ''], ['2', '张三', 'a,b', '多出的列'], ['3', '', '', '']])
+    await open('/repo/data.csv', 'name,note\n示例,"a,b",多出的列\n\n')
+    expect(table()).toEqual([['1', 'name', 'note', ''], ['2', '示例', 'a,b', '多出的列'], ['3', '', '', '']])
     expect(button('在文件中查找（Ctrl+F）')).toBeNull()
 
     await act(async () => button('查看源码')!.click())

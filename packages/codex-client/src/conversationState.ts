@@ -1,5 +1,7 @@
+import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import { t } from '../../protocol/src/i18n'
 import type { PiExtensionUi } from '../../protocol/src/agents'
+import type { OutgoingMessageTranslation, QuestionTranslation } from '../../protocol/src/translation'
 import type { AnsweredQuestion } from '../../protocol/src/asyncQuestions'
 import type { RequestId, Thread, UserInput } from './codex-types'
 import type { ThreadHistoryCursor } from './api'
@@ -85,6 +87,9 @@ export type ItemView =
       kind: 'user'
       id: string
       clientId?: string
+      /** The submitted version of the message, including quoted context and attachment references. */
+      translation?: OutgoingMessageTranslation & { answeredQuestions?: AnsweredQuestion[] }
+      sendMode?: 'steer' | 'insert'
       steering?: 'currentTurn' | 'nextTurn'
       text: string
       answeredQuestions?: AnsweredQuestion[]
@@ -100,6 +105,8 @@ export type ItemView =
       sentAt?: number
       /** 本地先渲染的占位消息，收到服务端回显后替换。 */
       pending?: boolean
+      /** Start time of a translation request for this pending message. */
+      translatingSince?: number
       /** 发送出错时保留本地消息，迟到的同 ID 回显仍可确认送达。 */
       sendError?: 'failed' | 'unconfirmed'
       /** 已提交引导，等待 Agent 在实际处理的轮次中回显。 */
@@ -107,7 +114,7 @@ export type ItemView =
       /** Agent 已受理提交，正文还没回显。引导要等当前步骤结束才会被读取。 */
       accepted?: true
     }
-  | { kind: 'agent'; id: string; text: string; streaming: boolean; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; review?: true }
+  | { kind: 'agent'; id: string; text: string; streaming: boolean; commentary?: true; replyTranslation?: string; translationStatus?: 'pending' | 'failed'; model?: string; completedAtMs?: number; asyncQuestions?: UserInputQuestion[]; questionTranslation?: QuestionTranslation; review?: true }
   | { kind: 'reasoning'; id: string; summary: string; streaming: boolean }
   | { kind: 'command'; id: string; command: string; cwd?: string; output: string; outputSnapshot?: true; exitCode?: number | null; status: string
     /** 已转入后台。结果只是启动回执，计时不代表命令的运行时长。 */
@@ -145,6 +152,7 @@ export type ApprovalView = {
   raw: unknown
   /** 提问或表单的问题；有值时界面按问答渲染，而不是允许/拒绝。 */
   questions?: UserInputQuestion[]
+  questionTranslation?: QuestionTranslation
   /** 问答卡片上方的说明。 */
   intro?: string
   /** 不回答按钮的文案；缺省为“跳过”。 */
@@ -174,19 +182,35 @@ export function emptyState(): ConversationState {
   return { threads: {} }
 }
 
+export function interruptOnServerRestart(state: ConversationState): ConversationState {
+  return endActiveThreads(state, UNFINISHED_TURN_MESSAGE, 'interrupted')
+}
+
 export function failActiveThreads(state: ConversationState, error: string): ConversationState {
+  return endActiveThreads(state, error, 'failed')
+}
+
+function endActiveThreads(state: ConversationState, error: string, activity: 'failed' | 'interrupted'): ConversationState {
   const active = (thread: ThreadView) => thread.status === 'running' || thread.pendingApprovals.length > 0
-  const affected = Object.values(state.threads).filter((thread) => active(thread) || thread.backgroundTasks?.length || thread.promptSuggestion)
+  const translating = (item: ItemView): item is Extract<ItemView, { kind: 'user' }> => item.kind === 'user' && item.translatingSince !== undefined
+  const affected = Object.values(state.threads).filter(thread => active(thread) || thread.backgroundTasks?.length ||
+    thread.promptSuggestion || thread.items.some(translating))
   if (!affected.length) return state
   const threads = { ...state.threads }
   for (const thread of affected) {
     const next: ThreadView = active(thread) ? {
       ...clearError(finalizeItems(thread)),
-      status: 'error', activity: 'failed', activeTurnId: null, pendingApprovals: [], error,
+      status: 'error', activity, activeTurnId: null, pendingApprovals: [], error,
     } : { ...thread }
+    const last = thread.turns?.at(-1)
+    if (activity === 'interrupted' && active(thread) && last && !last.outcome &&
+        (!thread.activeTurnId || last.id === thread.activeTurnId)) {
+      next.turns = [...thread.turns!.slice(0, -1), { ...last, outcome: 'interrupted', error }]
+    }
     // 后台任务随 Agent 进程结束，进程没了就不会再发清空通知。
     delete next.backgroundTasks
     delete next.promptSuggestion
+    if (next.items.some(translating)) next.items = next.items.map(item => translating(item) ? { ...item, translatingSince: undefined } : item)
     threads[thread.id] = next
   }
   return { threads }
@@ -279,7 +303,7 @@ export function acceptOptimisticUser(s: ConversationState, threadId: string, ite
   const item = thread?.items[index]
   if (!thread || item?.kind !== 'user') return s
   const items = thread.items.slice()
-  items[index] = { ...item, accepted: true, sendError: undefined }
+  items[index] = { ...item, accepted: true, sendError: undefined, translatingSince: undefined }
   return withThread(s, threadId, (view) => ({ ...view, items }))
 }
 
@@ -292,7 +316,8 @@ export function markOptimisticUserFailed(
     const item = thread.items[index]
     if (item?.kind !== 'user') return thread
     const items = thread.items.slice()
-    items[index] = { ...item, pendingSteer: undefined, sendError }
+    items[index] = { ...item, pendingSteer: undefined, translatingSince: undefined, sendError,
+      ...(sendError === 'failed' && item.translation && { translation: undefined }) }
     return { ...thread, items }
   })
 }
@@ -469,6 +494,20 @@ export function finishedTurn(thread: ThreadView, turnId: string, itemId: string)
   if (tail && turnId && tail.id === turnId) return tail.outcome !== undefined
   return thread.turns?.some((turn) => turn.outcome !== undefined &&
     (turnId ? turn.id === turnId : turn.itemIds.includes(itemId))) ?? false
+}
+
+// A completed turn can contain multiple progress messages. Only offer its last assistant reply.
+export function finalReplyTurns(thread: ThreadView): Map<string, string> {
+  const byId = new Map(thread.items.map(item => [item.id, item]))
+  const turns = new Map<string, string>()
+  for (const turn of thread.turns ?? []) {
+    if (turn.outcome !== 'completed' || turn.id === thread.activeTurnId) continue
+    const id = turn.itemIds.findLast(id => byId.get(id)?.kind === 'agent')
+    const reply = id && byId.get(id)
+    if (reply && reply.kind === 'agent' && !reply.streaming && !reply.commentary && !reply.review &&
+        !reply.asyncQuestions?.length && !reply.replyTranslation && reply.text.trim()) turns.set(reply.id, turn.id)
+  }
+  return turns
 }
 
 export function upsertTurnMeta(

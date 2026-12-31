@@ -105,7 +105,7 @@ import {
   type PrewarmDeclarationState,
 } from './prewarm'
 import { createDefaultResolver } from './posix'
-import { defaultAgentLaunchDeps, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
+import { defaultAgentLaunchDeps, planAccountTerminal, planAgentLaunch, type AgentLaunchDeps } from './agentLaunch'
 import { wrapPiCommand } from '../pi/resolve'
 
 const FLUSH_DELAY_MS = 8
@@ -224,6 +224,10 @@ const defaultForkClaudeSession: ForkClaudeSession = async (sessionId, options, c
 }
 
 interface Terminal {
+  liveMessage?: {
+    sessionId: string; sendId: string; mode: 'insert' | 'steer'
+    images: number; digest?: string; skill?: boolean; submittedAt?: number
+  }
   checkpoint?: { sessionId: string; sendId: string; digest: string; at: number; snapshot: PendingCheckpoint }
   id: string
   cwd: string
@@ -241,6 +245,7 @@ interface Terminal {
   coalescer: OutputCoalescer
   flushTimer: ReturnType<typeof setTimeout> | null
   retentionTimer: ReturnType<typeof setTimeout> | null
+  accountTerminal?: boolean
   subscribers: Set<WorkspaceContext>
   exit: TermExitInfo | null
   exitedAt: number | null
@@ -417,6 +422,7 @@ export class TerminalManager {
     this.resolveBackend = resolver
   }
 
+  sendModes?: import('../sendModeHistory').SendModeHistory
   checkpoints?: Pick<WorktreeCheckpoints, 'prepare'>
 
   busyInWorkspace(matches: (cwd?: string) => boolean) {
@@ -497,14 +503,16 @@ export class TerminalManager {
         return { ...this.info(existing), created: false }
       }
     }
+    const account = req.accountTerminal && planAccountTerminal(req.accountTerminal, this.agentLaunchDeps())
+    if (account) req = { ...req, shell: account.shell, args: account.args, env: account.env, agent: undefined }
     req = this.inheritForkEffort(req)
     // 先领取同 cwd 同规格的隐藏终端；任何失败都回退为正常 spawn，不让打开终端因预热失败而失败。
-    const claimed = this.claimPrewarmed(req, ctx)
+    const claimed = !account && this.claimPrewarmed(req, ctx)
     if (claimed) return { ...claimed, created: true }
     // 从这里到 opening.set 之间不能有 await，否则同 termId 的并发 open 会各起一个终端。
     let id = req.termId ?? generateTermId(this.randomId)
     while (!req.termId && (this.terminals.has(id) || this.opening.has(id))) id = generateTermId(this.randomId)
-    const pending = this.openRoamingOrSpawn(id, req)
+    const pending = account ? this.spawn(id, req) : this.openRoamingOrSpawn(id, req)
     this.opening.set(id, pending)
     if (resumeKey) this.resuming.set(resumeKey, pending)
     let term: Terminal
@@ -516,7 +524,7 @@ export class TerminalManager {
       this.onWorkEnded?.()
     }
     this.subscribe(term, ctx)
-    return { ...this.info(term), created: true }
+    return { ...this.info(term), created: true, ...(account ? { accountCommand: account.accountCommand } : {}) }
   }
 
   /** CLI 的分支会沿用来源会话的模型，但思考强度回到默认值。来源仍在终端里运行时，把它当前的档位带给分支。 */
@@ -604,6 +612,20 @@ export class TerminalManager {
     const current = this.chatTarget(params)
     if (term !== current.term) throw termError('term_not_found', '终端会话已变化，请重新连接')
     if (!inherited && page.entries.length) delete term.forkTranscript
+    // In-turn steers carry their own marker. A steer that opens a new turn
+    // and an insertion need a verified submit and a unique transcript entry.
+    const live = term.liveMessage
+    let confirmed: { id: string; mode: 'insert' | 'steer' } | undefined
+    if (!inherited && live?.sessionId === params.sessionId && live.submittedAt !== undefined &&
+        (live.skill || chat.submitted === live.sendId)) {
+      const at = live.submittedAt
+      const matches = page.entries.filter(entry => entry.kind === 'user' && !entry.steering && entry.sentAt &&
+        entry.sentAt >= at && entry.sentAt <= at + 30_000 && (entry.imageCount ?? 0) === live.images &&
+        (entry.bodyDigest ?? promptDigest(withoutTerminalImageMarkers(entry.text, live.images))) === live.digest)
+      if (matches.length === 1) confirmed = { id: matches[0]!.id, mode: live.mode }
+      if (matches.length || this.now() > at + 30_000) delete term.liveMessage
+    }
+    if (!inherited && page.entries.length) this.sendModes?.terminal(params.sessionId, page.entries, confirmed)
     // 回车写出不等于 CLI 已接受。仅用 Hook 确认的本次提交、同一会话、唯一匹配的新记录绑定快照。
     const pending = term.checkpoint
     if (pending && !inherited && pending.sessionId === params.sessionId && chat.submitted === pending.sendId) {
@@ -797,7 +819,24 @@ export class TerminalManager {
     if (params.action === 'clearRestoredPrompt' || params.action === 'stashPrompt' || params.action === 'clearSentPrompt' ||
       isTerminalPanelAction(params.action)) this.flush(term)
     const seq = params.action === 'taskStop' && this.onlyRedrawSince(term, params.screenSeq, isTaskClockRedraw) ? params.screenSeq : term.buffer.lastSeq
+    const at = this.now()
     const result = chat.input(params, this.status(term), (data) => this.writeInput(term, data, false), seq)
+    const steer = params.action === 'steer' || params.action === 'steerImage'
+    if (params.action === 'insert' || (steer && term.liveMessage?.sendId !== params.sendId)) {
+      term.liveMessage = { sessionId: params.sessionId, sendId: params.sendId, mode: steer ? 'steer' : 'insert', images: 0 }
+    }
+    const live = term.liveMessage
+    if (live && live.sendId === params.sendId && live.sessionId === params.sessionId) {
+      if (params.action === 'image' || params.action === 'steerImage') live.images++
+      if (params.action === 'paste' || params.action === 'skill' || params.action === 'steer') {
+        live.digest = result.bodyDigest
+        live.skill = params.action === 'skill'
+      }
+      if (params.action === 'submit') {
+        live.digest ??= promptDigest('')
+        live.submittedAt = at
+      }
+    }
     // 输入归属和版本变了，其他端不必等下一次轮询才知道暂时不可写或版本已换。
     this.notifyChat(term)
     return result
@@ -929,7 +968,7 @@ export class TerminalManager {
   list(ctx?: WorkspaceContext): { terminals: TermInfo[] } {
     if (ctx) this.listen(ctx)
     // 主动关闭后仍等进程退出以发送 term.exit，但终端列表已无需恢复它。
-    return { terminals: [...this.terminals.values()].filter((term) => !term.closing).map((term) => this.info(term)) }
+    return { terminals: [...this.terminals.values()].filter((term) => !term.closing && !term.accountTerminal).map((term) => this.info(term)) }
   }
 
   /** 只读：system.processes 用。terminals 为存活终端，spare 为预热中的隐藏终端 pid。 */
@@ -1067,6 +1106,7 @@ export class TerminalManager {
       coalescer: new OutputCoalescer(),
       flushTimer: null,
       retentionTimer: null,
+      accountTerminal: !!req.accountTerminal,
       subscribers: previous?.subscribers ?? new Set(),
       exit: null,
       exitedAt: null,
@@ -1139,6 +1179,7 @@ export class TerminalManager {
 
   /** 读取输出：应答 OSC 7501 查询、更新状态、发现本地地址。隐藏的预热终端也要应答并记录，否则领取后 CLI 不再自报。 */
   private observeOutput(term: Terminal, chunk: Buffer): void {
+    if (term.accountTerminal) return
     const menuOpen = term.chat?.decision?.menuOpen
     const text = term.chat?.output(chunk) ?? chunk.toString('utf8')
     // 菜单没有 Hook，也不写会话文件，出现时主动通知聊天补读。
@@ -1378,7 +1419,7 @@ export class TerminalManager {
     this.broadcast(term, 'term.exit', evt)
     this.onWorkEnded?.()
     if (this.terminals.get(term.id) !== term) return
-    if (term.closing) {
+    if (term.closing || term.accountTerminal) {
       this.remove(term)
       return
     }
@@ -1546,7 +1587,10 @@ export class TerminalManager {
     // 连接断开只取消订阅，终端继续运行等待接回。
     ctx.onClose(() => {
       for (const t of this.terminals.values()) {
-        if (t.subscribers.delete(ctx) && !t.subscribers.size) t.chatWatch?.close()
+        if (t.subscribers.delete(ctx) && !t.subscribers.size) {
+          t.chatWatch?.close()
+          if (t.accountTerminal) this.close(t.id)
+        }
       }
     })
   }

@@ -1,8 +1,8 @@
 import type { Client, ClientChannel } from 'ssh2'
 import type { TargetProbe } from '../shared/backendApi'
-import { parseEnsureResult, parseJsonLine, redactToken, staleServerNotice } from './remoteCommands'
+import { parseEnsureResult, parseJsonLine, runningServerCommands, redactToken, staleServerNotice } from './remoteCommands'
 import { ServerClient, toFramedStream } from './serverClient'
-import { deployServer, ENSURE_TIMEOUT_MS, probeRemoteRuntime, type Deployed } from './sshDeployment'
+import { deployServer, ENSURE_TIMEOUT_MS, probeRemote, probeRemoteRuntime, type Deployed } from './sshDeployment'
 import { sshPreviewListener } from './sshPreview'
 import { dialTarget, execChecked, openConnectChannel, openStreamLocal } from './sshTransport'
 import type { RemoteServerCommand, SshLinkContext, SshRemoteContext, SshTestContext, TargetLink } from './types'
@@ -11,7 +11,7 @@ import type { RemoteServerCommand, SshLinkContext, SshRemoteContext, SshTestCont
  * 优先用 OpenSSH streamlocal 转发直连远端 daemon 的 unix socket（参考 Orca：先转发、被拒再走 exec bridge），
  * 省掉每条连接一个 `connect --stdio` Node 进程；sshd 禁用转发（AllowStreamLocalForwarding no）时回退 exec。
  */
-async function openServerChannel(client: Client, deployed: Deployed): Promise<{ channel: ClientChannel; via: 'streamlocal' | 'exec' }> {
+async function openServerChannel(client: Client, deployed: Pick<Deployed, 'posix' | 'ensure' | 'connectCommand'>): Promise<{ channel: ClientChannel; via: 'streamlocal' | 'exec' }> {
   if (deployed.posix && deployed.ensure.endpoint.startsWith('/')) {
     try {
       return { channel: await openStreamLocal(client, deployed.ensure.endpoint), via: 'streamlocal' }
@@ -97,45 +97,84 @@ export async function connectSshTarget(context: SshLinkContext): Promise<TargetL
   try {
     signal?.throwIfAborted()
     const flag = context.forceReplace ? '--force-replace' : context.replaceWhenIdle ? '--replace' : ''
-    const deployed = await deployServer(client, (detail) => hooks.onState('deploying', detail), context.resourcesPath, context.userData, flag, signal)
+    const connect = async (entry: Pick<Deployed, 'posix' | 'ensure' | 'connectCommand'>, fast: boolean) => {
+      const { channel, via } = await openServerChannel(client, entry)
+      hooks.onState('connecting', via === 'streamlocal' ? 'SSH 转发连接 daemon' : 'SSH 通道连接 daemon')
+      let active = false
+      let ended = false
+      channel.stderr.on('data', (chunk: Buffer) => {
+        if (!fast && channelStderr.length < 4096) channelStderr += chunk.toString('utf8')
+      })
+      try {
+        const server = await ServerClient.connect({
+          stream: toFramedStream(channel),
+          token: entry.ensure.token,
+          clientVersion: context.appVersion,
+          ...(fast ? { handshakeTimeoutMs: 2500 } : {}),
+          requestTimeoutMs: 60_000,
+          compress: true,
+          handlers: {
+            onEvent: hooks.onEvent,
+            onCodexRecv: hooks.onCodexRecv,
+            onClose: (err) => {
+              ended = true
+              if (active) finish(err)
+            },
+            onReceiving: hooks.onReceiving,
+          },
+        })
+        signal?.throwIfAborted()
+        if (ended || closed) throw new Error('SSH 连接已断开')
+        active = true
+        return { channel, server }
+      } catch (error) {
+        channel.close()
+        throw error
+      }
+    }
+    const reuse = async () => {
+      if (!context.preferRunning || flag) return
+      try {
+        const probe = await probeRemote(client, signal)
+        if (!probe.nodePath) return
+        const commands = runningServerCommands(probe)
+        const result = await execChecked(client, commands.probe, 4000, signal)
+        const ensure = parseEnsureResult(result.stdout)
+        return await connect({ posix: probe.os !== 'Windows', ensure, connectCommand: commands.bridge }, true)
+      } catch {
+        signal?.throwIfAborted()
+        // Stale records and incompatible handshakes fall through to normal deployment.
+      }
+    }
+    const live = await reuse()
+    const deployed = live ? undefined : await deployServer(client, (detail) => hooks.onState('deploying', detail),
+      context.resourcesPath, context.userData, flag, signal)
     signal?.throwIfAborted()
-    const { channel, via } = await openServerChannel(client, deployed)
-    hooks.onState('connecting', via === 'streamlocal' ? 'SSH 转发连接 daemon' : 'SSH 通道连接 daemon')
-    channel.stderr.on('data', (chunk: Buffer) => {
-      if (channelStderr.length < 4096) channelStderr += chunk.toString('utf8')
-    })
-    const server = await ServerClient.connect({
-      stream: toFramedStream(channel),
-      token: deployed.ensure.token,
-      clientVersion: context.appVersion,
-      requestTimeoutMs: 60_000,
-      compress: true,
-      handlers: {
-        onEvent: hooks.onEvent,
-        onCodexRecv: hooks.onCodexRecv,
-        onClose: (err) => finish(err),
-        onReceiving: hooks.onReceiving,
-      },
-    })
-
+    const { channel, server } = live ?? await connect(deployed!, false)
+    const upgrade = (candidate: Deployed): Pick<TargetLink, 'notice' | 'retryUpgrade'> => {
+      const { ensure } = candidate
+      if (!ensure.stale || ensure.version !== server.serverVersion || ensure.pid !== server.pid) return {}
+      const notice = staleServerNotice(ensure)
+      if (ensure.upgradeFailed) return { notice }
+      return { notice, retryUpgrade: async (upgradeSignal) => {
+        upgradeSignal.throwIfAborted()
+        replacing = true
+        try {
+          const retry = await execChecked(client, candidate.idleReplaceCommand, ENSURE_TIMEOUT_MS, upgradeSignal)
+          const result = parseEnsureResult(retry.stdout)
+          return result.version !== ensure.version && !result.stale
+        } finally {
+          replacing = false
+          if (closed || userClosed) closeClient()
+        }
+      } }
+    }
     return {
       server: { pid: server.pid, version: server.serverVersion, ...(server.builtAt !== undefined ? { builtAt: server.builtAt } : {}) },
-      ...(deployed.ensure.stale && deployed.ensure.version === server.serverVersion ? {
-        notice: staleServerNotice(deployed.ensure),
-        ...(deployed.ensure.upgradeFailed ? {} : { retryUpgrade: async (upgradeSignal: AbortSignal) => {
-          upgradeSignal.throwIfAborted()
-          // 复用现有 SSH 会话和已校验的部署路径。
-          replacing = true
-          try {
-            const retry = await execChecked(client, deployed.idleReplaceCommand, ENSURE_TIMEOUT_MS, upgradeSignal)
-            const result = parseEnsureResult(retry.stdout)
-            return result.version !== deployed.ensure.version && !result.stale
-          } finally {
-            replacing = false
-            if (closed || userClosed) closeClient()
-          }
-        } }),
-      } : {}),
+      ...(deployed ? upgrade(deployed) : {
+        prepareUpgrade: async (upgradeSignal: AbortSignal) => upgrade(await deployServer(client, () => {},
+          context.resourcesPath, context.userData, '', upgradeSignal)),
+      }),
       request: (method, params, timeoutMs) => server.request(method, params, timeoutMs),
       openBrowserPreview: sshPreviewListener(client),
       codexSend: (msg, agent) => server.codexSend(msg, agent),

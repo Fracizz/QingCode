@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { publishProjectTerminals, useAgentTerminals } from '../agentTerminals'
 import { useApp } from '../store'
+import * as client from '../client'
 import { useTerminalLaunch } from '../terminalLaunch'
 import { clearToasts, useToasts } from '../toast'
 import type { Connection } from '../types'
@@ -322,6 +323,65 @@ it.each([
     await act(() => root.unmount())
     useApp.setState({ activeId: previous.app, connections: previous.connections })
     useWorkspace.setState({ preferences: previous.preferences })
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows Git details only for linked worktrees and removes them on disconnect', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const app = useApp.getState()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const connection = { id: 'a', fp: 'f', name: 'A', desktopName: 'A', host: 'host', port: 1, createdAt: 0 }
+  const project = { id: 'p', targetId: 'remote', path: '/repo', name: 'P', lastOpenedAt: 0 }
+  const worktree = { ...project, id: 'worktree', path: '/worktrees/topic' }
+  const rpc = vi.spyOn(client, 'serverRpc').mockImplementation(async (_connection, request) => {
+    if (request.method !== 'git.workspaceInfo') return { status: null }
+    const { cwd } = request.params as { cwd: string }
+    return cwd === project.path ? { root: cwd, branch: 'main', linked: false } : { root: cwd, branch: null, linked: true }
+  })
+  const render = (trusted: boolean) => root.render(<>
+    {(['claude', 'codex', 'pi'] as const).map((agent) => <WorkspaceThreadRow key={agent}
+      thread={{ id: agent, targetId: 'remote', projectId: worktree.id, agent, title: agent, preview: '', cwd: worktree.path, updatedAt: 0 }}
+      project={{ ...worktree, trusted }} onOpen={() => {}} />)}
+    <WorkspaceThreadRow thread={{ id: 'primary', targetId: 'remote', projectId: project.id,
+      agent: 'codex', title: 'Primary', preview: '', cwd: project.path, updatedAt: 0 }}
+      project={{ ...project, trusted }} onOpen={() => {}} />
+  </>)
+  const dialog = HTMLDialogElement.prototype
+  const methods = ['showModal', 'close'] as const
+  const descriptors = methods.map((name) => Object.getOwnPropertyDescriptor(dialog, name))
+  for (const name of methods) Object.defineProperty(dialog, name, { configurable: true, value: vi.fn() })
+  try {
+    useApp.setState({ activeId: 'a', connections: [connection], eventsConnected: true,
+      targetStates: { remote: { id: 'remote', state: 'ready' } } })
+    await act(() => render(false))
+    expect(rpc).not.toHaveBeenCalled()
+    await act(() => render(true))
+    expect(rpc).toHaveBeenCalledTimes(2)
+    for (const { path } of [worktree, project]) {
+      expect(rpc).toHaveBeenCalledWith(connection, { targetId: 'remote', method: 'git.workspaceInfo', params: { cwd: path } })
+    }
+    expect(host.querySelectorAll('[aria-label="Git 关联工作树"]')).toHaveLength(3)
+    expect(host.querySelector('[aria-label="Git 仓库"]')).toBeNull()
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]')!.click())
+    const dialogs = () => [...host.querySelectorAll('dialog')].map((dialog) => dialog.textContent)
+    expect(dialogs()).toEqual([expect.stringContaining('分离 HEAD')])
+    expect(dialogs()[0]).toContain(worktree.path)
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Primary 的对话操作"]')!.click())
+    expect(dialogs()[1]).toContain('Primary')
+    expect(dialogs()[1]).not.toContain('Git 仓库')
+    await act(() => useApp.setState({ eventsConnected: false }))
+    expect(host.querySelector('[aria-label="Git 关联工作树"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    methods.forEach((name, index) => {
+      const descriptor = descriptors[index]
+      if (descriptor) Object.defineProperty(dialog, name, descriptor)
+      else Reflect.deleteProperty(dialog, name)
+    })
+    rpc.mockRestore()
+    useApp.setState(app)
     vi.unstubAllGlobals()
   }
 })

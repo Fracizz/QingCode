@@ -82,6 +82,10 @@ describe('设置纯逻辑', () => {
     }
   })
 
+  it('ignores retired Hub web password fields', () => {
+    expect(validateSettingsPatch({ hubWebPassword: 'unused', password: 'direct123' })).toEqual({ password: 'direct123' })
+  })
+
   it('只列非内部 IPv4 并去重', () => {
     const interfaces = {
       eth0: [
@@ -104,7 +108,7 @@ describe('MobileSettingsStore', () => {
   it('设置文件不含明文，配对密码经注入的 cipher 保存与读取', async () => {
     const userData = await tempDir()
     const store = new MobileSettingsStore(userData, cipher)
-    expect(await store.hasPassword()).toBe(false)
+    expect((await store.passwordStatus()).hasPassword).toBe(false)
     expect(await store.getPassword()).toBeNull()
 
     await store.setPassword('Pair.Code!')
@@ -115,7 +119,7 @@ describe('MobileSettingsStore', () => {
       webHttpEnabled: true,
       publicAddresses: ['frp.example.com:7001'],
     })
-    expect(await store.hasPassword()).toBe(true)
+    expect((await store.passwordStatus()).hasPassword).toBe(true)
     expect(await store.getPassword()).toBe('Pair.Code!')
     expect(await store.read()).toEqual({
       enabled: false,

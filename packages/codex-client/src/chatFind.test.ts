@@ -24,4 +24,12 @@ describe('当前对话查找', () => {
     expect(findChatMessages(items.slice(2), 'Agent', 'quote')).toEqual([])
     expect(findChatMessages(items, 'Agent', 'quote')).toEqual(['first', 'reply'])
   })
+  it('locates quoted translations without matching earlier copies of the quote', () => {
+    const translated: ItemView = { kind: 'user', id: 'translated', text: '> Earlier context\n\n补充问题', translation: {
+      text: '> Earlier context\n\nAdditional question', language: 'English', model: 'test',
+    } }
+    const history = [translated, items[3]!]
+    expect(findChatMessages(history, 'Additional question', 'again')).toEqual(['translated'])
+    expect(findChatMessages(history, 'Earlier context', 'again')).toEqual([])
+  })
 })

@@ -2,10 +2,14 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { addEnglishMessages, getLocale, setLocale } from '@qn/codex-client'
+import sharedEn from '../../../../../../../packages/codex-client/src/i18n/shared.en'
 import { LOCAL_TARGET } from '../../../../shared/backendApi'
+import featuresEn from '../../i18n/features.en'
 import { call } from '../../lib/backend'
 import { useTargets } from '../../store/targets'
 import { SettingsPage } from './SettingsPage'
+import { TranslationSection } from './TranslationSection'
 import { useSettingsDialog } from './dialogState'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { mergeAppSettings } from './settingsModel'
@@ -230,12 +234,13 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   useTargets.setState({ targets: [LOCAL_TARGET], selectedId: 'local', states: { local: { id: 'local', state: 'ready' } } })
   const day = { date: '2026-12-01', totalTokens: 50, inputTokens: 50, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }
   const manual = { importedAt: Date.now(), daily: [{ ...day, totalTokens: 20, inputTokens: 20 }] }
-  const live = { source: 'ccusage', readAt: Date.now(), timeZone: 'Asia/Shanghai', daily: [
+  const live = { source: 'ccusage', readAt: Date.now(), timeZone: 'Etc/GMT-8', daily: [
     { ...day, date: '2026-11-18', totalTokens: 20, inputTokens: 20 }, day,
   ] }
   const request = vi.mocked(call)
   useSettingsDialog.setState({ open: true, section: 'general' })
-  request.mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
+  request.mockResolvedValueOnce({ status: 'loggedIn', email: 'demo@example.test' })
+    .mockResolvedValueOnce({ claude: manual }).mockResolvedValueOnce(live)
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'system' })
     .mockResolvedValueOnce(null).mockResolvedValueOnce({ source: 'missing' })
   const host = document.body.appendChild(document.createElement('div'))
@@ -243,15 +248,16 @@ it('从设置进入用量后读取 ccusage，刷新不可用时改用已导入�
   try {
     await act(() => root.render(<SettingsPage />))
     expect(request).not.toHaveBeenCalled()
-    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '用量与额度')!
+    const usage = [...host.querySelectorAll<HTMLButtonElement>('nav button')].find((button) => button.textContent === '账户与额度')!
     await act(() => usage.click())
     expect(usage.getAttribute('aria-current')).toBe('page')
     expect(host.querySelector('[aria-label="目标机"]')?.textContent).toBe('本机')
     expect(request).toHaveBeenCalledWith('usageReports.read', { targetId: 'local', agent: 'claude', timeZone: expect.any(String) })
     const history = host.querySelector('[aria-label="目标机历史用量"]')
+    expect(host.textContent).toContain('d***@example.test')
     expect(history?.textContent).toContain('来源 ccusage')
     expect(history?.textContent).toContain('读取时间')
-    expect(history?.textContent).toContain('统计时区Asia/Shanghai')
+    expect(history?.textContent).toContain('统计时区Etc/GMT-8')
     expect(host.textContent).toContain('50tokens')
     expect(request).not.toHaveBeenCalledWith('plugins.status', expect.anything())
     const range = [...history!.querySelectorAll('button')].find((button) => button.textContent === '近 15 天')!
@@ -356,6 +362,150 @@ it.each([true, false])('关于页默认跟随 Beta 通道 %s，三个开关可�
     useSettings.setState(previousSettings, true)
     useSettingsDialog.setState(previousDialog, true)
     localStorage.clear()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('shows translation progress in its action and opens fetched models outside the settings layout', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  const previousTargets = useTargets.getState()
+  useSettings.setState({ load: async () => {} })
+  useTargets.setState({
+    loaded: true,
+    selectedId: 'local',
+    targets: [LOCAL_TARGET, { id: 'remote', kind: 'ssh', name: 'Remote', host: 'dev.test', port: 22, username: 'user', auth: { kind: 'agent' } }],
+    states: { remote: { id: 'remote', state: 'ready' } },
+  })
+  useSettingsDialog.setState({ open: true, section: 'translation', targetId: 'remote' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const find = (label: string) => Array.from(host.querySelectorAll('button')).find(button => button.textContent === label)!
+  const profile = { replyMode: 'auto', enabledAgents: ['codex', 'claude', 'pi'], model: 'old', language: 'English', baseUrl: 'https://example.org/v1', enabled: true, hasKey: true,
+    canConfigure: true, configured: true }
+  const rpc = vi.mocked(call)
+  let resolve!: (models: string[]) => void
+  const models = new Promise<string[]>(done => { resolve = done })
+  let finishFirstWrite!: () => void
+  const firstWrite = new Promise<void>(done => { finishFirstWrite = done })
+  let configureCalls = 0
+  let saved = profile
+  rpc.mockImplementation(async (_method, params) => {
+    const req = params as { method: string; params?: Partial<typeof profile> }
+    if (req.method === 'translation.models') return models as never
+    if (req.method === 'translation.configure') {
+      if (++configureCalls === 1) await firstWrite
+      saved = { ...saved, ...req.params }
+    }
+    return saved as never
+  })
+  try {
+    await act(() => root.render(<SettingsPage />))
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.read' }))
+    expect(host.querySelector<HTMLInputElement>('input[type=password]')?.value).toBe('')
+    expect(host.textContent).toContain('暂无用量数据')
+    const agents = host.querySelectorAll<HTMLButtonElement>('[role="group"][aria-label="适用智能体"] [role="switch"]')
+    expect(Array.from(agents, button => button.getAttribute('aria-label'))).toEqual(['Codex 消息翻译', 'Claude 消息翻译', 'Pi 消息翻译'])
+    await act(() => agents[1]!.click())
+    expect(Array.from(agents, button => button.getAttribute('aria-checked'))).toEqual(['true', 'false', 'true'])
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ targetId: 'remote', method: 'translation.configure',
+      params: expect.objectContaining({ enabledAgents: ['codex', 'pi'] }) }))
+    const titleSwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="标题保持原语言"]')!
+    expect(titleSwitch.getAttribute('aria-checked')).toBe('true')
+    await act(() => titleSwitch.click())
+    expect(titleSwitch.getAttribute('aria-checked')).toBe('false')
+    const replySwitch = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="翻译智能体回复"]')!
+    expect(replySwitch.getAttribute('aria-checked')).toBe('false')
+    await act(() => replySwitch.click())
+    expect(replySwitch.getAttribute('aria-checked')).toBe('true')
+    expect(host.textContent).toContain('每次回复完成后自动翻译')
+    await act(() => find('手动').click())
+    expect(host.textContent).toContain('仅翻译这一条')
+    expect(configureCalls).toBe(1)
+    expect(host.textContent).toContain('正在应用翻译设置…')
+    await act(() => finishFirstWrite())
+    expect(configureCalls).toBe(2)
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
+      params: expect.objectContaining({ keepTitleLanguage: false, translateReplies: true, replyMode: 'manual', enabledAgents: ['codex', 'pi'] }) }))
+    const fetch = find('获取模型')
+    await act(() => fetch.click())
+    expect(fetch.querySelector('.animate-spin')).toBeTruthy()
+    expect(find('测试翻译').querySelector('.animate-spin')).toBeNull()
+    expect(host.querySelectorAll('.animate-spin')).toHaveLength(1)
+    await act(async () => resolve(['old', 'test-model']))
+    const options = document.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]')
+    expect(options).toHaveLength(2)
+    expect(host.contains(options[0]!)).toBe(false)
+    await act(() => options[1]!.click())
+    await act(() => find('手动输入').click())
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')?.value).toBe('test-model')
+    await act(() => host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="消息翻译总开关"]')!.click())
+    expect(find('保存')).toBeUndefined()
+    expect(rpc).toHaveBeenLastCalledWith('server.req', {
+      method: 'translation.configure', targetId: 'remote', params: expect.objectContaining({ enabled: false, model: 'test-model', keepTitleLanguage: false, translateReplies: true, enabledAgents: ['codex', 'pi'] }),
+    })
+    expect(host.textContent).toContain('翻译设置已生效')
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="翻译模型"]')!
+    const calls = rpc.mock.calls.length
+    const enterModel = (value: string) => act(() => {
+      input.focus()
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await enterModel('')
+    await act(() => input.blur())
+    expect(rpc).toHaveBeenCalledTimes(calls)
+    expect(host.textContent).toContain('填写完整的翻译配置后自动生效')
+    await enterModel('manual-model')
+    expect(rpc).toHaveBeenCalledTimes(calls)
+    await act(() => input.blur())
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
+      params: expect.objectContaining({ model: 'manual-model', enabled: false }) }))
+  } finally {
+    await act(() => { finishFirstWrite(); root.unmount() })
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([
+  { locale: 'zh', button: '测试翻译', status: '测试翻译成功', title: '累计翻译用量', tokens: 420, usage: '0.42 k tokens' },
+  { locale: 'en', button: 'Test translation', status: 'Translation test succeeded', title: 'Total translation usage', tokens: 1_240_000, usage: '1.24 M tokens' },
+] as const)('localizes translation usage and test feedback in $locale', async ({ locale, button, status, title, tokens, usage }) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previousLocale = getLocale()
+  const previousTargets = useTargets.getState()
+  addEnglishMessages(sharedEn)
+  addEnglishMessages(featuresEn)
+  setLocale(locale)
+  useTargets.setState({ loaded: true, targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = vi.mocked(call)
+  const translation = 'Check the login page, but do not modify the code for now.'
+  rpc.mockResolvedValueOnce({ baseUrl: 'https://example.org/v1', model: 'test-model', language: 'English', canConfigure: true,
+    requests: 5, tokens, billing: { chargedUsd: 0.0062, goAllowanceUsd: 0.012, unreportedRequests: 2 } }).mockResolvedValueOnce(translation)
+  try {
+    await act(() => root.render(<TranslationSection />))
+    expect(host.textContent).toContain(title)
+    expect(host.textContent).toContain(usage)
+    expect(host.textContent).not.toMatch(/\$|额度折算|allowance/i)
+    const testButton = Array.from(host.querySelectorAll('button')).find(item => item.textContent === button)!
+    await act(() => testButton.click())
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(`${status}\n${translation}`)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    setLocale(previousLocale)
     vi.unstubAllGlobals()
   }
 })

@@ -723,7 +723,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
       title: pendingAgentTerminalTitle(entry, list?.threads ?? [], prefs?.names) ?? newChatTitle,
     })), prefs, project.id),
   [later, threads, pendingTerminals, bindings, prefs, project.id, list?.threads, newChatTitle])
-  const suffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
+  const deleteTitleSuffixes = useMemo(() => duplicateTitleSuffixes(sortable), [sortable])
   const pending = [
     ...(pendingDraft ? [{ draft: pendingDraft }] : []),
     ...launches.map((launch) => ({ launch })),
@@ -817,13 +817,13 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
         const key = orderKey(row)
         if ('entry' in row) return (
           <div key={terminalRowKey(row.entry.termId)} className="relative" data-sort-row={key}>
-            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd} title={row.title} suffix={suffixes.get(key)}
+            <TerminalPendingThreadRow entry={row.entry} targetId={targetId} projectCwd={cwd} title={row.title} showGit={ready && project.trusted}
               current={active && row.entry.termId === termId} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
         return (
           <div key={key} className="relative" data-sort-row={key}>
-            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} showPull={ready && project.trusted} suffix={suffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
+            <ThreadRow thread={row} targetId={targetId} projectCwd={cwd} showGit={ready && project.trusted} deleteTitleSuffix={deleteTitleSuffixes.get(key)} current={key === currentKey} onActivate={onActivate} sortProps={sort.handle(index)} />
           </div>
         )
       })}
@@ -834,7 +834,7 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
           {showLater ? <ChevronDown size={13} /> : <ChevronRight size={13} />}{t('稍后')} · {later.length}
         </button>
         {showLater && later.map((thread) => <ThreadRow key={threadKey(thread.agent, thread.id)} thread={thread}
-          targetId={targetId} projectCwd={cwd} showPull={ready && project.trusted} current={threadKey(thread.agent, thread.id) === currentKey} onActivate={onActivate} />)}
+          targetId={targetId} projectCwd={cwd} showGit={ready && project.trusted} current={threadKey(thread.agent, thread.id) === currentKey} onActivate={onActivate} />)}
       </>}
       {(remaining > 0 || canCollapse) && (
         <div className="flex min-h-7 pl-(--qn-tree-title-start) font-(family-name:--qn-session-font-family) text-[length:max(10px,calc(var(--qn-session-font-size)_-_2px))] leading-tight text-qn-muted">

@@ -1,8 +1,8 @@
-import { createHash, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { Agent, request } from 'node:http'
-import { connect as connectTcp, isIP } from 'node:net'
+import { connect as connectTcp, isIP, isIPv4 } from 'node:net'
 import type { Duplex } from 'node:stream'
-import { TLSSocket } from 'node:tls'
+import { connect as connectTls, getCACertificates, TLSSocket } from 'node:tls'
 import type { HubDevice } from '../../shared/backendApi'
 import { FingerprintMismatchError, openPinnedTls } from '../directTarget'
 import { formatAddress, isValidHost, parsePort } from './link'
@@ -15,7 +15,7 @@ const WAIT_TIMEOUT = 28_000
 const UPGRADE = 'qingcode-relay'
 
 type HubAddress = { host: string; port: number; fingerprint: string }
-export type HubCredentials = HubAddress & { key: string }
+export type HubCredentials = HubAddress & { key: string; member?: string }
 
 export class HubError extends Error {
   constructor(message: string, readonly status?: number) {
@@ -36,8 +36,53 @@ export function isHubKey(key: unknown): key is string {
   return typeof key === 'string' && KEY.test(key)
 }
 
+// Authenticate the IPv4 SAN with the system roots before constructing the
+// existing pinned login. The TLS probe does not send HTTP or any credentials.
+export async function trustedHubCertificate(host: string, port: number): Promise<{ fingerprint: string }> {
+  if (typeof host !== 'string' || !isIPv4(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new HubError('Hub 短账号校验失败，请检查账号。')
+  }
+  return new Promise((resolve, reject) => {
+    const ca = [...getCACertificates('default'), ...getCACertificates('system')]
+    const socket = connectTls({ host, port, ca, rejectUnauthorized: true })
+    const fail = () => {
+      socket.destroy()
+      reject(new HubError('无法验证 Hub 证书。自签名证书请填写管理员提供的完整指纹。'))
+    }
+    socket.setTimeout(REQUEST_TIMEOUT, fail)
+    socket.once('error', fail)
+    socket.once('close', () => { if (!socket.authorized) fail() })
+    socket.once('secureConnect', () => {
+      const raw = socket.getPeerCertificate().raw
+      if (!socket.authorized || !raw) return fail()
+      resolve({ fingerprint: createHash('sha256').update(raw).digest('hex') })
+      socket.destroy()
+    })
+  })
+}
+
+function compactAddress(encoded: string): HubAddress {
+  const bytes = Buffer.from(encoded, 'base64url')
+  const host = bytes.subarray(34).toString('utf8')
+  const port = bytes.readUInt16BE(0)
+  if (bytes.toString('base64url') !== encoded || !port || !isValidHost(host) || host !== host.trim()) {
+    throw new HubError('请输入有效的 QingCode Hub 登录码。')
+  }
+  return { host: hubDialHost(host), port, fingerprint: bytes.subarray(2, 34).toString('hex') }
+}
+
 export function parseHubLoginCode(input: unknown): HubCredentials {
   const code = typeof input === 'string' && input.length <= 2048 ? input.trim() : ''
+  const compact = /^([a-z][a-z0-9_-]{0,39})@([A-Za-z0-9_-]{47,400}):([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})$/.exec(code)
+  if (compact) {
+    const [, user = '', encoded = '', password = ''] = compact
+    if (password.length === 22 && Buffer.from(password, 'base64url').toString('base64url') !== password) {
+      throw new HubError('请输入有效的 QingCode Hub 登录码。')
+    }
+    const key = password.length === 43 ? password :
+      createHash('sha256').update('qingcode-hub-v1:' + user + ':' + password).digest('base64url')
+    return { ...compactAddress(encoded), key }
+  }
   if (!code.startsWith('qnhub://login?') || /[\s#]/.test(code)) {
     throw new HubError('请输入有效的 QingCode Hub 登录码。')
   }
@@ -54,7 +99,7 @@ export function parseHubLoginCode(input: unknown): HubCredentials {
 }
 
 export function parseHubDevice(value: unknown): HubDevice {
-  const { user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
+  const { portal, webHttp, user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
   if (typeof id !== 'string' || !id || id.length > 128 || typeof name !== 'string' || !name ||
       name.length > 255 || typeof host !== 'string' || host !== host.trim() || !isValidHost(host) ||
       typeof port !== 'number' || parsePort(port) === null || typeof fingerprint !== 'string' ||
@@ -65,8 +110,15 @@ export function parseHubDevice(value: unknown): HubDevice {
   }
   return {
     ...(typeof user === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(user) ? { user } : {}),
+    ...(portal === true ? { portal: true } : {}),
+    ...(webHttp === true ? { webHttp: true } : {}),
     id, name, host, port, fingerprint, online, lastSeenAt, bytes,
   }
+}
+
+export function publicHubHost(device: HubDevice): string {
+  const ip = device.host.slice(device.id.length + 1, -'.qnhub.invalid'.length)
+  return device.host === `${device.id}.${ip}.qnhub.invalid` && isIPv4(ip) ? ip : device.host
 }
 
 function hubDialHost(host: string): string {
@@ -82,14 +134,29 @@ function httpError(status: number): HubError {
 
 type Upgraded = { socket: Duplex; head: Buffer }
 
+// Reproduce the approved supplemental credential locally for mesh join proofs.
+// Only the original member receives the salt. No credential is returned by the Hub.
+export function additionalJoinKey(key: string, user: unknown, salt: unknown): string | undefined {
+  if (typeof user !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(user) ||
+      typeof salt !== 'string' || !/^[a-f0-9]{32}$/.test(salt)) return
+  const scope = createHash('sha256').update(key).digest('hex')
+  const password = createHmac('sha256', key).update('qingcode-hub/member-password/v1/' + user + '/' + scope + '/' + salt)
+    .digest().subarray(0, 16).toString('base64url')
+  return createHash('sha256').update('qingcode-hub-v1:' + user + ':' + password).digest('base64url')
+}
+
 export class HubClient {
+  joinKey?: string
+  joinTargets = new Set<string>()
+  member?: string
   /** 旧版 Hub 不认识 batch 字段会回 400，之后这个客户端只按单条领取。 */
   private batchWait = true
+  portal = false
 
   // 每个中继独享连接池。长轮询结束后，下一次轮询或 Upgrade 可以直接取用已握手的连接。
   private readonly agent = new Agent({ keepAlive: true, maxFreeSockets: 1 })
 
-  constructor(private readonly address: HubAddress) {
+  constructor(private readonly address: HubAddress, private readonly kind: 'desktop' | 'node' = 'desktop') {
     const { host, port, fingerprint } = address
     // 握手与指纹核对在交给 HTTP 之前完成，并关闭 Nagle，否则中继里的小包要多等一个往返。
     this.agent.createConnection = (_options, callback) => {
@@ -100,10 +167,53 @@ export class HubClient {
     }
   }
 
+  static async signIn(input: unknown) {
+    const code = typeof input === 'string' && input.length <= 2048 ? input : ''
+    const compact = /^([a-z][a-z0-9_-]{0,39})@([A-Za-z0-9_-]{47,400}):([^\r\n]+)$/.exec(code)
+    const [, user, encoded, password] = compact ?? []
+    let account: HubCredentials | undefined
+    try {
+      if (!compact || code === code.trim()) account = parseHubLoginCode(code)
+    } catch (error) {
+      if (!compact) throw error
+    }
+    const address = account ?? (encoded && compactAddress(encoded))
+    if (!address) throw new HubError('请输入有效的 QingCode Hub 登录码。')
+    const client = new HubClient(address)
+    // Generated credentials work directly with older Hubs. A custom password
+    // can have the same shape, so only retry a rejected credential.
+    if (account) {
+      try {
+        await client.listDevices(account.key)
+      } catch (error) {
+        if (!compact || !(error instanceof HubError) || error.status !== 401) throw error
+        account = undefined
+      }
+    }
+    if (!account) {
+      const response = record(await client.request('/v1/password', '', { body: { user, password } }))
+      if (!isHubKey(response.key)) throw invalidResponse()
+      account = { ...client.address, key: response.key }
+      await client.listDevices(account.key)
+    }
+    if (user && client.member !== undefined && client.member !== user) throw new HubError('Hub 拒绝了访问请求。')
+    return { account, client }
+  }
+
   async listDevices(key: string): Promise<HubDevice[]> {
     const response = record(await this.request('/v1/devices', key))
     if (!Array.isArray(response.devices)) throw invalidResponse()
-    return response.devices.map(parseHubDevice)
+    this.portal = response.portal === true
+    if (response.account !== undefined && response.account !== '' &&
+        (typeof response.account !== 'string' || !/^[a-z][a-z0-9_-]{0,39}$/.test(response.account))) throw invalidResponse()
+    this.member = typeof response.account === 'string' ? response.account : undefined
+    this.joinKey = additionalJoinKey(key, this.member, response.joinSalt)
+    this.joinTargets.clear()
+    return response.devices.map((item) => {
+      const device = parseHubDevice(item)
+      if (this.joinKey && record(item).additional === true) this.joinTargets.add(device.fingerprint)
+      return device
+    })
   }
 
   async registerDevice(key: string, device: { name: string; fingerprint: string }): Promise<{ device: HubDevice; secret: string }> {
@@ -138,7 +248,7 @@ export class HubClient {
   async forwardStream(secret: string, stream: string, localPort: number, signal: AbortSignal): Promise<void> {
     const { socket, head } = await this.request('/v1/stream', secret, { body: { stream }, upgrade: true, signal }) as Upgraded
     await new Promise<void>((resolve) => {
-      // 拨号目的地始终是由本机网关返回的 TLS 专用端口。
+      // Always dial the dedicated loopback port returned by the local gateway.
       const local = connectTcp({ host: '127.0.0.1', port: localPort, allowHalfOpen: true })
       const close = () => {
         signal.removeEventListener('abort', close)
@@ -187,6 +297,7 @@ export class HubClient {
         agent: this.agent,
         headers: {
           Host: formatAddress(host, port),
+          ...(path === '/v1/wait' ? { 'X-QingCode-Client': this.kind } : {}),
           ...(upgrade
             ? { Connection: 'Upgrade', Upgrade: UPGRADE }
             : { Connection: path === '/v1/wait' ? 'keep-alive' : 'close' }),
@@ -237,7 +348,7 @@ export class HubClient {
         if (!cert?.raw || expected.length !== 32 || !timingSafeEqual(createHash('sha256').update(cert.raw).digest(), expected)) {
           return fail(new HubError('Hub 证书指纹与登录码不一致。'))
         }
-        req.setHeader('Authorization', `Bearer ${secret}`)
+        if (secret) req.setHeader('Authorization', `Bearer ${secret}`)
         req.end(payload || undefined)
       })
     })

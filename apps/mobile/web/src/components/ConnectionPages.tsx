@@ -120,6 +120,9 @@ export function ConnectionsPage() {
                 : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             )}
             <div className="flex">
+              {browserBuild && new URLSearchParams(location.search).has('open') && (
+                <Button variant="ghost" onClick={() => location.assign('/web/hub/')}>{t('切换电脑或账号')}</Button>
+              )}
               {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
@@ -145,7 +148,7 @@ export function ConnectionsPage() {
               <button type="button" aria-pressed={viaHub} onClick={() => setViaHub(true)}>{t('不在一起')}</button>
             </div>}
             {viaHub ? <ol className="qn-onboard-steps">
-              <li><span>1</span>{t('打开「设置 → 远程访问 → 我的设备」，粘贴登录码登录')}</li>
+              <li><span>1</span>{t('打开「设置 → 远程访问 → 我的设备」，登录 Hub')}</li>
               <li><span>2</span>{t('在「我的设备」点「添加手机」')}</li>
               <li><span>3</span>{t('5 分钟内用手机扫二维码，手机无需登录 Hub')}</li>
             </ol> : <ol className="qn-onboard-steps">
@@ -216,7 +219,7 @@ export function ConnectionsPage() {
               <span className="qn-connection-icon" aria-hidden><Network size={20} strokeWidth={1.75} /></span>
               <span className="qn-row-copy qn-connection-details">
                 <span className="qn-list-primary">{t('管理 Hub 设备')}</span>
-                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{hasAccount ? t('可选，查看在线电脑或改走 Hub 线路') : t('用 Hub 登录码申请加入我的设备')}</span>
+                <span id="qn-hub-entry-hint" className="qn-subtitle qn-connection-address">{hasAccount ? t('可选，查看在线电脑或改走 Hub 线路') : t('登录 Hub 申请加入我的设备')}</span>
               </span>
               <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
@@ -229,7 +232,7 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>}
-        {browserBuild && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
+        {browserBuild && !connections[0]?.hubDeviceId && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
         {browserBuild && !booting && <BrowserDesktops />}
       </PullToRefresh>
       {nativeHub && showHub && <HubConnections onClose={() => setShowHub(false)} />}

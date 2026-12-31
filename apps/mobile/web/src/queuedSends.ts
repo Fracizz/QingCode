@@ -53,12 +53,12 @@ export function queuedInput(agent: AgentKind, item: Pick<QueuedSend, 'text' | 'a
 }
 
 export function mobileTurnFits(targetId: string, agent: AgentKind, threadId: string | null,
-  input: UserInput[], overrides: TurnOverrides, expectedTurnId?: string, access?: MobileTurnAccess): boolean {
+  input: UserInput[], overrides: TurnOverrides, expectedTurnId?: string, access?: MobileTurnAccess, insert = false): boolean {
   const params = expectedTurnId ? { threadId, expectedTurnId, input } : { threadId: threadId ?? 'x'.repeat(256), input, ...overrides }
   const msg = {
     id: 'x'.repeat(80),
     method: expectedTurnId ? 'turn/steer' : 'turn/start',
-    params: { ...params, clientUserMessageId: 'x'.repeat(36) },
+    params: { ...params, clientUserMessageId: 'x'.repeat(36), ...(insert && { qingcodeInsert: true }) },
   }
   const managed = !expectedTurnId && access && (access.inheritAccess !== undefined || access.accessMode !== 'default')
   const body = {

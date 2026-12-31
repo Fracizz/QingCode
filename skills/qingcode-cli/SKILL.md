@@ -1,6 +1,6 @@
 ---
 name: qingcode-cli
-description: Manage QingCode Next project records on the desktop connected to this SSH conversation, including making remote folders visible on a paired phone.
+description: Manage QingCode project records on the desktop connected to this SSH conversation, including making remote folders visible on a paired phone.
 ---
 
 Use the CLI prefix in the current QingCode conversation. Append `skill` to load usage for the running version, then follow its instructions.

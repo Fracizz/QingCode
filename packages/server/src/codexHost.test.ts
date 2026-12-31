@@ -82,7 +82,7 @@ const fakeCodex = JSON.stringify([process.execPath, '-e', `
     }
     if (method === 'test/terminalStops') return send({ id, result: terminalStops });
     if (method === 'account/read' && params.refreshToken === false) return send({ id, result: {
-      account: { type: 'chatgpt', email: 'local@example.test' }, requiresOpenaiAuth: true,
+      account: { type: 'chatgpt', email: process.env.QN_TEST_ACCOUNT_EMAIL || 'local@example.test' }, requiresOpenaiAuth: true,
     } });
     if (method === 'plugin/installed') return send({ id, error: {
       code: -32600, message: 'Invalid request: unknown variant plugin/installed',
@@ -491,8 +491,16 @@ it('认证查询复用同一配置的 Codex 进程，明确关闭 token 刷新',
     await host.open({ codexPath: fakeCodex })
     expect(host.readAuthStatus('other-codex', undefined)).toBeUndefined()
     await expect(host.readAuthStatus(fakeCodex, undefined)).resolves.toBe('loggedIn')
+    await expect(host.readDisplayAccount(fakeCodex, undefined)).resolves.toMatchObject({
+      raw: { account: { type: 'chatgpt', email: 'local@example.test' } }, outOfSync: false,
+    })
+    vi.stubEnv('QN_TEST_ACCOUNT_EMAIL', 'second@example.test')
+    const [display, change] = await Promise.all([host.readDisplayAccount(fakeCodex, undefined), host.checkAccount()])
+    expect(display).toMatchObject({ raw: { account: { email: 'second@example.test' } }, outOfSync: true })
+    expect(change.state).toBe('changed')
     expect(messages).toEqual([])
   } finally {
+    vi.unstubAllEnvs()
     host.shutdown()
   }
 })

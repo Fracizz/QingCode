@@ -34,7 +34,7 @@
 
 ## 应用内更新
 
-标准版检查 GitHub 整包和 Gitee 分片更新。带 `-offline` 的集成版只检查 GitHub 正式版，只有标准版附件时不提示换版。旧版没有安装类型标记时按标准版处理。
+标准版检查 GitHub 整包及已配置的发布镜像分片更新。带 `-offline` 的集成版只检查 GitHub 正式版，只有标准版附件时不提示换版。旧版没有安装类型标记时按标准版处理。
 
 1. 从旧版打开「软件更新」，选好下载来源后点「下载更新」，确认弹窗用一条进度条显示百分比。选择「后台下载」，分别在下载中和下载完成后重新打开弹窗，确认进度接续且已完成的安装包可直接安装。
 2. 点击「安装并重启」，确认弹窗显示复验和安装准备状态。旧进程退出后，确认深色小窗显示应用图标，标题依次显示「正在准备更新」「正在安装更新」「更新完成」，下方目标版本号保持不动。全程只有一条总进度，进度不倒退，完成时保持满格直到小窗关闭。确认自动打开安装目录中的新版 `qingcode.exe`，核对「关于」版本号，检查项目和会话可恢复。
@@ -181,3 +181,9 @@ T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts
 电脑版以现有 `term.snapshot` 接口上传当前屏幕和有限回滚历史，快照保存在目标 daemon 内存。缓冲截断时可用快照和连续增量接回，快照落后太多时会提示历史缺失。强制替换 daemon 会结束其终端。Windows 的 Electron 安装包交互和实际安装包升级仍需实机验证。
 
 同日在 10.87 用当前构建复测隔离 daemon。两个命名管道客户端从同一版本并发保存 UTF-16 LE 文件时，只有一个请求成功，另一个收到 `conflict`。重新读取时保留 BOM 和文本编码。系统 ConPTY 通过中文输入输出、92 × 29 缩放、客户端断开后接回、活动终端阻止 daemon 空闲关闭和退出码 7 检查。
+
+## 10. Live Server upgrade
+
+- [ ] Launch an installed T78-capable desktop. Verify the local daemon executable is the versioned `qn-node.exe` under the Server state directory. Start a turn awaiting approval and a ConPTY shell, then exit the desktop.
+- [ ] Install a newer compatible desktop over the existing installation. Confirm the original daemon PID and shell survive. Reopen the old conversation and approve it. While the old turn is still running, start a second conversation and terminal using the updated runtime.
+- [ ] Check the versions and remaining work in Settings → Connections. Close both shells and finish all turns. Confirm the daemon advances to the new build and both conversations can resume after reconnection.

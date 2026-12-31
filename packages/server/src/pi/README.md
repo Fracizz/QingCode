@@ -1,6 +1,6 @@
 # pi 适配（T22）
 
-第三个 Agent。QingCode Next 只是**用户自己已安装并登录的 pi** 的界面：server 内的 pi 桥把
+第三个 Agent。QingCode 只是**用户自己已安装并登录的 pi** 的界面：server 内的 pi 桥把
 `pi --mode rpc`（官方 RPC 模式，JSONL over stdio）翻译成 codex app-server v2 的 JSON-RPC 形状，
 渲染进程继续用 `@qn/codex-client` 的 RPC 与 reducer，界面不分叉。
 

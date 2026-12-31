@@ -1,7 +1,7 @@
-import { checkForAppUpdates, getLocale, readUpdateChecks, scheduleUpdateChecks, t, type UpdateTrigger } from '@qn/codex-client'
+import { checkForAppUpdates, getLocale, readUpdateChecks, scheduleUpdateChecks, t, updateSourceLabel, type UpdateTrigger } from '@qn/codex-client'
 import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from 'react'
 import {
-  findAppUpdate, orderUpdateSources, type AppUpdate, type UpdateAsset, type UpdateProgress, type UpdateSource,
+  findAppUpdate, type AppUpdate, type UpdateAsset, type UpdateProgress, type UpdateSource,
 } from '../../../../../packages/protocol/src/appUpdates'
 import { callDevice } from '../client'
 import { getWindowNativePort, NativeRequestError } from '../native'
@@ -183,10 +183,10 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
   const progress = downloadStatus?.state === 'running' && phase !== 'starting' ? downloadStatus : undefined
   const percent = progress?.total ? Math.floor(progress.received * 100 / progress.total) : undefined
   const activeSource = startingSource ?? progress?.source
-  const assets = offer ? orderUpdateSources(offer.assets, getLocale()) : []
+  const assets = offer?.assets ?? []
   const alternatives = progress && !phase ? assets.filter((asset) => asset.source !== activeSource) : []
   const downloadLabel = percent === 100 ? t('正在校验安装包…')
-    : activeSource ? t('正在从 {source} 下载', { source: activeSource }) : t('正在下载并验证更新…')
+    : activeSource ? t('正在从 {source} 下载', { source: updateSourceLabel(activeSource) }) : t('正在下载并验证更新…')
   const downloadError = downloadStatus?.state === 'failed' ? downloadStatus.error : undefined
   const message = error ?? (downloadError ? friendlyError({ message: downloadError }, t('下载或校验更新失败，请重试。')) : undefined)
 
@@ -234,7 +234,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
           <div className="flex flex-wrap justify-end gap-2">
             {alternatives.map((asset) => (
               <Button key={asset.source} variant="ghost" onClick={() => void download(asset)}>
-                {t('改从 {source} 下载', { source: asset.source })}
+                {t('改从 {source} 下载', { source: updateSourceLabel(asset.source) })}
               </Button>
             ))}
             {progress && percent !== 100 && (
@@ -249,7 +249,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
               </Button>
             ) : !downloading && assets.map((asset) => (
               <Button key={asset.source} variant="primary" disabled={Boolean(phase)} onClick={() => void download(asset)}>
-                {t('从 {source} 下载', { source: asset.source })}
+                {t('从 {source} 下载', { source: updateSourceLabel(asset.source) })}
               </Button>
             ))}
           </div>

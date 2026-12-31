@@ -1,12 +1,15 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request, type IncomingMessage } from 'node:http'
+import { request as requestTls } from 'node:https'
 import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:tls'
+import { HubClient, trustedHubCertificate } from './hubClient'
+import { hubRoute, hubSignIn, resolveHubLogin } from '@qn/codex-client'
 import { generate } from 'selfsigned'
 import { expect, it, vi } from 'vitest'
 import { certificateFingerprint } from './cert'
@@ -53,6 +56,8 @@ async function json(response: IncomingMessage, expected = 200): Promise<unknown>
 function desktop(root: string, desktopName: string) {
   const secrets = new Map<string, string>()
   const service = new MobileService({
+    webRoot: root,
+    workbench: { root, createSession: () => ({ attach: () => {}, dispose: () => {} }) },
     desktopName, userData: join(root, desktopName), bindHost: '127.0.0.1',
     router: {
       onEmit: () => () => {},
@@ -83,34 +88,64 @@ async function share(service: MobileService, code: string) {
   return info
 }
 
-async function checkBrowser(service: MobileService, info: PairingInfo) {
+async function checkHttp(service: MobileService, info: PairingInfo, proxy: boolean, ip = false) {
   const web = service.hubWeb()!
-  expect(web.ready).toBe(false)
+  expect(web.origin).toBe(ip ? `http://127.0.0.1:${info.port}` : `http://w-${info.host}:${info.port}`)
+  expect((await service.hub.devices()).find((device) => device.host === info.host)?.webHttp).toBe(true)
+  const origin = proxy ? web.proxyOrigin! : web.origin
+  const call = (path: string, body?: object, headers: Record<string, string> = {}) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const req = request({
+        hostname: '127.0.0.1', port: info.port, path, method: body ? 'POST' : 'GET',
+        headers: { Host: new URL(origin).host, Origin: origin, ...(proxy ? { 'X-Forwarded-Proto': 'https' } : {}), ...headers },
+      }, resolve)
+      req.on('error', (error) => reject(new Error(`${origin} ${path}: ${error.message}`)))
+      req.end(body ? JSON.stringify(body) : undefined)
+    })
+  if (ip) {
+    const entry = await call('/')
+    expect(entry.statusCode).toBe(302)
+    expect(entry.headers.location).toBe('/web/')
+    entry.resume()
+    await expect(call('/web/', undefined, { Host: `w-${info.host}:${info.port}` })).rejects.toThrow()
+  }
+  const page = await call('/web/')
+  expect(page.statusCode).toBe(200)
+  let html = ''
+  for await (const chunk of page) html += chunk
+  expect(html).toContain('name="qingcode-hub"')
+  const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
+  const body = { code: pairing.code, deviceName: 'Browser', fingerprint: info.fp }
+  await json(await call('/web/session', body, { Origin: 'https://wrong.example' }), 403)
+  await json(await call('/web/session', { code: '123456' }), 401)
+  await json(await call('/web/session', body), 401)
+  await json(await call('/web/session'), 401)
+  await json(await call('/web/rpc', { method: 'targets.list' }), 401)
+  await json(await open(info, '/pair', body))
+  await json(await open(info, '/pair', body), 401)
+}
+
+async function checkBrowser(service: MobileService, info: PairingInfo, root: string) {
+  const dir = join(root, 'Desk1', 'mobile')
   const host = 'w-' + info.host
   const identity = await generate([{ name: 'commonName', value: 'test' }], {
     keyType: 'ec', curve: 'P-256', algorithm: 'sha256',
     extensions: [{ name: 'subjectAltName', altNames: [{ type: 2, value: host }] }],
   })
   await service.hub.setEnabled(false)
-  await writeFile(web.certFile, identity.cert)
-  await writeFile(web.keyFile, identity.private, { mode: 0o600 })
+  await writeFile(join(dir, 'hub-web-cert.pem'), identity.cert)
+  await writeFile(join(dir, 'hub-web-key.pem'), identity.private, { mode: 0o600 })
   await service.hub.setEnabled(true)
-  await vi.waitFor(() => expect(service.hubWeb()?.ready).toBe(true))
+  await vi.waitFor(() => expect(service.hubWeb()?.origin).toMatch(/^https:/))
+  const web = service.hubWeb()!
   const browser = { ...info, host, fp: certificateFingerprint(identity.cert) }
   const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
   const body = { code: pairing.code, deviceName: 'Safari', fingerprint: info.fp }
   await json(await open(browser, '/probe'), 404)
   await json(await open(info, '/web/probe', undefined, undefined, { Host: new URL(web.origin).host }), 404)
   await json(await open(browser, '/web/session', body, undefined, { Origin: 'https://wrong.example' }), 403)
-  const response = await open(browser, '/web/session', body, undefined, { Origin: web.origin })
-  const session = await json(response) as { id: string; fingerprint: string }
-  expect(session.fingerprint).toBe(info.fp)
-  const cookie = response.headers['set-cookie']![0]!
-  expect(cookie.startsWith('__Host-')).toBe(true)
-  expect(cookie.includes('HttpOnly; Secure')).toBe(true)
-  const headers = { Cookie: cookie.split(';')[0]!, Origin: web.origin, 'X-QingCode-Device': session.id }
-  expect(await json(await open(browser, '/web/rpc', { method: 'targets.list' }, undefined, headers))).toMatchObject([{ name: 'Desk1' }])
-  await json(await open(info, '/pair', body), 401)
+  await json(await open(browser, '/web/session', body, undefined, { Origin: web.origin }), 401)
+  await json(await open(info, '/pair', body))
 }
 
 async function stop(server?: ChildProcess) {
@@ -148,7 +183,8 @@ it.runIf(executable).each([true, false])('纯 IP 接入支持个人账号和热�
     expect(info.host).toBe(shared ? desk.hub.status().deviceId + '.127.0.0.1.qnhub.invalid' : '127.0.0.1')
     expect(desk.hub.status().address).toBe('127.0.0.1:' + relay)
     expect(info.port).toBe(relay)
-    expect(desk.hubWeb()).toBeNull()
+    expect(desk.hubWeb()).toMatchObject({ ip: true, origin: `http://127.0.0.1:${relay}` })
+    expect((await desk.hub.devices())[0]?.webHttp).toBeUndefined()
     expect((await desk.getSettings()).running).toBe(false)
     const { token } = await json(await open(info, '/pair', { code: info.code })) as { token: string }
     expect(await json(await open(info, '/rpc', { method: 'targets.list' }, token))).toMatchObject([{ name: 'DeskIP' }])
@@ -171,7 +207,7 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     const port = await freePort()
     const args = ['-data', join(root, 'hub'), '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port,
       ...(mode === 'domain' ? ['-domain', 'relay.example.test'] : []), '-ports', String(port)]
-    const start = () => spawn(executable!, args, { stdio: 'ignore' })
+    const start = (webDevice?: string) => spawn(executable!, [...args, ...(webDevice ? ['-web-device', webDevice] : [])], { stdio: 'ignore' })
     server = start()
     const code = await loginCode(args)
     const [a, b] = await Promise.all([share(first, code), share(second, code)])
@@ -186,18 +222,25 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     await json(await list(b, token), 401)
     expect(await json(await list(b, other.token))).toMatchObject([{ name: 'Desk2' }])
     await json(await open(a, '/rpc', { method: 'mobile.hubDevices' }, token), 403)
-    if (mode === 'domain') await checkBrowser(first, a)
-    else {
-      expect(first.hubWeb()).toBeNull()
-      expect(second.hubWeb()).toBeNull()
+    await writeFile(join(root, 'index.html'), '<html><head></head><body>Web client</body></html>')
+    if (mode === 'domain') {
+      await checkHttp(first, a, false)
+      await checkHttp(first, a, true)
+      await checkBrowser(first, a, root)
+    } else {
+      expect((await first.hub.devices()).map((device) => device.webHttp)).toEqual([undefined, undefined])
       expect(first.hub.status().address).toBe('127.0.0.1:' + port)
       expect(second.hub.status().address).toBe(first.hub.status().address)
     }
     await stop(server)
-    server = start()
+    server = start(mode === 'ipv4' ? first.hub.status().deviceId : undefined)
     await vi.waitFor(async () => {
       expect(await json(await list(a, token))).toMatchObject([{ name: 'Desk1' }])
     }, { timeout: 15_000, interval: 500 })
+    if (mode === 'ipv4') {
+      expect((await first.hub.devices()).find((device) => device.host === b.host)?.webHttp).toBeUndefined()
+      await checkHttp(first, a, false, true)
+    }
     const events = await open(a, '/events', undefined, token)
     const closed = new Promise<void>((resolve) => events.once('close', resolve))
     events.on('error', () => {})
@@ -217,3 +260,162 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     await rm(root, { recursive: true, force: true })
   }
 }, 75_000)
+
+it.runIf(executable)('isolates portal accounts, private desktop cookies and workbench grants on a shared IP', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-hub-portal-'))
+  const port = await freePort()
+  const origin = 'https://127.0.0.1:' + port
+  const dir = join(root, 'hub')
+  const args = ['-data', dir, '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port]
+  const server = spawn(executable!, args, { stdio: 'ignore' })
+  const first = desktop(root, 'Office')
+  const second = desktop(root, 'Home')
+  const other = desktop(root, 'Other')
+  let cookie = ''
+  const call = (path: string, body?: object, extra: Record<string, string> = {}) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const req = requestTls(origin + '/web/' + path, {
+        method: body ? 'POST' : 'GET', rejectUnauthorized: false,
+        headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', ...extra },
+      }, resolve)
+      req.on('error', reject)
+      req.end(body ? JSON.stringify(body) : undefined)
+    })
+  try {
+    const bob = await loginCode([...args, '-user', 'bob'])
+    const file = join(root, 'alice')
+    execFileSync(executable!, ['ctl', 'users', 'create', 'alice', '--short', '--out', file,
+      '--data', dir, '--host', '127.0.0.1', '--port', String(port)], { stdio: 'ignore' })
+    const compact = (await readFile(file, 'utf8')).trim()
+    expect(compact.includes('127.0.0.1')).toBe(false)
+    const [account, password] = compact.split(':')
+    await writeFile(join(root, 'index.html'), '<html><head></head><body>Web client</body></html>')
+    await Promise.all([first.start(), second.start(), other.start()])
+    await vi.waitFor(async () => {
+      await json(await call('hub/login', { account: 'alice', password }))
+    }, { timeout: 8500, interval: 500 })
+    await Promise.all([first.hub.login(compact), other.hub.login(bob)])
+    const extra = join(root, 'additional')
+    const issue = spawn(executable!, ['ctl', 'users', 'add-password', 'alice', '--data', dir, '--out', extra], { stdio: 'ignore' })
+    try {
+      await vi.waitFor(async () => {
+        await first.hub.devices()
+        expect(issue.exitCode).toBe(0)
+      }, { timeout: 4000, interval: 200 })
+    } finally {
+      await stop(issue)
+    }
+    const supplemental = (await readFile(extra, 'utf8')).trim()
+    const short = 'alice@' + hubRoute('127.0.0.1', port)
+    const pin = Buffer.from(account!.split('@')[1]!, 'base64url').subarray(2, 34).toString('hex')
+    const nativeLogin = hubSignIn(short, supplemental.split(':')[1]!, '')
+    const probe = ({ host, port }: { host: string; port: number }) => trustedHubCertificate(host, port)
+    await expect(resolveHubLogin(nativeLogin.code, '', probe)).rejects.toThrow('证书')
+    const resolvedLogin = await resolveHubLogin(nativeLogin.code, pin, probe)
+    expect(resolvedLogin === supplemental).toBe(true)
+    await vi.waitFor(() => second.hub.login(resolvedLogin), { timeout: 8500, interval: 500 })
+    await Promise.all([first.hub.setEnabled(true), second.hub.setEnabled(true), other.hub.setEnabled(true)])
+    await vi.waitFor(async () => {
+      expect((await first.hub.devices()).filter(d => d.online)).toHaveLength(2)
+      expect((await other.hub.devices()).filter(d => d.online)).toHaveLength(1)
+    })
+    const id = first.hub.status().deviceId!
+    const home = second.hub.status().deviceId!
+    const foreign = other.hub.status().deviceId!
+    const target = (await first.hub.devices()).find(d => d.id === home)!.fingerprint
+    const message = 'qn-account-join-v1-proof\n' + target + '\n' + 'a'.repeat(43)
+    const proof = second.hub.loginProof(message)
+    expect(Boolean(proof && first.hub.loginProof(message, target) === proof)).toBe(true)
+    expect(await first.hub.alternateJoinProof(message) === proof).toBe(true)
+    expect(await other.hub.alternateJoinProof(message)).toBeUndefined()
+    await json(await call('session'), 401)
+    await json(await call('hub/devices'), 401)
+    await json(await call('hub/login', { account: 'bob', password }), 401)
+    await json(await call('hub/login', { account, password }, { Origin: 'https://other.example' }), 403)
+    await json(await call('hub/login', { account: 'alice@' + hubRoute('127.0.0.2', port), password }), 401)
+    const login = await call('hub/login', { account: short, password, remember: true })
+    await json(login)
+    const header = login.headers['set-cookie']![0]!
+    expect(header.includes('Max-Age=2592000') && header.includes('HttpOnly') && header.includes('Secure')).toBe(true)
+    cookie = header.split(';')[0]!
+    const result = await json(await call('hub/devices')) as { account: string; devices: { id: string }[] }
+    expect(result.account).toBe('alice')
+    expect(result.devices.map(d => d.id).sort()).toEqual([id, home].sort())
+    await json(await call('hub/select', { id: foreign }), 404)
+    await json(await call('hub/select', { id, desktop: true }))
+    await json(await call('session', { code: '123456' }), 405)
+    const initial = await call('session')
+    expect(initial.headers['x-qingcode-hub-device']).toBe(id)
+    const session = await json(initial) as { id: string; workbench: string }
+    expect(session.workbench).toBe('ready')
+    const rpc = (browserId: string) => call('rpc', { method: 'targets.list' }, { 'X-QingCode-Device': browserId })
+    expect(await json(await rpc(session.id))).toMatchObject([{ name: 'Office' }])
+    const page = await call('workbench/')
+    expect(page.statusCode).toBe(200)
+    page.resume()
+    const headers = { 'X-QingCode-Device': session.id }
+    const workbench = await call('workbench/events', undefined, headers)
+    const ended = new Promise<void>((resolve) => workbench.once('close', resolve))
+    workbench.on('error', () => {})
+    const frame = JSON.parse(String((await once(workbench, 'data'))[0]).split('\n')[0]!)
+    await json(await call('workbench/send', { session: frame.session, batch: 1, received: 0, messages: [] }, headers))
+    const events = await call('events', undefined, { 'X-QingCode-Device': session.id })
+    const closed = new Promise<void>((resolve) => events.once('close', resolve))
+    events.on('error', () => {})
+    expect(String((await once(events, 'data'))[0])).toContain('ping')
+    await json(await call('hub/select', { id: home }))
+    await Promise.all([closed, ended])
+    await json(await rpc(session.id), 401)
+    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Home', workbench: 'ready' })
+    await json(await call('hub/select', { id }))
+    expect(await json(await call('session'))).toMatchObject({ id: session.id, workbench: 'ready' })
+    const alternate = await call('hub/login', { account: 'alice', password: supplemental.split(':')[1] })
+    await json(alternate)
+    cookie = alternate.headers['set-cookie']![0]!.split(';')[0]!
+    await json(await call('hub/select', { id: home, desktop: true }))
+    await json(await call('hub/select', { id, desktop: true }))
+    const active = await json(await call('session')) as { id: string }
+    expect(active).toMatchObject({ desktopName: 'Office', workbench: 'ready' })
+    await first.revokeDevice({ id: active.id })
+    await json(await call('hub/select', { id }), 410)
+    await json(await call('session'), 401)
+    await json(await call('hub/logout', {}))
+    await json(await call('session'), 401)
+    await json(await call('hub/login', { account: bob }))
+    const relogin = await call('hub/login', { account: 'bob', password: new URL(bob).searchParams.get('key') })
+    await json(relogin)
+    cookie = relogin.headers['set-cookie']![0]!.split(';')[0]!
+    expect(await json(await call('hub/devices'))).toMatchObject({ account: 'bob', devices: [{ id: foreign }] })
+    await json(await call('hub/select', { id }), 404)
+    await json(await call('hub/select', { id: foreign, desktop: true }))
+    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Other', workbench: 'ready' })
+    const custom = ' 自定义:账号@# 密码 '
+    await json(await call('hub/password', { current: new URL(bob).searchParams.get('key'), password: custom }))
+    await json(await call('hub/devices'), 401)
+    await expect(other.hub.devices()).rejects.toThrow('拒绝')
+    const customCode = await resolveHubLogin(hubSignIn('bob@' + hubRoute('127.0.0.1', port), custom).code, pin, probe)
+    const { account: credentials, client } = await HubClient.signIn(customCode)
+    expect(client.member).toBe('bob')
+    await other.hub.logout()
+    expect(await other.hub.login(customCode)).toMatchObject({ member: 'bob', enabled: false })
+    expect(await other.hub.devices()).toEqual([])
+    expect(JSON.stringify(credentials).includes(custom)).toBe(false)
+    expect(await client.listDevices(credentials.key)).toEqual([])
+    const updated = await call('hub/login', { account: 'bob', password: custom })
+    await json(updated)
+    cookie = updated.headers['set-cookie']![0]!.split(';')[0]!
+    const ambiguous = 'A'.repeat(22)
+    await json(await call('hub/password', { current: custom, password: ambiguous }))
+    await expect(HubClient.signIn(customCode)).rejects.toThrow('拒绝')
+    expect((await HubClient.signIn('bob@' + account!.split('@')[1] + ':' + ambiguous)).client.member).toBe('bob')
+    const finalLogin = await call('hub/login', { account: 'bob', password: ambiguous })
+    await json(finalLogin)
+    cookie = finalLogin.headers['set-cookie']![0]!.split(';')[0]!
+    execFileSync(executable!, [...args, '-disable-user', 'bob'], { stdio: 'ignore' })
+    await vi.waitFor(async () => { await json(await call('hub/devices'), 401) }, { timeout: 8000, interval: 350 })
+  } finally {
+    await Promise.all([first.dispose(), second.dispose(), other.dispose()])
+    await stop(server)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 45_000)

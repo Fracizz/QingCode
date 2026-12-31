@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { AGENT_CAPABILITIES } from '../../protocol/src/agents'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
-import { branchPoint, canReviseMessage, interruptedContinueUserId, interruptedResend, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages, withoutContinuePrompts } from './turnPoints'
+import { groupTurns } from './turnGroups'
+import { continuationMessageId, branchPoint, canReviseMessage, interruptedContinueUserId, interruptedResend, interruptedTurnUserId, messageRevisionModes, turnOpeningMessages } from './turnPoints'
 
 const user = (id: string, extra: Partial<Extract<ItemView, { kind: 'user' }>> = {}): ItemView =>
   ({ kind: 'user', id, text: id, ...extra })
@@ -87,26 +88,23 @@ describe('编辑重发规则（两端共用）', () => {
 })
 
 describe('停止后的继续消息', () => {
+  const clientId = continuationMessageId('12345678-1234-4000-8000-123456789abc')
+  it('only hides button submissions, including before echo and after history reload', () => {
+    const prompt = user(clientId, { text: '继续', pending: true })
+    const manual = user('manual', { text: '继续' })
+    const keys = (...items: ItemView[]) => groupTurns(items, undefined, false).map(entry => entry.key)
+    expect(keys(prompt, manual)).toEqual(['manual'])
+    expect(keys(user('echo', { clientId, text: 'Continue' }), manual)).toEqual(['manual'])
+    expect(keys(user(clientId, { text: '继续' }), agent('reply'))).toEqual(['reply'])
+    expect(keys(user(clientId, { text: '继续', sendError: 'failed' }))).toEqual([clientId])
+  })
+
   const stopped = (id: string, ...itemIds: string[]): TurnMeta => ({ ...turn(id, ...itemIds), outcome: 'interrupted' })
-  const ids = (list: readonly ItemView[]) => list.map((item) => item.id)
-
-  it('紧接中断轮次的继续消息不显示，含尚无轮次的本地占位', () => {
-    const list = [user('u1'), user('c1', { text: '继续' }), agent('a1'), user('c2', { text: ' Continue ', pending: true })]
-    expect(ids(withoutContinuePrompts(list, [stopped('one', 'u1'), stopped('two', 'c1', 'a1')]))).toEqual(['u1', 'a1'])
-  })
-
-  it('上一轮正常结束、带附件或发送失败时保留', () => {
-    const list = [user('u1'), agent('a1'), user('c1', { text: '继续' })]
-    expect(withoutContinuePrompts(list, [turn('one', 'u1', 'a1'), stopped('two', 'c1')])).toBe(list)
-    const after = [user('u1'), user('c1', { text: '继续', images: ['a.png'] }), user('c2', { text: '继续', sendError: 'failed' })]
-    expect(withoutContinuePrompts(after, [stopped('one', 'u1')])).toBe(after)
-  })
-
   it('连续续跑后中断仍在原消息下显示继续，编辑入口仍按实际轮次定位', () => {
     const turns = [stopped('one', 'u1', 'a1'), stopped('two', 'c1', 'a2'), stopped('three', 'c2')]
     const view: ThreadView = {
       id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
-      items: [user('u1'), agent('a1'), user('c1', { text: '继续' }), agent('a2'), user('c2', { text: 'Continue' })],
+      items: [user('u1'), agent('a1'), user('c1', { clientId, text: '继续' }), agent('a2'), user('c2', { clientId, text: 'Continue' })],
       turns,
     }
     expect(interruptedContinueUserId(view)).toBe('u1')
@@ -128,7 +126,7 @@ describe('停止后的继续消息', () => {
     expect(interruptedResend('claude', view)).toEqual(resend)
     expect(interruptedResend('codex', view)).toBeUndefined()
     expect(interruptedResend('pi', view)).toBeUndefined()
-    const resumed = { ...view, items: [ask, user('c1', { text: '继续' })], turns: [stopped('one', 'u1'), stopped('two', 'c1')] }
+    const resumed = { ...view, items: [ask, user('c1', { clientId, text: '继续' })], turns: [stopped('one', 'u1'), stopped('two', 'c1')] }
     expect(interruptedResend('claude', resumed)).toEqual(resend)
     expect(interruptedResend('claude', { ...view, items: [ask, agent('a1')], turns: [stopped('one', 'u1', 'a1')] })).toBeUndefined()
     const thinking: ItemView = { kind: 'reasoning', id: 'r1', summary: '', streaming: false }
@@ -140,7 +138,7 @@ describe('停止后的继续消息', () => {
     const caps = AGENT_CAPABILITIES[kind]
     const view: ThreadView = {
       id: 'thread', status: 'error', activity: 'interrupted', activeTurnId: null, pendingApprovals: [],
-      items: [user('u1', { pending: true }), user('retry', { text: '继续' })],
+      items: [user('u1', { pending: true }), user('retry', { clientId, text: '继续' })],
       turns: [stopped('one', 'u1'), stopped('two', 'retry')],
     }
     expect(messageRevisionModes(view, caps).get('u1')).toBe(kind === 'claude' ? 'replace' : 'revert')

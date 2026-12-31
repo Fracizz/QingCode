@@ -5,6 +5,7 @@ import { playEnter } from '../lib/motion'
 import type { useCodex } from '../store/codex'
 import { ApprovalCard } from './ApprovalCard'
 import { MessageItem, messageSpacing, ToolGroup, TurnStopped, WorkGroup } from './MessageItem'
+import type { ContinueAction } from './UserMessage'
 import { TurnErrorNote } from './TurnErrorNote'
 
 type MessageOptions = Omit<ComponentProps<typeof MessageItem>, 'item'>
@@ -34,11 +35,12 @@ const TranscriptMessage = memo(function TranscriptMessage({ item, anchored, onRe
 
 export function ChatTranscript({
   entries, messageKeyPrefix, groupKeyPrefix = messageKeyPrefix, anchoredUsers = false, onReply, onFork, messageOptions,
-  enterSince, questionRecord, attentionErrorKey,
+  enterSince, questionRecord, attentionErrorKey, continueAction,
 }: {
   entries: readonly TurnEntry[]
   questionRecord?: (id: string) => ReactNode
   attentionErrorKey?: string
+  continueAction?: ContinueAction
   messageKeyPrefix: string
   groupKeyPrefix?: string
   anchoredUsers?: boolean
@@ -55,6 +57,7 @@ export function ChatTranscript({
       case 'work': return <div key={groupKey} className="@container" data-chat-entry={entry.key}><WorkGroup tokenSpeed={entry.tokenSpeed} durationMs={entry.durationMs} time={entry.time} timeline={entry.timeline} entries={entry.entries} onReply={onReply} onFork={onFork} /></div>
       case 'stopped': return <div key={groupKey} data-chat-entry={entry.key}><TurnStopped durationMs={entry.durationMs} /></div>
       case 'turnError': return <TurnErrorNote key={messageKeyPrefix + entry.key} entryKey={entry.key}
+        continueAction={entry.key === attentionErrorKey ? continueAction : undefined}
         attention={entry.key === attentionErrorKey} error={entry.error} interrupted={entry.interrupted} />
       case 'item': {
         const key = messageKeyPrefix + entry.key

@@ -1,3 +1,4 @@
+import type { TranslationRequest } from './translation'
 import type { PreviewMethods } from './preview'
 import type { AgentCapabilities } from './agents'
 import type { WorkspaceMethods } from './workspace'
@@ -26,6 +27,16 @@ export type NotificationSnapshot = {
   completed: number[]
   requests: number[]
   questionPending?: boolean
+}
+
+/** Display fields only, never raw CLI output or credentials. */
+export type AgentAccountDetails = {
+  status: AgentAuthStatus
+  method?: string
+  email?: string
+  plan?: string
+  organization?: string
+  outOfSync?: boolean
 }
 
 export type AgentAuthStatus = 'loggedIn' | 'apiKey' | 'configured' | 'required' | 'notRequired' | 'providerRequired' | 'unknown'
@@ -124,8 +135,17 @@ export type FsEntry = { name: string; kind: 'dir' | 'file' | 'symlink' }
 /** 目标机盘符或挂载点。容量按字节计，total 为已用加用户可用空间。 */
 export type DiskUsage = { path: string; used: number; total: number }
 
-export interface ServerMethods extends PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
-  ping: { params: void; result: { serverVersion: string; protocol: number; builtAt?: number } }
+export interface ServerMethods extends TranslationRequest, PreviewMethods, WorkspaceMethods, ScheduleMethods, PluginMethods, AccountNodeMethods {
+  ping: { params: void; result: {
+    serverVersion: string
+    protocol: number
+    builtAt?: number
+    sessionAbi?: number
+    sessionVersion?: string
+    sessionAgents?: AgentKind[]
+    previousTurns?: number
+    previousTerminals?: number
+  } }
   'system.metrics': {
     params: void
     result: {
@@ -202,9 +222,9 @@ export interface ServerMethods extends PreviewMethods, WorkspaceMethods, Schedul
     result: { stoppedPids?: number[]; pid?: number }
   }
   'agent.authStatus': {
-    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true }
+    params: ServerMethods['codex.open']['params'] & { agent: AgentKind; provider?: string; force?: true; details?: true }
     /** 复用目标机缓存时附带剩余毫秒数，避免客户端重新计算完整有效期。 */
-    result: { status: AgentAuthStatus; cacheForMs?: number }
+    result: AgentAccountDetails & { cacheForMs?: number }
   }
   /** 用户在设置里点击后，用目标机 npm 安装官方 Agent CLI；仅本机 IPC（含 SSH 转发）可用。 */
   'agent.install': { params: AgentInstallParams; result: AgentInstallResult }

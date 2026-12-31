@@ -41,6 +41,33 @@ function stubDialogs() {
   }
 }
 
+it.each(['codex', 'claude', 'pi'] as const)('shows the selected %s conversation immediately and lets Back cancel the load', async agent => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    useApp.setState({
+      page: 'chat', activeId: 'device', selectedTargetId: 'local', selectedThreadId: 'old', draftText: 'Old draft',
+      openingThread: { desktopId: 'device', targetId: 'local', agent, threadId: 'new',
+        listed: { id: 'new', title: 'New chat', preview: 'Saved excerpt', from: 'chat', agent, projectId: 'work', targetId: 'local' } },
+    })
+    await act(() => root.render(<ChatPage />))
+    expect(host.querySelector('header')?.textContent).toContain('New chat')
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('Saved excerpt')
+    expect(host.querySelector('textarea')).toBeNull()
+    await act(() => { expect(closeTopSheet()).toBe(true) })
+    expect(useApp.getState()).toMatchObject({ selectedThreadId: 'old', openingThread: null, draftText: 'Old draft' })
+    expect(host.textContent).not.toContain('Saved excerpt')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显示，点开可选择不同任务', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
@@ -254,6 +281,17 @@ it.each([
     expect(bubbles()).toHaveLength(1)
     expect(host.querySelector('.qn-queue')).toBeNull()
     expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeTruthy()
+    expect(host.querySelector('.qn-send-button[aria-busy="true"]')).toBeNull()
+    const stop = vi.fn()
+    await act(() => useApp.setState({ slowSends: {
+      [JSON.stringify([conn.id, targetId, agent, threadId])]: { clientId: request.id, stop },
+    } }))
+    expect(host.textContent?.match(/等待确认…/g)).toHaveLength(1)
+    expect(host.querySelector('.qn-user-actions [aria-label="发送中"]')).toBeNull()
+    const action = [...host.querySelectorAll<HTMLButtonElement>('.qn-user-actions button')].find(button => button.textContent === '停止等待')!
+    await act(() => action.click())
+    expect(stop).toHaveBeenCalledOnce()
+    await act(() => useApp.setState({ slowSends: {} }))
     if (agent === 'pi') {
       await act(() => useApp.setState({ eventsConnected: false }))
       expect(host.querySelector('.qn-queue-item')?.textContent).toContain(text)
@@ -1122,14 +1160,17 @@ it.each(['claude', 'codex', 'pi'] as const)('%s 引导在对话内显示加载�
       root.render(<ChatPage />)
     })
     expect(host.querySelector('.qn-user-bubble')?.textContent).toContain('补充要求')
-    expect(host.querySelector('[role="status"] svg.qn-spin')?.parentElement?.textContent).toBe('等待读取引导…')
+    expect(host.querySelector('.qn-send-mode [role="status"]')?.textContent).toBe('引导中…')
     const received = applyNotification(pending, { method: 'item/completed',
       params: { threadId: address.threadId, turnId, item, completedAtMs: Date.now() } })
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: received } } }))
     expect(received.threads[address.threadId]?.activeTurnId).toBe(turnId)
-    expect(host.textContent).not.toContain('等待读取引导…')
+    expect(host.textContent).not.toContain('引导中…')
     expect(host.querySelectorAll('.qn-user-bubble')).toHaveLength(1)
-    if (agent !== 'codex') expect(host.textContent).toContain('引导 · 已在本轮读取')
+    const badge = host.querySelector<HTMLButtonElement>('.qn-send-mode')!
+    expect(badge.textContent).toBe('引导')
+    await act(() => badge.click())
+    expect(host.textContent).toContain('已补充到正在执行的任务中。')
   } finally {
     await act(() => root.unmount())
     rpc.dispose()
@@ -1523,7 +1564,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
       continueButton()?.click()
       continueButton()?.click()
     })
-    expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true })
+    expect(send).toHaveBeenCalledExactlyOnceWith('继续', [], false, 'queue', { keepDraft: true, continuation: true })
     expect(continueButton()?.disabled).toBe(true)
     expect(host.querySelector('textarea')?.value).toBe('未发送的草稿')
     await act(() => useApp.setState({ queuedSends: {} }))
@@ -1531,7 +1572,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     await act(() => {
       useApp.setState({ sending: false })
       setTurn({ ...thread, status: 'error', activity: 'interrupted', activeTurnId: null,
-        items: [...thread.items, { kind: 'user', id: 'resume', text: '继续' }],
+        items: [...thread.items, { kind: 'user', id: 'resume', text: '继续', clientId: '00000000-5143-8000-8000-000000000000' }],
         turns: [{ id: 'turn', ...stopped, itemIds: ['message', 'reply', 'command'] }, { id: 'resumed', ...stopped, itemIds: ['resume'] }],
       })
     })
@@ -1608,7 +1649,7 @@ it('中断失败可重试，最近一次中断可继续，轮次失败仍保留�
     // Claude 没有输出就中断时，原消息可能没有保存，继续会连同图片重发。
     await act(() => useApp.setState({ sending: false }))
     await act(() => continueButton()?.click())
-    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true })
+    expect(send).toHaveBeenLastCalledWith('拉取代码', [image], false, 'queue', { keepDraft: true, continuation: false })
   } finally {
     copyError.mockRestore()
     await act(() => root.unmount())

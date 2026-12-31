@@ -3,17 +3,12 @@ package com.qingcode.next;
 import android.os.Build;
 
 import java.lang.reflect.Method;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 
 /** 本机机型，配对及后续请求用它在电脑的设备列表中标识这台手机。 */
 final class DeviceName {
-  // Build.MODEL 在国产手机上多为型号代码，市场名由各厂商写在自己的系统属性里。
-  private static final String[] MARKET_NAME_PROPERTIES = {
-    "ro.product.marketname",
-    "ro.vendor.oplus.market.name",
-    "ro.oppo.market.name",
-    "ro.vivo.market.name",
-    "ro.config.marketing_name",
-  };
   private static final String VALUE = DeviceNameRules.choose(marketName(), Build.MANUFACTURER, Build.MODEL);
   static final String HEADER_VALUE = DeviceNameRules.headerValue(VALUE);
 
@@ -26,7 +21,17 @@ final class DeviceName {
   private static String marketName() {
     try {
       Method get = Class.forName("android.os.SystemProperties").getMethod("get", String.class);
-      for (String property : MARKET_NAME_PROPERTIES) {
+      Set<String> properties = new LinkedHashSet<>();
+      properties.add("ro.product.marketname");
+      for (String name : new String[] { Build.BRAND, Build.MANUFACTURER }) {
+        if (name == null) continue;
+        String namespace = name.toLowerCase(Locale.ROOT);
+        if (!namespace.matches("[a-z0-9_-]+")) continue;
+        properties.add("ro.vendor." + namespace + ".market.name");
+        properties.add("ro." + namespace + ".market.name");
+      }
+      properties.add("ro.config.marketing_name");
+      for (String property : properties) {
         Object value = get.invoke(null, property);
         if (value instanceof String && !((String) value).trim().isEmpty()) return (String) value;
       }

@@ -23,6 +23,8 @@ import (
 )
 
 type diskDevice struct {
+	Additional  bool   `json:"additional,omitempty"`
+	ClientKind  string `json:"clientKind,omitempty"`
 	Scope       string `json:"scope,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`

@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ChartNoAxesGantt, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, formatReplyTime, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
@@ -14,6 +14,7 @@ import { TerminalIcon } from './TerminalIcon'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
+import { ReplyTranslation } from './ReplyTranslation'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
@@ -32,10 +33,11 @@ function ReplyTime({ completedAtMs, className }: { completedAtMs: number; classN
   return time && <time className={className} dateTime={time.dateTime} data-qn-tip={time.full}>{time.label}</time>
 }
 
-function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFork }: {
+function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFork, translationAction }: {
   id: string; text: string; model?: string; streaming: boolean; completedAtMs?: number
   onReply?: (text: string) => void
   onFork?: (itemId: string) => (() => void) | undefined
+  translationAction?: ReactNode
 }) {
   const content = useRef<HTMLDivElement>(null)
   return (
@@ -44,6 +46,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFo
         <ReplyMarkdown text={text} streaming={streaming} />
       </div>
       {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onReply={onReply} onContinue={onFork?.(id)}
+        translationAction={translationAction}
         time={completedAtMs !== undefined && <ReplyTime completedAtMs={completedAtMs} className="ml-1 tabular-nums" />} />}
     </div>
   )
@@ -96,6 +99,7 @@ type MessageItemProps = {
   onFork?: (itemId: string) => (() => void) | undefined
   onEdit?: EditMessage
   imageSupport?: ImageSupport
+  stopWaiting?: () => void
   revisionScope?: string
   continueAction?: ContinueAction
   retryAction?: ContinueAction
@@ -121,16 +125,18 @@ export const MessageItem = memo(function MessageItem(props: MessageItemProps) {
   return <div data-chat-item={props.item.id} className="contents"><MessageContent {...props} /></div>
 })
 
-function MessageContent({ item, attachmentContext, availableSkills, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
+function MessageContent({ item, attachmentContext, availableSkills, onReply, onFork, onEdit, imageSupport, editNote, revisionScope, stopWaiting, onRewind, onOpenRewindMenu, continueAction, retryAction }: MessageItemProps) {
   switch (item.kind) {
     case 'user':
       return <UserMessage item={item} attachmentContext={attachmentContext} availableSkills={availableSkills}
-        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} continueAction={continueAction}
+        onEdit={onEdit} imageSupport={imageSupport} editNote={editNote} revisionScope={revisionScope} stopWaiting={stopWaiting} continueAction={continueAction}
         retryAction={retryAction} onRewind={item.pending ? undefined : onRewind} onOpenRewindMenu={onOpenRewindMenu} />
     case 'agent':
       return item.text.trim()
-        ? <AgentMessage id={item.id} text={item.text} model={item.model} streaming={item.streaming === true}
-          completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />
+        ? <ReplyTranslation key={item.id} item={item}>
+          {(text, translationAction) => <AgentMessage id={item.id} text={text} model={item.model} streaming={item.streaming === true} translationAction={translationAction}
+            completedAtMs={item.completedAtMs} onReply={onReply} onFork={onFork} />}
+        </ReplyTranslation>
         : null
     case 'reasoning':
       return (

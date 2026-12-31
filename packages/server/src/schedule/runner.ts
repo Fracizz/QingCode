@@ -193,8 +193,10 @@ export class ScheduleRunner {
     }
   }
 
-  exited(agent: unknown): void {
+  exited(agent: unknown, threads?: ReadonlySet<string>): void {
     if (this.active && this.active.agent === agent && !this.active.terminal) {
+      const id = this.active.threadId ?? this.active.continueThreadId
+      if (threads && (!id || !threads.has(id))) return
       this.finish(this.active, this.active.stop === 'rateLimited' ? 'rateLimited' : 'failed', 'agentExited')
     }
   }

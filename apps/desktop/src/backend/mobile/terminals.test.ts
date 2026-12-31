@@ -367,3 +367,18 @@ it('手机共享终端队列沿用项目授权，不能覆盖主机、项目或�
   expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'term.chatQueue',
     params: expect.objectContaining({ termId: 'agent', projectRoot: '/work/demo', action: 'claimItem', index: 1 }) })
 })
+
+it('the mobile account terminal uses the computer profile and never takes auth commands from the request', async () => {
+  const mobile = new MobileTerminals()
+  mobile.setEnabled(true)
+  const invoke = vi.fn(async (method: string, raw: unknown) => {
+    if (method === 'projects.list') return projects
+    if (method === 'settings.get') return { agents: { local: { claude: { configDir: '/saved' } } } }
+    return (raw as { params: unknown }).params
+  })
+  const params = await mobile.run(invoke, 'device', 'mobile.term.open', {
+    ...request, accountTerminal: { kind: 'claude', runtime: { claudePath: '/custom' } }, args: ['auth', 'logout'],
+  })
+  expect(params).toEqual({ termId: expect.any(String), cwd: '/work/demo', cols: undefined, rows: undefined,
+    accountTerminal: { kind: 'claude', runtime: { claudeConfigDir: '/saved' } } })
+})

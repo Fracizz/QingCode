@@ -64,6 +64,16 @@ async function startWithPendingTurn(agent: AgentKind, elapsed: number) {
 afterEach(() => vi.useRealTimers())
 
 describe('定时会话执行器', () => {
+  it('isolates a scheduled turn from a different provider exiting during upgrade', async () => {
+    const { runner, start, send, threadId } = setup('codex')
+    start()
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    runner.exited('codex', new Set(['other']))
+    expect(runner.busy).toBe(true)
+    runner.exited('codex', new Set([threadId]))
+    expect(runner.busy).toBe(false)
+  })
+
   it.each(agents)('用 %s 的原生权限启动独立会话，并关联准确的轮次', async (agent) => {
     const { runner, update, start, open, send, threadId, turnId } = setup(agent)
     start()

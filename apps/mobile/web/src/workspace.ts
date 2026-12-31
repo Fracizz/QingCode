@@ -1116,5 +1116,7 @@ export async function openWorkspaceThread(thread: WorkspaceThread, project: Proj
   }
   const workspace = workspaceProject(project, app.activeId)
   if (thread.localDraftId) return app.openSavedLocalDraft(thread.localDraftId, workspace)
-  return app.openThread(thread.id, thread.agent, workspace)
+  return app.openThread(thread.id, thread.agent, {
+    ...workspace, listed: { title: thread.title, preview: thread.preview },
+  })
 }

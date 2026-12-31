@@ -222,7 +222,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => useCodex.setState({ sessions: { [key]: { ...session, state: { threads: { branch: {
       ...branchView, status: 'error', activity: 'interrupted', items: [
         { kind: 'user', id: 'request', text: '检查配置' },
-        { kind: 'user', id: 'resume', text: '继续' },
+        { kind: 'user', id: 'resume', text: '继续', clientId: '00000000-5143-8000-8000-000000000000' },
       ], turns: [
         { id: 'turn', itemIds: ['request'], outcome: 'interrupted', startedAtMs: null, durationMs: 100 },
         { id: 'resumed', itemIds: ['resume'], outcome: 'interrupted', startedAtMs: null, durationMs: null },
@@ -234,7 +234,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
     await act(() => resume.click())
     expect(send).toHaveBeenCalledExactlyOnceWith(...(agent === 'claude'
       ? ['检查配置', { ...chat, sideKey, input: [{ type: 'text', text: '检查配置', text_elements: [] }] }]
-      : ['继续', { ...chat, sideKey }]))
+      : ['继续', { ...chat, sideKey, continuation: true }]))
     const stoppedMessage = resume.closest('[data-chat-item]')!
     const edit = stoppedMessage.querySelector<HTMLButtonElement>('button[aria-label="编辑消息"]')!
     await act(() => edit.click())

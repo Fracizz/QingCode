@@ -58,7 +58,7 @@ it('最近 3、7、15、30 天共用日历边界，明细随范围变化', () =>
 
 it('实时报告保留有效 IANA 时区，旧报表和非法时区仍按原日期读取', () => {
   const report = { source: 'ccusage', readAt: 1, daily: [] }
-  expect(parseCcusageReport({ ...report, timeZone: 'Asia/Shanghai' })).toEqual({ ...report, timeZone: 'Asia/Shanghai' })
+  expect(parseCcusageReport({ ...report, timeZone: 'Etc/GMT-8' })).toEqual({ ...report, timeZone: 'Etc/GMT-8' })
   expect(parseCcusageReport({ ...report, timeZone: '--config' })).toEqual(report)
   expect(parseCcusageReport(report)).toEqual(report)
   expect(parseUsageTimeZone('Not/AZone')).toBeUndefined()

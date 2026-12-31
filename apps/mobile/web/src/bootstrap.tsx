@@ -4,6 +4,8 @@ import { preventFileNavigation } from '@qn/codex-client/browser/fileNavigation'
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import { startBrowserCapabilities } from './browserCapabilities'
+import { rememberBrowserPage } from './browserHistory'
+import { useApp } from './store'
 import { BrowserGateway, browserBuild } from './browserGateway'
 import { startBrowserViewport } from './browserViewport'
 import { setGateway } from './client'
@@ -16,6 +18,7 @@ trackPointerFocus(document)
 if (browserBuild) {
   setGateway(new BrowserGateway(window.location))
   startBrowserCapabilities()
+  window.addEventListener('pagehide', () => rememberBrowserPage(useApp.getState()))
   document.documentElement.dataset.qnBrowser = ''
   startBrowserViewport()
   preventFileNavigation(window)

@@ -6,6 +6,7 @@ import { parseMobileLinkDrop, type MobileLinkDrop } from '@qn/protocol'
 import type { BackendMethod } from '../../shared/backendApi'
 import type { MobileRecoveryPhase } from '../diagnostics'
 import { redactToken } from '../remoteCommands'
+import { scopedThreadParams } from '../threadToolAccess'
 import { RouterError, toWireError, type CodexReplyRoute } from '../router'
 import { eventClientId, replayStreamKey, type MobileEventStreams } from './gatewayEvents'
 import { HttpGatewayError, isHubRequest, readJsonBody, sendError, sendJson } from './gatewayHttp'
@@ -397,6 +398,12 @@ export class MobileRpc {
         }
         const searchId = createHash('sha256').update(JSON.stringify([deviceId, params.targetId, args.searchId])).digest('hex')
         params = { ...params, params: { ...args, searchId } }
+      }
+      if (method === 'server.req' && isRecord(params) && params.method === 'git.workspaceInfo') {
+        const { targetId } = params
+        const projects = await invoke('projects.list', { targetId })
+        const targetProjects = Array.isArray(projects) ? projects.filter((item) => item?.targetId === targetId) : []
+        params = { targetId, method: params.method, params: scopedThreadParams(params.method, params.params, targetProjects) }
       }
       if (method === 'server.req' && isRecord(params) && params.method === 'fs.read') {
         return sendJson(res, 200, await mobileProjectPreview(invoke, params))

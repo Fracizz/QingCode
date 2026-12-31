@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, LocateFixed, MessageCircleQuest
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ChatRequestButton } from './ChatRequestCard'
 import { discardResolvedDrafts } from './questionDraft'
+import { TranslationToggle } from './ReplyTranslation'
 import { UserInputCard } from './UserInputCard'
 import './questionPanel.css'
 
@@ -154,6 +155,7 @@ export function useQuestionPanel(options: Options) {
   const needsConfirmation = outstandingIds.length > 0 || missing
   const [selected, setSelected] = useState<string>()
   const [collapsedAt, collapse] = useState<string>()
+  const [originalAt, showOriginal] = useState<string>()
   const collapsed = collapsedAt === version
   const [closing, setClosing] = useState<{ scope: string; ids: string[]; afterSend: boolean; failed?: true }>()
   // 先确认再调用原发送函数，取消或切换会话时不触碰编辑器草稿。
@@ -203,6 +205,10 @@ export function useQuestionPanel(options: Options) {
   const record = (target: QuestionGroup | undefined) => target
     ? <QuestionRecord key={target.key} text={target.questions[0]!.question} open={() => open(target)} /> : null
   const request = group?.request
+  const translation = request?.questionTranslation ?? group?.questionTranslation
+  const original = originalAt === currentKey
+  const translatedTexts = useMemo(() => new Map(translation), [translation])
+  const displayText = (text: string) => original ? text : translatedTexts.get(text) ?? text
   const closingState = !request && closing?.scope === scope && group?.questions.some(({ id }) => closing.ids.includes(id)) ? closing : undefined
   const busy = request ? options.submitting(request.requestId) : group?.submitting || (!!closingState && !closingState.failed)
   const total = groups.reduce((sum, entry) => sum + entry.questions.length, 0)
@@ -217,17 +223,20 @@ export function useQuestionPanel(options: Options) {
     {missing && !offline && <EarlierQuestions key={scope} cursor={cursor} loadEarlier={options.loadEarlier} mobile={mobile} />}
     {group && <QuestionPanel key={currentKey} mobile={mobile} width={options.width}
       title={status}
-      summary={group.questions[0]!.question} collapsed={collapsed} toggle={() => collapse(collapsed ? undefined : version)}
+      summary={group.questions[0]!.isSecret ? group.questions[0]!.question : displayText(group.questions[0]!.question)}
+      collapsed={collapsed} toggle={() => collapse(collapsed ? undefined : version)}
       controls={<>
         {groups.length > 1 && <div className="flex items-center">
           <button className="px-1.5 py-2" type="button" aria-label={t('上一组问题')} onClick={() => adjacent(-1)}><ChevronLeft size={16} /></button>
           {index + 1}/{groups.length}
           <button className="px-1.5 py-2" type="button" aria-label={t('下一组问题')} onClick={() => adjacent(1)}><ChevronRight size={16} /></button>
         </div>}
+        {!!translation?.length && <TranslationToggle original={original} mobile={mobile}
+          toggle={() => showOriginal(original ? undefined : currentKey)} />}
         <QuestionContextButton onClick={() => group.itemId ? options.jump(group.itemId) : options.latest()} />
       </>}>
       <UserInputCard draftKey={{ scope, key: currentKey }} embedded mobile={mobile}
-        approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }}
+        approval={request ?? { title: t('Agent 需要你的回答'), questions: group.questions }} displayText={displayText}
         submitting={busy} offline={offline || (!request && sending)} savedAnswers={group.retained?.answers}
         onSubmit={(answers) => {
           const reply = request ? '' : asyncQuestionReply(group.questions, answers)

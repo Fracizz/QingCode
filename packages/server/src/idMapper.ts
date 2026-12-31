@@ -1,8 +1,12 @@
 import type { JsonRpcId } from '@qn/protocol'
 
 interface ForwardOptions {
+  translation?: import('./translation/history').TranslationCall
+  claimsThread?: boolean
+  threadList?: boolean
   submissionKey?: string
   historyThreadId?: string
+  historyPreview?: boolean
   remoteMethod?: string
   /** 首次请求只记下要读的页。接续请求保留原回包，随请求一起在断线或退出时释放。 */
   firstPage?: { threadId: string; limit: number; bytes?: number }
@@ -34,6 +38,8 @@ export class IdMapper {
     this.byDaemonId.set(daemonId, { clientId, originalId, daemonId, ...options })
     return daemonId
   }
+
+  has(daemonId: string) { return this.byDaemonId.has(daemonId) }
 
   take(daemonId: unknown): ForwardedRequest | undefined {
     if (typeof daemonId !== 'string') return undefined

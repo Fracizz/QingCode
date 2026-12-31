@@ -115,6 +115,10 @@ $base = $env:QN_PACKAGE_BASE_VERSION
 if ($env:QN_PACKAGE_GITEE_REPOSITORY) {
   $env:QINGCODE_GITEE_RELEASE_REPOSITORY = $env:QN_PACKAGE_GITEE_REPOSITORY
 }
+if ($env:QN_PACKAGE_HUB_SERVER) {
+  if ($env:QN_PACKAGE_HUB_SERVER -cnotmatch '^[A-Za-z0-9_-]{47,400}$') { throw 'Invalid Hub server profile' }
+  $env:QINGCODE_HUB_SERVER = $env:QN_PACKAGE_HUB_SERVER
+}
 $transferName = $env:QN_PACKAGE_TRANSFER
 if ($target -notin @('all', 'desktop', 'android') -or $channel -notin @('beta', 'stable') -or
     $commit -notmatch '^[0-9a-f]{40}$' -or $transferName -notmatch '^qn-package-[0-9a-f]{12}$' -or

@@ -170,3 +170,73 @@ func TestCLIInvalidCredentials(t *testing.T) {
 		t.Fatal("persisted invalid login")
 	}
 }
+
+func TestShortLoginAndIdentity(t *testing.T) {
+	dir := t.TempDir()
+	addr := freeAddress(t)
+	cfg, err := parseConfig([]string{"-host", "127.0.0.1", "-listen", addr, "-data", dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = loadIdentity(dir, cfg.host, true); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "short")
+	callCLI(t, true, "users", "create", "alice", "--data", dir, "--host", cfg.host, "--port", strconv.Itoa(portOf(addr)), "--out", file, "--short")
+	code, err := readLogin(file)
+	account, password, found := strings.Cut(code, ":")
+	if err != nil || !found || len(password) != 22 || strings.Contains(code, cfg.host) {
+		t.Fatal("unexpected compact login")
+	}
+	login, err := parseLogin(code)
+	if err != nil || login.address() != addr {
+		t.Fatal("login did not round-trip")
+	}
+	for _, bad := range []string{code + "!", code + ":", account, account + ":bad", "alice@AAAA:" + password, strings.Replace(code, "alice@", "@ ", 1)} {
+		if _, err := parseLogin(bad); err == nil {
+			t.Fatal("accepted malformed login")
+		}
+	}
+	if err := writeLoginFile(file+".account", account); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(callCLI(t, true, "identify", "--account", account), addr) {
+		t.Fatal("short account address")
+	}
+	callCLI(t, false, "identify", "--account", code)
+	offline := callCLI(t, true, "identify", "--login-file", file+".account", "--json")
+	if !strings.Contains(offline, addr) || !strings.Contains(offline, `"account":"alice"`) || !strings.Contains(offline, `"verified":false`) {
+		t.Fatal("expected unverified endpoint and user")
+	}
+	h := startTestHub(t, cfg)
+	t.Setenv("QINGCODE_HUB_SERVER", strings.TrimPrefix(account, "alice@"))
+	if err := writeLoginFile(file+".pair", "alice\r\n"+password); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(callCLI(t, true, "identify", "--account", "alice"), addr) ||
+		!strings.Contains(callCLI(t, true, "whoami", "--login-file", file+".pair"), "alice") {
+		t.Fatal("plain member login with a preset server")
+	}
+	callCLI(t, true, "convert", "--login-file", file, "--legacy", "--out", file+".old")
+	callCLI(t, false, "convert", "--login-file", file, "--legacy", "--out", file+".old")
+	callCLI(t, true, "convert", "--login-file", file+".old", "--out", file+".new")
+	for _, path := range []string{file, file + ".old", file + ".new"} {
+		got := callCLI(t, true, "whoami", "--login-file", path, "--json")
+		if !strings.Contains(got, `"verified":true`) || !strings.Contains(got, `"account":"alice"`) || !strings.Contains(got, addr) || strings.Contains(got, password) || strings.Contains(got, login.key) {
+			t.Fatal("wrong identity or leaked secret")
+		}
+	}
+	if err := writeLoginFile(file+".owner", ownerLoginURL(cfg, h.identity)); err != nil {
+		t.Fatal(err)
+	}
+	if got := callCLI(t, true, "whoami", "--login-file", file+".owner", "--json"); !strings.Contains(got, `"role":"owner"`) {
+		t.Fatal("owner not identified")
+	}
+}
+
+func TestLoginCompatibilityVector(t *testing.T) {
+	l, err := parseLogin("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA:AAECAwQFBgcICQoLDA0ODw")
+	if err != nil || l.address() != "203.0.113.24:16003" || l.key != "9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8" || l.fingerprint != strings.Repeat("ab", 32) {
+		t.Fatal("client login mismatch")
+	}
+}

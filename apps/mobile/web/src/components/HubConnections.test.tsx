@@ -87,13 +87,43 @@ afterEach(async () => {
   vi.unstubAllGlobals()
 })
 
+it('shows the signed-in short account before sharing the first device', async () => {
+  vi.spyOn(client, 'callDevice').mockImplementation(async method =>
+    method === 'hub.status' ? { endpoint: '127.0.0.1:16003' } : { devices: [], member: 'alice' })
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  expect(host.querySelector('dialog[open]')?.textContent).toContain('alice@2fwAAAT6DB')
+})
+
+it.each([false, true])('signs in with the same password (preset %s)', async (preset) => {
+  const native = mockHub(false)
+  const profile = Buffer.concat([Buffer.from([62, 131]), Buffer.alloc(32, 171), Buffer.from('127.0.0.1')]).toString('base64url')
+  if (preset) vi.stubGlobal('__QN_HUB_SERVER__', profile)
+  await act(() => root.render(<ConnectionsPage />))
+  await act(() => button('管理 Hub 设备').click())
+  const dialog = host.querySelector('dialog[open]')!
+  const inputs = dialog.querySelectorAll('input')
+  expect([...inputs].map((input) => input.type)).toEqual(['text', 'password'])
+  const values = [preset ? 'alice' : 'alice@2fwAAAT6DB', 'b'.repeat(22)]
+  if (!preset) values.push('ab'.repeat(32))
+  for (const [index, value] of values.entries()) {
+    const input = dialog.querySelectorAll('input')[index]!
+    await act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await act(() => button('登录', dialog).click())
+  expect(native).toHaveBeenCalledWith('hub.login', { code: 'alice@' + profile + ':' + 'b'.repeat(22) })
+})
+
 it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，退出后恢复登录入口', async () => {
   const native = mockHub(false)
   await act(() => root.render(<ConnectionsPage />))
   await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   const input = dialog.querySelector('input')!
-  expect(input.type).toBe('password')
+  expect(input.type).toBe('text')
   expect(native.mock.calls).toEqual([['hub.status', {}]])
 
   await act(() => {
@@ -107,7 +137,8 @@ it('保存 Hub 登录、查看和刷新设备，确认撤销后移除记录，�
   expect(dialog.textContent).toContain('在线')
   expect(dialog.textContent).toContain('离线')
   expect(dialog.textContent).toContain('1 KiB')
-  expect(dialog.textContent).toContain(endpoint)
+  expect(dialog.textContent).toContain('team@2ywBxCkTAP')
+  expect(dialog.textContent).not.toContain(endpoint)
   expect(dialog.textContent).not.toContain('qnhub.invalid')
 
   await act(() => button('刷新 Hub 设备', dialog).click())
@@ -255,12 +286,12 @@ it('正在用的和在线的排在前面，Hub 用户只显示一次，同名的
   await act(() => button('管理 Hub 设备').click())
   const dialog = host.querySelector('dialog[open]')!
   expect([...dialog.querySelectorAll('li h3')].map((item) => item.textContent)).toEqual(['Work PC（配对）', 'Work PC', 'Laptop'])
-  expect(dialog.textContent!.match(/@team/g)).toHaveLength(1)
+  expect(dialog.textContent!.match(/team@2ywBxCkTAP/g)).toHaveLength(1)
   expect(dialog.textContent).toContain('共 3 台设备 · 2 台在线')
 })
 
 it('同一电脑的账户和配对登记只计一次，保留当前线路，可单独撤销另一条共享', async () => {
-  const node = { ...laptop, name: 'COM-XF', online: true, bytes: 2048 }
+  const node = { ...laptop, name: 'Dev-PC', online: true, bytes: 2048 }
   const paired: Connection = {
     id: 'paired', name: '公司电脑', desktopName: node.name, linkedNode: 'work',
     fp: desktop.fingerprint, host: desktop.host, port: desktop.port, createdAt: 1,

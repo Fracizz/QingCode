@@ -9,6 +9,33 @@ import { MessageItem } from './MessageItem'
 import { MessageActions } from './MessageActions'
 import { TooltipProvider } from './primitives'
 
+it('shows reply translation progress in the action row and replaces it with the language toggle', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const item = { kind: 'agent', id: 'answer', text: 'Done', streaming: false } as const
+  const copy = () => host.querySelector('button[aria-label="复制 Markdown 原文"]')!
+  try {
+    await act(() => root.render(<TooltipProvider>
+      <MessageItem item={{ ...item, translationStatus: 'pending' }} />
+    </TooltipProvider>))
+    const status = copy().nextElementSibling
+    expect(status?.getAttribute('role')).toBe('status')
+    expect(status?.textContent).toBe('正在翻译…')
+    expect(status?.parentElement?.previousElementSibling?.textContent).toBe('Done')
+
+    await act(() => root.render(<TooltipProvider>
+      <MessageItem item={{ ...item, replyTranslation: '完成' }} />
+    </TooltipProvider>))
+    expect(copy().nextElementSibling?.getAttribute('aria-label')).toBe('查看原文')
+    expect(host.querySelector('.qn-markdown')?.textContent).toBe('完成')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('复制失败保留复制图标并显示错误，重试成功后显示勾选', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const copy = vi.spyOn(clipboard, 'copyText').mockResolvedValueOnce(false).mockResolvedValueOnce(true)

@@ -6,7 +6,7 @@ const TURN_ID = 'terminal-turn'
 
 /** 终端记录没有轮次信息。引导和问题回答属于进行中的轮次，其余用户消息各开始一轮。 */
 function opensTurn(item: ItemView): boolean {
-  return item.kind === 'user' && !item.steering && !item.answeredQuestions?.length
+  return item.kind === 'user' && item.steering !== 'currentTurn' && !item.answeredQuestions?.length
 }
 
 function currentTurnItems(state: TurnState): ItemView[] {

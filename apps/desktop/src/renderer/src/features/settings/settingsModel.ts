@@ -336,7 +336,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
 
 export const AGENT_INSTALL_SOURCE_OPTIONS: ReadonlyArray<{ value: AgentInstallSource; label: string }> = [
   { value: 'official', label: t('官方源') },
-  { value: 'china', label: t('中国镜像') },
+  { value: 'china', label: t('npm 镜像') },
 ]
 
 export const SEND_KEY_OPTIONS: ReadonlyArray<{ value: SettingsSendKey; label: string }> = [
@@ -400,7 +400,7 @@ export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | '
 
 export const LANGUAGE_TITLE = '语言 / Language' // i18n-ignore: 双语标题，任何界面语言下都认得出
 
-export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
+export type SettingsSectionId = 'general' | 'appearance' | 'agents' | 'translation' | 'terminal' | 'connections' | 'plugins' | 'usage' | 'mobile' | 'transfer' | 'storage' | 'about'
 
 // i18n-ignore: “连接”作动词时译为 Connect，分区名和侧栏入口单独用 Connections
 export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
@@ -409,21 +409,27 @@ export const CONNECTIONS_LABEL = getLocale() === 'en' ? 'Connections' : '连接'
 const AGENTS_LABEL = getLocale() === 'en' ? 'Agent' : '智能体'
 
 /** 配对、授权和配置文件只能在电脑上管理，浏览器工作台不显示。 */
-const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage'])
+const DESKTOP_ONLY_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['mobile', 'transfer', 'storage', 'translation'])
 
-export const SETTINGS_SECTIONS: ReadonlyArray<{
+/** Temporarily hide the beta translation settings menu entry without removing direct access. */
+const HIDDEN_SECTIONS: ReadonlySet<SettingsSectionId> = new Set(['translation'])
+
+export type SettingsSection = {
   id: SettingsSectionId
   label: string
   description: string
   /** 两种语言的分区名，供命令面板搜索 */
   keywords: readonly string[]
-}> = ([
+}
+
+const ALL_SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = ([
   { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  { id: 'translation', label: t('消息翻译（beta）'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '回复翻译方式', '手动翻译', '按需翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
   { id: 'plugins', label: t('插件'), description: t('管理目标机的 Codex 插件和离线工具'), keywords: ['插件', 'plugin'] }, // i18n-ignore: 搜索关键词
-  { id: 'usage', label: t('用量与额度'), description: t('目标机的 Agent 历史用量与额度刷新'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
+  { id: 'usage', label: t('账户与额度'), description: t('目标机的 Agent 账户、订阅额度和历史用量'), keywords: ['用量', '额度', 'usage', 'quota'] }, // i18n-ignore: 搜索关键词
   { id: 'connections', label: CONNECTIONS_LABEL, description: t('从这台电脑连接本机和远程主机，管理启动时的自动连接'), keywords: ['远程连接', '连接', 'connections'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'mobile', label: t('远程访问'), description: t('让手机和其他设备访问这台电脑：我的设备、QingCode Hub 与直连'), keywords: ['手机连接', '账户', '我的设备', 'account', 'hub', '直连', '网页', '远程访问', '移动端访问', 'mobile'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'transfer', label: t('导入与导出'), description: t('备份或迁移连接、项目、远程访问和应用设置'), keywords: ['导入', '导出', '备份', 'import', 'export', 'backup'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
@@ -431,8 +437,14 @@ export const SETTINGS_SECTIONS: ReadonlyArray<{
   { id: 'about', label: t('关于'), description: t('版本、软件更新与第三方声明'), keywords: ['关于', 'about', '软件更新', 'software update'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
 ] as const).filter(({ id }) => !isWebWorkbench() || !DESKTOP_ONLY_SECTIONS.has(id))
 
+export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = ALL_SETTINGS_SECTIONS.filter(({ id }) => !HIDDEN_SECTIONS.has(id))
+
+export function settingsSection(id: SettingsSectionId): SettingsSection | undefined {
+  return ALL_SETTINGS_SECTIONS.find((section) => section.id === id)
+}
+
 export function isSettingsSection(value: unknown): value is SettingsSectionId {
-  return SETTINGS_SECTIONS.some((section) => section.id === value)
+  return ALL_SETTINGS_SECTIONS.some((section) => section.id === value)
 }
 
 export type SettingItem = {
@@ -445,7 +457,7 @@ export type SettingItem = {
 }
 
 // 数组顺序即同一分区内的搜索结果顺序。
-export const SETTING_ITEMS: readonly SettingItem[] = [
+const ALL_SETTING_ITEMS: readonly SettingItem[] = [
   {
     id: 'language',
     section: 'general',
@@ -560,7 +572,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'agentInstallSource',
     section: 'agents',
     title: t('Agent 安装源'),
-    description: t('未安装的 Agent 可在下方目标中点击安装，使用目标机上的 npm。中国镜像为 npmmirror 同步源。'),
+    description: t('未安装的 Agent 可在下方目标中点击安装，使用目标机上的 npm。npm 镜像为 npmmirror 同步源。'),
     keywords: ['安装', '安装源', '镜像', 'npm', 'install', 'mirror', 'registry', 'npmmirror', 'install source'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
@@ -581,6 +593,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     section: 'agents',
     title: t('对话预设'),
     keywords: ['模型', '推理强度', '访问模式', 'agent', 'preset', 'model', 'effort'], // i18n-ignore: 搜索关键词
+  },
+  {
+    id: 'translation',
+    section: 'translation',
+    title: t('配置节点翻译服务'),
+    keywords: ['翻译模型', '自动翻译', '消息翻译', '密钥', 'OpenCode', 'API Key', 'translation', 'translate'], // i18n-ignore: bilingual search
   },
   {
     id: 'agents',
@@ -660,6 +678,12 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['额度', '刷新', '间隔', 'quota', 'refresh', 'interval', 'Codex', 'Pi', 'OpenCode Go'], // i18n-ignore: 搜索关键词，两种语言都能匹配
   },
   {
+    id: 'subscription-quota',
+    section: 'usage',
+    title: t('订阅额度'),
+    keywords: ['账户', '账号', '登录', '登出', '邮箱', 'account', 'login', 'logout', 'email', 'sign in', 'sign out', '账号额度', '配额', '剩余额度', '重置时间', 'subscription', 'quota', 'rate limits'], // i18n-ignore: bilingual search
+  },
+  {
     id: 'ccusage-reports',
     section: 'usage',
     title: t('ccusage 用量报表'),
@@ -696,7 +720,7 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     id: 'softwareUpdate',
     section: 'about',
     title: t('软件更新'),
-    description: t('检查时会从 GitHub 和 Gitee 获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
+    description: t('检查时会从 GitHub 和已配置的发布镜像获取版本信息，在本机比较版本。发现新版本后，由你决定是否下载和安装。'),
     keywords: ['检查更新', '手动检查', '上次检查', '下次检查', '检查结果', 'check for updates'], // i18n-ignore: 双语搜索关键词
   },
   {
@@ -733,6 +757,8 @@ export const SETTING_ITEMS: readonly SettingItem[] = [
     keywords: ['关于', '版本', '第三方', '开源', 'qingcode', 'openai', 'anthropic', 'about', 'version', 'third-party', 'open source'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
 ]
+
+export const SETTING_ITEMS: readonly SettingItem[] = ALL_SETTING_ITEMS.filter((item) => !HIDDEN_SECTIONS.has(item.section))
 
 /** 组件按 id 取静态标题与说明，界面文字与搜索索引同源。 */
 export function settingText(id: string): { title: string; description?: string } {

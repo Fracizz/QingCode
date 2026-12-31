@@ -74,6 +74,12 @@ it('使用重置卡后重新读取额度', async () => {
     await state().refreshRateLimits('local')
     expect(request.mock.calls.filter(([method]) => method === 'account/rateLimits/read')).toHaveLength(1)
     expect(entry()?.snapshot).toBeTruthy()
+    expect(state().quotaReadings['codex:local']).toBeDefined()
+    request.mockResolvedValueOnce({ rateLimits: { primary: { usedPercent: 80 } } })
+      .mockResolvedValueOnce({ account: null, requiresOpenaiAuth: true })
+    await state().refreshRateLimits('local', 'revalidate')
+    expect(entry()).toBeUndefined()
+    expect(state().quotaReadings['codex:local']).toBeUndefined()
   } finally {
     useMobilePreferences.setState({ codexQuotaRefreshMinutes: initialRefreshMinutes })
     controller.stop()

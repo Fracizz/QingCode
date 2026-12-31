@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  无 Gradle 构建 QingCode Next Android APK。
+  无 Gradle 构建 QingCode Android APK。
 
 .DESCRIPTION
   直接调用 aapt2 / javac / d8 / jar / zipalign / apksigner。
@@ -109,7 +109,7 @@ if (-not $VersionName) {
 }
 $versionCode = node $versionScript android $VersionName
 if ($LASTEXITCODE -ne 0) { throw 'Cannot determine the Android versionCode.' }
-Write-Host "QingCode Next Android $versionName (versionCode $versionCode)"
+Write-Host "QingCode Android $versionName (versionCode $versionCode)"
 
 $keystore = $env:QINGCODE_ANDROID_KEYSTORE
 $keyAlias = $env:QINGCODE_ANDROID_KEY_ALIAS

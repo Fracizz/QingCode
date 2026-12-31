@@ -1,4 +1,4 @@
-import { getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -13,6 +13,7 @@ export type ThreadSummary = {
   updatedAt: number
   agent: AgentKind
   activity?: ThreadActivity
+  previewAvailable?: true
   /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
   forkedFrom?: string
   /** 对话在目标机上的存储文件路径：仅 Codex 的 thread/list 提供（rollout 文件）。 */
@@ -46,6 +47,9 @@ export function toThreadSummaries(
     // 在截断前移除自动说明，避免截断后无法识别末尾的附件清单。
     const preview = withoutLeadingImages(stripUserAttachmentNotes(text(entry.preview)))
     const activity = threadActivityFromStatus(entry.status)
+    const previewSource = AGENT_CAPABILITIES[agent].historyPreview
+    const previewAvailable = previewSource === 'turnSummary' ? isRecord(entry.status) && entry.status.type === 'notLoaded'
+      : previewSource === 'savedReply' && activity === 'idle'
     const forkedFrom = text(entry.forkedFromId)
     const storagePath = agent === 'codex' ? text(entry.path) : ''
     const source = agent === 'codex' ? text(entry.source) : ''
@@ -58,6 +62,7 @@ export function toThreadSummaries(
       updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),
       agent,
       ...(activity ? { activity } : {}),
+      ...(previewAvailable ? { previewAvailable: true } : {}),
       ...(forkedFrom ? { forkedFrom } : {}),
       ...(storagePath ? { storagePath } : {}),
       ...(source ? { source } : {}),

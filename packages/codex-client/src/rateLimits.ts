@@ -69,6 +69,10 @@ export const DANGER_PERCENT = 95
 
 /** Codex 的额度和总用量接口会返回英文认证提示，展示时补充目标机上的登录步骤。 */
 export function accountReadErrorText(message: string): string {
+  const account = /^codex account authentication required to read (rate limits|token usage)\.?$/i.exec(message.trim())
+  if (account) return account[1]?.toLowerCase() === 'rate limits'
+    ? t('登录 Codex 账户后可查看订阅额度。')
+    : t('登录 Codex 账户后可查看总用量。')
   const reason = /^chatgpt authentication required to read (rate limits|token usage)\.?$/i.exec(message.trim())?.[1]?.toLowerCase()
   if (reason === 'rate limits') return t('请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看额度。')
   if (reason === 'token usage') return t('请在运行 Codex 的设备上执行 codex login，使用 ChatGPT 账号登录后查看总用量。')

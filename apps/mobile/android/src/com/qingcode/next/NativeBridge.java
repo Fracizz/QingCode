@@ -505,6 +505,7 @@ public final class NativeBridge {
   private JSONObject dispatchHub(String method, JSONObject params) throws Exception {
     if (hub == null) throw new BridgeException("storage", "无法从系统凭据存储读取已保存的 Hub 登录信息。");
     switch (method) {
+      case "hub.certificate": return NativeHub.trustedCertificate(params.optString("host"), params.optInt("port"));
       case "hub.login": return hub.login(params.opt("code"));
       case "hub.status": return hub.status();
       case "hub.logout": return hub.logout();

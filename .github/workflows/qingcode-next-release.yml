@@ -1,4 +1,4 @@
-name: QingCode Next Release
+name: QingCode Release
 
 on:
   push:
@@ -355,8 +355,8 @@ jobs:
             notes="$stable_notes"
           fi
           release_url=$(gh release create "$GITHUB_REF_NAME" "${assets[@]}" --verify-tag \
-            --title "QingCode Next $QN_VERSION" --notes-file "$notes" "${flags[@]}")
-          printf '[QingCode Next %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
+            --title "QingCode $QN_VERSION" --notes-file "$notes" "${flags[@]}")
+          printf '[QingCode %s](%s)\n' "$QN_VERSION" "$release_url" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$QN_CHANNEL" == stable ]]; then
             printf '\nOffline plugins are published separately as plugin-<tool>-<version> releases (scripts/release-plugins.mjs). Review and publish this draft.\n' \
               >> "$GITHUB_STEP_SUMMARY"

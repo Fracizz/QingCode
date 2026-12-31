@@ -1,3 +1,4 @@
+import { browserReload } from './browserHistory'
 import { takeHistory } from './historyPreload'
 // 手机端全局状态：连接、目标、项目、会话（按目标 + Agent）、对话、模型、文件查看、额度与事件流。IO 全部经 Gateway 注入。
 import {
@@ -6,6 +7,7 @@ import {
   readAgentAuthStatus,
   mergeDraftInput,
   type AgentAuthReadings,
+  type SlowSend,
   piModelProvider,
   type AgentPreset,
   mergeTargetListStates,
@@ -13,6 +15,7 @@ import {
   applyBackgroundTaskList,
   applyEarlierPlan,
   applyNotification,
+  REPLY_TRANSLATION_METHOD,
   applyServerRequest,
   archiveThread,
   CodexRpc,
@@ -21,7 +24,7 @@ import {
   type NotificationGuard,
   createDeltaBuffer,
   emptyState,
-  failActiveThreads,
+  failActiveThreads, interruptOnServerRestart,
   forkThread,
   isActiveThread,
   interruptTurn,
@@ -266,7 +269,20 @@ export type AgentSession = {
 export type { SendMode }
 type DiscoveredThread = ThreadSummary & { targetId: string; projectId: string }
 
+export type ListedConversation = Pick<ThreadSummary, 'title' | 'preview' | 'agent' | 'id'> & {
+  projectId: string
+  targetId: string
+  from: Page
+}
+
+// Show the selected row immediately. Keep the confirmed chat, draft and return route intact until history arrives.
+export function pendingConversation(state: AppState): ListedConversation | undefined {
+  const opening = state.openingThread
+  return opening?.desktopId === state.activeId && opening?.listed?.from === state.page ? opening.listed : undefined
+}
+
 type WorkspaceProject = {
+  listed?: Pick<ThreadSummary, 'title' | 'preview'>
   project: Project
   projects: Project[]
   threads: ThreadSummary[]
@@ -316,7 +332,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   cachedConversation: (SendAddress & Omit<CachedHistory, 'thread'>) | null
   selectedLocalDraftId: string | null
   localDrafts: Record<string, LocalConversationDraft>
-  openingThread: SendAddress | null
+  openingThread: (SendAddress & { listed?: ListedConversation }) | null
   /** 当前对话（或待建会话）所属 Agent。 */
   selectedAgent: AgentKind
   sessions: Record<string, AgentSession>
@@ -334,7 +350,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   draftText: string
   draftImages: readonly DraftImage[]
   approvalSubmitting: Record<string, boolean>
-  slowSends?: Record<string, () => void>
+  slowSends?: Record<string, SlowSend>
   sending: boolean
   sendPreviews: Record<string, Extract<ItemView, { kind: 'user' }> & { awaitingFirstEcho?: true }>
   compactingThreads: Record<string, true>
@@ -567,7 +583,7 @@ export const useApp = create<AppState>((set, get, api) => {
   const workspaceDiscoveries = new Map<string, Promise<ThreadSummary[]>>()
   let navigationEpoch = 0
   let cancelHistoryRetry: (() => void) | undefined
-  const beginNavigation = (openingThread: SendAddress | null = null): number => {
+  const beginNavigation = (openingThread: AppState['openingThread'] = null): number => {
     cancelHistoryRetry?.()
     flushDrafts()
     const navigation = ++navigationEpoch
@@ -1479,6 +1495,10 @@ export const useApp = create<AppState>((set, get, api) => {
         state: resolved !== null ? resolveServerRequest(current.state, resolved) : applyNotification(current.state, notification),
       }), session)
       sendQueue.confirmSteer({ desktopId: conn.id, targetId, agent }, notification)
+      if (method === REPLY_TRANSLATION_METHOD && params?.status === 'ready' && typeof params.threadId === 'string' &&
+        !agentSessions.isRecovering(key) && !get().sessions[key]?.linkInterrupted) {
+        saveConversationCache({ desktopId: conn.id, targetId, agent, threadId: params.threadId })
+      }
       if (method === 'turn/completed' && typeof params?.threadId === 'string') {
         const address = { desktopId: conn.id, targetId, agent, threadId: params.threadId }
         sendQueue.scheduleSteerCheck(address)
@@ -1503,11 +1523,12 @@ export const useApp = create<AppState>((set, get, api) => {
             if (method === 'thread/deleted') void clearCachedThread(conn, { targetId, agent, threadId: params.threadId })
           }
         }
-        if (method === 'thread/name/updated' && typeof params?.threadName === 'string' && get().selectedTargetId === targetId) {
-          const { threadId, threadName } = params
-          if (typeof threadId === 'string') renameLocalThread(targetId, agent, threadId, threadName)
-          set(({ threads }) => ({ threads: threads.map((item) => item.agent === agent && item.id === threadId ? { ...item, title: threadName } : item) }))
-        }
+      }
+      if (method === 'thread/name/updated' && typeof params?.threadName === 'string' &&
+        typeof params.threadId === 'string' && get().selectedTargetId === targetId) {
+        const { threadId, threadName } = params
+        renameLocalThread(targetId, agent, threadId, threadName)
+        set(({ threads }) => ({ threads: threads.map(item => item.agent === agent && item.id === threadId ? { ...item, title: threadName } : item) }))
       }
       if (method === 'thread/reverted' && typeof params?.threadId === 'string') session.loadedThreads.delete(params.threadId)
       // Claude/pi 的 server 同样发出归档通知，电脑端归档后手机也要随之隐藏。
@@ -1764,8 +1785,12 @@ export const useApp = create<AppState>((set, get, api) => {
       set({ connections, archivedThreads, draftKeys: Object.keys(drafts), queuedSends: restoreQueues(queues, connections, archivedThreads), localDrafts: restoreLocalDrafts(local, connections),
         threadAccessModes: restoreAccessPrefs(accessPrefs, connections, archivedThreads), booting: false, error: null })
       if (activeId) {
-        const page = webSession || devicePreviewMode() ? 'connections' : 'workspace'
-        await get().activate(activeId, page, { startup: true, restore: page === 'workspace' && !inLaunchSafeMode() })
+        const resume = webSession ? browserReload(webSession) : null
+        if (resume?.chat) savedChats[activeId] = resume.chat
+        const page = webSession ? (resume || webSession.hubDeviceId ? 'workspace' : 'connections') : devicePreviewMode() ? 'connections' : 'workspace'
+        const restore = webSession ? !!resume?.chat : page === 'workspace' && !inLaunchSafeMode()
+        if (resume?.chat) delete offlineSelection[activeId]
+        await get().activate(activeId, page, { startup: true, restore })
       }
       else void get().refreshStatuses('reuse')
       return true
@@ -2786,10 +2811,13 @@ export const useApp = create<AppState>((set, get, api) => {
       const openingThread = { desktopId: conn.id, targetId, agent: picked, threadId: id }
       const refreshingCache = refreshing && isCachedAddress(source, openingThread)
       const needsHistory = () => !refreshingCache || isCachedAddress(get(), openingThread)
-      const navigation = beginNavigation(hasFreshHistory ? null : openingThread)
+      const pending = !restoring && !refreshing && !attempt && workspace?.listed
+        ? { ...openingThread, listed: { ...workspace.listed, agent: picked, id, targetId, projectId: workspace.project.id, from: source.page } }
+        : openingThread
+      const navigation = beginNavigation(hasFreshHistory ? null : pending)
       if (!restoring) desktopConnection.clearRestore()
       const isCurrent = () => navigation === navigationEpoch && needsHistory()
-        && get().openingThread === openingThread && get().page === source.page
+        && get().openingThread === pending && get().page === source.page
       const shouldLoad = () => isCurrent() && !get().needsRepair[conn.id] && !archived()
       const showConversation = () => {
         if (refreshing) {
@@ -2990,7 +3018,7 @@ export const useApp = create<AppState>((set, get, api) => {
         return false
       } finally {
         clearTimeout(timer)
-        if (get().openingThread === openingThread) set({ openingThread: null })
+        if (get().openingThread === pending) set({ openingThread: null })
       }
     },
 
@@ -3637,13 +3665,24 @@ export const useApp = create<AppState>((set, get, api) => {
             return
           }
           if (payload?.name === 'server.restarted' && targetId) {
+            const desktopId = get().activeId
             for (const agent of ['codex', 'claude', 'pi'] as const) quota.policy.reset(sessionKey(targetId, agent))
             quota.clearCodex(targetId)
             quota.clearClaude(targetId)
             for (const session of Object.values(get().sessions)) {
               if (session.targetId === targetId) {
                 useSkills.getState().invalidate(session.rpc)
-                patchSession(session.key, (value) => ({ ...value, accessSupported: undefined }), session)
+                if (desktopId) {
+                  for (const thread of Object.values(session.state.threads)) {
+                    if (thread.status !== 'running' && !thread.pendingApprovals.length) continue
+                    const key = sendKey({ desktopId, targetId, agent: session.agent, threadId: thread.id })
+                    // i18n-ignore: persisted queue messages are translated when displayed
+                    sendQueue.pauseQueue(key, '上一轮未完成，队列已暂停')
+                  }
+                }
+                patchSession(session.key, (value) => ({
+                  ...value, accessSupported: undefined, state: interruptOnServerRestart(value.state),
+                }), session)
               }
             }
           }

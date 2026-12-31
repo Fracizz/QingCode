@@ -1,5 +1,6 @@
 import { t, type MobileLinkRoute, type MobileRpcMethod } from '@qn/codex-client'
 import { unwrapRpcResult, type Gateway, type StreamMessageHandler } from './client'
+import { BrowserHistory } from './browserHistory'
 import { normalizeFingerprint } from './link'
 import { NativeRequestError } from './native'
 import { isRecord, makeId } from './state'
@@ -14,7 +15,7 @@ const MAX_EVENT_LENGTH = 16 * 1024 * 1024 + 1024
 const MAX_KEEPALIVE_BODY = 16 * 1024
 
 type BrowserSession = { id: string; desktopName: string; version: string; fingerprint: string; createdAt: number
-  workbench?: Connection['workbench'] }
+  historyKey?: string; workbench?: Connection['workbench'] }
 type Stream = { controller: AbortController; body: ReadableStream<Uint8Array>; started: boolean; route?: MobileLinkRoute }
 type WebRequest = { method?: string; body?: unknown; deviceId?: string; keepalive?: boolean; eventClient?: string }
 
@@ -61,16 +62,25 @@ export class BrowserGateway implements Gateway {
   private eventClient: string | undefined
   private nextStream = 0
 
+  private readonly history = new BrowserHistory()
   readonly browser: NonNullable<Gateway['browser']> = {
+    history: this.history,
     readSession: async () => {
       try {
-        const session = readSession(await this.json<BrowserSession>('session'))
+        let hubDeviceId: string | undefined
+        const session = readSession(await this.json<BrowserSession>('session', {
+          onHeaders: headers => { hubDeviceId = headers.get('X-QingCode-Hub-Device') ?? undefined },
+        }))
+        await this.history.unlock(session.historyKey)
         return {
           ...endpoint(this.location), id: session.id, name: session.desktopName, desktopName: session.desktopName,
-          fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench,
+          fp: session.fingerprint, createdAt: session.createdAt, workbench: session.workbench, hubDeviceId,
         }
       } catch (error) {
-        if (error instanceof NativeRequestError && error.code === 'unauthorized') return null
+        if (error instanceof NativeRequestError && error.code === 'unauthorized') {
+          this.history.clear()
+          return null
+        }
         throw error
       }
     },
@@ -87,6 +97,7 @@ export class BrowserGateway implements Gateway {
     },
     signOut: async (connection) => {
       await this.json('session', { method: 'DELETE', deviceId: connection.id })
+      this.history.clear()
     },
     downloadTicket: (connection, file) => this.json('download', { method: 'POST', body: file, deviceId: connection.id }),
   }
@@ -195,12 +206,14 @@ export class BrowserGateway implements Gateway {
     })
   }
 
-  private async json<T>(path: string, options: WebRequest & { timeoutMs?: number } = {}): Promise<T> {
+  private async json<T>(path: string, options: WebRequest & { timeoutMs?: number; onHeaders?: (headers: Headers) => void } = {}): Promise<T> {
     const controller = new AbortController()
     const timeoutMs = options.timeoutMs ?? REQUEST_TIMEOUT
     const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : undefined
     try {
-      return await this.readJson(await this.request(path, { ...options, signal: controller.signal })) as T
+      const response = await this.request(path, { ...options, signal: controller.signal })
+      options.onHeaders?.(response.headers)
+      return await this.readJson(response) as T
     } catch (error) {
       throw controller.signal.aborted ? this.timeoutError() : error
     } finally {

@@ -1,9 +1,9 @@
 import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
-import { withoutAgentToolGuide, withoutProjectToolGuide } from '../../protocol/src/projectBridge'
 import { toolTarget } from '../../protocol/src/toolTarget'
+import { parseQuestionTranslation } from '../../protocol/src/translation'
 import type { UserInput } from './codex-types'
-import { formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
+import { displayOutgoingTranslation, formatAsyncQuestionReplies, parseAsyncQuestionReply, parseAsyncQuestions } from './asyncQuestions'
 import {
   arrayOf, asRecord, commandText, idValue, optionalNumber, positive, safeStringify, scalarText, userMessageClientId,
 } from './conversationPayload'
@@ -12,7 +12,7 @@ import { wholeFileDiff } from './fileDiff'
 import { planExitText } from './planMode'
 import { withStepTiming } from './stepTiming'
 import { describeSubagentItem } from './subagents'
-import { splitUserText } from './userText'
+import { splitUserText, visibleUserMessageText } from './userText'
 
 type FileChangeItem = Extract<ItemView, { kind: 'fileChange' }>
 type FileChange = FileChangeItem['changes'][number]
@@ -99,7 +99,13 @@ export function replaceItem(
   const tail = items.length - 1
   const index = items[tail]?.id === id ? tail : items.findIndex((item) => item.id === id)
   const existing = index >= 0 ? items[index] : undefined
-  const candidate = existing ? update(existing) : create()
+  let candidate = existing ? update(existing) : create()
+  // Older daemons may echo the exact client ID without retaining the mode.
+  if (existing?.kind === 'user' && candidate.kind === 'user' && !candidate.pending &&
+      !candidate.steering && !candidate.sendMode && candidate.clientId === existing.id) {
+    const mode = existing.pendingSteer ? 'steer' : existing.sendMode
+    if (mode) candidate = { ...candidate, sendMode: mode }
+  }
   // 旧版回显没有 clientId，只为首次出现的条目匹配本地占位。
   if (index < 0 && candidate.kind === 'user' && !candidate.clientId && !candidate.pending) {
     const pendingIndex = pendingUserIndex(items, candidate)
@@ -157,18 +163,6 @@ function userExtras(value: unknown): { images?: string[]; files?: string[]; skil
   }
 }
 
-function userText(value: unknown): string {
-  const parts: string[] = []
-  for (const entry of arrayOf(value)) {
-    const record = asRecord(entry)
-    if (!record) continue
-    const text = scalarText(record.text)
-    if (text) parts.push(text)
-  }
-  // 桌面追加的项目工具说明（及已归档派发功能的旧说明块）只给 Agent 看，界面不显示。
-  return withoutAgentToolGuide(withoutProjectToolGuide(parts.join('\n')))
-}
-
 function reasoningText(value: unknown): string {
   const parts: string[] = []
   for (const entry of arrayOf(value)) {
@@ -224,7 +218,11 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
   switch (type) {
     case 'userMessage': {
       const clientId = userMessageClientId(item)
-      const text = userText(item.content) || scalarText(item.text)
+      const wire = visibleUserMessageText(item.content) || scalarText(item.text)
+      const tr = asRecord(item.qingcodeTranslation)
+      const sent = scalarText(tr?.sent)
+      const translated = tr && sent && wire.includes(sent) && typeof tr.original === 'string'
+      const text = translated ? wire.replace(sent, () => scalarText(tr.original)) : wire
       const replies = parseAsyncQuestionReply(text)
       const inputExtras = arrayOf(item.content).filter((value) => {
         const type = asRecord(value)?.type
@@ -235,8 +233,10 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       return {
         kind: 'user', id: clientId || id, text: replies ? formatAsyncQuestionReplies(replies) : text, ...userExtras(item.content),
         ...(replies ? { answeredQuestions: replies } : {}),
+        ...(translated ? { translation: displayOutgoingTranslation({ text: wire, language: scalarText(tr.language), model: scalarText(tr.model) }) } : {}),
         ...(clientId ? { clientId } : {}),
         ...(steering ? { steering } : {}),
+        ...(item.sendMode === 'insert' || item.sendMode === 'steer' ? { sendMode: item.sendMode } : {}),
         ...(inputExtras.length ? { inputExtras } : {}),
         ...(sentAt != null && sentAt > 0 ? { sentAt } : {}),
       }
@@ -244,10 +244,15 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
     case 'agentMessage': {
       const completedAtMs = positive(item.completedAtMs) ?? completionTime
       const questions = Array.isArray(item.questions) ? parseAsyncQuestions(id, item.questions) : []
+      const questionTranslation = questions.length ? parseQuestionTranslation(item.qingcodeQuestionTranslation) : undefined
+      const replyTranslation = scalarText(item.qingcodeReplyTranslation)
       return { kind: 'agent', id, text: scalarText(item.text), streaming: streaming && !completedAtMs,
+        ...(item.phase === 'commentary' ? { commentary: true as const } : {}),
+        ...(replyTranslation ? { replyTranslation } : {}),
         // 只接受本条回复的实际来源。历史记录不能用当前选中的模型补齐。
         ...(typeof item.model === 'string' && isTerminalModelId(item.model) ? { model: item.model } : {}),
         ...(questions.length ? { asyncQuestions: questions } : {}),
+        ...(questionTranslation ? { questionTranslation } : {}),
         ...(completedAtMs ? { completedAtMs } : {}) }
     }
     case 'exitedReviewMode': {
@@ -401,6 +406,8 @@ function mergeViews(existing: ItemView, candidate: ItemView): ItemView {
   if (existing.kind === 'user' && candidate.kind === 'user') {
     if (candidate.pending) return existing
     if (existing.pending) return candidate
+    if (candidate.translation) return { ...existing, ...candidate }
+    if (existing.translation) return { ...existing, ...candidate, text: existing.text }
     return {
       ...existing,
       ...candidate,

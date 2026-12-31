@@ -1,3 +1,6 @@
+import { SendModeBadge } from '../../../../desktop/src/renderer/src/components/SendModeBadge'
+import { TranslationToggle, useTranslationView } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
+import { TranslationProgress } from '../../../../desktop/src/renderer/src/components/Translation'
 import { FindQuote } from '../../../../desktop/src/renderer/src/components/ChatFind'
 import { RevisionEditor } from '../../../../desktop/src/renderer/src/features/composer/RevisionEditor'
 import { imageFile } from '../../../../desktop/src/renderer/src/features/composer/draftClipboard'
@@ -59,7 +62,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   onOpenRewindMenu?: () => void
   resendNote?: MessageRevisionNote
   revisionScope?: string
-  submission?: { onCancel?: () => void }
+  submission?: { onCancel?: () => void; stopWaiting?: () => void }
   continueAction?: ContinueAction
   /** 发送失败（未写出回车）时原样重发。 */
   retryAction?: ContinueAction
@@ -69,12 +72,15 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
   const [menu, setMenu] = useState(false)
+  const translated = item.translation?.text
+  const view = useTranslationView(item.text, translated)
   const fileActions = useContext(FileActionsContext)
   const imagePreviewTriggers = useRef(new Map<number, HTMLButtonElement>())
   const editPreviewTriggers = useRef(new Map<string, HTMLButtonElement>())
   const parsed = splitUserText(item.text, item.skills, item.images?.length, item.imageNames)
+  const displayed = view.text === item.text ? parsed : splitUserText(view.text, item.skills, item.images?.length, item.imageNames)
   const timestamp = formatSentTime(item.sentAt)
-  const body = userMessageDraft(parsed)
+  const body = userMessageDraft(displayed)
   const files = userFileReferences(item, parsed)
   const attachmentLinks = new Map<string, { name: string; Icon: typeof ImageIcon; open?: () => void; preview?: boolean; imageIndex?: number }>()
   const inlineOnlyImages = new Set<number>()
@@ -94,7 +100,8 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
     if (name) attachmentLinks.set(attachmentReferenceText(name), { name, Icon: ImageIcon, open, preview, imageIndex: index })
     return { src, name, preview, alt: parsed.images[index] ?? t('附件图片 {index}', { index: index + 1 }) }
   })
-  const parts = sentMessageParts(parsed.text, parsed.skills, item.answeredQuestions)
+  const answers = view.original ? item.answeredQuestions : item.translation?.answeredQuestions ?? item.answeredQuestions
+  const parts = sentMessageParts(displayed.text, displayed.skills, answers)
   const hasBody = Boolean(body)
   const long = isLongUserText(body)
   const attachments = item.inputExtras ?? []
@@ -168,12 +175,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   return (
     <div className="qn-user-message">
       <div className="flex flex-col items-end">
-      {/* 说明引导何时被读取：本轮中途读到，或本轮结束后作为下一轮开场。 */}
-      {item.pendingSteer ? <span role="status" className="mb-1 flex items-center gap-1.5 text-xs text-qn-muted">
-        <LoadingIcon size={12} className="motion-reduce:animate-none" />{t('等待读取引导…')}
-      </span> : item.steering && <span className="mb-1 text-xs text-qn-muted">
-        {item.steering === 'nextTurn' ? t('引导 · 本轮结束后读取') : t('引导 · 已在本轮读取')}
-      </span>}
+      <SendModeBadge item={item} mobile waiting={!!submission?.stopWaiting} />
       {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
       <div className="qn-user-bubble" data-send-error={item.sendError} onContextMenu={(event) => {
         if (window.getSelection()?.toString().trim()) return
@@ -241,19 +243,25 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       )}
       </div>
       {/* 与电脑版一致：气泡下常驻发送时间、复制、编辑；能否编辑由会话状态决定（运行中不可改）。长按仍打开完整菜单。 */}
-      {(submission || timestamp || body.trim() || startEdit || continueAction) && (
+      {(submission || item.translatingSince !== undefined || timestamp || body.trim() || translated || startEdit || continueAction) && (
         <div className="qn-user-actions">
-          {submission && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
+          {submission?.stopWaiting ? <>
+            <span role="status" className="inline-flex items-center gap-1.5 text-xs text-qn-muted">
+              <LoadingIcon size={12} />{t('等待确认…')}
+            </span>
+            <Button variant="ghost" className="qn-user-action" onClick={submission.stopWaiting}>{t('停止等待')}</Button>
+          </> : item.translatingSince !== undefined ? <TranslationProgress since={item.translatingSince} /> : submission && !item.pendingSteer && !item.sendMode && <span role="status" aria-label={t('发送中')} className="my-1 mr-2 text-qn-muted">
             <LoadingIcon size={12} />
           </span>}
           {timestamp && <time className="qn-user-time" dateTime={timestamp.dateTime}>{timestamp.label}</time>}
           {body.trim() && <MessageCopyButton text={body} label={t('复制消息')} className="qn-user-action" />}
+          {translated && !edit && <TranslationToggle original={view.original} toggle={view.toggle} mobile className="qn-user-action" />}
           {startEdit && (
             <Button variant="ghost" className="qn-icon-button qn-user-action" aria-label={t('编辑消息')} onClick={startEdit}>
               <Pencil size={15} aria-hidden />
             </Button>
           )}
-          {submission?.onCancel && (
+          {submission?.onCancel && !submission.stopWaiting && (
             <Button variant="ghost" className="qn-user-action" onClick={submission.onCancel}>{t('取消发送')}</Button>
           )}
           {continueAction && (
@@ -263,7 +271,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           )}
         </div>
       )}
-      <MessageActions text={item.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
+      <MessageActions text={view.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>
           <form onSubmit={(event) => { event.preventDefault(); void resend() }}>

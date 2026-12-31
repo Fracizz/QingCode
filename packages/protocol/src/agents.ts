@@ -6,6 +6,7 @@ import type { AgentKind } from './messages'
  * Claude、pi 的方法级能力由 server/src/agentCapabilities.test.ts 核对，声明与实现须一起改。
  */
 export type AgentCapabilities = {
+  messageTranslation?: boolean
   serviceTiers: boolean
   approvals: boolean
   /** 对话消息可携带轮次结束后仍可回答的结构化提问。 */
@@ -16,6 +17,7 @@ export type AgentCapabilities = {
   openCodeGoQuota: boolean
   /** 桌面可核对外部换号，用户确认后仅重启空闲进程。 */
   accountSync: boolean
+  accountScope: 'target' | 'provider'
   accessModes: boolean
   agentConfigDir: boolean
   /** 临时会话可禁用全部工具。 */
@@ -55,6 +57,8 @@ export type AgentCapabilities = {
   planMode: boolean
   /** 历史轮次带计划清单，打开会话时可到更早的页里补读最新一份。 */
   historyPlan: boolean
+  /** Source of the optional preview on a cold, explicit history open. */
+  historyPreview?: 'turnSummary' | 'savedReply'
   /** 支持在输入框显示 Agent 或其扩展提供的下一条提示词建议。 */
   promptSuggestions: boolean
   /** 读取当前会话的 MCP 服务状态。 */
@@ -131,14 +135,14 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   codex: {
     serviceTiers: true, approvals: true, asyncQuestions: true, threadGoals: true, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true,
-    sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
+    worktreeCheckpoints: true, compactInstructions: false, backgroundTasks: false, commandList: false, rewindFiles: false, planMode: false, historyPlan: false, historyPreview: 'turnSummary', promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: true, accountSync: true, accountScope: 'target',
+    messageTranslation: true, sideChatFork: 'temporary', silentFirstRetry: true, chat: true, terminalMode: true,
   },
   claude: {
     serviceTiers: true, approvals: true, asyncQuestions: false, threadGoals: false, rateLimits: true, openCodeGoQuota: false, accessModes: true, agentConfigDir: true, ephemeralNoTools: false,
     rename: true, delete: true, fork: true, ephemeralFork: true, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: false, claudeFirstTurnReset: true, compact: true, steer: true, skills: true,
-    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false, accountSync: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
+    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: true, commandList: true, rewindFiles: true, planMode: true, historyPlan: true, historyPreview: 'savedReply', promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: true, mcpReload: false, accountSync: false, accountScope: 'target',
+    messageTranslation: true, sideChatFork: 'persistent', silentFirstRetry: false, chat: false, sdkChat: true, terminalMode: true, terminalChat: true,
     terminalChatEvents: true, terminalChatImages: true, terminalChatUsage: true, terminalChatRecap: true, terminalChatSkills: true, terminalDeliveryCheck: true, terminalSubagents: true,
     terminalRewindPicker: true, terminalRewindToSince: '2.1.348', terminalSideQuestion: true, terminalChatDecisions: true,
     terminalPermissionCycle: true, terminalFullAccessRestart: true, terminalEffortPicker: true, terminalEffortCommand: true, terminalEffortStatusSince: '2.1.304', terminalStopTaskSince: '2.1.353', terminalFastMode: true,
@@ -149,8 +153,8 @@ export const AGENT_CAPABILITIES: Readonly<Record<AgentKind, Readonly<AgentCapabi
   pi: {
     serviceTiers: false, approvals: false, asyncQuestions: false, threadGoals: false, rateLimits: false, openCodeGoQuota: true, accessModes: false, agentConfigDir: false, ephemeralNoTools: true,
     rename: true, delete: false, fork: true, ephemeralFork: false, archive: true, sessionStoragePath: true, revert: true, revertSteeredTurn: false, revertFirstTurn: true, compact: true, steer: true, skills: true,
-    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false, accountSync: false,
-    sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
+    worktreeCheckpoints: true, compactInstructions: true, backgroundTasks: false, commandList: true, rewindFiles: false, planMode: false, historyPlan: false, historyPreview: 'savedReply', promptSuggestions: true, mcpStatus: true, tokenSpeed: true, contextBreakdown: false, mcpReload: false, accountSync: false, accountScope: 'provider',
+    messageTranslation: true, sideChatFork: 'persistent', silentFirstRetry: false, chat: true, terminalMode: true, terminalForkNameSince: '0.78.0',
   },
 }
 

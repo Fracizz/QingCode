@@ -37,7 +37,7 @@ const MOCK_NODES: MockNode[] = [
 // 保持两台机器同时回复，便于反复检查切换、折叠和窄屏换行。
 const PREVIEW_LAN_HOST = '192.168.1.15'
 const PREVIEW_NODES: MockNode[] = [
-  { id: '1'.repeat(32), name: 'COM-XF', host: 'com-xf.qnhub.invalid', fp: MOCK_FP, platform: 'win32', rttMs: 57 },
+  { id: '1'.repeat(32), name: 'Dev-PC', host: 'com-xf.qnhub.invalid', fp: MOCK_FP, platform: 'win32', rttMs: 57 },
   { id: '2'.repeat(32), name: 'WinDev', host: 'windev.qnhub.invalid', fp: '2'.repeat(64), platform: 'win32', rttMs: 47, replying: true },
   { id: '3'.repeat(32), name: 'Ubuntu', host: 'ubuntu.qnhub.invalid', fp: '3'.repeat(64), platform: 'linux', rttMs: 55, replying: true },
   { id: '4'.repeat(32), name: 'MINI-PC', host: 'mini-pc.qnhub.invalid', fp: '4'.repeat(64), platform: 'linux', rttMs: 362 },
@@ -640,7 +640,8 @@ export class MockNativePort implements NativePort {
       const terminal: MockTerminal = { project, info, attached: false, chunks: [] }
       this.terminals.set(termId, terminal)
       this.mockTerminalOutput(terminal, '模拟终端 · 文本仅回显\r\n> ')
-      return { ...info, created: true }
+      const account = params.accountTerminal as { kind?: AgentKind } | undefined
+      return { ...info, created: true, ...(account ? { accountCommand: account.kind === 'codex' ? 'codex' : '/' } : {}) }
     }
     const terminal = this.terminals.get(str(params.termId))
     if (!terminal || terminal.project.id !== project.id) throw new MockError('term_not_found', '终端不存在')
@@ -717,11 +718,25 @@ export class MockNativePort implements NativePort {
         if (this.preview && inner.chatActivity) return { chatActive: this.preview === 'devices' && !!node?.replying }
         return { running: agent !== 'pi', pid: 4242, activeTurns: 0 }
       case 'agent.authStatus':
+        if (inner.details === true) {
+          if (agent === 'pi') return { status: inner.provider ? 'configured' : 'providerRequired' }
+          return agent === 'claude'
+            ? { status: 'loggedIn', method: 'Claude.ai', email: 'review@example.com', plan: 'Max', organization: 'Studio' }
+            : { status: 'loggedIn', method: 'ChatGPT', email: 'dev@example.com', plan: 'Plus' }
+        }
         return { status: agent === 'pi' ? 'unknown' : 'loggedIn' }
       case 'fs.read':
         return mockRead(str(inner.path), inner)
+      case 'git.workspaceInfo':
+        return { root: str(inner.cwd), branch: inner.cwd === LONG_PROJECT_PATH ? 'feature/demo' : 'main', linked: inner.cwd === LONG_PROJECT_PATH }
       case 'git.pr.status':
         return { status: null }
+      case 'translation.reply':
+      case 'translation.read':
+      case 'translation.toggle':
+      case 'translation.skip':
+      case 'translation.cancel':
+        throw new MockError('method', 'Mock target does not support translation')
       case 'thread.search':
         return { hits: [], scanned: 0, total: 0, done: true }
       case 'thread.search.cancel':
@@ -945,7 +960,7 @@ export class MockNativePort implements NativePort {
           id: `steer-${++this.counter}`,
           clientId: str(inner.clientUserMessageId) || null,
           content: Array.isArray(inner.input) ? inner.input : [],
-          ...(agent !== 'codex' ? { steering: 'currentTurn' } : {}),
+          steering: 'currentTurn',
         }
         active.items.push(item)
         recv({ id, result: { turnId: active.id } })
@@ -1066,7 +1081,8 @@ export class MockNativePort implements NativePort {
       changes: [{ path: 'apps/mobile/web/src/store.ts', kind: { type: 'update' }, diff: mockDiff('apps/mobile/web/src/store.ts') }],
     }
     const recv = (payload: unknown) => this.recv(targetId, agent, payload)
-    const user = { type: 'userMessage', id: `u-${turnId}`, clientId: str(params.clientUserMessageId) || null, content: input }
+    const user = { type: 'userMessage', id: `u-${turnId}`, clientId: str(params.clientUserMessageId) || null, content: input,
+      ...(params.qingcodeInsert === true ? { sendMode: 'insert' } : {}) }
     const reply = { type: 'agentMessage', id: itemId, text: '', status: 'inProgress' }
     const turn: MockTurn = { id: turnId, status: 'inProgress', items: [user] }
     turns.push(turn)

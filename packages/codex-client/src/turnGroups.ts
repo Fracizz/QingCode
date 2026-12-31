@@ -2,6 +2,7 @@ import { t, translateMessage } from '../../protocol/src/i18n'
 import { UNFINISHED_TURN_MESSAGE } from '../../protocol/src/messages'
 import type { ItemView, ThreadView, TurnMeta } from './conversation'
 import { formatDuration, isTimedItem } from './stepTiming'
+import { isContinuePrompt } from './turnPoints'
 import { workTime, workTimeline, type WorkTime, type WorkTimeline } from './workTime'
 
 type MessageEntry = { kind: 'item'; key: string; item: ItemView }
@@ -16,8 +17,14 @@ export function interruptedErrorTitle(error: string | undefined): string {
 
 type TurnErrorEntry = { kind: 'turnError'; key: string; error: string; interrupted: boolean }
 
+export function currentTurnError(thread: ThreadView | undefined): string | undefined {
+  if (thread?.activity !== 'interrupted') return thread?.error
+  if (thread.error === UNFINISHED_TURN_MESSAGE) return translateMessage(thread.error)
+}
+
 export function currentTurnErrorEntryKey(thread: ThreadView | undefined): string | undefined {
   const turn = thread?.turns?.at(-1)
+  if (thread?.activity === 'interrupted' && turn?.outcome === 'interrupted' && turn.error === UNFINISHED_TURN_MESSAGE) return `error-${turn.id}`
   if (turn?.outcome === 'failed' && turn.error && turn.error === thread?.error) return `error-${turn.id}`
 }
 
@@ -267,6 +274,7 @@ export function groupTurns(
       flush(false)
       out.push(entry)
     } else if (includeSubagents || entry.item.kind !== 'subagent') {
+      if (isContinuePrompt(entry.item)) continue
       if (entry.item.kind === 'notice') {
         flushSegment()
         // 中断和接口错误会结束本轮，之后自动续跑的内容不沿用原提问时间。

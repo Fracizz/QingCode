@@ -25,6 +25,8 @@ public final class PureLogicTest {
   private PureLogicTest() {}
 
   public static void main(String[] args) throws Exception {
+    check("MWCuulIR6vodGBQyBPvGq9qkxdsJUKMjFkA2y_nZRGo".equals(
+        AccountRules.additionalJoinKey("k".repeat(43), "alice", "b".repeat(32))), "member join compatibility");
     String quoted = Json.quote("x\n\u2028</script>");
     check(quoted.startsWith("\"") && quoted.endsWith("\""), "quote boundaries");
     check(quoted.contains("\\n"), "quote newline");
@@ -58,12 +60,12 @@ public final class PureLogicTest {
     check(!NativeFileRules.sharedImageAddress("content", application + ".provider", "/photo", application), "own provider rejected");
     check(!NativeFileRules.sharedImageAddress("content", "docs", "/Android/data/" + application + "/photo", application), "own storage path rejected");
     check(!NativeFileRules.sharedImageAddress("content", "10@media", "/photo", application), "cross-user URI rejected");
-    check(DeviceNameRules.choose(" Xiaomi 14 ", "Xiaomi", "23127PN0CC").equals("Xiaomi 14"), "market name first");
+    check(DeviceNameRules.choose(" Example Phone 14 ", "Example", "N1400").equals("Example Phone 14"), "market name first");
     check(DeviceNameRules.choose("", "samsung", "SM-S9180").equals("samsung SM-S9180"), "manufacturer and model");
-    check(DeviceNameRules.choose(null, "HUAWEI", "Huawei P60").equals("Huawei P60"), "no repeated manufacturer");
+    check(DeviceNameRules.choose(null, "EXAMPLE", "Example N1400").equals("Example N1400"), "no repeated manufacturer");
     check(DeviceNameRules.choose(null, null, " \n").equals("Android"), "unknown device");
     check(DeviceNameRules.choose("x".repeat(79) + "\uD83D\uDCF1", null, null).equals("x".repeat(79)), "keep surrogate pairs whole");
-    check(DeviceNameRules.headerValue("小米 14+").equals("%E5%B0%8F%E7%B1%B3%2014%2B"), "device name header");
+    check(DeviceNameRules.headerValue("测试 14+").equals("%E6%B5%8B%E8%AF%95%2014%2B"), "device name header");
     verifyHubLogin();
     verifyAccountRules();
     verifyDownloadInputs();
@@ -193,6 +195,18 @@ public final class PureLogicTest {
     String fingerprint = "a".repeat(64);
     String key = "k".repeat(43);
     String code = "qnhub://login?fp=" + fingerprint + "&host=" + host + "&key=" + key + "&port=16003";
+    HubLogin shortLogin = HubLogin.parse("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA:AAECAwQFBgcICQoLDA0ODw");
+    check(shortLogin.endpoint().equals("203.0.113.24:16003") && shortLogin.fingerprint.equals("ab".repeat(32)) &&
+      shortLogin.key.equals("9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8"), "compact Hub login");
+    HubLogin target = HubLogin.passwordTarget("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA: 自定义:密码 # ");
+    check(target.key == null && target.endpoint().equals(shortLogin.endpoint()) &&
+      target.fingerprint.equals(shortLogin.fingerprint), "password exchange requires pinned destination");
+    try {
+      HubLogin.passwordTarget("alice@2fwAAAT6DB:password");
+      throw new AssertionError("unpinned Hub accepted");
+    } catch (BridgeException expected) {
+      check(expected.code.equals("bad_request"), "reject unpinned exchange");
+    }
     HubLogin login = HubLogin.parse("\uFEFF  " + code + "\n");
     check("203.0.113.24:16003".equals(login.endpoint()), "IP Hub login on shared port");
     check(fingerprint.equals(login.fingerprint) && key.equals(login.key), "Hub credentials retained in native parser");

@@ -24,6 +24,7 @@ export interface TargetLink {
   /** 连接可用但需要提醒用户的情况（如旧版 server 未能替换），就绪时随状态展示。 */
   notice?: string
   /** 初次部署因旧 daemon 忙而推迟，复用已校验的包再试一次。 */
+  prepareUpgrade?(signal: AbortSignal): Promise<Pick<TargetLink, 'retryUpgrade' | 'notice'>>
   retryUpgrade?(signal: AbortSignal): Promise<boolean>
   openBrowserPreview?: OpenSshPreview
   /** timeoutMs 缺省用连接默认值；安装等长任务显式放宽。 */
@@ -69,6 +70,7 @@ export interface SshLinkContext extends SshTestContext {
   startup?: boolean
   forceReplace?: boolean
   replaceWhenIdle?: boolean
+  preferRunning?: boolean
 }
 
 export interface DirectLinkContext {

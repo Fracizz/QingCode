@@ -119,7 +119,7 @@ Android 桌面角标由系统管理。带地址的通知按原标签更新，每
 | `download.status` | `{id?}` | 状态快照 `{id,name,path,size,written,state,auto,error?,savedName?}`，`state` 为 `running`/`done`/`failed`/`cancelled`，`auto` 表示自动保存到下载目录。省略 `id` 时返回最近一次下载，没有时返回 `null`。 |
 | `download.cancel` | `{id}` | 取消指定下载并清理未完成文件，返回 `{ok:true}`。通知栏也可取消。 |
 | `updates.status` | `{}` | `{versionName,versionCode}`。 |
-| `updates.releaseMetadata` | `{url}` | 读取 GitHub 或已配置 Gitee 发布仓库的发行版及附件信息，返回 JSON 字符串。 |
+| `updates.releaseMetadata` | `{url}` | 读取 GitHub 或已配置的镜像仓库的发行版及附件信息，返回 JSON 字符串。 |
 | `updates.releaseDownload` | `{version,url,source?,size?,sha256?}` | 下载官方发行版 APK，核对版本、包名、签名及提供的校验数据。返回 `{available,versionName,versionCode,id?}`，存在新版本时的 `id` 有效期为 15 分钟。 |
 | `updates.progress` | `{}` | 返回当前下载的 `{received,total?}`，数值单位为字节。 |
 | `updates.cancel` | `{}` | 取消正在进行的 APK 下载并删除临时文件；下载线程退出后 `updates.progress` 返回 `null`，可改从其他来源重新下载。 |

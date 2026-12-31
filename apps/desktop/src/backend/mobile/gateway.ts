@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { STATUS_CODES, createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
 import type { Duplex } from 'node:stream'
@@ -46,6 +46,7 @@ export type MobileGatewayOptions = {
   router: RouterGateway
   devices: DeviceStore
   getPairingCode: () => Promise<string | null>
+  hubLoginProof?: (message: string) => string | undefined
   desktopName: string
   version: string
   now?: () => number
@@ -77,9 +78,10 @@ export class MobileGateway {
   private readonly rpc: MobileRpc
   private readonly downloads: MobileWebDownloads
   private readonly webPush: MobileWebPush
+  private readonly historySeed = randomBytes(32)
   private readonly workbench: WorkbenchChannels | null
   private listener: MobileGatewayListener | null = null
-  private hub: { listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
+  private hub: { deviceId?: string; listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
   private hubCode: { code: string; expires: number } | null = null
   private webHttpEnabled = false
   private publicWebOrigins = new Set<string>()
@@ -130,8 +132,8 @@ export class MobileGateway {
 
   setWebOrigin(origin: string): void {
     if (origin === this.webOrigin) return
-    this.webPush.abortDeliveries()
     if (this.webOrigin) {
+      this.webPush.abortDeliveries(this.webOrigin)
       this.events.closeBrowser(this.webOrigin)
       this.downloads.closeOrigin(this.webOrigin)
       this.workbench?.closeOrigin(this.webOrigin)
@@ -199,8 +201,7 @@ export class MobileGateway {
     return this.hub?.web ?? null
   }
 
-  // 公网隧道使用独立的回环监听。不能根据请求头或回环地址推断来源，
-  // 否则局域网密码、明文 HTTP 和浏览器入口会一并向公网开放。
+  // Keep Hub traffic on its own loopback listener, separate from LAN pairing.
   async openHubListener(certificate: MobileCertificate, device?: HubDevice): Promise<number> {
     if (this.hub?.fingerprint === certificate.fingerprint && this.hub.listener.port) {
       return this.hub.listener.port
@@ -215,11 +216,13 @@ export class MobileGateway {
     this.attachExtension(https)
     https.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
     if (web?.context) https.addContext(new URL(web.status.origin).hostname, web.context)
-    const listener = new MobileGatewayListener(createHttpServer(), https, () => false)
+    const http = createHttpServer((req, res) => { void this.handle(req, res, 'hub') })
+    http.on('upgrade', (req, socket) => { void this.handleUpgrade(req, socket, 'hub') })
+    const listener = new MobileGatewayListener(http, https, () => !!web)
     try {
       await listener.listen(0, '127.0.0.1')
       if (!listener.port) throw new Error('Hub gateway unavailable')
-      this.hub = { listener, fingerprint: certificate.fingerprint, web: web?.status }
+      this.hub = { deviceId: device?.id, listener, fingerprint: certificate.fingerprint, web: web?.status }
       this.subscribe()
       return listener.port
     } catch (err) {
@@ -240,10 +243,12 @@ export class MobileGateway {
     const hub = this.hub
     if (!hub) return
     this.hub = null
-    if (hub.web?.ready) {
-      this.events.closeBrowser(hub.web.origin)
-      this.downloads.closeOrigin(hub.web.origin)
-      this.workbench?.closeOrigin(hub.web.origin)
+    for (const origin of hub.web ? new Set([hub.web.origin, hub.web.httpOrigin, hub.web.proxyOrigin]) : []) {
+      if (!origin) continue
+      this.webPush.abortDeliveries(origin)
+      this.events.closeBrowser(origin)
+      this.downloads.closeOrigin(origin)
+      this.workbench?.closeOrigin(origin)
     }
     this.hubCode = null
     this.clearIfIdle()
@@ -254,7 +259,10 @@ export class MobileGateway {
     if (this.unsubscribe) return
     this.unsubscribe = this.options.router.onEmit((name, payload) => {
       this.rpc.observeRouterEvent(name, payload)
-      this.webPush.observe(name, payload, this.webOrigin)
+      if (name === 'codex.recv') {
+        const web = this.hub?.web
+        this.webPush.observe(name, payload, this.listener ? this.webOrigin : undefined, web?.origin, web?.proxyOrigin)
+      }
       if (name === 'server.evt') {
         const terminal = this.terminals.toDevice(payload)
         if (terminal) {
@@ -270,6 +278,7 @@ export class MobileGateway {
   async stop(): Promise<void> {
     const listener = this.listener
     this.listener = null
+    this.webPush.abortDeliveries(this.webOrigin)
     this.clearIfIdle()
     await listener?.close()
   }
@@ -322,6 +331,11 @@ export class MobileGateway {
     try {
       const path = new URL(req.url ?? '/', 'http://localhost').pathname
       const { extension } = this.options
+      if (!extension && source === 'hub' && this.hub?.web?.ip && path === '/' &&
+          (req.method === 'GET' || req.method === 'HEAD') && this.webRequestOrigin(req, httpListener)) {
+        res.writeHead(302, { Location: '/web/', 'Cache-Control': 'no-store' }).end()
+        return
+      }
       if (extension && (path === '/pair' || path === '/web' || path.startsWith('/web/'))) {
         return sendError(res, 404, 'not_found', '手机网关路由不存在')
       }
@@ -374,14 +388,21 @@ export class MobileGateway {
 
   private isHubBrowser(req: IncomingMessage): boolean {
     const web = this.hub?.web
-    return isHubRequest(req) && !!web?.ready &&
-      (req.socket as TLSSocket).servername === new URL(web.origin).hostname
+    if (!isHubRequest(req)) return false
+    const socket = req.socket as TLSSocket
+    return !socket.encrypted || (!!web && !web.ip && socket.servername === new URL(web.origin).hostname)
   }
 
   private webRequestOrigin(req: IncomingMessage, httpListener: boolean): string | null {
     if (isHubRequest(req)) {
       const web = this.hub?.web
-      return web && this.isHubBrowser(req) && webHostMatches(req, web.origin) ? web.origin : null
+      if (!web || !this.isHubBrowser(req)) return null
+      if ((req.socket as TLSSocket).encrypted) {
+        return web.origin.startsWith('https:') && webHostMatches(req, web.origin) ? web.origin : null
+      }
+      // A proxy preserves the device host and supplies the external scheme.
+      const origin = req.headers['x-forwarded-proto'] === 'https' ? web.proxyOrigin : web.httpOrigin
+      return origin && webHostMatches(req, origin) ? origin : null
     }
     if (!httpListener) return webHostMatches(req, this.webOrigin) ? this.webOrigin : null
     const port = this.boundPort
@@ -418,10 +439,9 @@ export class MobileGateway {
     const push = path === '/web/push'
     if (path === WORKBENCH_PATH.slice(0, -1) || path.startsWith(WORKBENCH_PATH)) return this.handleWorkbench(req, res, path, origin)
     if (path !== '/web/session' && path !== '/web/rpc' && path !== '/web/events' && !download && !ticket && !push) {
-      return serveMobileWeb(req, res, path, this.options.webRoot ?? '')
+      return serveMobileWeb(req, res, path, this.options.webRoot ?? '', hub)
     }
 
-    if (hub && push) return sendError(res, 404, 'not_found', '手机网关路由不存在')
     if (req.method !== 'GET' && req.headers.origin !== origin) {
       return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
     }
@@ -432,8 +452,7 @@ export class MobileGateway {
     if ((path === '/web/rpc' || download) && req.method !== 'POST') return this.methodNotAllowed(res, 'POST')
     if ((path === '/web/events' || ticket) && req.method !== 'GET') return this.methodNotAllowed(res, 'GET')
 
-    const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    const device = await this.browserDevice(req, origin)
     if (this.webRequestOrigin(req, httpListener) !== origin) return sendError(res, 404, 'not_found', '手机网关路由不存在')
     // 标签页可能看到另一个标签页换发的 Cookie。旧会话的 RPC 不能借用新授权。
     const openingSession = path === '/web/session' && req.method === 'GET'
@@ -441,7 +460,13 @@ export class MobileGateway {
       req.resume()
       return sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (openingSession) return sendJson(res, 200, this.webSession(device, fingerprint, origin))
+    if (openingSession) {
+      // This cache key is independent of the session cookie and expires on gateway restart.
+      const historyKey = origin.startsWith('https:')
+        ? createHmac('sha256', this.historySeed).update(JSON.stringify([origin, device.id, fingerprint])).digest('base64')
+        : undefined
+      return sendJson(res, 200, { ...this.webSession(device, fingerprint, origin, hub), historyKey })
+    }
     if (path === '/web/session') {
       await this.options.devices.revoke(device.id)
       this.disconnectDevice(device.id)
@@ -472,13 +497,12 @@ export class MobileGateway {
       const origin = this.webRequestOrigin(req, source === 'http')
       if (!this.workbench || !origin || pathname !== `${WORKBENCH_PATH}events`) return reject(404)
       if (req.headers.origin !== origin) return reject(403)
-      const token = readWebCookie(req, origin)
-      const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+      const device = await this.browserDevice(req, origin)
       if (socket.destroyed) return
       if (this.webRequestOrigin(req, source === 'http') !== origin) return reject(404)
       // 浏览器的 WebSocket 不能带自定义请求头，设备 ID 放在查询参数里核对。
       if (!device || searchParams.get('device') !== device.id) return reject(401)
-      if (this.workbenchAccess(device, origin) !== 'ready') return reject(403)
+      if (this.workbenchAccess(device, origin, isHubRequest(req)) !== 'ready') return reject(403)
       const status = this.workbench.openSocket(req, socket, { deviceId: device.id, origin }, searchParams)
       if (status) reject(status)
     } catch {
@@ -486,7 +510,15 @@ export class MobileGateway {
     }
   }
 
-  private workbenchAccess(device: MobileDevice, origin: string): WorkbenchAccess {
+  private async browserDevice(req: IncomingMessage, origin: string): Promise<MobileDevice | null> {
+    const token = readWebCookie(req, origin)
+    if (!token) return null
+    const device = await this.options.devices.authenticate(token, clientIp(req), this.now(), { browser: true })
+    return Boolean(device?.portal) === isHubRequest(req) ? device : null
+  }
+
+  private workbenchAccess(device: MobileDevice, origin: string, hub: boolean): WorkbenchAccess {
+    if (hub) return device.portal ? 'ready' : 'denied'
     if (!device.workbench) return 'denied'
     return isSecureWebOrigin(origin) ? 'ready' : 'insecure'
   }
@@ -508,13 +540,12 @@ export class MobileGateway {
     if (req.method === 'POST' && req.headers.origin !== origin) {
       return sendError(res, 403, 'forbidden', '请求来源与手机网页版地址不一致')
     }
-    const token = readWebCookie(req, origin)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now()) : null
+    const device = await this.browserDevice(req, origin)
     if (!device || (!page && req.headers['x-qingcode-device'] !== device.id)) {
       req.resume()
       return page ? backToMobile() : sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')
     }
-    if (this.workbenchAccess(device, origin) !== 'ready') {
+    if (this.workbenchAccess(device, origin, isHubRequest(req)) !== 'ready') {
       req.resume()
       return page ? backToMobile() : sendError(res, 403, 'forbidden', '这台设备未获准使用完整工作台')
     }
@@ -531,14 +562,14 @@ export class MobileGateway {
     workbench.openEvents(res, owner, new URL(req.url ?? '/', 'http://localhost').searchParams)
   }
 
-  private webSession(device: MobileDevice, fingerprint: string, origin: string) {
+  private webSession(device: MobileDevice, fingerprint: string, origin: string, hub: boolean) {
     return {
       id: device.id,
       desktopName: this.options.desktopName,
       version: this.options.version,
       fingerprint,
       createdAt: device.pairedAt,
-      ...(this.workbench?.available ? { workbench: this.workbenchAccess(device, origin) } : {}),
+      ...(this.workbench?.available ? { workbench: this.workbenchAccess(device, origin, hub) } : {}),
     }
   }
 
@@ -563,35 +594,58 @@ export class MobileGateway {
     return true
   }
 
+  private readonly portalGrants = new Map<string, number>()
+
+  private acceptPortalGrant(ticket: unknown): number | undefined {
+    if (typeof ticket !== 'string' || !this.hub?.deviceId) return undefined
+    const match = /^(qn-portal-v1:([a-f0-9]{32}):([0-9]{10}):[a-f0-9]{32}):([a-zA-Z0-9_-]{43})$/.exec(ticket)
+    if (!match || match[2] !== this.hub.deviceId) return undefined
+    const now = this.now()
+    const expires = Number(match[3]) * 1000
+    if (expires <= now || this.portalGrants.has(match[1]!)) return undefined
+    const expected = this.options.hubLoginProof?.(match[1]!)
+    if (!expected || !constantTimeEqual(expected, match[4]!)) return undefined
+    for (const [key, until] of this.portalGrants) if (until <= now) this.portalGrants.delete(key)
+    this.portalGrants.set(match[1]!, expires)
+    return expires
+  }
+
   private async handlePair(req: IncomingMessage, res: ServerResponse, origin?: string, hub = false): Promise<void> {
     const ip = clientIp(req)
     if (!hub && this.rejectLockedPair(req, res, ip, this.now())) return
 
     const body = await readJsonBody(req, this.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', '配对请求格式不正确')
-    let password: string | null
-    try {
-      password = hub
-        ? (this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null)
-        : await this.options.getPairingCode()
-    } catch {
-      return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
+    const candidate = typeof body.code === 'string' ? body.code : ''
+    const activeCode = hub && !origin && this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null
+    // Keep the single-use path synchronous until consumption, even during a password lockout.
+    const singleUse = activeCode !== null && constantTimeEqual(candidate, activeCode)
+    let authenticated = singleUse
+    let portalExpiresAt: number | undefined
+    if (hub && origin) {
+      portalExpiresAt = this.acceptPortalGrant(body.portalTicket)
+      if (!portalExpiresAt) return sendError(res, 401, 'pair_failed', 'Hub 登录已失效')
+      authenticated = true
+    } else if (!hub) {
+      if (this.rejectLockedPair(req, res, ip, this.now())) return
+      try {
+        const password = await this.options.getPairingCode()
+        if (!password) return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
+        authenticated = !!password && constantTimeEqual(candidate, password)
+      } catch {
+        return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
+      }
+    } else if (!activeCode) {
+      return sendError(res, 401, 'pair_failed', '配对信息已使用或已过期，请在电脑上重新生成')
     }
-    if (!password) {
-      if (hub) return sendError(res, 401, 'pair_failed', '配对信息已使用或已过期，请在电脑上重新生成')
-      return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
-    }
-    // 读取请求体和密码期间可能有其他配对请求完成，须在校验前重新读取同一来源的计数。
+    // Another request may have reached the failure limit while the secret was being read.
     const now = this.now()
-    if (!hub && this.rejectLockedPair(req, res, ip, now)) return
+    if (!singleUse && !portalExpiresAt && this.rejectLockedPair(req, res, ip, now)) return
     const fingerprint = hub ? this.hub?.fingerprint : this.fingerprint
     if (!fingerprint || (origin && body.fingerprint !== undefined && normalizeFingerprint(body.fingerprint) !== fingerprint)) {
       return sendError(res, 409, 'fingerprint', '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
     }
-    const candidate = typeof body.code === 'string' ? body.code : ''
-    if (!constantTimeEqual(candidate, password)) {
-      // 中继不传真实 IP。不同手机共享失败计数时，不能让错误请求锁死合法的一次性随机码。
-      if (hub && this.rejectLockedPair(req, res, ip, now)) return
+    if (!authenticated) {
       if (now >= this.nextFailureSweep) {
         for (const [source, state] of this.failures) {
           if (!normalizePairFailure(state, now)) this.failures.delete(source)
@@ -603,10 +657,10 @@ export class MobileGateway {
       return sendError(res, 401, 'pair_failed', hub ? '配对信息已使用或已过期，请在电脑上重新生成' : '配对密码错误')
     }
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
-    if (hub) this.hubCode = null
+    if (singleUse) this.hubCode = null
     this.failures.delete(ip)
-    const created = await this.options.devices.add({ name: body.deviceName, ip, now })
-    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin), { 'Set-Cookie': webCookie(created.token, origin) })
+    const created = await this.options.devices.add({ name: body.deviceName, ip, now, browser: !!origin, portalExpiresAt })
+    if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin, hub), { 'Set-Cookie': webCookie(created.token, origin) })
     return sendJson(res, 200, {
       token: created.token,
       desktopName: this.options.desktopName,
@@ -615,7 +669,7 @@ export class MobileGateway {
 
   private async pairedDevice(req: IncomingMessage, res: ServerResponse): Promise<MobileDevice | null> {
     const token = parseBearerToken(req.headers.authorization)
-    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), reportedDeviceName(req)) : null
+    const device = token ? await this.options.devices.authenticate(token, clientIp(req), this.now(), { name: reportedDeviceName(req) }) : null
     if (device) return device
     req.resume()
     sendError(res, 401, 'unauthorized', '设备未配对或令牌已失效')

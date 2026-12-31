@@ -2,12 +2,6 @@ import { countToolSteps, getLocale, t, toolStepLabels, type ItemView, type Threa
 
 export { formatDuration, groupFlow, groupTurns, isEmptyReasoning, streamingReplyId, turnTimeline, type FlowEntry, type TurnEntry } from '@qn/codex-client'
 
-export function hasPendingSubmission(items: ItemView[], submitting: boolean): boolean {
-  if (!submitting) return false
-  const item = items.findLast((entry) => entry.kind === 'user' || (entry.kind === 'agent' && entry.text.trim()))
-  return item?.kind === 'user' && item.pending === true && !item.pendingSteer && !item.sendError
-}
-
 export function needsTurnProgress(thread: ThreadView, visibleEntries: readonly TurnEntry[]): boolean {
   if (thread.activity === 'input' || thread.activity === 'pending') return true
   const activeIds = thread.turns?.findLast((turn) => turn.id === thread.activeTurnId)?.itemIds

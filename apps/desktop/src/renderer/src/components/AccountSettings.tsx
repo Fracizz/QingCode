@@ -1,5 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react'
-import { parseAccountInvite, t, translateMessage } from '@qn/codex-client'
+import { hubServer, rememberHub, resolveHubLogin, parseAccountInvite, t, translateMessage } from '@qn/codex-client'
 import { Copy, ExternalLink, FolderPlus, Laptop, MonitorSmartphone, Pencil, Power, RefreshCw, Server, Smartphone, Trash2 } from 'lucide-react'
 import { githubRepositoryUrl } from '../../../../../../packages/protocol/src/appUpdates'
 import type { AccountAutoCreateResult, AccountClient, AccountInviteInfo, AccountMachine, AccountStatus, HubDevice, HubPairingInfo, MobileDevice } from '../../../shared/backendApi'
@@ -19,6 +19,7 @@ import { DeviceProjects, JoinedNotice, type ChooseProjects } from './DeviceProje
 import { CodeForm, ConfirmBar, DeviceRow, Disclosure, RenameForm } from './DeviceRow'
 import { openForceUpdate } from './ForceUpdateDialog'
 import { HubBar, PhonePairing, useHub } from './HubSettings'
+import { HubWebSettings } from './HubWebSettings'
 import { PhoneGuide } from './PhoneGuide'
 import { MenuItem, MenuSeparator } from './primitives'
 import { Badge, EmptyState, ErrorNote, Spinner } from './ui'
@@ -141,6 +142,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     setInviteNotice('joined')
   }, [invite, status, knownMembers])
 
+  useEffect(() => rememberHub(hub.status), [hub.status])
   const hubAddress = hub.status?.address
   useEffect(() => setPairing(null), [hubAddress])
 
@@ -155,7 +157,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
 
   useEffect(() => {
     // 配对码用过即失效，出现新手机后收起二维码并告知结果。
-    if (!pairing || devices.every((device) => knownPhones.includes(device.id))) return
+    if (!pairing || devices.every((device) => device.browser || knownPhones.includes(device.id))) return
     setPairing(null)
     setPairNotice('paired')
   }, [pairing, devices, knownPhones])
@@ -219,9 +221,9 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   }
 
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
-  function submitCode(code: string) {
+  function submitCode(code: string, fingerprint = '') {
     void perform(async () => {
-      if (!code.startsWith('qnhub://')) {
+      if (!code.startsWith('qnhub://') && !/^[a-z][a-z0-9_-]{0,39}@/.test(code)) {
         const next = await call('account.join', { code, autostart: true })
         setStatus(next)
         setAccountNotice(null)
@@ -229,7 +231,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         await openSource(from ? next.machines.find((machine) => machine.fingerprint === from) : undefined)
         return
       }
-      hub.setStatus(await call('mobile.hubLogin', { code }))
+      const resolved = await resolveHubLogin(code, fingerprint, address => call('mobile.hubCertificate', address), hubServer())
+      hub.setStatus(await call('mobile.hubLogin', { code: resolved }))
       setGuiding(true)
       if (status && status.state !== 'none') return
       // Hub 已经登录成功，自动创建账户失败时只提示，可以手动创建。
@@ -293,7 +296,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       const info = await call('mobile.hubPairingInfo')
       setKnownPhones(paired.map((phone) => phone.id))
       useMobile.setState({ devices: paired })
-      if (!paired.length) setGuiding(true)
+      if (!paired.some((device) => !device.browser)) setGuiding(true)
       setPairNotice(null)
       setPairing(info)
     })
@@ -354,16 +357,16 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     !status?.machines.some((machine) => registered(device, machine)))
   const showGuide = !joined || ready ? hub.status !== null && status !== null && (guiding || phones.length === 0) : false
   const guideSteps = [
-    { text: t('在这台电脑上粘贴登录码，登录 Hub。'), done: !!endpoint },
+    { text: t('使用账号和密码登录 Hub。'), done: !!endpoint },
     { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing },
     { text: t('在手机上打开 QingCode，点「扫码连接」，5 分钟内对准二维码。手机无需登录 Hub。'), done: false },
   ]
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
-  const loginForm = (label: string, hint: string) => (
+  const loginForm = (hint: string) => (
     <div className="space-y-2">
-      <CodeForm key="login" label={label} hint={hint} placeholder="qnhub://login?…" submit={t('继续')} busy={busy} onSubmit={submitCode} />
+      <CodeForm key="login" label={t('Hub 账号')} hint={hint} hubLogin placeholder={t('用户名或短账号')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-qn-muted">
-        {t('还没有登录码？向 Hub 管理员索取，或自行部署。')}
+        {t('还没有账号？请联系 Hub 管理员或自行部署。')}
         <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"
           onClick={() => window.open(`${githubRepositoryUrl}/blob/test/apps/hub/README.md`, '_blank', 'noopener,noreferrer')}>
           {t('Hub 配置指南与 AI 提示词（GitHub）')}
@@ -378,6 +381,42 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     <button className="qn-button-subtle" type="button" disabled={busy}
       onClick={() => update(() => call('account.create', { autostart: true }))}>{t('创建新账户')}</button>
   </>
+
+  const browsers = phones.filter((phone) => phone.paired?.browser)
+  const renderPhone = ({ id, name, online, client, paired }: Phone) => {
+    const removable = client && ready
+    const hubBrowser = paired?.portal || (paired?.browser && paired.lastIp === 'hub')
+    return (
+      <DeviceRow key={id} icon={paired?.browser ? MonitorSmartphone : PhoneIcon} name={name}
+        badge={<Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>}
+        detail={<>
+          {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
+            : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
+          {joined && !client && ` · ${t('只能连接这台电脑')}`}
+        </>}
+        editor={client && renameEditor(client)}
+        menu={(removable || paired) && <>
+          {removable && renameItem(client)}
+          {paired && !hubBrowser && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
+            if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
+            else setConfirming({ id, action: 'workbench' })
+          }}>{paired.workbench ? t('收回电脑网页版') : t('允许使用电脑网页版')}</MenuItem>}
+          {(removable || !hubBrowser) && <MenuSeparator />}
+          {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
+        </>}
+        confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
+          text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，公网访问建议使用 HTTPS。')}
+          onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
+          : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
+            text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
+              : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
+                : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
+            onConfirm={() => changePhone(async () => {
+              if (removable) await call('account.removeMember', { memberId: client.memberId })
+              else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
+            })} />} />
+    )
+  }
 
   return (
     <div className="@container space-y-4">
@@ -399,8 +438,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         <div className="min-w-0 space-y-4 empty:hidden only:col-span-full">
           {hub.status && !endpoint && status && (joined
             // 已经能打开其他设备了，不催用户登录。
-            ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('Hub 登录码'), t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
-            : loginForm(t('Hub 登录码或加入链接'), t('粘贴 Hub 登录码。第一台电脑会自动创建账户并开启开机自启，之后的电脑在原来的电脑上点允许即可加入。没有登录码时，粘贴另一台电脑「添加电脑」生成的加入链接。')))}
+            ? <Disclosure title={t('登录 Hub，从这台电脑添加设备')}>{loginForm(t('只使用账户里已有的设备时不需要登录。'))}</Disclosure>
+            : loginForm(t('使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码或加入链接。')))}
           {endpoint && hub.status && <HubBar status={hub.status} devices={hub.devices} busy={busy}
             onEnabled={(enabled) => void perform(async () => hub.setStatus(await call('mobile.hubSetEnabled', { enabled })))}
             onLogout={() => void perform(async () => {
@@ -410,6 +449,12 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
               setAccountNotice(null)
               setPanel(null)
             })} />}
+
+          {hub.status && <HubWebSettings key={hub.status.deviceId} status={hub.status}
+            device={hub.devices.find((device) => device.id === hub.status?.deviceId)}
+            count={browsers.length} online={browsers.filter((browser) => browser.online).length}>
+            {browsers.map(renderPhone)}
+          </HubWebSettings>}
 
           {endpoint && status?.state === 'none' && (
             <section className="space-y-3" aria-label={t('账户')}>
@@ -478,7 +523,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
             {panel === 'phone' && (
               <div className="space-y-2 rounded-lg bg-qn-inset p-3">
                 {endpoint
-                  ? <PhonePairing status={hub.status} pairing={pairing} busy={busy} onRegenerate={generatePairing}
+                  ? <PhonePairing pairing={pairing} busy={busy} onRegenerate={() => generatePairing()}
                       note={ready ? t('手机会自动加入账户，可直接打开所有设备上的项目。')
                         : joined ? t('在这里配对的手机暂时只能连接这台电脑，开通后会自动加入账户。') : undefined} />
                   : <p className="text-ui-sm text-qn-text">{t('先在上方登录 Hub，手机在任何网络都能连接。')}</p>}
@@ -552,42 +597,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                     text={t('移除后，这台电脑不能再访问账户里的设备。')}
                     onConfirm={() => update(() => call('account.removeMember', { memberId: client.memberId }))} />} />
               ))}
-              {phones.map(({ id, name, online, client, paired }) => {
-                const removable = client && ready
-                return (
-                  <DeviceRow key={id} icon={PhoneIcon} name={name}
-                    badge={<>
-                      <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
-                      {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
-                    </>}
-                    detail={<>
-                      {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
-                        : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
-                      {joined && !client && ` · ${t('只能连接这台电脑')}`}
-                    </>}
-                    editor={client && renameEditor(client)}
-                    menu={(removable || paired) && <>
-                      {removable && renameItem(client)}
-                      {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
-                        if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
-                        else setConfirming({ id, action: 'workbench' })
-                      }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
-                      <MenuSeparator />
-                      {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
-                    </>}
-                    confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
-                      text={t('它可以在浏览器中使用桌面界面，执行终端命令、修改文件和管理连接，等同于坐在这台电脑前。只为你自己的设备开启，并使用 HTTPS 地址访问。')}
-                      onConfirm={() => changePhone(() => useMobile.getState().setWorkbench(paired.id, true))} />
-                      : isConfirming(id, 'remove') && <ConfirmBar danger busy={busy} label={client && !ready ? t('确认解除') : t('确认移除')} onCancel={cancelConfirm}
-                        text={removable ? t('手机会移出账户，并解除与电脑的配对，不能再访问任何设备。')
-                          : client ? t('只解除与这台电脑的配对，它仍能访问账户里的其他设备。')
-                            : t('这台设备不能再通过 Hub 或直连访问这台电脑。')}
-                        onConfirm={() => changePhone(async () => {
-                          if (removable) await call('account.removeMember', { memberId: client.memberId })
-                          else for (const pairingId of client?.pairings ?? [id]) await useMobile.getState().revoke(pairingId)
-                        })} />} />
-                )
-              })}
+              {phones.filter((phone) => !phone.paired?.browser).map(renderPhone)}
             </ul>
             <SwitchField label={t('允许本人已配对的手机在项目中打开终端')} checked={terminalEnabled} disabled={busy} onChange={onTerminalChange} />
           </section>
@@ -649,7 +659,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       {joined && (
         <Disclosure title={t('账户管理')}>
           {ready && (
-            <section className="space-y-2" aria-label={t('恢复码')}>
+            <section className="space-y-2 ps-5" aria-label={t('恢复码')}>
               <h3 className="text-ui font-medium text-qn-text">{t('恢复码')}</h3>
               <p className="text-ui-sm text-qn-muted">{t('账户里的电脑都损坏或丢失时，用它在新电脑上找回账户。平时添加电脑不需要它。持有恢复码的人可以访问全部设备，请离线保存。')}</p>
               {recovery ? (
@@ -667,7 +677,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
                 onClick={() => void perform(async () => setRecovery((await call('account.recoveryCode')).code))}>{t('显示恢复码')}</button>}
             </section>
           )}
-          <section className="space-y-2" aria-label={t('退出账户')}>
+          <section className="space-y-2 ps-5" aria-label={t('退出账户')}>
             <p className="text-ui-sm text-qn-muted">
               {onlyComputer
                 ? t('这是账户里唯一的电脑。退出后没有保存恢复码的话，将无法再管理这个账户。')

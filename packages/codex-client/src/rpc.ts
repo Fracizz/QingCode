@@ -73,6 +73,7 @@ export type ClientRequestMap = {
   'thread/resume': { params: ThreadResumeParams & HistoryOptions; result: ThreadResumeResponse & IncludedHistory }
   'thread/read': { params: ThreadReadParams & HistoryOptions & { qingcodeStoragePathOnly?: true }; result: ThreadReadResponse & IncludedHistory }
   'thread/turns/list': { params: ThreadTurnsListParams; result: ThreadTurnsListResponse }
+  'qingcode/history/preview': { params: { threadId: string }; result: Pick<ThreadTurnsListResponse, 'data'> }
   'thread/items/list': { params: ThreadItemsListParams; result: ThreadItemsListResponse }
   'thread/name/set': { params: ThreadSetNameParams; result: ThreadSetNameResponse }
   'thread/goal/get': { params: ThreadGoalGetParams; result: ThreadGoalGetResponse }

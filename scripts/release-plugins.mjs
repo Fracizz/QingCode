@@ -157,8 +157,8 @@ async function verifyRemote(tag, assets) {
 
 function releaseNotes(tool, version) {
   return [
-    `QingCode Next 离线工具插件 ${tool} ${version}，适用于所有支持插件格式 v1 的 QingCode Next 版本。`,
-    `Offline tool plugin ${tool} ${version} for every QingCode Next release that supports plugin format v1.`,
+    `QingCode 离线工具插件 ${tool} ${version}，适用于所有支持插件格式 v1 的 QingCode 版本。`,
+    `Offline tool plugin ${tool} ${version} for every QingCode release that supports plugin format v1.`,
     '',
     `- 下载、校验与安装 / Download and install: ${downloadsDoc}`,
     `- 上游来源 / Upstream: ${tools[tool].homepage(version)}`,
@@ -177,7 +177,7 @@ async function publishGitHub(tool, version, directory, names) {
   }
   if (!release) {
     // 先建草稿，附件全部回读通过后再公开；--latest=false 避免插件页占用「最新版本」。
-    gh(['release', 'create', tag, '--draft', '--latest=false', '--title', `QingCode Next 插件 · ${tool} ${version}`,
+    gh(['release', 'create', tag, '--draft', '--latest=false', '--title', `QingCode 插件 · ${tool} ${version}`,
       '--notes', releaseNotes(tool, version)])
     release = viewRelease(tag)
     if (!release) throw new Error(`创建 Release 失败：${tag}`)
@@ -231,7 +231,7 @@ async function publishGitee(tool, version, directory, names) {
     tag, additionalBytes: [...pending.values()].reduce((total, size) => total + size, 0),
   })
   release ??= await request('/releases', { json: {
-    tag_name: tag, name: `QingCode Next 插件 · ${tool} ${version}`, body: releaseNotes(tool, version),
+    tag_name: tag, name: `QingCode 插件 · ${tool} ${version}`, body: releaseNotes(tool, version),
     prerelease: false, target_commitish: expected.split('\t')[0],
   } })
   if (!validRelease(release)) throw new Error('Gitee Release 响应无效')

@@ -2029,7 +2029,7 @@ describe.each(['claude', 'pi'] as const)('%s 持久分支侧聊的本机记录',
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', forked: true, open: true, restoring: true, annotations: [] })
     await vi.waitFor(() => expect(store().sideChats[owner]?.restoring).toBeUndefined())
     expect(store().sideChats[owner]).toMatchObject({ threadId: 't1', expired: false, busy: false, error: null })
-    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't1' }))
+    expect(requests('thread/resume')).toContainEqual(expect.objectContaining({ threadId: 't1', qingcodeHistoryPageSize: 8 }))
     expect(requests('thread/fork')).toEqual([])
 
     await store().endSideChat(true)
@@ -2309,6 +2309,99 @@ describe('打开历史会话', () => {
       id, status: { type: 'idle' },
       turns: [{ id: 'turn', status: 'completed', items: [{ id: 'reply', type: 'agentMessage', text }] }],
     },
+  })
+
+  function coldThread(agent: 'codex' | 'claude' | 'pi' = 'codex', supported = true) {
+    const store = useCodex.getState
+    const scope = { targetId: 'local', cwd: '/one' }
+    const threads = toThreadSummaries([{ id: 'cold', name: 'Saved', preview: 'List excerpt', status: { type: agent === 'codex' ? 'notLoaded' : 'idle' } }], agent)
+    store().setContext(scope.targetId, scope.cwd)
+    useCodex.setState({ currentThreadId: 'previous', threadLists: {
+      [threadListKey(scope)]: { ...scope, threads, loading: false, error: null },
+    } })
+    const replies = new Map<string, (result: unknown) => void>()
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      const msg = params?.msg
+      if (params?.method === 'codex.open') return { lastSeq: 0, capabilities: { chat: true, historyPreview: supported ? AGENT_CAPABILITIES[agent].historyPreview : undefined } }
+      if (msg?.params?.threadId !== 'cold' || !msg.method) return fakeCall(method, params)
+      replies.set(msg.method, result => emitRecv({ id: msg.id, result }, agent))
+      return {}
+    })
+    const opening = store().openThread('cold', agent)
+    const preview = () => replies.get('qingcode/history/preview')!({ data: [{
+      id: 'last', status: 'completed', items: [
+        { id: 'cmd', type: 'commandExecution', command: 'pwd' },
+        { id: 'temp', type: 'agentMessage', text: 'preview' },
+      ],
+    }] })
+    return { store, opening, replies, preview }
+  }
+
+  it.each(['claude', 'codex', 'pi'] as const)('shows saved messages while cold %s resumes without changing live state', async agent => {
+    const { store, opening, replies, preview } = coldThread(agent)
+    expect(store()).toMatchObject({ currentThreadId: 'cold', currentAgent: agent, openingThread: { excerpt: 'List excerpt' } })
+    expect(replies.size).toBe(0)
+    await vi.waitFor(() => expect(replies.size).toBe(2))
+    expect(callMock.mock.calls.find(([, p]) => p?.msg?.method === 'qingcode/history/preview')?.[1].msg.params)
+      .toEqual({ threadId: 'cold' })
+    preview()
+    await vi.waitFor(() => expect(store().openingThread?.preview?.items).toMatchObject([{ id: 'temp', text: 'preview' }]))
+    expect(store().currentThreadId).toBe('cold')
+    expect(viewItems('cold', agent)).toEqual([])
+    await expect(store().send('wait')).resolves.toBe(false)
+    emitRecv({ method: 'item/completed', params: { threadId: 'cold', turnId: 'live',
+      item: { type: 'agentMessage', id: 'new', text: 'live' } } }, agent)
+    replies.get('thread/resume')!(history('cold'))
+    await opening
+    expect(store().openingThread).toBeNull()
+    expect(viewItems('cold', agent).map(item => item.id)).toEqual(['reply', 'new'])
+  })
+
+  it('opens normally without a preview request on older targets', async () => {
+    const { store, opening, replies } = coldThread('codex', false)
+    expect(store().currentThreadId).toBe('cold')
+    await vi.waitFor(() => expect([...replies.keys()]).toEqual(['thread/resume']))
+    replies.get('thread/resume')!(history('cold'))
+    await opening
+    expect(store().currentThreadId).toBe('cold')
+    expect(viewItems('cold').map(item => item.id)).toEqual(['reply'])
+  })
+
+  it('finishes resume immediately and ignores a slower preview', async () => {
+    const { store, opening, replies, preview } = coldThread()
+    await vi.waitFor(() => expect(replies.size).toBe(2))
+    replies.get('thread/resume')!(history('cold'))
+    await opening
+    preview()
+    await Promise.resolve()
+    expect(store().openingThread).toBeNull()
+    expect(viewItems('cold').map(item => item.id)).toEqual(['reply'])
+  })
+
+  it('ignores a late preview when the user switches away', async () => {
+    const { store, opening, replies, preview } = coldThread()
+    await vi.waitFor(() => expect(replies.size).toBe(2))
+    store().setContext('local', '/two')
+    preview()
+    replies.get('thread/resume')!(history('cold'))
+    await opening
+    expect(store().currentThreadId).toBeNull()
+    expect(store().openingThread).toBeNull()
+    expect(viewItems('cold')).toEqual([])
+  })
+
+  it('returns to the last confirmed conversation if both resume and read fail after preview', async () => {
+    const { store, opening, replies, preview } = coldThread()
+    await vi.waitFor(() => expect(replies.size).toBe(2))
+    preview()
+    await vi.waitFor(() => expect(store().openingThread?.preview).toBeDefined())
+    replies.get('thread/resume')!(history('wrong'))
+    await vi.waitFor(() => expect(replies.has('thread/read')).toBe(true))
+    replies.get('thread/read')!(history('wrong'))
+    await opening
+    expect(store().currentThreadId).toBe('previous')
+    expect(store().openingThread).toBeNull()
+    expect(viewItems('cold')).toEqual([])
   })
 
   it('打开导入主机上的历史时自动连接，三个 Agent 共用连接和部署', async () => {
@@ -2667,7 +2760,7 @@ describe('打开历史会话', () => {
     expect(callMock.mock.calls.some(([, params]) => params?.msg?.method === 'turn/start')).toBe(false)
   })
 
-  it('重连后等重新打开再显示历史，切换请求以最后一次为准', async () => {
+  it.each([true, false])('重连后等重新打开再显示历史，切换请求以最后一次为准，列表点击=%s', async listed => {
     let hold = false
     let reply: (() => void) | undefined
     callMock.mockImplementation((method: string, params?: CallParams) => {
@@ -2684,10 +2777,15 @@ describe('打开历史会话', () => {
     await store().openThread('cached')
     await store().openThread('previous')
     const session = store().sessions[key]!
+    const scope = { targetId: 'local', cwd: store().currentCwd }
+    if (listed) useCodex.setState({ threadLists: { [threadListKey(scope)]: {
+      ...scope, threads: toThreadSummaries([{ id: 'cached', name: 'Saved' }]), loading: false, error: null,
+    } } })
     useCodex.setState({ sessions: { [key]: { ...session, opened: false } } })
     hold = true
     const stale = store().openThread('cached')
-    expect(store().currentThreadId).toBe('previous')
+    expect(store().currentThreadId).toBe(listed ? 'cached' : 'previous')
+    if (listed) expect(store().openingThread?.hideStale).toBe(true)
     await vi.waitFor(() => expect(reply).toBeDefined())
     await store().openThread('latest')
     reply!()
@@ -2946,7 +3044,7 @@ describe('慢连接下的结构化发送', () => {
       const sending = store().sendSide('追问', 'queue')
       await vi.advanceTimersByTimeAsync(4100)
       expect(store().slowSends?.[pendingSendKey(parent)]).toBeUndefined()
-      store().slowSends![pendingSendKey(chat)]!()
+      store().slowSends![pendingSendKey(chat)]!.stop()
       expect(await sending).toBe(false)
       expect(store().sideChats[key]?.draft).toBe('追问')
       if (edit) store().setSideDraft('新草稿')

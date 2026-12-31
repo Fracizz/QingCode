@@ -1,5 +1,6 @@
-import { type ApprovalView, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type MessageRevisionNote, type ThreadView, type TurnRetry } from '@qn/codex-client'
+import { type ApprovalView, currentTurnErrorEntryKey, interruptedContinueUserId, interruptedErrorTitle, t, turnErrorPreview, turnRetryLabel, type terminalChatTimeline, type ItemView, type MessageRevisionNote, type ThreadView, type TurnRetry } from '@qn/codex-client'
 import { useId, useMemo, useState, type ComponentProps, type ReactNode } from 'react'
+import type { ContinueAction } from './UserMessage'
 import { agentLabel } from '../agents'
 import type { chatTimeline } from '../chatGroups'
 import { copyWithFeedback } from '../clipboard'
@@ -30,6 +31,7 @@ type ChatTranscriptProps = {
   continueTurn: () => Promise<void>
   interrupted: boolean
   submittingId?: string
+  stopWaiting?: () => void
   onCancelSubmit?: () => void
   turnError: string | undefined
   retry?: TurnRetry
@@ -41,29 +43,30 @@ type ChatTranscriptProps = {
 
 export function ChatTranscript({
   chatKey, timeline, firstVisible, lastVisible, enterFrom, view, questionRecord, requestRecord, selectedAgent, activeItemIds, fileActions,
-  currentStopKey, canContinue, continueTurn, interrupted, submittingId, onCancelSubmit, turnError, retry,
+  currentStopKey, canContinue, continueTurn, interrupted, submittingId, stopWaiting, onCancelSubmit, turnError, retry,
   onQuote, onReply, revisionFor, forkAction,
 }: ChatTranscriptProps) {
   const questionRequests = view?.pendingApprovals.filter((approval) => approval.questions?.length) ?? []
   const active = useMemo(() => new Set(activeItemIds), [activeItemIds])
+  const continueAction = interrupted ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined
   const continueUserId = useMemo(() => interruptedContinueUserId(view), [view])
 
   return <>
-    <TranscriptRows chatKey={chatKey} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
+    <TranscriptRows errorKey={currentTurnErrorEntryKey(view)} continueAction={continueAction} chatKey={chatKey} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
       lastVisible={lastVisible} enterFrom={enterFrom} currentStopKey={currentStopKey} agentName={agentLabel(selectedAgent)}
       onQuote={onQuote} onReply={onReply} messageOptions={(item, finalReply) => ({
         active: active.has(item.id),
         showActions: finalReply,
         ...(item.kind === 'user' ? revisionFor(item.id) : {}),
-        submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit } : undefined,
-        continueAction: item.id === continueUserId ? { disabled: !canContinue, onClick: () => void continueTurn() } : undefined,
+        submission: item.kind === 'user' && item.id === submittingId ? { onCancel: onCancelSubmit, stopWaiting } : undefined,
+        continueAction: item.id === continueUserId ? continueAction : undefined,
         onFork: finalReply ? forkAction(item.id) : undefined,
       })}
       renderQuestion={(item) => item.asyncQuestions?.length ? questionRecord(item.id) : null} />
     {view?.status === 'idle' && lastVisible === timeline.length && <TurnSummary view={view} actions={fileActions} />}
     {/* 刚停掉的一轮没留下任何内容时补一条提示；末尾已经是停止提示就不再重复。 */}
     {interrupted && !currentStopKey && <TurnInterrupted current />}
-    {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} retrying={view?.status === 'running'} retry={retry} />}
+    {(turnError || retry) && <TurnErrorCard key={`error:${chatKey}`} message={turnError} continueAction={continueAction} retrying={view?.status === 'running'} retry={retry} />}
     {questionRequests.map((approval) => <div key={String(approval.requestId)}>{requestRecord(approval.requestId)}</div>)}
   </>
 }
@@ -79,8 +82,10 @@ function joinsWork(entry: RowEntry | undefined, next: RowEntry | undefined): boo
 
 /** 两种聊天共用消息行、工具分组、时间、文件操作和进场动画。各自决定可用的消息操作。 */
 export function TranscriptRows({
-  chatKey, timeline, firstVisible, lastVisible, enterFrom, currentStopKey, fileActions, agentName, onQuote, onReply, messageOptions, renderQuestion, children,
+  errorKey, continueAction, chatKey, timeline, firstVisible, lastVisible, enterFrom, currentStopKey, fileActions, agentName, onQuote, onReply, messageOptions, renderQuestion, children,
 }: Pick<ChatTranscriptProps, 'chatKey' | 'firstVisible' | 'lastVisible' | 'enterFrom' | 'fileActions' | 'onQuote' | 'onReply'> & {
+  errorKey?: string
+  continueAction?: ContinueAction
   timeline: readonly RowEntry[]
   currentStopKey?: string
   agentName?: string
@@ -98,7 +103,7 @@ export function TranscriptRows({
         if (entry.kind === 'stopped') return <TurnInterrupted key={entry.key} entryKey={entry.key}
           current={entry.key === currentStopKey} />
         if (entry.kind === 'turnError') return <div key={entry.key} data-chat-entry={entry.key} className="empty:hidden">
-          <TurnErrorCard message={entry.error} interrupted={entry.interrupted} />
+          <TurnErrorCard continueAction={entry.key === errorKey ? continueAction : undefined} message={entry.error} interrupted={entry.interrupted} />
         </div>
         const block = entry.kind === 'visible' ? entry.block : entry
         const trail = entry.kind === 'visible' ? entry.trail : undefined
@@ -133,10 +138,11 @@ function TurnInterrupted({ current, entryKey }: { current: boolean; entryKey?: s
   )
 }
 
-function TurnErrorCard({ message, retrying, retry, interrupted }: {
+function TurnErrorCard({ message, retrying, retry, interrupted, continueAction }: {
+  continueAction?: ContinueAction
   message?: string; retrying?: boolean; retry?: TurnRetry; interrupted?: boolean
 }) {
-  const title = retrying ? turnRetryLabel(retry) : interrupted ? interruptedErrorTitle(message) : formatTurnError(message ?? '').title
+  const title = retrying ? turnRetryLabel(retry) : interrupted || continueAction ? interruptedErrorTitle(message) : formatTurnError(message ?? '').title
   const [expandedError, setExpandedError] = useState<string>()
   const contentId = useId()
   const { hidden, dismiss } = useNoticeDismissal((retrying ? 'retry:' : 'error:') + (message ?? ''))
@@ -155,6 +161,7 @@ function TurnErrorCard({ message, retrying, retry, interrupted }: {
               {expanded ? t('收起') : t('展开全文')}
             </button>
           )}
+          {continueAction && <button type="button" className="qn-note-action" {...continueAction}>{t('继续')}</button>}
           {message && <button type="button" className="qn-note-action" onClick={() => void copyWithFeedback(message)}>{t('复制错误')}</button>}
           <NoteClose onClose={dismiss} />
         </div>

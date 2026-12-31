@@ -52,14 +52,26 @@ func readLogin(path string) (string, error) {
 	if err != nil || len(raw) > 2048 {
 		return "", errors.New("登录码读取失败或超过 2048 字节")
 	}
-	return strings.TrimSpace(string(raw)), nil
+	return readMemberPair(strings.TrimSpace(string(raw)))
 }
 
 func parseLogin(code string) (hubLogin, error) {
 	var login hubLogin
 	query, ok := strings.CutPrefix(code, "qnhub://login?")
 	invalid := errors.New("无效的 Hub 登录码")
-	if !ok || strings.ContainsAny(query, "# \r\n\t") {
+	if !ok {
+		account, password, found := strings.Cut(code, ":")
+		l, user, err := parseAccount(account)
+		if !found || err != nil {
+			return login, invalid
+		}
+		l.key = passwordKey(user, password)
+		if l.key == "" {
+			return login, invalid
+		}
+		return l, nil
+	}
+	if strings.ContainsAny(query, "# \r\n\t") {
 		return login, invalid
 	}
 	q, err := url.ParseQuery(query)
@@ -85,9 +97,19 @@ func parseLogin(code string) (hubLogin, error) {
 func (l hubLogin) address() string { return net.JoinHostPort(l.host, l.port) }
 
 func (l hubLogin) request(method, path string, body []byte, result any) error {
+	tlsConfig := pinned(l.host, l.fingerprint)
+	if l.fingerprint == "" {
+		// A two-line v2 file can use a matching preset or normal PKI.
+		profile, _, err := parseAccount("member@" + os.Getenv("QINGCODE_HUB_SERVER"))
+		if err == nil && profile.fingerprint != "" && profile.address() == l.address() {
+			tlsConfig = pinned(l.host, profile.fingerprint)
+		} else {
+			tlsConfig = &tls.Config{ServerName: l.host, MinVersion: tls.VersionTLS12}
+		}
+	}
 	client := http.Client{
 		Timeout:       10 * time.Second,
-		Transport:     &http.Transport{TLSClientConfig: pinned(l.host, l.fingerprint), DisableKeepAlives: true},
+		Transport:     &http.Transport{TLSClientConfig: tlsConfig, DisableKeepAlives: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	req, err := http.NewRequest(method, "https://"+l.address()+path, bytes.NewReader(body))
@@ -120,8 +142,21 @@ func (l hubLogin) request(method, path string, body []byte, result any) error {
 	return nil
 }
 
+type deviceList struct {
+	Devices []Device
+	Account string
+	Role    string
+}
+
 func (l hubLogin) devices() ([]Device, error) {
-	var result struct{ Devices []Device }
+	result, err := l.list()
+	if err != nil {
+		return nil, err
+	}
+	return result.Devices, nil
+}
+func (l hubLogin) list() (*deviceList, error) {
+	var result deviceList
 	if err := l.request(http.MethodGet, "/v1/devices", nil, &result); err != nil {
 		return nil, err
 	}
@@ -134,7 +169,10 @@ func (l hubLogin) devices() ([]Device, error) {
 			return nil, errors.New("Hub 返回的设备信息无效")
 		}
 	}
-	return result.Devices, nil
+	if result.Account != "" && !userName.MatchString(result.Account) || result.Role != "" && result.Role != "owner" && result.Role != "member" {
+		return nil, errors.New("无效的 Hub 账户信息")
+	}
+	return &result, nil
 }
 
 func (l hubLogin) revoke(id string) error {

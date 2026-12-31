@@ -1,3 +1,5 @@
+import type { ServerResult } from '@qn/protocol'
+import { AGENTS, agentLabel } from './agents'
 import { hostComputerName } from './webWorkbench'
 import { t, translateMessage } from '@qn/codex-client'
 import type { Target, TargetState, TargetStateEvent } from '../../../shared/backendApi'
@@ -34,6 +36,20 @@ export function canShowServerUpdate(target: Target, status?: TargetStateEvent): 
 
 export function isServerUpdatePending(status?: TargetStateEvent): boolean {
   return status?.state === 'ready' && status.serverUpToDate === false
+}
+
+export function serverUpdateSummary(info?: ServerResult<'ping'>): string {
+  const agents = info?.sessionAgents
+  if (!info?.sessionVersion || !Array.isArray(agents) || !agents.length) return t('有可用更新')
+
+  const summary = AGENTS.every((agent) => agents.includes(agent))
+    ? t('新对话已使用新版')
+    : t('{agents} 的新对话已使用新版', { agents: agents.map((agent) => agentLabel(agent)).join(', ') })
+  const { previousTurns: tasks, previousTerminals: terminals } = info
+  const parts = [summary]
+  if (tasks) parts.push(t('旧版仍有 {tasks} 个任务在运行', { tasks }))
+  if (terminals) parts.push(t('旧版仍有 {terminals} 个终端打开', { terminals }))
+  return parts.join(' · ')
 }
 
 /** 目标切换器的搜索：名称、主机、用户名任一包含关键字即可，忽略大小写。 */

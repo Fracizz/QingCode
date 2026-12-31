@@ -103,7 +103,7 @@ export function isHubHost(host: string): boolean {
 
 /** Hub 登录码是账号凭据，与配对链接用途不同，粘贴错位置时据此给出指引。 */
 export function hasHubLoginCode(text: string): boolean {
-  return /qnhub:\/\/login\?/i.test(text)
+  return /qnhub:\/\/login\?|[a-z][a-z0-9_-]{0,39}@[a-z0-9_-]{47,400}:/i.test(text)
 }
 
 /** Hub 的保留主机名用于路由，界面显示实际拨号地址。 */

@@ -1,8 +1,8 @@
 import { t } from '../../protocol/src/i18n'
 import { isRecord } from '../../protocol/src/guards'
-import { AGENT_AUTH_STATUS_MAX_AGE_MS, type AgentAuthStatus, type AgentKind, type ServerResult } from '../../protocol/src/messages'
+import { AGENT_AUTH_STATUS_MAX_AGE_MS, type AgentAccountDetails, type AgentAuthStatus, type AgentKind, type ServerResult } from '../../protocol/src/messages'
 
-export type { AgentAuthStatus } from '../../protocol/src/messages'
+export type { AgentAccountDetails, AgentAuthStatus } from '../../protocol/src/messages'
 
 const statuses: readonly AgentAuthStatus[] = ['loggedIn', 'apiKey', 'configured', 'required', 'notRequired', 'providerRequired', 'unknown']
 export type AgentAuthReadings = Partial<Record<AgentKind, { status: AgentAuthStatus; provider?: string }>>
@@ -66,7 +66,7 @@ export function agentAuthStatusLabel(status: AgentAuthStatus): string {
     case 'apiKey': return t('已配置 API key')
     case 'configured': return t('已配置认证')
     case 'required': return t('需要认证')
-    case 'notRequired': return t('无需 OpenAI 认证')
+    case 'notRequired': return t('使用当前模型无需登录 OpenAI')
     case 'providerRequired': return t('指定 Pi 提供方后可检测认证')
     case 'unknown': return t('无法确认认证状态')
   }
@@ -75,4 +75,42 @@ export function agentAuthStatusLabel(status: AgentAuthStatus): string {
 export function piModelProvider(model: string | undefined): string | undefined {
   const separator = model?.indexOf('/') ?? -1
   return separator > 0 ? model?.slice(0, separator) : undefined
+}
+
+export function maskedAccountEmail(email: string): string {
+  const separator = email.lastIndexOf('@')
+  return separator > 0 ? (separator > 1 ? Array.from(email)[0] : '') + '***' + email.slice(separator) : '***'
+}
+
+// A running app-server may still publish the previous account's quota.
+// Scope the mismatch to that RPC instance so a restart needs no global reset.
+const staleCodexAccounts = new WeakSet<object>()
+
+export function observeCodexAccount(rpc: object, details: AgentAccountDetails): void {
+  if (details.status === 'required' || details.outOfSync) staleCodexAccounts.add(rpc)
+  else if (details.status !== 'unknown') staleCodexAccounts.delete(rpc)
+}
+
+export function staleCodexAccount(rpc: object | undefined): boolean {
+  return !!rpc && staleCodexAccounts.has(rpc)
+}
+
+export function accountSignedOut(raw: unknown): boolean {
+  return isRecord(raw) && raw.account === null && raw.requiresOpenaiAuth === true
+}
+
+export async function readAccountDetails(request: () => Promise<unknown>): Promise<AgentAccountDetails> {
+  const raw = await request().catch(() => undefined)
+  if (!isRecord(raw) || !isAgentAuthStatus(raw.status)) return { status: 'unknown' }
+  const result: AgentAccountDetails = { status: raw.status }
+  if (raw.outOfSync === true) result.outOfSync = true
+  if (raw.status === 'loggedIn' || raw.status === 'configured') {
+    for (const field of ['method', 'email', 'plan', 'organization'] as const) {
+      const value = raw[field]
+      if (typeof value === 'string' && value.length <= 254 && value.trim() && !/[\x00-\x1f\x7f]/.test(value)) {
+        result[field] = value.trim()
+      }
+    }
+  }
+  return result
 }

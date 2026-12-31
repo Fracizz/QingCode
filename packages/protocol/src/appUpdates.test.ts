@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { compareUpdateVersions, findAppUpdate, orderUpdateSources, parseUpdateNotes, updateChecksum } from './appUpdates'
+import { compareUpdateVersions, findAppUpdate, parseUpdateNotes, updateChecksum } from './appUpdates'
 
 const repo = 'Fracizz/QingCode'
 const github = `https://api.github.com/repos/${repo}/releases?per_page=100`
@@ -79,7 +79,7 @@ it('Windows 要求摘要或同版校验清单，清单按准确的安装包文�
   expect(updateChecksum(`${hash}  ${exe.name}\n${'cd'.repeat(32)}  ${exe.name}`, exe.name)).toBeUndefined()
 })
 
-it('从 Gitee 读取连续的 Windows 分片，并按界面语言排序下载来源', async () => {
+it('reads contiguous Windows parts from an optional mirror after GitHub', async () => {
   const version = '0.0.4'
   const name = `QingCode-Next-${version}-x64.exe`
   const part = (file: string, size: number) => ({ name: file, size,
@@ -94,8 +94,7 @@ it('从 Gitee 读取连续的 Windows 分片，并按界面语言排序下载来
   expect(update?.assets[1]).toMatchObject({ name, size: 260, checksumUrl: manifest.browser_download_url, parts: [
     { url: first.browser_download_url, size: 140 }, { url: second.browser_download_url, size: 120 },
   ] })
-  expect(orderUpdateSources(update!.assets, 'zh').map(({ source }) => source)).toEqual(['Gitee', 'GitHub'])
-  expect(orderUpdateSources(update!.assets, 'en').map(({ source }) => source)).toEqual(['GitHub', 'Gitee'])
+  expect(update?.assets.map(({ source }) => source)).toEqual(['GitHub', 'Gitee'])
 
   files = [manifest, first, part(`${name}.part03`, 130)]
   expect((await findAppUpdate('0.0.3', 'windows', read, 'qingcode/next'))?.assets).toHaveLength(1)

@@ -23,7 +23,7 @@ import type {
   UserInput,
 } from './codex-types'
 import { CodexRpcError, type ClientRequestMap, type CodexRpc } from './rpc'
-import { emptyState, loadRecentThreadHistory } from './conversation'
+import { emptyState, loadRecentThreadHistory, loadThread } from './conversation'
 import { isThreadOutcome } from './threadStatus'
 
 export type CodexRpcLike = Pick<CodexRpc, 'request'>
@@ -109,6 +109,11 @@ export function isThreadHistoryMissing(error: unknown): boolean {
 export function isArchivedThreadError(error: unknown): boolean {
   const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
   return message === ARCHIVED_THREAD_ERROR || archivedThreadPattern.test(message.trim())
+}
+
+export function isActiveWriterError(error: unknown): boolean {
+  const message = typeof error === 'string' ? error : error instanceof Error ? error.message : ''
+  return /\bthread \S+ already has an active writer\b/i.test(message)
 }
 
 export function isThreadListTimeout(error: unknown): boolean {
@@ -387,6 +392,16 @@ export async function readThreadHistoryPage(
   return { turns: [...page.data].reverse(), earlier: page.nextCursor ? { turns: page.nextCursor } : null }
 }
 
+/** A disposable preview only. Never use it as a live snapshot or a paging boundary. */
+export async function readHistoryPreview(rpc: CodexRpcLike, threadId: string) {
+  const page = await rpc.request('qingcode/history/preview', { threadId })
+  const turn = page.data[0]
+  if (!turn || !isThreadOutcome(turn.status)) return
+  const items = turn.items.filter(item => item.type === 'userMessage' || item.type === 'agentMessage')
+  if (!items.length) return
+  return loadThread(emptyState(), { id: threadId, turns: [{ ...turn, items }] }).threads[threadId]
+}
+
 export async function openThreadHistory(
   rpc: CodexRpcLike,
   threadId: string,
@@ -502,6 +517,9 @@ export function isUnfinishedForkPoint(message: string): boolean {
 
 /** 错误在状态里保留原文，展示时换成说明，复制时仍能拿到原始错误。 */
 export function errorDisplayText(message: string): string {
+  if (isActiveWriterError(message)) {
+    return t('对话被另一个 Codex 进程占用。请关闭原客户端中的对话，或退出原客户端后重试')
+  }
   return isUnfinishedForkPoint(message)
     ? t('Codex 没有找到这一轮的结束记录，暂时不能从这里创建分支。请等这一轮结束后重试，或从更早的回复创建分支。')
     : translateMessage(message)
@@ -531,6 +549,11 @@ export type TurnOverrides = {
   serviceTier?: string | null
 }
 
+// Persisted queues retain the localized message, including entries from older daemons.
+export function isQueuedTranslationFailure(message?: string): boolean {
+  return !!message && /^(?:翻译失败，未发送。|Translation failed\. Message not sent\.)/.test(message)
+}
+
 export function sendText(
   rpc: CodexRpcLike,
   threadId: string,
@@ -547,12 +570,14 @@ export function sendInput(
   input: UserInput[],
   overrides: TurnOverrides = {},
   clientUserMessageId?: string,
+  skipTranslation = false,
+  insert = false,
 ): Promise<TurnStartResponse> {
   const extra: TurnOverrides = {}
   if (overrides.model) extra.model = overrides.model
   if (overrides.effort) extra.effort = overrides.effort
   if (overrides.serviceTier !== undefined) extra.serviceTier = overrides.serviceTier
-  return rpc.request('turn/start', { threadId, input, ...extra, ...(clientUserMessageId ? { clientUserMessageId } : {}) })
+  return rpc.request('turn/start', { threadId, input, ...extra, ...(insert && { qingcodeInsert: true }), ...(skipTranslation && { qingcodeSkipTranslation: true }), ...(clientUserMessageId ? { clientUserMessageId } : {}) })
 }
 
 export function steerTurn(

@@ -1,8 +1,10 @@
 import type { ServerNotification } from './codex-types'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
 import { t } from '../../protocol/src/i18n'
+import { OUTGOING_TRANSLATION_METHOD, parseQuestionTranslation, QUESTION_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import { TOKEN_SPEED_METHOD } from '../../protocol/src/tokenSpeed'
 import { parseBackgroundTasks } from './agentControls'
+import { displayOutgoingTranslation } from './asyncQuestions'
 import { resolveServerRequest } from './conversationApprovals'
 import {
   addSummaryPart, appendFileChangeOutput, appendSummaryText, fileChanges, finalizeItems,
@@ -22,12 +24,13 @@ import { subagentThreadMetadata } from './subagents'
 import { isThreadOutcome, threadActivityFromStatus } from './threadStatus'
 import { turnRetryLabel } from './turnDiagnostics'
 
+export { REPLY_TRANSLATION_METHOD }
 export { applyServerRequest, approvalResponse, resolveServerRequest, userAnswerResponse } from './conversationApprovals'
 export { loadThread, loadRecentThreadHistory, prependThreadHistory } from './conversationHistory'
 export { mergeSubagentHistory, userItemFromInput } from './conversationItems'
 export {
   acceptOptimisticUser, addOptimisticUser, applyBackgroundTaskList, applyEarlierPlan, availablePromptSuggestion, backgroundTaskLabel,
-  clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, interruptTurnIdOf, linkOptimisticUserToTurn,
+  clearDraftThread, DRAFT_THREAD_ID, dropOptimisticUsers, emptyState, failActiveThreads, finalReplyTurns, interruptOnServerRestart, interruptTurnIdOf, linkOptimisticUserToTurn,
   markOptimisticUserFailed, moveOptimisticUsers, noteTurnConfig, turnStartMs,
   type ApprovalDecision, type ApprovalView, type ConversationState, type ItemView, type LoadableThread,
   type ThreadView, type TurnMeta, type TurnRetry,
@@ -260,6 +263,68 @@ function reduceNotification(s: ConversationState, n: ServerNotification): Conver
       const threadId = threadIdFrom(params)
       const beforeTurnId = idValue(params.beforeTurnId)
       return beforeTurnId ? truncateThreadHistory(s, threadId, beforeTurnId, idValue(params.beforeItemId)) : s
+    }
+    case OUTGOING_TRANSLATION_METHOD: {
+      const id = threadIdFrom(params)
+      const clientId = idValue(params.clientUserMessageId)
+      const startedAt = positive(params.startedAt)
+      if (!id || !clientId || (startedAt === null && params.startedAt !== null)) return s
+      const translatingSince = startedAt ?? undefined
+      const result = startedAt === null ? asRecord(params.translation) : null
+      const translation = typeof result?.text === 'string' && result.text.trim() &&
+        typeof result.language === 'string' && typeof result.model === 'string'
+        ? displayOutgoingTranslation({ text: result.text, language: result.language, model: result.model }) : undefined
+      return withThread(s, id, thread => {
+        const index = thread.items.findIndex(item => item.kind === 'user' && (item.id === clientId || item.clientId === clientId))
+        const item = thread.items[index]
+        if (item?.kind !== 'user' || !item.pending || item.sendError) return thread
+        if (translatingSince !== undefined && (item.accepted || item.translation)) return thread
+        if (!translation && item.translatingSince === translatingSince) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, translatingSince, ...(translation && { translation }) }
+        return { ...thread, items }
+      })
+    }
+    case REPLY_TRANSLATION_METHOD: {
+      const id = threadIdFrom(params)
+      const itemId = itemIdFrom(params)
+      const turnId = turnIdFrom(params)
+      if (!id || !itemId || !turnId) return s
+      const translation = scalarText(params.translation)
+      const status = params.status
+      return withThread(s, id, thread => {
+        const index = thread.items.findIndex(item => item.id === itemId)
+        const item = thread.items[index]
+        if (item?.kind !== 'agent' || item.streaming || item.replyTranslation ||
+          !thread.turns?.some(turn => turn.id === turnId && turn.itemIds.includes(itemId))) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, translationStatus: status === 'pending' || status === 'failed' ? status : undefined,
+          replyTranslation: status === 'ready' && translation ? translation : undefined }
+        return { ...thread, items }
+      })
+    }
+    case QUESTION_TRANSLATION_METHOD: {
+      const threadId = threadIdFrom(params)
+      const itemId = itemIdFrom(params)
+      const requestId = asRequestId(params.requestId)
+      const questionTranslation = parseQuestionTranslation(params.translation)
+      if (!threadId || !questionTranslation || !ownThread(s, threadId)) return s
+      return withThread(s, threadId, thread => {
+        if (requestId !== null) {
+          const index = thread.pendingApprovals.findIndex(approval => approval.requestId === requestId && (approval.itemId ?? '') === itemId)
+          const approval = thread.pendingApprovals[index]
+          if (!approval?.questions?.length) return thread
+          const pendingApprovals = thread.pendingApprovals.slice()
+          pendingApprovals[index] = { ...approval, questionTranslation }
+          return { ...thread, pendingApprovals }
+        }
+        const index = thread.items.findIndex(item => item.id === itemId)
+        const item = thread.items[index]
+        if (item?.kind !== 'agent' || !item.asyncQuestions?.length) return thread
+        const items = thread.items.slice()
+        items[index] = { ...item, questionTranslation }
+        return { ...thread, items }
+      })
     }
     case TOKEN_SPEED_METHOD: {
       const id = threadIdFrom(params)

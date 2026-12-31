@@ -113,6 +113,7 @@ const PREFERENCES: readonly TermBackendPreference[] = ['auto', 'python', 'script
 
 export interface OpenRequest {
   termId?: string
+  accountTerminal?: TermAgentLaunch
   agent?: TermAgentLaunch
   cwd: string
   shell?: string
@@ -157,7 +158,8 @@ export function parseOpenParams(
   }
   return {
     ...(termId !== undefined ? { termId } : {}),
-    ...(p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
+    ...(p.accountTerminal !== undefined ? { accountTerminal: parseAgentLaunch(p.accountTerminal, platform) } : {}),
+    ...(p.accountTerminal === undefined && p.agent !== undefined ? { agent: parseAgentLaunch(p.agent, platform) } : {}),
     cwd,
     ...(shell !== undefined ? { shell } : {}),
     args: parseStringArray(p.args, 'args'),

@@ -43,7 +43,7 @@ export function withProjectToolContext(msg: Record<string, unknown>, tool: unkno
   const text = [
     PROJECT_TOOL_GUIDE_START,
     // 当前连接的 CLI 提供对应版本的操作说明。
-    'For QingCode Next project-list requests, append `skill` to the qingcode-cli command prefix below to read the instructions for this conversation.',
+    'For QingCode project-list requests, append `skill` to the qingcode-cli command prefix below to read the instructions for this conversation.',
     command,
     ...(powershell ? ['For Git Bash on Windows, use: ' + bashCommand] : []),
     PROJECT_TOOL_GUIDE_END,

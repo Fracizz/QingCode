@@ -19,7 +19,7 @@ export function revealActiveOption(list: HTMLDivElement | null) {
 
 /** 带搜索框的下拉选择：按名称和说明模糊匹配，名称命中的排在前面。 */
 export function SearchSelect({ label, options, value, placeholder, searchLabel, searchPlaceholder, emptyText, disabled,
-  align = 'start', contentClassName, onOpen, onValueChange }: {
+  align = 'start', defaultOpen = false, contentClassName, onOpen, onValueChange }: {
   label: string
   options: readonly SearchSelectOption[]
   value: string
@@ -29,11 +29,12 @@ export function SearchSelect({ label, options, value, placeholder, searchLabel, 
   emptyText: string
   disabled?: boolean
   align?: 'start' | 'end'
+  defaultOpen?: boolean
   contentClassName?: string
   onOpen?: () => void
   onValueChange: (value: string) => void
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   const [query, setQuery] = useState('')
   const [highlighted, setHighlighted] = useState<string | null>(null)
   const searchRef = useRef<HTMLInputElement>(null)

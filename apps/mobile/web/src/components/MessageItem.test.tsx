@@ -14,6 +14,88 @@ const toggle = (summary: HTMLElement) => act(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0))
 })
 
+it.each([true, false])('places reply translation status below the original text (actions = %s)', async showActions => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const item = { kind: 'agent', id: 'answer', text: 'Done', streaming: false } as const
+  const status = () => host.querySelector('[role="status"]')
+  try {
+    await act(() => root.render(<MessageItem item={{ ...item, translationStatus: 'pending' }} showActions={showActions} />))
+    const footer = showActions ? status()?.closest('.qn-message-actions') : status()
+    expect(footer?.previousElementSibling?.textContent).toBe('Done')
+    expect(status()?.textContent).toBe('正在翻译…')
+
+    await act(() => root.render(<MessageItem item={{ ...item, translationStatus: 'failed' }} showActions={showActions} />))
+    expect(status()?.textContent).toBe('翻译失败，已显示原文')
+    expect(host.querySelector('.qn-markdown')?.textContent).toBe('Done')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('switches a translated asynchronous answer inline without changing the question', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const question = { questionItemId: 'question', question: 'Which nodes?', answer: '都更新' }
+  const answer = () => host.querySelector('.qn-sent-response')?.textContent
+  try {
+    await act(() => root.render(<MessageItem item={{
+      kind: 'user', id: 'answer', text: '> Which nodes?\n\n都更新', pending: true, answeredQuestions: [question],
+      translation: { text: '> Which nodes?\n\nUpdate both', language: 'English', model: 'test',
+        answeredQuestions: [{ ...question, answer: 'Update both' }] },
+    }} />))
+    expect(answer()).toBe('Update both')
+    expect(host.querySelector('blockquote')?.textContent).toBe('Which nodes?')
+    const original = host.querySelector<HTMLButtonElement>('button[aria-label="查看原文"]')!
+    await act(() => original.click())
+    expect(answer()).toBe('都更新')
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('switches a translated bubble before the agent echo while preserving the quote and image', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const original = '> Existing context\n\n查看 [image.png]'
+  const translated = '> Existing context\n\nReview [image.png]'
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const bubble = () => host.querySelector('.qn-user-bubble')?.textContent
+  try {
+    await act(() => root.render(<MessageItem item={{
+      kind: 'user', id: 'message', text: original, pending: true, images: ['data:image/png;base64,cA=='],
+      translation: { text: translated, language: 'English', model: 'test' },
+    }} />))
+    expect(bubble()).toContain('Review')
+    expect(host.querySelector('blockquote')?.textContent).toBe('Existing context')
+    expect(button('查看图片：image.png')).toBeTruthy()
+    expect(button('复制消息')?.nextElementSibling).toBe(button('查看原文'))
+    await act(async () => button('复制消息')!.click())
+    expect(writeText).toHaveBeenLastCalledWith(translated)
+
+    await act(() => button('查看原文')!.click())
+    expect(bubble()).toContain('查看')
+    expect(host.querySelector('blockquote')?.textContent).toBe('Existing context')
+    expect(button('查看图片：image.png')).toBeTruthy()
+    expect(host.querySelector('dialog')).toBeNull()
+    await act(async () => button('已复制')!.click())
+    expect(writeText).toHaveBeenLastCalledWith(original)
+    await act(() => button('查看译文')!.click())
+    expect(bubble()).toContain('Review')
+  } finally {
+    await act(() => root.unmount())
+    clearToasts()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('长回复等待 Worker 时保留原文，完成后按整篇恢复引用链接和表格', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const requests: Array<() => void> = []
@@ -199,6 +281,10 @@ it('提交失败后在同一条用户气泡下显示状态，确认送达后清�
   const root = createRoot(host)
   const message = { kind: 'user' as const, id: 'local-id', text: '保留这条消息' }
   try {
+    await act(() => root.render(<MessageItem item={{ ...message, pending: true, translatingSince: Date.now() }} submission={{}} />))
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('正在翻译…')
+    expect(host.querySelector('.qn-user-actions .qn-thinking-indicator')).toBeTruthy()
+    expect(host.querySelector('[aria-label="发送中"]')).toBeNull()
     await act(() => root.render(<MessageItem item={{ ...message, pending: true, sendError: 'failed' }} />))
     expect(host.querySelector('.qn-user-bubble[data-send-error="failed"]')?.textContent).toBe(message.text)
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')

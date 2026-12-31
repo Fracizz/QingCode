@@ -410,3 +410,25 @@ describe('terminalHandlers', () => {
     expect(await codeOf(() => terminalHandlers['term.write']!({ termId: 'x', data: 1 }, a.ctx))).toBe('params')
   })
 })
+
+it.each(['claude', 'codex', 'pi'] as const)('account terminal for %s has no chat hooks, URL detection or automatic input', async (kind) => {
+  const manager = makeManager({ agentLaunch: { platform: 'linux', defaultShell: '/bin/sh',
+    resolveExecutable: () => '/opt/' + kind, nodeDir: () => undefined } })
+  const owner = makeCtx(1)
+  const opened = await manager.open(req({ accountTerminal: { kind, runtime: {
+    claudeConfigDir: '/profiles/claude', codexHome: '/profiles/codex',
+  } } }), owner.ctx)
+  const pty = ptys[0]!
+  expect(opened.accountCommand).toBe(kind === 'codex' ? '/opt/codex' : '/')
+  expect(pty.options.args).toEqual(kind === 'codex' ? ['-l'] : ['-l', '-c', 'exec /opt/' + kind])
+  expect(pty.options.env.CLAUDE_CONFIG_DIR).toBe(kind === 'claude' ? '/profiles/claude' : undefined)
+  expect(pty.options.env.CODEX_HOME).toBe(kind === 'codex' ? '/profiles/codex' : undefined)
+  expect(manager.list().terminals).toEqual([])
+  pty.emitData('http://localhost:3865/callback\n')
+  expect(owner.events.some((event) => event.name === 'term.url')).toBe(false)
+  expect(pty.written).toEqual([])
+  owner.close()
+  expect(pty.killed).toBe(1)
+  pty.emitExit()
+  manager.shutdown()
+})

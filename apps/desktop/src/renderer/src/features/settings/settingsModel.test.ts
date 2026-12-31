@@ -211,7 +211,9 @@ describe('界面元数据与合规文案', () => {
     expect(new Set(SETTING_ITEMS.map((item) => item.id)).size).toBe(SETTING_ITEMS.length)
     expect(SETTING_ITEMS.every((item) => SETTINGS_SECTIONS.some((s) => s.id === item.section))).toBe(true)
     expect(filterSettings('存储 日志').itemIds).toEqual(['storage'])
+    expect(filterSettings('OpenCode 翻译').itemIds).toEqual([])
     expect(isSettingsSection('agents')).toBe(true)
+    expect(isSettingsSection('translation')).toBe(true)
     expect(isSettingsSection('other')).toBe(false)
     expect(isSettingsSection(undefined)).toBe(false)
   })
@@ -264,6 +266,8 @@ describe('filterSettings', () => {
     expect(filterSettings('terminal font').itemIds).toEqual(['terminalFontSize'])
     expect(filterSettings('语言').itemIds).toEqual(['language'])
     expect(filterSettings('language').itemIds).toEqual(['language'])
+    expect(filterSettings('标题翻译').itemIds).toEqual([])
+    expect(filterSettings('translation title').itemIds).toEqual([])
   })
 
   it('按关键词分别定位 Agent 插件、离线工具和历史用量', () => {

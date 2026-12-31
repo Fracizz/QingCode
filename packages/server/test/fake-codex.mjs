@@ -12,6 +12,7 @@ const log = (text) => {
 
 let input = ''
 let ticks = 0
+let translatedItem
 let scheduledThreadId
 let resetCredit = 'available'
 
@@ -119,6 +120,20 @@ function handle(msg) {
       threadId: scheduledThreadId, turn: { id: 'scheduled-turn', status: 'completed' },
     } })
     return
+  }
+  if (msg.params?.threadId === 'translation-test') {
+    const threadId = msg.params.threadId
+    if (msg.method === 'turn/start') {
+      translatedItem = { type: 'userMessage', id: 'native', clientId: msg.params.clientUserMessageId, content: msg.params.input }
+      const turn = { id: 'translation-turn', status: 'completed', items: [translatedItem] }
+      write({ id: msg.id, result: { turn } })
+      write({ method: 'item/completed', params: { threadId, turnId: turn.id, item: translatedItem } })
+      return
+    }
+    if (msg.method === 'thread/turns/list') {
+      write({ id: msg.id, result: { data: [{ id: 'translation-turn', status: 'completed', items: [translatedItem, { type: 'agentMessage', id: 'answer', text: 'Done.' }] }], nextCursor: null } })
+      return
+    }
   }
   if (msg.params?.threadId === 'crash-thread') {
     if (msg.method === 'turn/start') {

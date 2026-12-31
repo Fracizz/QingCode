@@ -1,11 +1,17 @@
-import { t } from '@qn/codex-client'
+import { submissionBubbleId, t, type ItemView } from '@qn/codex-client'
 import { useCodex } from '../store/codex'
+import { LoadingIcon } from './LoadingIcon'
 
-export function SlowSendNotice({ chatKey }: { chatKey?: string | null }) {
-  const stop = useCodex(state => chatKey ? state.slowSends?.[chatKey] : undefined)
-  if (!stop) return null
-  return <div role="status" className="flex items-center justify-center gap-2 py-1 text-ui-xs text-qn-muted">
-    {t('消息确认较慢，仍在等待…')}
-    <button type="button" className="qn-button-subtle" onClick={stop}>{t('停止等待')}</button>
-  </div>
+export function useSlowSend(chatKey: string | null | undefined, items: readonly ItemView[]) {
+  const slow = useCodex(state => chatKey ? state.slowSends?.[chatKey] : undefined)
+  return { waitingId: slow && submissionBubbleId(items, slow.clientId), stopWaiting: slow?.stop }
+}
+
+export function SlowSendNotice({ stop }: { stop: () => void }) {
+  return <span className="inline-flex items-center gap-1 text-ui-xs text-qn-muted">
+    <span role="status" className="inline-flex items-center gap-1.5">
+      <LoadingIcon size={12} />{t('等待确认…')}
+    </span>
+    <button type="button" className="qn-button-subtle qn-button-quiet qn-button-xs" onClick={stop}>{t('停止等待')}</button>
+  </span>
 }

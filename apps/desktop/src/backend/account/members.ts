@@ -199,7 +199,7 @@ export class AccountMembers {
         if (!(await nodeProbe(core.deps.http, endpoint)).account) return []
         const nonce = newJoinToken()
         const commit = joinCommit(device, nonce)
-        const proof = hub.loginProof(accountJoinProofMessage(fingerprint, commit))
+        const proof = hub.loginProof(accountJoinProofMessage(fingerprint, commit), fingerprint)
         if (!proof) return []
         const opened = await nodeJoinRequest(core.deps.http, endpoint, { kind: 'open', ...device, commit, proof })
         if (!opened || !isAccountPublicKey(opened.accountPublicKey)) return []
@@ -566,9 +566,13 @@ export class AccountMembers {
       }
       return { ok: true }
     }
-    const proof = (await this.core.deps.hub()).loginProof(accountJoinProofMessage(fingerprint, request.commit))
+    const hub = await this.core.deps.hub()
+    const message = accountJoinProofMessage(fingerprint, request.commit)
+    const proof = hub.loginProof(message)
     if (!proof) throw new RouterError('unavailable', '对方电脑没有登录 Hub，请在那台电脑上登录同一个 Hub 后重试')
-    if (!timingSafeEqual(digestOf(proof), digestOf(request.proof)) || !isAccountPublicKey(request.publicKey)) {
+    const matches = (value: string) => timingSafeEqual(digestOf(value), digestOf(request.proof))
+    const verified = matches(proof) || await hub.alternateJoinProof?.(message).then((value) => !!value && matches(value))
+    if (!verified || !isAccountPublicKey(request.publicKey)) {
       throw new RouterError('denied', '两台设备登录的不是同一个 Hub 账号')
     }
     const opened = this.requests.open(publicKey, request)

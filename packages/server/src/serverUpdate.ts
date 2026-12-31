@@ -75,6 +75,7 @@ interface UpdateOptions {
   current: BuildInfo
   script: string
   trusted: string
+  stage?(build: BuildInfo, sha256: string): void
   busy(): boolean
   enabled(): boolean
   warn(message: string): void
@@ -148,6 +149,7 @@ export class ServerUpdater {
       }
       if (!copyConPty(this.options.script, dir)) this.options.warn('复制 ConPTY 失败，更新后终端启动会变慢') // i18n-ignore: 仅进日志
       this.pending = { info, program, script }
+      if (program === process.execPath) this.options.stage?.(candidate, info.sha256)
       this.nextAttempt = 0
       return { status: 'queued' }
     } finally {

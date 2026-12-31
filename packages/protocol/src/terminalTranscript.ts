@@ -33,6 +33,8 @@ export type TerminalTranscriptEntry = { id: string } & (
       /** 多图消息中各图片文件的名称（不含目录），与图片顺序一致。 */
       imageNames?: string[]
       promptSource?: 'queued' | 'typed'
+      /** A verified replacement or steer that started a new turn. */
+      sendMode?: 'insert' | 'steer'
       /** Claude 把这条输入交给了进行中的轮次。 */
       steering?: 'currentTurn'
     }

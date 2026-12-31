@@ -10,7 +10,7 @@ final class DeviceNameRules {
 
   private DeviceNameRules() {}
 
-  /** 优先用厂商写入系统的市场名（如 Xiaomi 14），否则用厂商名加型号代码。 */
+  /** Prefer the system marketing name, then fall back to manufacturer and model. */
   static String choose(String marketName, String manufacturer, String model) {
     String market = clean(marketName);
     if (!market.isEmpty()) return market;

@@ -16,7 +16,7 @@ it('设备预览刷新后保留选择和并行回复，不改普通预览的连�
   const connections = parseConnections(await preview.storageGet('connections'))
   const [paired, pc, win, ubuntu, slow, offline] = connections
   expect(paired?.linkedNode).toBe(pc?.accountNode)
-  expect(connections.slice(1).map((item) => item.name)).toEqual(['COM-XF', 'WinDev', 'Ubuntu', 'MINI-PC', 'MacBook'])
+  expect(connections.slice(1).map((item) => item.name)).toEqual(['Dev-PC', 'WinDev', 'Ubuntu', 'MINI-PC', 'MacBook'])
   expect(await preview.storageGet('active')).toBe(ubuntu!.id)
   expect(await preview.storageGet('account')).toBeTruthy()
   await preview.storageSet('active', win!.id)

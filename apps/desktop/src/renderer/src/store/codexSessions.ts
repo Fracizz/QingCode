@@ -1,6 +1,6 @@
 import { threadTools, toolsKey } from '@qn/codex-client'
 import {
-  applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads,
+  applyNotification, applyServerRequest, CodexRpc, createDeltaBuffer, emptyState, failActiveThreads, interruptOnServerRestart,
   interruptTurn, interruptTurnIdOf, isStreamDelta, t, type ServerNotification, type ServerRequest,
 } from '@qn/codex-client'
 import { agentChatEnabled, type ServerResult } from '@qn/protocol'
@@ -254,7 +254,9 @@ export function createCodexSessions({ get, set }: CodexStore, {
           ...value,
           opened: true,
           openedConfig: { directory, claudeSdk: params.claudeSdk, accessModes: capabilities?.accessModes === true,
+            messageTranslation: capabilities?.messageTranslation,
             ephemeralFork: capabilities?.ephemeralFork,
+            historyPreview: !!capabilities?.historyPreview,
             mcpStatus: capabilities?.mcpStatus === true,
             mcpReload: capabilities?.mcpReload === true,
             backgroundTasks: capabilities?.backgroundTasks },
@@ -576,11 +578,16 @@ export function createCodexSessions({ get, set }: CodexStore, {
             if (session.targetId !== payload.targetId) continue
             useModels.getState().invalidate(payload.targetId, session.agent)
             session.transport.resetLastSeq()
+            for (const thread of Object.values(session.state.threads)) {
+              if (thread.status === 'running' || thread.pendingApprovals.length) {
+                pausePending({ targetId: session.targetId, agent: session.agent, threadId: thread.id }, t('上一轮未完成，队列已暂停'))
+              }
+            }
             patchSession(session.key, (value) => ({
               ...value,
               opened: false,
               lastSeq: null,
-              state: failActiveThreads(value.state, t('Server 已重启，进行中的任务已中断')),
+              state: interruptOnServerRestart(value.state),
               threadsAwaitingResume: new Set(Object.keys(value.state.threads)),
             }))
             expireSides(payload.targetId, session.agent)

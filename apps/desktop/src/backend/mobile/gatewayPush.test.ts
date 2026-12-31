@@ -98,7 +98,11 @@ describe('网页推送', () => {
       restarted.observe('codex.recv', { ...payload, replay: true }, ORIGIN)
       restarted.observe('codex.recv', { ...payload, msg: { method: 'turn/completed',
         params: { threadId: watch.threadId, turn: { id: 'stopped', status: 'interrupted' } } } }, ORIGIN)
-      restarted.observe('codex.recv', payload, ORIGIN)
+      const hub = 'https://hub.example.test'
+      restarted.observe('codex.recv', payload, ORIGIN, hub)
+      restarted.abortDeliveries(hub)
+      await settingsRequest(restarted, 'device', 'GET')
+      expect(send).toHaveBeenCalledTimes(1)
       restarted.observe('codex.recv', payload, ORIGIN)
       await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1))
       const [endpoint, request] = send.mock.calls[0]!

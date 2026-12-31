@@ -2,13 +2,14 @@ import { EventEmitter } from 'node:events'
 import type { Client } from 'ssh2'
 import { expect, it, vi } from 'vitest'
 import { ServerClient, ServerClientError, type ServerClientHandlers } from './serverClient'
-import { deployServer } from './sshDeployment'
+import { deployServer, probeRemote } from './sshDeployment'
 import { connectSshTarget } from './sshTarget'
 import { dialTarget } from './sshTransport'
 
 vi.mock('./sshDeployment', async (importOriginal) => ({
   ...await importOriginal<typeof import('./sshDeployment')>(),
   deployServer: vi.fn(),
+  probeRemote: vi.fn(),
 }))
 vi.mock('./sshTransport', async (importOriginal) => ({
   ...await importOriginal<typeof import('./sshTransport')>(),
@@ -62,6 +63,54 @@ it.each([false, true])('Windows SSH 的数据通道断开后仍可完成或取�
     expect(client.end).toHaveBeenCalledOnce()
   } finally {
     controller.abort()
+    handshake.mockRestore()
+  }
+})
+
+it.each([true, false])('reuses SSH before deployment only after a valid welcome (%s)', async compatible => {
+  const old = { pid: 12, version: '1.0.0', endpoint: '/run/qn.sock', token: 'c'.repeat(64), started: false }
+  const channel = () => Object.assign(new EventEmitter(), { stderr: new EventEmitter(), close: vi.fn() })
+  const client = Object.assign(new EventEmitter(), {
+    end: vi.fn(),
+    exec(_command: string, callback: (err: null, channel: EventEmitter) => void) {
+      const probe = channel()
+      callback(null, probe)
+      queueMicrotask(() => {
+        probe.emit('data', JSON.stringify(old))
+        probe.emit('exit', 0)
+        probe.emit('close')
+      })
+    },
+    openssh_forwardOutStreamLocal(_path: string, callback: (err: null, channel: EventEmitter) => void) {
+      callback(null, channel())
+    },
+  })
+  vi.mocked(dialTarget).mockResolvedValue({ client: client as unknown as Client, stopVerifying: vi.fn() })
+  vi.mocked(probeRemote).mockResolvedValue({ home: '/tmp', arch: 'x64', nodePath: 'node', nodeVersion: 'v22',
+    os: 'Linux', sha256sumPath: 'sha256sum' })
+  vi.mocked(deployServer).mockClear().mockResolvedValue({
+    ensure: { ...old, stale: true }, posix: true, connectCommand: '', idleReplaceCommand: 'replace', serverCommand: () => '',
+  })
+  const onClose = vi.fn()
+  const handshake = vi.spyOn(ServerClient, 'connect').mockResolvedValue({
+    pid: old.pid, serverVersion: old.version, close() {},
+  } as ServerClient)
+  if (!compatible) handshake.mockImplementationOnce(async ({ handlers }) => {
+    handlers.onClose()
+    throw new Error('stale endpoint')
+  })
+  try {
+    const link = await connectSshTarget({
+      target: { kind: 'ssh', id: 't', name: 'Test', host: 'host.invalid', port: 22, username: 'u', auth: { kind: 'agent' } },
+      credentials: {}, gate: { verify: async () => true }, userData: '', resourcesPath: '', appVersion: '2.0.0',
+      hooks: { onClose, onState() {}, onEvent() {}, onCodexRecv() {} }, preferRunning: true,
+    })
+    expect(onClose).not.toHaveBeenCalled()
+    expect(deployServer).toHaveBeenCalledTimes(compatible ? 0 : 1)
+    if (compatible) await link.prepareUpgrade!(new AbortController().signal)
+    expect(deployServer).toHaveBeenCalledOnce()
+    link.close()
+  } finally {
     handshake.mockRestore()
   }
 })

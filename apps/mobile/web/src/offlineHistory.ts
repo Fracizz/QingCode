@@ -1,3 +1,4 @@
+import { BrowserHistory } from './browserHistory'
 import type { ItemView, ThreadView } from '@qn/codex-client'
 import { getGateway, type Gateway } from './client'
 import { isRecord, makeId, parseStoredRecord } from './state'
@@ -73,12 +74,13 @@ function cachedThread(value: unknown, id: string): value is ThreadView {
 function offlineItem(item: ItemView): ItemView | undefined {
   const { id } = item
   if (item.kind === 'user' && !item.pending && !item.pendingSteer && !item.sendError) {
-    const { sentAt, steering } = item
-    return { kind: 'user', id, text: shorten(item.text), sentAt, steering }
+    const { sentAt, steering, sendMode } = item
+    return { kind: 'user', id, text: shorten(item.text), sentAt, steering, sendMode }
   }
   if (item.kind === 'agent') {
     const { completedAtMs, review } = item
-    return { kind: 'agent', id, text: shorten(item.text), streaming: false, completedAtMs, review }
+    return { kind: 'agent', id, text: shorten(item.text), streaming: false, completedAtMs, review,
+      ...(item.replyTranslation && { replyTranslation: shorten(item.replyTranslation) }) }
   }
   if (item.kind === 'reasoning') return { kind: 'reasoning', id, summary: shorten(item.summary), streaming: false }
 }
@@ -116,14 +118,10 @@ function serializeHistory(thread: ThreadView, fp: string, entry: Entry): string 
 }
 
 export function createOfflineHistoryCache(gateway: Pick<Gateway, 'storageGet' | 'storageSet' | 'browser'>, now = Date.now) {
-  // 网页只保存已加载页面内的副本，避免用浏览器明文设置存储持久化聊天内容。
-  const webRecords = new Map<string, string>()
-  const read = (key: string) => gateway.browser ? Promise.resolve(webRecords.get(key) ?? null) : gateway.storageGet(key)
-  const write = async (key: string, value: string | null): Promise<void> => {
-    if (!gateway.browser) return gateway.storageSet(key, value)
-    if (value === null) webRecords.delete(key)
-    else webRecords.set(key, value)
-  }
+  const web = gateway.browser && (gateway.browser.history ?? new BrowserHistory())
+  const read = (key: string) => web ? web.read(key) : gateway.storageGet(key)
+  const write = (key: string, value: string | null, evict?: readonly string[]) =>
+    web ? web.write(key, value, evict) : gateway.storageSet(key, value)
   const inFlight = new Map<string, Promise<unknown>>()
 
   function withIndex<T>(desktopId: string, action: (key: string, index: Index) => Promise<T>): Promise<T> {
@@ -187,9 +185,10 @@ export function createOfflineHistoryCache(gateway: Pick<Gateway, 'storageGet' | 
         const keep = new Set(entries.map(({ page }) => page))
         for (const { page } of index.entries) if (!keep.has(page)) await write(page, null)
         // 分配页时先写入索引。进程中断后，下次读取会移除未完成的空页。
-        if (page === previous?.page) await write(page, data)
-        await write(key, JSON.stringify({ fp: identity.fp, entries }))
-        if (page !== previous?.page) await write(page, data)
+        const evict = web ? entries.slice(1).reverse().map((item) => item.page) : undefined
+        if (page === previous?.page) await write(page, data, evict)
+        await write(key, JSON.stringify({ fp: identity.fp, entries }), evict)
+        if (page !== previous?.page) await write(page, data, evict)
         return true
       }).catch(() => false)
     },
@@ -206,7 +205,8 @@ export function createOfflineHistoryCache(gateway: Pick<Gateway, 'storageGet' | 
 
     clear: (desktopId: string): Promise<boolean> =>
       withIndex(desktopId, async (key, index) => {
-        await retain(key, index, [])
+        if (web) web.clearRecords()
+        else await retain(key, index, [])
         return true
       }).catch(() => false),
 

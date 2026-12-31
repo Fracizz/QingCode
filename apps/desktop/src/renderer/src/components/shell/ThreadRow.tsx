@@ -1,6 +1,8 @@
+import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../GitWorkspace'
+import { serverCall } from '../../features/workspace/serverCall'
 import { LaterPicker } from '../LaterPicker'
 import { call as threadRequest } from '../../lib/backend'
-import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, type SessionStatus } from '@qn/codex-client'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -124,7 +126,12 @@ function RelativeTime({ at }: { at: number }) {
   return <>{formatRelative(at, useMinuteNow())}</>
 }
 
-function ThreadPreview({ thread, status, statusLabel, sortable }: {
+function useThreadWorkspace(targetId: string, cwd?: string) {
+  return useGitWorkspace(toolsKey(null, targetId), cwd, (path) => serverCall(targetId, 'git.workspaceInfo', { cwd: path }))
+}
+
+function ThreadPreview({ thread, status, statusLabel, sortable, workspace }: {
+  workspace: GitWorkspaceInfo | null
   thread: ThreadSummary
   status: ThreadRowStatus | 'idle'
   statusLabel: string
@@ -146,6 +153,7 @@ function ThreadPreview({ thread, status, statusLabel, sortable }: {
           </span>
         </span>
       </span>
+      {workspace && <GitWorkspaceDetails info={workspace} />}
       {preview && (
         <span className="line-clamp-4 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
       )}
@@ -233,17 +241,18 @@ export function PendingThreadRow({ title }: { title: string }) {
  * 点击转到该终端。会话进入列表后由正式的会话行取代，重命名等操作届时才可用；
  * 此时只能关闭终端，不能承诺已归档或删除对话。
  */
-export function TerminalPendingThreadRow({ entry, title, suffix, targetId, projectCwd, current, onActivate, sortProps, showAgent = true }: {
+export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, showGit, current, onActivate, sortProps, showAgent = true }: {
   entry: AgentTerminalEntry
   title: string
-  suffix?: string
   targetId: string
   projectCwd: string
+  showGit?: boolean
   current?: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
   showAgent?: boolean
 }) {
+  const git = useThreadWorkspace(targetId, showGit ? workspaceCwd(projectCwd, entry.cwd) : undefined)
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
   // CLI 还在启动（尚未画出第一屏）时沿用启动中的转圈，与点击后的占位行衔接。
   const launching = useTerminalLaunch(entry.termId) !== null
@@ -278,21 +287,26 @@ export function TerminalPendingThreadRow({ entry, title, suffix, targetId, proje
       onClick={open}
     >
       <ThreadStatusIcon status={launching ? 'opening' : status} label={launching ? t('正在启动终端对话') : statusLabel} />
-      <button
-        type="button"
-        aria-current={current ? true : undefined}
-        aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
-        onKeyDown={sortProps?.onKeyDown}
-      >
-        <span className="min-w-0 flex-1 truncate">{title}</span>
-        {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
-        {sortProps && (
-          <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block">
-            <GripVertical size={14} aria-hidden />
-          </span>
-        )}
-      </button>
+      <Tip label={git.info ? <GitWorkspaceDetails info={git.info} /> : title} side="right" align="start">
+        <button
+          ref={git.ref}
+          onPointerEnter={git.refresh}
+          onFocus={git.refresh}
+          type="button"
+          aria-current={current ? true : undefined}
+          aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
+          className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-lg py-px text-left outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-qn-outline-hover"
+          onKeyDown={sortProps?.onKeyDown}
+        >
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          {git.info && <GitWorkspaceIcon />}
+          {sortProps && (
+            <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block">
+              <GripVertical size={14} aria-hidden />
+            </span>
+          )}
+        </button>
+      </Tip>
       <span data-sort-actions className="hidden shrink-0 items-center group-hover/thread-row:flex group-has-focus-visible/thread-row:flex" onClick={(e) => e.stopPropagation()}>
         <IconButton label={t('仅关闭终端')} size="sm" onClick={requestClose}>
           <SquareX size={13} />
@@ -341,15 +355,15 @@ export const ThreadRow = memo(function ThreadRow({
   sortProps,
   showAgent = true,
   projectCwd,
-  showPull,
-  suffix,
+  showGit,
+  deleteTitleSuffix,
 }: {
   thread: ThreadSummary
-  suffix?: string
+  deleteTitleSuffix?: string
   targetId: string
   /** 所在项目的目录；终端面板按项目目录区分，对话记录里的 cwd 可能分隔符不同。 */
   projectCwd?: string
-  showPull?: boolean
+  showGit?: boolean
   current: boolean
   onActivate: () => void
   sortProps?: SidebarSortProps
@@ -397,7 +411,8 @@ export const ThreadRow = memo(function ThreadRow({
   const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), terminalSeen) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
-  const statusLabel = resuming ? t('正在启动终端对话') : openingChat ? t('正在打开对话') : sessionStatusLabels[status]
+  const showOpening = resuming || (openingChat && !current)
+  const statusLabel = resuming ? t('正在启动终端对话') : showOpening ? t('正在打开对话') : sessionStatusLabels[status]
   const running = isActiveThread(status)
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
   const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))
@@ -413,6 +428,8 @@ export const ThreadRow = memo(function ThreadRow({
   const [confirmEndTerminal, setConfirmEndTerminal] = useState(false)
   const [endingTerminal, setEndingTerminal] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const gitCwd = showGit && projectCwd ? workspaceCwd(projectCwd, thread.cwd) : undefined
+  const git = useThreadWorkspace(targetId, editing || (changeLabel && !deleting) ? undefined : gitCwd)
   const [copyingPath, setCopyingPath] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -615,16 +632,19 @@ export const ThreadRow = memo(function ThreadRow({
               if (event.currentTarget.contains(event.target as Node)) open()
             }}
           >
-            <ThreadStatusIcon status={opening ? 'opening' : status} label={statusLabel} />
+            <ThreadStatusIcon status={showOpening ? 'opening' : status} label={statusLabel} />
             {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
-              label={<ThreadPreview thread={thread} status={opening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
+              label={<ThreadPreview workspace={git.info} thread={thread} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} />}
               side="right"
               align="start"
               className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"
             >
               <button
                 type="button"
+                ref={git.ref}
+                onPointerEnter={git.refresh}
+                onFocus={git.refresh}
                 aria-busy={opening}
                 aria-current={current ? 'true' : undefined}
                 aria-keyshortcuts={sortProps ? 'Alt+ArrowUp Alt+ArrowDown' : undefined}
@@ -635,7 +655,7 @@ export const ThreadRow = memo(function ThreadRow({
                 }}
               >
                 <span className={cn('min-w-0 flex-1 truncate', unread && 'text-qn-text')}>{thread.title}</span>
-                {suffix && <span className="shrink-0 text-ui-xs text-qn-muted">{suffix}</span>}
+                {git.info && <GitWorkspaceIcon />}
                 {pinned && <Pin size={11} className="shrink-0 text-qn-dim" aria-label={t('已置顶')} />}
                 {sortProps && (
                   <span className="hidden shrink-0 text-qn-muted group-hover/thread-row:block group-has-focus-visible/thread-row:block group-has-[>button[data-state$=-open]]/thread-row:block">
@@ -644,7 +664,7 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            {showPull && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
+            {showGit && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
             {sideRunning && (
               <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
                 <IconButton
@@ -839,7 +859,7 @@ export const ThreadRow = memo(function ThreadRow({
       {confirmDelete && (
         <Modal
           title={t('永久删除对话？')}
-          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: suffix ? `${thread.title} ${suffix}` : thread.title, agent: agentLabel(thread.agent) })}
+          description={t('「{title}」及其全部记录将从 {agent} 中删除，无法恢复。', { title: deleteTitleSuffix ? `${thread.title} ${deleteTitleSuffix}` : thread.title, agent: agentLabel(thread.agent) })}
           onClose={() => { if (!deleting) setConfirmDelete(false) }}
           width="max-w-md"
           footer={

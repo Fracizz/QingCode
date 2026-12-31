@@ -17,6 +17,14 @@ const upgradeProtocol = "qingcode-relay"
 
 func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/admin" || strings.HasPrefix(r.URL.Path, "/admin/") {
+		h.admin(w, r)
+		return
+	}
+	if r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/") {
+		h.portal(w, r)
+		return
+	}
 	if !h.controlRate.allow(r.RemoteAddr) {
 		sendError(w, http.StatusTooManyRequests, "too many requests")
 		return
@@ -24,6 +32,9 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var method string
 	var management bool
 	switch r.URL.Path {
+	case "/v1/password":
+		h.passwordLogin(w, r)
+		return
 	case "/v1/devices":
 		method, management = http.MethodGet, true
 	case "/v1/register", "/v1/revoke":
@@ -39,11 +50,12 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sendError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	auth, ok := bearer(r)
+	credential, ok := bearer(r)
 	if !ok {
 		sendError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	auth := sha256.Sum256([]byte(credential))
 	if management {
 		scope, allowed := h.accountScope(auth)
 		if !allowed {
@@ -52,11 +64,30 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.URL.Path {
 		case "/v1/devices":
-			sendJSON(w, struct {
-				Devices []Device `json:"devices"`
-			}{h.listDevices(scope)})
+			h.mu.Lock()
+			account := h.users[scope]
+			var salt string
+			if scope != "" && digestKey(credential) == scope {
+				for _, p := range h.passwords {
+					if p.Scope == scope {
+						salt = p.Salt
+						break
+					}
+				}
+			}
+			h.mu.Unlock()
+			h.enrollPassword(scope, account, credential)
+			role := "member"
+			if scope == "" {
+				role = "owner"
+			}
+			result := map[string]any{"devices": h.listDevices(scope), "account": account, "role": role, "portal": true}
+			if salt != "" {
+				result["joinSalt"] = salt
+			}
+			sendJSON(w, result)
 		case "/v1/register":
-			h.handleRegister(w, r, scope)
+			h.handleRegister(w, r, scope, scope != "" && digestKey(credential) != scope)
 		case "/v1/revoke":
 			h.handleRevoke(w, r, scope)
 		}
@@ -75,16 +106,16 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func bearer(r *http.Request) ([32]byte, bool) {
+func bearer(r *http.Request) (string, bool) {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return [32]byte{}, false
+		return "", false
 	}
 	scheme, value, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || !isToken(value) {
-		return [32]byte{}, false
+		return "", false
 	}
-	return sha256.Sum256([]byte(value)), true
+	return value, true
 }
 
 func validName(name string) bool {
@@ -92,7 +123,7 @@ func validName(name string) bool {
 		utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
-func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope string) {
+func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope string, additional bool) {
 	var body struct {
 		Name        string `json:"name"`
 		Fingerprint string `json:"fingerprint"`
@@ -105,7 +136,7 @@ func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope strin
 		sendError(w, http.StatusBadRequest, "invalid name or fingerprint")
 		return
 	}
-	d, secret, err := h.register(scope, body.Name, body.Fingerprint)
+	d, secret, err := h.register(scope, body.Name, body.Fingerprint, additional)
 	if err != nil {
 		sendHubError(w, err)
 		return
@@ -142,6 +173,14 @@ func (h *hub) handleWait(w http.ResponseWriter, r *http.Request, d *deviceState)
 	}
 	if !readJSON(w, r, &body) {
 		return
+	}
+	if kind := r.Header.Get("X-QingCode-Client"); kind == "desktop" || kind == "node" {
+		h.mu.Lock()
+		if d.ClientKind != kind {
+			d.ClientKind = kind
+			h.dirty = true
+		}
+		h.mu.Unlock()
 	}
 	ids, err := h.waitForStream(r.Context(), d, body.Batch)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

@@ -1,8 +1,13 @@
+import type { UpdateSource } from '../../protocol/src/appUpdates'
 import { getLocale, t } from '../../protocol/src/i18n'
 
 export type UpdateCheck = 'startup' | 'periodic'
 export type UpdateTrigger = UpdateCheck | 'manual'
 export type UpdateIntervalDays = 0.25 | 1 | 3 | 7
+
+export function updateSourceLabel(source: UpdateSource): string {
+  return source === 'GitHub' ? source : t('发布镜像')
+}
 
 export function updateIntervalOptions() {
   return [

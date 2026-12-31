@@ -198,9 +198,11 @@ export class MobileSettingsStore {
     return writeSettings(this.directory, settings)
   }
 
-  async hasPassword(): Promise<boolean> {
+  async passwordStatus() {
     const store = await readSecretStore(this.userData)
-    return Boolean(store[PAIRING_SECRET_ID])
+    return {
+      hasPassword: Boolean(store[PAIRING_SECRET_ID]),
+    }
   }
 
   async getPassword(): Promise<string | null> {

@@ -1,3 +1,7 @@
+import { call } from '../lib/backend'
+import { onServerEvt } from '../features/workspace/serverCall'
+import { TranslationButton } from './Translation'
+import { Modal } from './ui'
 import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useStopSendGuard } from '../features/composer/useStopSendGuard'
 import { useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
@@ -7,6 +11,8 @@ import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
 import { imagePlaceholder, type Attachment } from '../lib/attachments'
+import { openSettings } from '../features/settings/dialogState'
+import { isWebWorkbench } from '../lib/webWorkbench'
 import { useSetting } from '../features/settings/settingsStore'
 import { AccessModePicker } from '../features/access/AccessModePicker'
 import { ProjectTrustButton } from '../features/access/ProjectTrustButton'
@@ -184,6 +190,7 @@ export function Composer({
   const conversationUntrusted = useCwdUntrusted(targetId, conversationCwd)
   const untrustedCwd = rootUntrusted ? root : conversationUntrusted ? conversationCwd : null
   const accessDisabled = Boolean(disabled || sending || compactionStarting)
+  const translationSupported = useCodex(s => !!targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.messageTranslation === true)
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
   const footerRef = useRef<HTMLDivElement>(null)
@@ -519,6 +526,12 @@ export function Composer({
             {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
             <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
+              {!terminalScope && targetId && translationSupported && <TranslationButton key={JSON.stringify([targetId, agent, threadId])}
+                onConfigure={isWebWorkbench() ? undefined : () => openSettings('translation', targetId)}
+                scope={{ agent, threadId: threadId ?? undefined }}
+                request={(method, params) => call('server.req', { targetId, method, params })}
+                subscribe={load => onServerEvt('translation.changed', id => { if (id === targetId) load() })}
+                dialog={(body, close) => <Modal title={t('消息翻译')} onClose={close}>{body}</Modal>} />}
               {inPlanMode && (terminalScope || (accessAddress && !untrustedCwd && !noApprovals)) && (
                 // 窄终端窗保留权限菜单的计划图标，给模型名留出空间。
                 <span role="status" className={cn('inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-qn-accent/12 pl-2.5 text-ui-sm text-qn-text',

@@ -398,7 +398,7 @@ describe('Claude 终端历史', () => {
 
   it('读取 CLI 保存默认模型的回执和粘贴正文，忽略未配对的反引号', async () => {
     await writeFile(file, jsonl(
-      user('model', '<local-command-stdout>Set model to `deepseek-v4-flash[1m]` and saved as your default for new sessions\n     ANTHROPIC_MODEL is set to `other`</local-command-stdout>'),
+      user('model', '<local-command-stdout>Set model to `instruct-v4-flash[1m]` and saved as your default for new sessions\n     ANTHROPIC_MODEL is set to `other`</local-command-stdout>'),
       user('speed', '<local-command-stdout>Fast mode ON</local-command-stdout>'),
       { ...user('side', '<local-command-stdout>Fast mode OFF</local-command-stdout>'), isSidechain: true },
       user('effort', '<local-command-stdout>Set effort level to medium (this session only): Balanced</local-command-stdout>'),
@@ -408,9 +408,9 @@ describe('Claude 终端历史', () => {
     const page = await readTerminalTranscript(SESSION, config)
     expect(page.reportedFastMode?.enabled).toBe(true)
     expect(page.reportedEffort?.level).toBe('medium')
-    expect(page.reportedModel?.id).toBe('deepseek-v4-flash[1m]')
+    expect(page.reportedModel?.id).toBe('instruct-v4-flash[1m]')
     expect(page.entries).toEqual([
-      { id: 'model', kind: 'modelSwitch', model: 'deepseek-v4-flash[1m]' },
+      { id: 'model', kind: 'modelSwitch', model: 'instruct-v4-flash[1m]' },
       { id: 'effort', kind: 'effortSwitch', effort: 'medium' },
       { id: 'msg', kind: 'user', text: 'hello\nworld' },
     ])

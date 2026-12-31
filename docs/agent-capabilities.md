@@ -36,7 +36,9 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 能力 | Claude | Codex | pi | 说明 |
 |---|---|---|---|---|
 | 结构化对话（`chat`） | ◐ | ✓ | ✓ | Claude 默认使用 SDK，可按目标改用终端或终端聊天，已保存的选择不变。 |
+| Message translation (`messageTranslation`) | ◐ | ✓ | ✓ | Each node can enable translation independently for Codex, Claude SDK and pi. This covers outgoing structured text, automatic titles in the original language and optional manual or automatic translation of final replies and automatic translation of structured questions, including Codex's asynchronous questions. Typed answers to those Codex questions use outgoing translation. PTY chat is excluded. See [T79](tasks/T79-message-translation.md). |
 | 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 可在终端续接，终端聊天和 SDK 对话都可分页翻阅历史。 |
+| Desktop history preview (`historyPreview`) | ◐ | ✓ | ✓ | Requires target support. Codex uses `turnSummary` for unloaded threads. Claude SDK and pi use `savedReply` from the last 128 KiB of a known session file. The preview request never starts a pi process or a Claude query. Uncertain or oversized previews fall back to normal history. |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的只显示版本。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
@@ -54,6 +56,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 文件快照和回滚（仅桌面） | ◐ | ✓ | ✓ | Git 工作区由目标服务独立保存快照。须有明确的轮次映射。Claude SDK 优先使用 rewindFiles，终端聊天仅支持可核对的文本提交。 |
 | 等待唤醒 | ◐ | — | — | Claude SDK 和终端 Hook 识别已成功设置的唤醒，延后空闲回收和自动升级。Codex 的活跃目标单独参与忙闲判断。 |
 | 搜索对话正文 | ✓ | ✓ | ✓ | 新版 daemon 只读扫描已信任项目的会话文件，包含已归档对话。 |
+| Git workspace markers | ✓ | ✓ | ✓ | The target reads the conversation directory via `git.workspaceInfo`. No agent session or remote is required. |
 | 稍后处理、工作区合入状态 | ✓ | ✓ | ✓ | 由目标机声明能力。合入状态只在桌面独立工作区列表按需读取本地 Git 引用。 |
 | 手机提前加载历史 | ◐ | ✓ | ✗ | 仅已连接的结构化对话。pi 读取历史可能启动进程。 |
 | 流式正文、思考 | ◐ | ✓ | ✓ | |
@@ -106,6 +109,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | Token 速度（`tokenSpeed`） | ◐ | ◐ | ◐ | 仅结构化对话。Codex 优先使用正文 `contentTokenCount`，单段缺失时尝试使用本次调用扣除推理的输出。Claude SDK 按主消息合并用量，包括工具参数。下发思考原文时计入思考，未下发时扣除 `output_tokens_details.thinking_tokens`，缺少该计数的片段舍弃。pi 读取 assistant 消息用量，可能包括思考和工具参数。中间计数只有部分 pi 提供方会给，Codex 和 Claude 通常按已完成片段显示平均值。Claude 终端聊天缺少可靠的流式计时，不显示。 |
 | 会话累计用量 | ◐ | ✓ | ✓ | Codex 使用 `tokenUsage.total`。Claude SDK 按[官方统计口径](https://code.claude.com/docs/en/agent-sdk/cost-tracking#track-costs-in-streaming-input-mode)合并最新 `modelUsage` 的各模型计数，费用取最新 `total_cost_usd`，不跨轮相加。pi 取 `get_session_stats`。费用仅在返回估算值时显示，账号额度另计 |
 | 上下文占用 | ◐ | ✓ | ✓ | Claude 为估算。终端聊天（`terminalChatUsage`）通过 `term.chatRead.tokenUsage` 读取主会话最近一次请求的 token 分项，百分比与 CLI 状态栏一致，按输入 token 除以自动压缩窗口计算。状态栏已转发时用它反推的窗口，否则默认在 400K 附近压缩的 1M 模型按 400K 估算（CLI 2.1.334 起），其余按内置模型窗口，未知窗口不提供百分比。pi 用 `get_session_stats` 补读，每会话至少间隔 2 分钟 |
+| Account details and manual login or logout | ✓ | ✓ | ◐ | `accountScope` is target for Claude and Codex, provider for pi. Only show fields supplied by the official status check. The user enters commands in a dedicated target terminal. Pi needs a provider ID for status. See [§3.2](agent-adapters.md#32-认证归属). |
 | 换号检测与空闲重启 | — | ◐ | — | 桌面本机和 SSH 目标通过 `codex.accountSync` 比较官方账号，用户确认后重启。旧版目标隐藏提示。 |
 | 账号额度 | ◐ | ✓ | ◐ | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server。pi 的 `openCodeGoQuota` 仅支持 OpenCode Go，打开详情、手动刷新或界面可见且目标 Pi 活跃时按设定间隔查询 5 小时、每周、每月窗口，其他提供方保留会话用量。 |
 | 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。Codex 同一配置的耗尽窗口推迟重置后须重新确认。见 [T70](tasks/T70-resume-after-limit.md)。 |

@@ -1,3 +1,5 @@
+import { SendModeHistory } from './sendModeHistory'
+import { TranslationService } from './translation/service'
 import { ContentSearch } from './contentSearch'
 import { LaterStore } from './laterStore'
 import { timingSafeEqual } from 'node:crypto'
@@ -33,18 +35,19 @@ import {
   type AgentHostHub,
   type AgentOpenOptions,
 } from './agentHost'
-import { CodexHost, isCodexAvailable } from './codexHost'
+import { type CodexHost, isCodexAvailable } from './codexHost'
 import { applyAgentEnv, installShim, newAgentToken } from './agentctl/env'
 import { AGENT_REQ_METHODS } from './agentctl/policy'
 import type { AutostartHost } from './account/autostart'
 import { NODE_GATEWAY_CLIENT } from './account/control'
 import { NodeError, NodeService } from './account/service'
 import { SCHEDULE_THREAD_BUSY, SCHEDULE_THREAD_BUSY_MESSAGE } from './agentRpcError'
-import { ClaudeAgentsSkills } from './claude/agentsSkills'
-import { ClaudeBridge, createClaudeHost, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
+import { SessionRouter } from './sessionRouter'
+import { sessionRuntime, loadSessionRuntime } from './sessionRuntime'
+import { SESSION_ABI } from './runtimeFiles'
+import { type ClaudeBridge, CLAUDE_CHAT_UNAVAILABLE, metadataMethod, UNAVAILABLE } from './claude/bridge'
 import { statusLineContext } from './claude/statusLine'
 import { cleanCcusageScratch, createCcusagePlugin, createManagedCcusageReader } from './ccusage'
-import { createPiHost } from './pi/host'
 import { ServerUpdater, updatePublicKey } from './serverUpdate'
 import { PreviewChannels } from './preview'
 import { DirectListener } from './direct/listener'
@@ -65,7 +68,7 @@ import { readSystemMetrics } from './systemMetrics'
 import { closeProcessScanner, createProcessSampler, defaultProcessSamplerDeps } from './processScan'
 import { checkHello } from './validation'
 import { extendDaemonPath, isPrivateRuntime } from './nodePath'
-import { isOlderBuild, type BuildInfo } from './versionOrder'
+import { isOlderBuild, replaceDecision, type BuildInfo } from './versionOrder'
 import { readReplaceRecord, replaceCooling } from './replaceRecord'
 import { WorkspaceError, createWorkspaceHandlers, type WorkspaceContext } from './workspace/index'
 import { RunManager } from './workspace/run/manager'
@@ -140,6 +143,7 @@ interface ClientSession {
   nodeMember?: string
   /** 节点网关自己的连接：没有界面。 */
   headless?: true
+  ensureClient?: true
   /** hello 中声明的客户端版本与构建时间，用于拒绝旧版发起的降级替换。 */
   clientVersion?: string
   clientBuiltAt?: number
@@ -151,7 +155,7 @@ interface ClientSession {
 
 // 管理方法和状态栏写入仅接受持有主 token 的 IPC 连接。
 const ADMIN_METHODS = new Set([
-  'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
+  'server.stage', 'server.shutdown', 'direct.reload', 'direct.status', 'claude.statusline.publish',
   'codex.mcpReload', 'codex.accountSync',
   'agent.restart', 'agent.install', 'agent.update',
   PROJECT_BRIDGE.installSkill,
@@ -210,6 +214,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   cleanExpiredFiles(false)
   const dailyCleanup = setInterval(() => cleanExpiredFiles(true), 24 * 60 * 60_000)
   dailyCleanup.unref()
+  const sendModes = new SendModeHistory(paths.stateDir, message => logger.warn(message))
+  terminalManager().sendModes = sendModes
   terminalManager().checkpoints = checkpoints
   const worktreeHandlers = createWorktreeHandlers(paths.stateDir, () => hasActiveWork(), (root) => checkpoints.remove(root))
   const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...checkpoints.handlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
@@ -230,8 +236,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       broadcastAll({ t: 'evt', name: 'thread.attention.changed', payload })
     }, (message) => logger.warn(message), Date.now,
     (threadId, cursor, limit) => {
-      const host = hosts.codex
-      if (!(host instanceof CodexHost)) return Promise.resolve(null)
+      const host = hosts.codex.forThread(threadId) as CodexHost
       return host.requestManaged('thread/turns/list', { threadId, cursor, limit, sortDirection: 'asc', itemsView: 'full' })
     })
   const setUnread = (agent: AgentKind, threadId: string, value: boolean, failedAt?: number): boolean => {
@@ -244,7 +249,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     }
     return changed
   }
-  const contentSearch = new ContentSearch(paths.stateDir)
+  const translation = new TranslationService(paths.stateDir,
+    () => broadcastAll({ t: 'evt', name: 'translation.changed', payload: {} }))
+  const contentSearch = new ContentSearch(paths.stateDir, translation.history)
   const later = new LaterStore(paths.stateDir,
     (payload) => broadcastAll({ t: 'evt', name: 'thread.tools', payload }),
     (agent, threadId) => setUnread(agent, threadId, true),
@@ -275,12 +282,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const agentRuntimes: Partial<Record<AgentKind, ScheduleRuntime>> = {}
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
-    checkpoints, replay: replay[agent],
+    checkpoints, translation, sendModes, replay: replay[agent],
     lostTurn: (threadId) => unfinished.lost(agent, threadId),
     rejectedTurn: (threadId, turnId, snapshot) => {
       if (agent === 'claude') limitEvents.rejected(agent, threadId, turnId, snapshot)
     },
     send(clientId, msg) {
+      // The final reply can release an idle waiter after the work-ended event.
+      if (idleWaiters.size && msg.t === 'codex.recv' && msg.seq === null) queueMicrotask(notifyIdleWaiters)
       if (isScheduleClient(clientId) && msg.t === 'codex.recv') {
         runner.receiveResponse(agent, msg.msg)
         return
@@ -296,7 +305,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     },
     broadcastRecv(seq, msg) {
       const eventThreadId = asRecord(msg.params)?.threadId
-      const runtime = agent === 'codex' && hosts.codex instanceof CodexHost ? hosts.codex.currentRuntime
+      const runtime = agent === 'codex' && hosts.codex.codexHost ? hosts.codex.codexHost.currentRuntime
         : typeof eventThreadId === 'string' ? runner.runtimeForThread(agent, eventThreadId) : undefined
       // 先撤销已过期的发送授权，再处理本次限额引起的停止。
       if (msg.method === 'account/rateLimits/updated') limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
@@ -358,36 +367,82 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       else logger.info(message)
     },
   })
-  const createHost = (agent: AgentKind): AgentHost => {
-    const hub = hubFor(agent)
-    const hostOptions = { stateDir: paths.stateDir, extraDirs: projectExtraDirs }
-    if (agent === 'codex') {
-      return new CodexHost(hub, {
-        ...hostOptions,
-        // 替换记录在新版握手成功后写入，遇到写锁冲突时再判断。
-        recentUpgrade: () => {
-          const record = readReplaceRecord(paths.runDir)
-          return !!record?.from && replaceCooling(record, options.version, Date.now(), 45_000)
-        },
-        onRateLimits: (response) => {
-          schedule.observeCredits(response)
-          const rateLimits = asRecord(asRecord(response)?.rateLimits)
-          if (rateLimits && hosts.codex instanceof CodexHost) {
-            limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, hosts.codex.currentRuntime)
-          }
-        },
-      })
-    }
-    if (agent === 'pi') return createPiHost(hub, hostOptions)
-    return options.createClaudeHost?.(hub)
-      ?? createClaudeHost(hub, { ...hostOptions, agentsSkills: new ClaudeAgentsSkills() })
+  const runtimeFor: Partial<Record<AgentKind, typeof sessionRuntime>> = {}
+  const makeHost = (agent: AgentKind, runtime: typeof sessionRuntime) => (hub: AgentHostHub) => {
+    if (agent === 'claude' && options.createClaudeHost) return options.createClaudeHost(hub)
+    return runtime.create(agent, hub, {
+      stateDir: paths.stateDir, extraDirs: projectExtraDirs,
+      recentUpgrade: () => {
+        const record = readReplaceRecord(paths.runDir)
+        return !!record?.from && replaceCooling(record, options.version, Date.now(), 45_000)
+      },
+      onRateLimits: (response) => {
+        schedule.observeCredits(response)
+        const rateLimits = asRecord(asRecord(response)?.rateLimits)
+        if (rateLimits && hosts.codex.codexHost) {
+          limitEvents.receive(agent, { method: 'account/rateLimits/updated', params: { rateLimits } }, hosts.codex.codexHost.currentRuntime)
+        }
+      },
+    })
   }
-  const hosts: Record<AgentKind, AgentHost> = {
+  const createHost = (agent: AgentKind): SessionRouter =>
+    new SessionRouter(agent, hubFor(agent), makeHost(agent, runtimeFor[agent] ?? sessionRuntime), (threads) => {
+      attention.exited(agent, threads)
+      reportLost(unfinished.lose(agent, threads))
+      runner.exited(agent, threads)
+      notifyIdleWaiters()
+    })
+  const hosts: Record<AgentKind, SessionRouter> = {
     codex: createHost('codex'), claude: createHost('claude'), pi: createHost('pi'),
+  }
+  let staged: BuildInfo | undefined
+  const previousTerminals = new Set<string>()
+  let staging = false
+  let pendingStage: { build: BuildInfo; sha256: string } | undefined
+  const stage = (build: BuildInfo, sha256: string) => {
+    if (staging || shuttingDown || staged || replaceDecision(options, build) !== 'upgrade') return
+    if (pendingStage && isOlderBuild(build, pendingStage.build)) return
+    // An idle probe can race the first turn after reconnect. Prefer a full
+    // replacement while idle, but retain the candidate if work starts first.
+    if (!blocksUpgrade() || restarting.size || installing.size) {
+      pendingStage = { build, sha256 }
+      return
+    }
+    pendingStage = undefined
+    staging = true
+    // Respond to ensure before loading a bundle or starting any providers.
+    setImmediate(async () => {
+      try {
+        if (shuttingDown || restarting.size || installing.size) return
+        const runtime = loadSessionRuntime(paths.stateDir, build, sha256)
+        const resolver = runtime.createDefaultResolver()
+        staged = build
+        for (const t of terminalManager().processRoots().terminals) previousTerminals.add(t.termId)
+        terminalManager().setResolver(resolver)
+        await Promise.all((['codex', 'claude', 'pi'] as const).map(async (agent) => {
+          const host = hosts[agent]
+          try {
+            const create = makeHost(agent, runtime)
+            let ready = await host.stage(create)
+            // Another open during provider startup may have changed its configuration.
+            if (!ready && !shuttingDown && host === hosts[agent]) ready = await host.stage(create)
+            if (ready && host === hosts[agent]) runtimeFor[agent] = runtime
+          } catch {
+            logger.warn(`Server session upgrade deferred for ${agent}`)
+          }
+        }))
+        logger.info(`Server session runtime ${build.version}: ${Object.keys(runtimeFor).join(',')}`)
+      } catch {
+        logger.warn('Server session bundle unavailable, keeping original runtime')
+      } finally {
+        staging = false
+        notifyIdleWaiters()
+      }
+    })
   }
   const runner = new ScheduleRunner(hosts, () => notifyIdleWaiters(), createClaudeWarmup({
     run: (warmup) => terminalManager().warmupClaude(warmup),
-    quota: (directory) => hosts.claude instanceof ClaudeBridge ? hosts.claude.quotaSnapshot(directory) : undefined,
+    quota: (directory) => hosts.claude.claudeHost?.quotaSnapshot(directory),
     log: (message) => logger.warn(message),
   }))
   const schedule = new ScheduleService(paths.stateDir, runner,
@@ -399,8 +454,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         await hosts.codex.open({ ...runtime, requireSameConfiguration: true })
       },
       async request(method, params) {
-        const host = hosts.codex
-        if (!(host instanceof CodexHost)) throw new AgentHostError('agent_unavailable', 'Codex 尚未运行')
+        const host = hosts.codex.codexHost
+        if (!host) throw new AgentHostError('agent_unavailable', 'Codex 尚未运行')
         return host.requestManaged(method, params)
       },
     }), Date.now, {
@@ -518,7 +573,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       clientId: session.id,
       protocol: session.protocol,
       resolveRg: () => rgPlugin.executables(),
-      claudeSessionId: (id, directory) => hosts.claude instanceof ClaudeBridge ? hosts.claude.nativeSessionId(id, directory) : id,
+      claudeSessionId: (id, directory) => (hosts.claude.forThread(id) as ClaudeBridge).nativeSessionId?.(id, directory) ?? id,
       emit(name, payload) {
         if (clients.has(session.id)) session.conn.send({ t: 'evt', name, payload: payload ?? null })
       },
@@ -583,9 +638,23 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
       }
       if (method.startsWith('node.')) return sendOk(session, id, await node.handle(method, p, session))
       switch (method) {
+        case 'server.stage': {
+          if (!session.ensureClient) return sendErr(session, id, 'forbidden', 'Internal update method')
+          const version = session.clientVersion
+          if (!version || p?.abi !== SESSION_ABI || typeof p.sha256 !== 'string') return sendErr(session, id, 'params', 'Invalid runtime')
+          stage({ version, builtAt: session.clientBuiltAt }, p.sha256)
+          return sendOk(session, id, {})
+        }
         case 'ping':
           return sendOk(session, id, {
             serverVersion: options.version, protocol: PROTOCOL_VERSION,
+            ...(session.ensureClient && !staged ? { sessionAbi: SESSION_ABI } : {}),
+            ...(staged ? {
+              sessionVersion: staged.version,
+              sessionAgents: Object.keys(runtimeFor),
+              previousTurns: Object.values(hosts).reduce((total, h) => total + h.previousTurns, 0),
+              previousTerminals: terminalManager().processRoots().terminals.filter(t => previousTerminals.has(t.termId)).length,
+            } : {}),
             ...(options.builtAt !== undefined ? { builtAt: options.builtAt } : {}),
           })
         case PROJECT_BRIDGE.open:
@@ -658,8 +727,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         }
         case 'plugins.codexInstalled': {
           if (restarting.has('codex')) return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
-          const host = hosts.codex
-          if (!(host instanceof CodexHost)) return sendErr(session, id, 'agent_unavailable', 'Codex 尚未运行')
+          const host = hosts.codex.codexHost
+          if (!host) return sendErr(session, id, 'agent_unavailable', 'Codex 尚未运行')
           return sendOk(session, id, await host.listInstalledPlugins(p?.codexHome))
         }
         case 'fs.home':
@@ -675,7 +744,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, { available: isCodexAvailable(p?.codexPath) })
         case 'agent.authStatus':
           return sendOk(session, id, await probeAgentAuth(agent, p ?? {}, session.origin === 'direct',
-            hosts.codex instanceof CodexHost ? hosts.codex : undefined))
+            hosts.codex.codexHost))
         case 'agent.install': {
           const params = parseInstallParams(p)
           if (!params) return sendErr(session, id, 'params', 'agent.install 需要有效的 agent 与安装源')
@@ -722,14 +791,14 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           return sendOk(session, id, await agentUpdates.check(params))
         }
         case 'codex.accountSync': {
-          const host = hosts.codex
-          if (agent !== 'codex' || !(host instanceof CodexHost)) return sendErr(session, id, 'params', 'Invalid agent')
+          const host = hosts.codex.codexHost
+          if (agent !== 'codex' || !host) return sendErr(session, id, 'params', 'Invalid agent')
           const check = await host.checkAccount()
           if (p?.confirm === undefined || check.state !== 'changed' || p.confirm !== check.confirmation) {
             return sendOk(session, id, check)
           }
           // 复查后再判空闲，到标记重启之间不能让出事件循环。
-          if (shuttingDown || host !== hosts.codex || runner.busyFor(agent) || installing.has(agent) || !host.canRestartForAccount) {
+          if (shuttingDown || host !== hosts.codex.codexHost || hosts.codex.draining || runner.busyFor(agent) || installing.has(agent) || !host.canRestartForAccount) {
             return sendErr(session, id, 'agent_busy', 'Codex 正在运行，请在任务结束后重试')
           }
           await restartAgent('codex', host.restartOptions, host.currentRuntime, true)
@@ -785,10 +854,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
               ? { codexVersion: opened.codexVersion }
               : {}),
             ...(opened.agentVersion ? { agentVersion: opened.agentVersion } : {}),
-            capabilities: host instanceof CodexHost
-              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.promptSuggestionsAvailable, backgroundTasks: host.backgroundTasksAvailable }
-              : host instanceof ClaudeBridge
-                ? { ...AGENT_CAPABILITIES.claude, chat: sdk, ephemeralFork: host.ephemeralForkAvailable }
+            capabilities: host.codexHost
+              ? { ...AGENT_CAPABILITIES.codex, promptSuggestions: host.codexHost.promptSuggestionsAvailable, backgroundTasks: host.codexHost.backgroundTasksAvailable }
+              : host.claudeHost
+                ? { ...AGENT_CAPABILITIES.claude, chat: sdk, historyPreview: sdk ? AGENT_CAPABILITIES.claude.historyPreview : undefined, ephemeralFork: host.claudeHost.ephemeralForkAvailable }
                 : AGENT_CAPABILITIES[agent],
           })
         }
@@ -831,7 +900,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             events: session.origin === 'ipc' ? page.events : page.events.filter(({ msg }) => isRemoteAgentEvent(msg)),
             accessModes: AGENT_CAPABILITIES[agent].accessModes,
             ...(p.throughSeq === undefined ? { pendingInteractionIds: hosts[agent].pendingInteractionIds() } : {}),
-            ...(p.throughSeq === undefined && hosts[agent].backgroundTaskSnapshot
+            ...(p.throughSeq === undefined && hosts[agent].primary.backgroundTaskSnapshot
               ? { backgroundTaskSnapshot: hosts[agent].backgroundTaskSnapshot() } : {}),
           })
         }
@@ -846,12 +915,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ...(notifications ? { notifications } : {}),
             ...(agent === 'claude' && !session.claudeSdk && !host.activeTurns ? { running: false, activeTurns: 0 } : host.status()),
             ...(p?.chatActivity ? { chatActive: chatActive(p.chatActivity === 'all') } : {}),
-            ...(host instanceof CodexHost && host.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
+            ...(host.codexHost && host.codexHost.backgroundTasksAvailable ? { backgroundTasks: true } : {}),
           })
         }
         case 'codex.mcpReload': {
-          const host = hosts.codex
-          if (restarting.has('codex') || !(host instanceof CodexHost)) {
+          const host = hosts.codex.codexHost
+          if (restarting.has('codex') || !host) {
             return sendErr(session, id, 'agent_restarting', 'Agent 正在重启，请稍后重试')
           }
           return sendOk(session, id, await host.reloadMcp(p?.codexHome))
@@ -873,6 +942,19 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           }
           return sendOk(session, id, schedule.request(method, p ?? {}))
+        case 'translation.reply':
+          return sendOk(session, id, translation.translateReply(agent, p ?? {}, note => {
+            hubFor(agent).broadcastRecv(replay[agent].push(note).seq, note)
+          }))
+        case 'translation.read':
+        case 'translation.configure':
+        case 'translation.models':
+        case 'translation.test':
+        case 'translation.toggle':
+        case 'translation.skip':
+        case 'translation.clear':
+        case 'translation.cancel':
+          return sendOk(session, id, await translation.request(method, agent, p ?? {}, session.origin === 'ipc' && !session.headless))
         case 'thread.search':
         case 'thread.search.cancel':
           return sendOk(session, id, await contentSearch.request(session.id, p ?? {}, method === 'thread.search.cancel', {
@@ -913,7 +995,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         case 'claude.statusline.publish': {
           const directory = parseAgentConfigDir(p?.directory, 'CLAUDE_CONFIG_DIR')
           if (!directory) return sendErr(session, id, 'params', 'claude.statusline.publish 需要配置目录')
-          if (hosts.claude instanceof ClaudeBridge) hosts.claude.ingestStatusLine(directory, p?.windows)
+          for (const host of hosts.claude.all) (host as ClaudeBridge).ingestStatusLine?.(directory, p?.windows)
           const context = statusLineContext(p?.context)
           if (context) terminalManager().ingestStatusLine(context)
           return sendOk(session, id, {})
@@ -945,7 +1027,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             ? { version: options.version } : { version: options.version, builtAt: options.builtAt }
           const candidate: BuildInfo = session.clientBuiltAt === undefined
             ? { version: requester ?? '' } : { version: requester ?? '', builtAt: session.clientBuiltAt }
-          if (requester && isOlderBuild(candidate, self)) {
+          if (requester && isOlderBuild(candidate, staged ?? self)) {
             logger.info(`拒绝 v${requester} 替换当前 Server`) // i18n-ignore: 仅进日志
             return sendErr(session, id, 'server_newer', `目标机 Server v${options.version} 比请求方 v${requester} 新，已拒绝降级`)
           }
@@ -1007,7 +1089,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     runner.stop()
     // ensure 通过 IPC 判断旧服务是否退出。释放监听前等 Codex 交还写锁，避免新旧进程并发恢复。
     const codex = hosts.codex
-    const stoppingCodex = farewell && codex instanceof CodexHost
+    const stoppingCodex = farewell
       ? codex.shutdownForUpgrade().catch(() => logger.warn('升级时未能确认旧 Codex 进程退出')) // i18n-ignore: 仅进日志
       : codex.shutdown()
     hosts.claude.shutdown()
@@ -1015,6 +1097,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     later.close()
     terminalManager().onThreadReturn = undefined
     clearInterval(dailyCleanup)
+    terminalManager().sendModes = undefined
     terminalManager().checkpoints = undefined
     terminalManager().setWorkEndedListener(undefined)
     terminalManager().shutdown()
@@ -1031,12 +1114,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasOtherWork = (): boolean =>
-    checkpoints.writing || runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
+    staging || checkpoints.writing || runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
     Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || host.hasScheduledWork || !!host.backgroundTasks) ||
     runs.activeCount() > 0
   // 只有升级才允许回收已完成、可续接的 Agent，断线和工作树清理仍保护所有存活终端。
   const hasActiveWork = (): boolean => hasOtherWork() || terminalManager().activeCount > 0
-  const blocksUpgrade = (): boolean => hasOtherWork() || terminalManager().blocksUpgrade
+  const blocksUpgrade = (): boolean => hasOtherWork() || terminalManager().blocksUpgrade || Object.values(hosts).some(h => h.hasPrivateSessions)
 
   const notifyIdleWaiters = (): void => {
     if (shuttingDown || idleWaiters.size === 0 || blocksUpgrade()) return
@@ -1064,7 +1147,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     paths, script: options.nodeScript, trusted: updatePublicKey,
     current: { version: options.version, builtAt: options.builtAt },
     enabled: () => !shuttingDown && (direct.listening || node.enabled),
-    busy: blocksUpgrade,
+    busy: blocksUpgrade, stage,
     warn: (message) => logger.warn(message),
   }) : undefined
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
@@ -1072,6 +1155,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const idleTimer = setInterval(() => {
     // 少数待启动任务失败时没有结束事件，复用原有定时器补查。
     notifyIdleWaiters()
+    if (pendingStage && blocksUpgrade()) stage(pendingStage.build, pendingStage.sha256)
+    if (staged && !staging && !shuttingDown) {
+      for (const host of Object.values(hosts)) if (!runner.busyFor(host.agent)) host.drain()
+    }
     updater?.tick()
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
     // 终端和运行配置归 daemon 所有，断线期间也要保留。
@@ -1133,6 +1220,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             logger.info(`节点直连已接入（成员 ${nodeMember}）`) // i18n-ignore: 仅进日志
           }
           if (session.origin === 'ipc' && check.client.name === NODE_GATEWAY_CLIENT) session.headless = true
+          if (session.origin === 'ipc' && check.client.name === 'qingcode-next-ensure') session.ensureClient = true
           session.clientVersion = check.client.version
           if (check.client.builtAt !== undefined) session.clientBuiltAt = check.client.builtAt
           session.protocol = check.protocol

@@ -2,18 +2,18 @@
 
 ## 下载与安装 / Download and install
 
-插件按「工具 + 上游版本」单独发布，所有支持插件格式 v1 的 QingCode Next 版本共用同一份附件。上游不升级时不重复发布。
+插件按「工具 + 上游版本」单独发布，所有支持插件格式 v1 的 QingCode 版本共用同一份附件。上游不升级时不重复发布。
 
-Plugins are published once per tool and upstream version, and every QingCode Next release that supports plugin format v1 uses the same assets.
+Plugins are published once per tool and upstream version, and every QingCode release that supports plugin format v1 uses the same assets.
 
 | 工具 / Tool | 上游版本 / Upstream | 下载 / Download |
 | --- | --- | --- |
 | ripgrep (`rg`) | 16.0.0 | [plugin-rg-16.0.0](https://github.com/Fracizz/QingCode/releases/tag/plugin-rg-16.0.0) |
 | ccusage | 20.1.2 | [plugin-ccusage-20.1.2](https://github.com/Fracizz/QingCode/releases/tag/plugin-ccusage-20.1.2) |
 
-在对应 Release 的 **Assets** 下载 `QingCode-Next-plugin-<工具>-<上游版本>-<平台>.qnplugin` 及同名 `.sha256` 文件。Gitee 镜像提供同名 Release。平台按运行 QingCode Server 的目标机选择。例如 Windows 电脑连接 Linux x64 目标时，选 `linux-x64`。没有对应附件时，可按下文自行制作。
+在对应 Release 的 **Assets** 下载 `QingCode-Next-plugin-<工具>-<上游版本>-<平台>.qnplugin` 及同名 `.sha256` 文件。已配置的发布镜像可提供同名 Release。平台按运行 QingCode Server 的目标机选择。例如 Windows 电脑连接 Linux x64 目标时，选 `linux-x64`。没有对应附件时，可按下文自行制作。
 
-Open **Assets** on the matching release and download the `.qnplugin` and its matching `.sha256` for the machine running QingCode Server. The Gitee mirror carries releases with the same tags. For a Windows desktop connected to a Linux x64 target, choose `linux-x64`. If an asset is unavailable, you can make it using the instructions below.
+Open **Assets** on the matching release and download the `.qnplugin` and its matching `.sha256` for the machine running QingCode Server. A configured release mirror may carry releases with the same tags. For a Windows desktop connected to a Linux x64 target, choose `linux-x64`. If an asset is unavailable, you can make it using the instructions below.
 
 1. 在下载目录校验文件。Linux 可用 `sha256sum -c <文件>.qnplugin.sha256`，macOS 可用 `shasum -a 256 -c <文件>.qnplugin.sha256`。Windows 可在 PowerShell 中运行 `Get-FileHash <文件>.qnplugin -Algorithm SHA256`，将输出与 `.sha256` 的摘要对照。
 2. 桌面端打开 **设置 → 插件 → 离线工具 → 导入离线包**，选择 `.qnplugin`，再选择已连接的本机或 SSH 目标安装。纯直连目标可由管理员将工具安装到目标机的 `PATH`。

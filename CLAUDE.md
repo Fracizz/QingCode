@@ -1,4 +1,4 @@
-# QingCode Next Development Conventions
+# QingCode Development Conventions
 
 `AGENTS.md` and `CLAUDE.md` must remain identical in full. When modifying either file, sync the other in the same change, and verify with `cmp -s AGENTS.md CLAUDE.md`.
 
@@ -46,8 +46,8 @@ Mobile dev previews and acceptance screenshots are simulated per the table below
 
 | Baseline device | Portrait content viewport (CSS px) | Simulated device pixel ratio (DPR) | Portrait screenshot (pixels) |
 | --- | --- | --- | --- |
-| Phone [OPPO Find X9](https://www.oppo.com/cn/smartphones/series-find-x/find-x9/specs/) | 390 × 857 | `1256 / 390` | 1256 × 2760 |
-| Tablet [OnePlus Pad 2 Pro](https://www.ithome.com/0/852/737.htm) | 1200 × 1696 | 2 | 2400 × 3392 |
+| Phone | 390 × 857 | `1256 / 390` | 1256 × 2760 |
+| Tablet | 1200 × 1696 | 2 | 2400 × 3392 |
 
 Viewport and DPR are project simulation values; screenshot resolution is determined by the device screen specification. Before screenshotting, verify the actual content viewport and DPR, output at device pixels, and verify image dimensions. Test split-screen and soft keyboard scenarios separately as needed.
 

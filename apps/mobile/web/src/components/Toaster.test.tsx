@@ -121,18 +121,20 @@ it('接管全局 notice / error 悬浮显示，到时自动关闭，可点关闭
   }
 })
 
-it('错误提示显示说明，点按复制原始错误', async () => {
+it.each([
+  ["lastTurnId 'turn' identifies an in-progress turn", '暂时不能从这里创建分支'],
+  ['thread 01a2c65c-a382-7e41-a308-0118fac41407 already has an active writer', '对话被另一个 Codex 进程占用'],
+])('错误提示显示说明，点按复制原始错误（%s）', async (raw, summary) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const copy = vi.spyOn(clipboard, 'copyWithFeedback').mockResolvedValue(true)
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const raw = "lastTurnId 'turn' identifies an in-progress turn"
   const button = () => host.querySelector<HTMLButtonElement>('[aria-label="复制原始错误"]')
   try {
     await act(() => root.render(<Toaster />))
     await act(() => { toast(raw, { tone: 'error', duration: 0 }) })
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain('暂时不能从这里创建分支')
-    expect(host.textContent).not.toContain('lastTurnId')
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(summary)
+    expect(host.textContent).not.toContain(raw)
     await act(() => button()!.click())
     expect(copy).toHaveBeenCalledWith(raw, expect.anything())
     await act(() => { clearToasts(); toast('复制失败', { tone: 'error', duration: 0, key: 'clipboard' }) })

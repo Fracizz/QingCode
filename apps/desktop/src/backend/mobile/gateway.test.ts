@@ -291,6 +291,7 @@ async function startGatewayFixture() {
     router,
     devices: deviceStore,
     getPairingCode: () => readPairingCode?.() ?? settings.getPassword(),
+    hubWebDirectory: directory,
     desktopName: '测试电脑',
     version: '0.0.1',
     now: () => now,
@@ -394,6 +395,7 @@ describe('手机网关纯逻辑', () => {
 
   it('server.req 允许文件预览与 PR 查询，拒绝工作区比较和写操作', () => {
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'fs.read' }).ok).toBe(true)
+    expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.workspaceInfo' }).ok).toBe(true)
     expect(checkRpcWhitelist('server.req', { targetId: 'local', method: 'git.pr.status' }).ok).toBe(true)
     for (const method of [
       'git.worktree.landed',
@@ -485,6 +487,8 @@ describe('手机网关纯逻辑', () => {
       const call = body(method)
       expect(checkRpcWhitelist(call.method, call.params)).toMatchObject({ ok: false, code: 'forbidden' })
     }
+    expect(forwardRpcParams(body('account/read', { refreshToken: false }), 'codex.send'))
+      .toMatchObject({ msg: { params: { refreshToken: false } } })
     const read = body('account/read', { refreshToken: true })
     expect(checkRpcWhitelist(read.method, read.params, 'pi')).toMatchObject({ ok: false, code: 'forbidden' })
     expect(forwardRpcParams(read, 'codex.send')).toMatchObject({ msg: { params: {} } })
@@ -533,6 +537,13 @@ describe('手机网关纯逻辑', () => {
     const polluted = JSON.parse('{"agents":{"__proto__":{"codex":{"enabled":false}}}}') as unknown
     expect(Object.keys(mobileAgentsFromSettings(polluted).agents)).toEqual(['__proto__'])
     expect(({} as Record<string, unknown>).codex).toBeUndefined()
+  })
+
+  it('preserves the single-message translation opt-out when applying mobile access overrides', () => {
+    const params = { threadId: 'thread', input: [], qingcodeSkipTranslation: true, qingcodeInsert: true }
+    const turn = { targetId: 'local', agent: 'codex', accessMode: 'auto', msg: { id: 'turn', method: 'turn/start', params } }
+    expect(mobileTurnParams(turn)).toHaveProperty('msg.params.qingcodeSkipTranslation', true)
+    expect(mobileTurnParams(turn)).toHaveProperty('msg.params.qingcodeInsert', true)
   })
 
   it('按本轮 Agent 核对继承档位，两者不同时省略旧版的统一档位', () => {
@@ -598,11 +609,11 @@ describe('手机网关纯逻辑', () => {
 
   it('允许手机手动重查认证，运行路径以电脑设置为准', () => {
     const request = { targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true,
+      agent: 'claude', claudePath: '/tmp/other-program', claudeConfigDir: '/tmp/other-profile', refreshToken: true, force: true, details: true,
     } }
     expect(checkRpcWhitelist('server.req', request).ok).toBe(true)
     expect(injectAgentPath(request, APP_SETTINGS)).toEqual({ targetId: 'local', method: 'agent.authStatus', params: {
-      agent: 'claude', force: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
+      agent: 'claude', force: true, details: true, claudePath: 'C:\\Users\\me\\.local\\bin\\claude.exe', claudeConfigDir: 'D:\\claude-cfg',
     } })
   })
 
@@ -728,7 +739,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
 
     // 机型随已授权请求更新，缺失或编码损坏时保留上次的名称。
-    for (const [header, name] of [['%E5%B0%8F%E7%B1%B3%2014', '小米 14'], ['%E5%B0', '小米 14'], [undefined, '小米 14']] as const) {
+    for (const [header, name] of [['%E6%B5%8B%E8%AF%95%2014', '测试 14'], ['%E5%B0', '测试 14'], [undefined, '测试 14']] as const) {
       const named = await requestJson('/rpc', 'POST', { method: 'targets.list', params: {} }, token,
         header ? { 'X-QingCode-Device-Name': header } : {})
       expect(named.status).toBe(200)
@@ -739,6 +750,14 @@ describe('手机网关 HTTPS 集成', () => {
     const projects = await requestJson('/rpc', 'POST', { method: 'projects.list', params: { targetId: 'local' } }, token)
     expect(projects.status).toBe(200)
     expect((projects.json() as { id: string }[]).map(({ id }) => id)).toEqual(['test-project'])
+
+    const gitInfo = (cwd: string) => requestJson('/rpc', 'POST', {
+      method: 'server.req', params: { targetId: 'local', method: 'git.workspaceInfo', params: { cwd, id: 'ignored' } },
+    }, token)
+    expect((await gitInfo('/project')).status).toBe(200)
+    expect(lastServerReq).toEqual({ targetId: 'local', method: 'git.workspaceInfo', params: { cwd: '/project' } })
+    expect((await gitInfo('/hidden')).status).toBe(403)
+    expect((await gitInfo('/unknown')).status).toBe(403)
 
     const forbiddenMethod = await requestJson(
       '/rpc',
@@ -1102,7 +1121,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect(cookie).toMatch(/^__Host-qn-mobile=[a-f0-9]{64}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=\d+$/)
       const web = { ...host, Cookie: cookie!.split(';')[0]!, 'X-QingCode-Device': session.id }
       const writable = { ...web, Origin: origin }
-      expect((await get('/web/session', web)).json()).toEqual(session)
+      expect((await get('/web/session', web)).json()).toEqual({ ...session, historyKey: expect.any(String) })
       expect((await get('/web/push', web)).json()).toEqual({ publicKey: expect.stringMatching(/^[A-Za-z0-9_-]{87}$/), enabled: false })
       expect((await post('/rpc', body, writable)).status).toBe(401)
       expect((await post('/web/rpc', body, web)).status).toBe(403)
@@ -1881,9 +1900,9 @@ describe('手机网关 HTTPS 集成', () => {
         thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
       })
       expect(calls).toEqual([
-        { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true } },
+        { targetId: 'local', agent: 'codex', method: 'thread/resume', params: { threadId: params.threadId, excludeTurns: true, qingcodeHistoryPageSize: 8 } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: 'newest', limit: 32, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: 'newest', limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       calls.length = 0
@@ -1893,9 +1912,9 @@ describe('手机网关 HTTPS 集成', () => {
         thread: { id: params.threadId, turns: [{ id: 'recent' }] }, earlier: { turns: 'older' },
       })
       expect(calls).toEqual([
-        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false } },
+        { targetId: 'local', agent: 'codex', method: 'thread/read', params: { threadId: params.threadId, includeTurns: false, qingcodeHistoryPageSize: 8 } },
         { targetId: 'local', agent: 'codex', method: 'thread/turns/list', params: {
-          threadId: params.threadId, cursor: null, limit: 32, sortDirection: 'desc', itemsView: 'full',
+          threadId: params.threadId, cursor: null, limit: 8, sortDirection: 'desc', itemsView: 'full',
         } },
       ])
       expect((await requestJson('/rpc', 'POST', { method: 'mobile.history.read', params: {} }, token)).status).toBe(400)
@@ -1909,6 +1928,31 @@ describe('手机网关 HTTPS 集成', () => {
       handleCodexRequest = undefined
     }
   })
+
+  it.each(['codex', 'claude', 'pi'].flatMap(agent => ['open', 'read'].map(action => ({ agent, action }))))(
+    'mobile.history.$action uses a bundled $agent page without another target round trip', async ({ agent, action }) => {
+      const { token } = await deviceStore.add({ name: 'History', ip: '127.0.0.1', now })
+      const params = { targetId: 'local', agent, threadId: 'bundled' }
+      const calls: string[] = []
+      handleCodexRequest = ({ targetId, agent, msg }) => {
+        const { id, method } = msg as { id: string; method: string }
+        calls.push(method)
+        const result = {
+          thread: { id: params.threadId, status: { type: 'idle' }, turns: [] },
+          qingcodeHistoryPage: { result: { data: [{ id: 'last', items: [] }, { id: 'first', items: [] }], nextCursor: 'older' } },
+        }
+        router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, result } })
+      }
+      try {
+        const response = await requestJson('/rpc', 'POST', { method: `mobile.history.${action}`, params }, token)
+        expect(response.json()).toMatchObject({
+          resumed: action === 'open', thread: { turns: [{ id: 'first' }, { id: 'last' }] }, earlier: { turns: 'older' },
+        })
+        expect(calls).toEqual([action === 'open' ? 'thread/resume' : 'thread/read'])
+      } finally {
+        handleCodexRequest = undefined
+      }
+    })
 
   it('快速打开尚无历史的 Codex 对话后，手机可使用原对话发送', async () => {
     const { token } = await deviceStore.add({ name: '未保存对话测试手机', ip: '127.0.0.1', now })
@@ -2119,7 +2163,7 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
-  it('手机打开长对话时首页按大小缩短，超长的一轮改按条目读取，响应可压缩', async () => {
+  it.each([false, true])('手机打开长对话时首页按大小缩短，超长的一轮改按条目读取，响应可压缩 (bundled=%s)', async bundled => {
     const { token } = await deviceStore.add({ name: '长对话手机', ip: '127.0.0.1', now })
     const address = { targetId: 'local', agent: 'codex', threadId: 'long-thread' }
     const row = (id: string, kilobytes: number) => ({ id, type: 'agentMessage', text: '输出'.repeat(kilobytes * 171) })
@@ -2135,7 +2179,8 @@ describe('手机网关 HTTPS 集成', () => {
         : method === 'thread/items/list'
           ? itemsSupported ? { result: page([...turns[0]!.items].reverse().map((item) => ({ item }))) }
             : { error: { code: -32601, message: 'Method not found' } }
-          : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] } } }
+          : { result: { thread: { id: address.threadId, status: { type: 'idle' }, turns: [] },
+              ...(bundled && { qingcodeHistoryPage: { result: { data: turns.slice(0, 8), nextCursor: null } } }) } }
       router.emit('codex.recv', { targetId, agent, seq: null, msg: { id, ...reply } })
     }
     let compressedBytes = 0
@@ -2161,7 +2206,7 @@ describe('手机网关 HTTPS 集成', () => {
       expect((await requestJson('/rpc', 'POST', stats, other.token)).json()).toEqual([])
       expect(recent.thread.turns.map(({ id }) => id)).toEqual(['turn-9', 'turn-10'])
       expect(recent.earlier).toEqual({ turns: 'after-2' })
-      expect(calls.map(({ limit }) => limit)).toEqual([32, 2])
+      expect(calls.map(({ limit }) => limit)).toEqual(bundled ? [2] : [8, 2])
 
       turns = [{ id: 'huge', items: Array.from({ length: 40 }, (_, index) => row(`i${index}`, 50)) }]
       const tail = await read()
@@ -2319,6 +2364,25 @@ describe('手机网关 HTTPS 集成', () => {
       await expect(stream.event).resolves.toEqual({ name: 'account.ready', payload: {} })
     } finally {
       stream.close()
+    }
+  })
+
+  it('requires a Hub grant for web sessions and leaves the native phone code intact', async () => {
+    const current = gateway!
+    const hubPort = await current.openHubListener(certificate!, {
+      id: 'hub', name: 'Test', port: 16003, host: '127.0.0.1', fingerprint: certificate!.fingerprint,
+      online: true, lastSeenAt: now, bytes: 0,
+    })
+    const headers = { Host: '127.0.0.1:16003', Origin: 'http://127.0.0.1:16003' }
+    const login = (code: string) => requestJson('/web/session', 'POST', { code }, undefined, headers, hubPort)
+    try {
+      expect((await requestJson('/pair', 'POST', { code: '123456' })).status).toBe(401)
+      expect((await login(PAIR_CODE)).status).toBe(401)
+      const code = current.issueHubCode()
+      expect((await login(code)).status).toBe(401)
+      expect((await requestJson('/pair', 'POST', { code }, undefined, {}, undefined, hubPort)).status).toBe(200)
+    } finally {
+      await current.closeHubListener()
     }
   })
 

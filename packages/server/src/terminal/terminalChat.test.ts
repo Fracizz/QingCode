@@ -8,7 +8,7 @@ const effort = [
   '←/→ to adjust · s to use this session only · enter to save · esc to cancel',
 ].join('\r\n')
 function confirm(model: boolean) {
-  const target = model ? 'deepseek-v4-flash[1m]' : 'medium'
+  const target = model ? 'instruct-v4-flash[1m]' : 'medium'
   return [
     '▔'.repeat(80), model ? 'Switch model?' : 'Change effort level?',
     'Your next response will be slower and use more tokens',
@@ -433,7 +433,7 @@ describe('Claude 命令面板输入保护', () => {
   it.each([
     ['115 列', 'gets re-read', 'gts re-read'],
     ['46 列', 'Switch model?', 'Switch modl?'],
-    ['37 列', 'deepseek-v4-flash[1m]', 'deepseek-v4-flah[1m]'],
+    ['37 列', 'instruct-v4-flash[1m]', 'instruct-v4-flah[1m]'],
   ])('终端 %s 局部重绘省略原屏同位字符，选项和底栏完整时可取消', (_, full, redraw) => {
     const { chat, written, send } = setup('/model opus')
     chat.output(confirm(true).replace(full, redraw))

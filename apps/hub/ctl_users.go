@@ -6,7 +6,7 @@ import (
 	"sort"
 )
 
-// 只在服务所在主机管理用户，不向公网增加账户管理接口。
+// The CLI operates directly on the local Hub data directory.
 func listUsers(dir string) ([]string, error) {
 	members, err := readMembers(dir)
 	if err != nil {
@@ -20,7 +20,7 @@ func listUsers(dir string) ([]string, error) {
 	return names, nil
 }
 
-func createLoginFile(dir, host, port, user, path string) error {
+func createLoginFile(dir, host, port, user, path string, compact, v2 bool) error {
 	if path == "" || host == "" || parsePort(port) == 0 {
 		return errors.New("请指定 --host、有效端口和 --out")
 	}
@@ -32,24 +32,44 @@ func createLoginFile(dir, host, port, user, path string) error {
 	if err != nil {
 		return err
 	}
-	id.account, err = token()
+	var code string
+	if compact || v2 {
+		code, id.account, err = newShortLogin(user, hubLogin{host: host, port: port, fingerprint: id.fingerprint})
+	} else {
+		id.account, err = token()
+		code = ownerLoginURL(cfg, id)
+	}
 	if err != nil {
 		return err
 	}
+	if v2 {
+		code, err = routeFile(code)
+		if err != nil {
+			return err
+		}
+	}
 	// 先确保登录码已经落盘，再发布摘要。写盘失败不应留下无法登录的新用户。
+	if err := writeLoginFile(path, code); err != nil {
+		return err
+	}
+	if err := publishMember(dir, user, id.account); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+func writeLoginFile(path, code string) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
 	}
-	_, err = file.WriteString(ownerLoginURL(cfg, id) + "\n")
+	_, err = file.WriteString(code + "\n")
 	if err == nil {
 		err = file.Sync()
 	}
 	if closeErr := file.Close(); err == nil {
 		err = closeErr
-	}
-	if err == nil {
-		err = publishMember(dir, user, id.account)
 	}
 	if err != nil {
 		os.Remove(path)

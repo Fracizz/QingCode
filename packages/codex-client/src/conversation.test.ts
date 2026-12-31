@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
+import { OUTGOING_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
+  acceptOptimisticUser,
   addOptimisticUser,
   applyNotification,
   applyServerRequest,
@@ -11,7 +13,7 @@ import {
   clearDraftThread,
   dropOptimisticUsers,
   emptyState,
-  failActiveThreads,
+  failActiveThreads, interruptOnServerRestart,
   interruptTurnIdOf,
   linkOptimisticUserToTurn,
   loadRecentThreadHistory,
@@ -28,8 +30,8 @@ import type { ConversationState, ItemView, LoadableThread } from './conversation
 import { pendingSteerItem, steerOutcome } from './steerDelivery'
 import { subagentProgressLabel, sessionStatus, threadDisplayStatus } from './threadStatus'
 import { quietTurnDeadline, quietTurnLabel, subscribeToQuietTurn, subscribeToTurnStall, turnStall, turnStallLabel } from './turnDiagnostics'
-import { groupTurns, streamingReplyId } from './turnGroups'
-import { withoutContinuePrompts } from './turnPoints'
+import { currentTurnErrorEntryKey, groupTurns, streamingReplyId } from './turnGroups'
+import { canSendAfterInterruption } from './runningSend'
 
 type Params = Record<string, unknown>
 
@@ -49,6 +51,54 @@ function reduce(s: ConversationState, notifications: ServerNotification[]): Conv
   for (const n of notifications) s = applyNotification(s, n)
   return s
 }
+
+it('shows outgoing translation progress only on the matching pending message until the phase ends', () => {
+  const input: UserInput[] = [{ type: 'text', text: '待翻译', text_elements: [] }]
+  const initial = addOptimisticUser(emptyState(), 't1', userItemFromInput('local-id', input))
+  const update = (clientUserMessageId: string, startedAt: number | null) =>
+    note(OUTGOING_TRANSLATION_METHOD, { threadId: 't1', clientUserMessageId, startedAt })
+  expect(applyNotification(initial, update('other-id', 1000))).toBe(initial)
+  const state = applyNotification(initial, update('local-id', 1000))
+  expect(state.threads.t1).toMatchObject({ status: 'idle', items: [{ text: '待翻译', translatingSince: 1000 }] })
+  expect(applyNotification(state, update('local-id', null)).threads.t1?.items[0]).toMatchObject({ translatingSince: undefined })
+  expect(interruptOnServerRestart(state).threads.t1?.items[0]).toMatchObject({ translatingSince: undefined })
+  const failed = markOptimisticUserFailed(state, 't1', 'local-id')
+  expect(failed.threads.t1?.items[0]).toMatchObject({ sendError: 'failed', translatingSince: undefined })
+  expect(applyNotification(failed, update('local-id', 2000))).toBe(failed)
+})
+
+it('shows the translated submission on its pending bubble before the agent echo', () => {
+  const clientUserMessageId = 'local-id'
+  const original = '查看图片 [image.png]'
+  const image = { type: 'image', url: 'data:image/png;base64,cA==' } as const
+  const input: UserInput[] = [{ type: 'text', text: original, text_elements: [] }, image]
+  const translation = { text: 'Review image [image.png]', language: 'English', model: 'test' }
+  const initial = addOptimisticUser(emptyState(), 't1', userItemFromInput(clientUserMessageId, input))
+  const progress = (startedAt: number | null, result?: typeof translation) => note(OUTGOING_TRANSLATION_METHOD, {
+    threadId: 't1', clientUserMessageId, startedAt, translation: result,
+  })
+  const translating = applyNotification(initial, progress(1000))
+  const done = progress(null, translation)
+  const ready = applyNotification(translating, done)
+  expect(ready.threads.t1).toMatchObject({ status: 'idle', activeTurnId: null, items: [{
+    pending: true, text: original, images: [image.url], translation, translatingSince: undefined,
+  }] })
+  expect(applyNotification(ready, progress(1000))).toBe(ready)
+  expect(applyNotification(acceptOptimisticUser(translating, 't1', clientUserMessageId), done).threads.t1?.items[0])
+    .toMatchObject({ pending: true, accepted: true, translation })
+  const failed = markOptimisticUserFailed(ready, 't1', clientUserMessageId)
+  expect(failed.threads.t1?.items[0]).toMatchObject({ text: original, translation: undefined, sendError: 'failed' })
+  expect(applyNotification(failed, done)).toBe(failed)
+
+  const echo = note('item/completed', { threadId: 't1', turnId: 'turn', item: item('userMessage', 'native-id', {
+    clientId: clientUserMessageId, content: [{ type: 'text', text: translation.text }, image],
+    qingcodeTranslation: { original, sent: translation.text, language: translation.language, model: translation.model },
+  }) })
+  const confirmed = applyNotification(ready, echo)
+  expect(confirmed.threads.t1?.items).toMatchObject([{ id: clientUserMessageId, text: original, images: [image.url], translation }])
+  expect(confirmed.threads.t1?.items[0]).not.toHaveProperty('pending')
+  expect(applyNotification(confirmed, done)).toBe(confirmed)
+})
 
 it('回退通知按指定消息截断，较早的实时轮次也包含该消息时保留前文', () => {
   const state = loadThread(emptyState(), { id: 't1', turns: [
@@ -660,6 +710,21 @@ describe('跨端会话状态', () => {
     const merged = loadRecentThreadHistory(answered, history, null, threadOf(asking))
     expect(threadOf(merged)).toMatchObject({ activeTurnId: 'turn1', activity: 'running', pendingApprovals: [] })
     expect(sessionStatus(threadOf(merged))).toBe('running')
+  })
+
+  it('offers continuation only for the current interrupted turn after a server restart', () => {
+    const turn = { id: 'restart', status: 'inProgress', items: [] }
+    const state = applyNotification(emptyState(), note('turn/started', { threadId: 't1', turn }))
+    const stopped = interruptOnServerRestart(state)
+    const view = threadOf(stopped)
+    expect(view).toMatchObject({ activity: 'interrupted', activeTurnId: null, pendingApprovals: [] })
+    expect(currentTurnErrorEntryKey(view)).toBe('error-restart')
+    expect(canSendAfterInterruption(view)).toBe(true)
+    expect(canSendAfterInterruption(view, { sending: true })).toBe(false)
+    expect(canSendAfterInterruption(view, { error: 'paused' })).toBe(true)
+    const next = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { ...turn, id: 'next' } }))
+    expect(currentTurnErrorEntryKey(threadOf(next))).toBeUndefined()
+    expect(canSendAfterInterruption(threadOf(next))).toBe(false)
   })
 
   it('进程退出时结束正在运行的会话并清除旧审批', () => {
@@ -1297,6 +1362,21 @@ describe('conversation reducer', () => {
 const textInput = (text: string): UserInput[] => [{ type: 'text', text, text_elements: [] }]
 
 describe('乐观用户消息', () => {
+  it('keeps only the manually typed continuation visible after a history reload', () => {
+    const history = { id: 't1', status: { type: 'idle' }, turns: [
+      { id: 'original', status: 'interrupted', items: [item('userMessage', 'ask', { content: textInput('Build') })] },
+      { id: 'button', status: 'interrupted', items: [
+        item('userMessage', 'echo', { clientId: '12345678-5143-8000-8000-123456789abc', content: textInput('继续') }),
+        item('agentMessage', 'progress', { text: 'Working' }),
+      ] },
+      { id: 'typed', status: 'completed', items: [item('userMessage', 'manual', { content: textInput('继续') })] },
+    ] } as unknown as Thread
+    const { items, turns } = threadOf(loadRecentThreadHistory(emptyState(), history, null, undefined))
+    expect(groupTurns(items, turns, false).map(entry => entry.key)).toEqual([
+      'ask', 'stopped-original', 'progress', 'stopped-button', 'manual',
+    ])
+  })
+
   it('keeps a stopped opener before later turns across full and short history refreshes', () => {
     const stopped = { id: 'initial', status: 'interrupted', durationMs: 1655, items: [] }
     const resumed = { id: 'resumed', status: 'interrupted', items: [
@@ -1314,8 +1394,8 @@ describe('乐观用户消息', () => {
     const check = () => {
       const { items, turns } = threadOf(state)
       expect(items.map(({ id }) => id)).toEqual(['package', 'continue', 'progress', 'first', 'second', 'reply'])
-      expect(groupTurns(withoutContinuePrompts(items, turns), turns, true).map(({ key }) => key)).toEqual([
-        'package', 'stopped-initial', 'progress', 'stopped-resumed', 'first', 'stopped-previous', 'second', 'reply',
+      expect(groupTurns(items, turns, true).map(({ key }) => key)).toEqual([
+        'package', 'stopped-initial', 'continue', 'progress', 'stopped-resumed', 'first', 'stopped-previous', 'second', 'reply',
       ])
     }
     state = loadRecentThreadHistory(state, page(stopped, resumed, previous, active), null, threadOf(state))

@@ -634,6 +634,25 @@ button:disabled {
     border-color: var(--color-qn-outline-hover);
   }
 
+  .qn-input.qn-translation-input {
+    border: 0;
+    background: var(--color-qn-active);
+    padding: 8px 11px;
+  }
+
+  html[data-density="compact"] .qn-input.qn-translation-input {
+    padding: 6px 10px;
+  }
+
+  .qn-translation-input::placeholder {
+    color: var(--color-qn-muted);
+  }
+
+  :where(:root:not([data-qn-pointer-focus])) .qn-input.qn-translation-input:focus-visible {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: -2px;
+  }
+
   :where(:root:not([data-qn-pointer-focus])) .qn-message-edit:has(:is(textarea, .cm-content):focus-visible) {
     outline: 2px solid var(--color-qn-outline-hover);
     outline-offset: 2px;
@@ -752,6 +771,16 @@ button:disabled {
     }
 
     :where(:root:not([data-qn-pointer-focus])) :is(.qn-button-subtle, .qn-select-trigger):focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+
+    .qn-input.qn-translation-input {
+      outline: 1px solid ButtonText;
+      outline-offset: -1px;
+    }
+
+    :where(:root:not([data-qn-pointer-focus])) .qn-input.qn-translation-input:focus-visible {
       outline: 2px solid Highlight;
       outline-offset: 2px;
     }

@@ -1,6 +1,10 @@
 # T45 手机网页版
 
-Safari 与 Android 共用手机界面。每个网页地址对应一台保持在线的电脑，由桌面网关访问已有的本机及 SSH 目标。网页默认打开「连接」页，可输入配对密码，或导入手机连接信息。已有有效会话时直接显示已配对电脑及工作台导航。浏览器使用独立的设备记录，关闭网页后，正在执行的任务继续由电脑和目标服务托管。
+Safari and Android share the mobile interface. Direct browser connections use the computer's gateway and pairing settings. The shared Hub uses account sign-in. Closing the page leaves running tasks on the computer and target services.
+
+## Shared Hub entry
+
+The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. The portal reopens the last online computer or selects the first online computer by name. The desktop and mobile workspaces expose a computer menu with automatic and manual layouts. The connection page can still open the chooser directly. Pairing instructions below apply to direct connections.
 
 ## 局域网直连
 
@@ -32,15 +36,16 @@ remotePort = 7001
 
 ## 浏览器功能
 
-- 浏览器标签页和主屏幕入口使用 QingCode Next 品牌图标。
+- 浏览器标签页和主屏幕入口使用 QingCode 品牌图标。
 - 触屏浏览器把手机页面缩进桌面宽度的布局视口时，页面按实际窗口宽度恢复文字、触控区域和窄屏布局。
 - 浏览器返回键和侧滑返回先关闭当前弹层或文件预览，再返回会话列表等上一级页面。到达工作台或连接根页后，浏览器按自身历史返回。
 - 在对话输入框添加图片，沿用图片压缩设置和发送限额。可解码的 HEIF 会转为 JPEG。
 - 在项目文件列表或预览页下载原文件。确认后由浏览器接管，单个文件上限 512 MiB。
-- 在「连接 → 添加其他电脑」粘贴网页地址，或拍摄、选择桌面显示的网页二维码。已添加地址保存在当前网站的浏览器存储中。切换时打开对应网页，各台电脑分别登录。
+- 在「连接 → 添加其他电脑」粘贴网页地址，或拍摄、选择桌面显示的网页二维码。最多保存 20 台其他电脑，可修改备注、地址，长按拖动排序或移除。地址和备注仅保存在当前网站，切换时打开对应网页，各台电脑分别登录。已有常用地址时收起登录页的导入区，宽屏并排显示登录和电脑列表。
+- 在当前标签页刷新工作台或对话时，网页先向电脑验证会话，再尝试回到原页面。HTTPS 网页可在标签页内加密暂存近期对话和阅读位置，退出登录清除当前标签页的副本。网关重启会使旧副本失效。HTTP、旧网关和不支持加密存储的浏览器仅在内存保留正文，刷新后需在线重新读取。完全离线时无法重新加载网页。
 - 网页版连接新版电脑网关时，在线期间就将符合条件的已保存待发消息交给电脑代发。旧网关在切到后台或离开时尝试交接。返回前台时重新接入并补回事件。iOS 可挂起网页，下载进度和后台存续由浏览器管理。
 - 本地连接数据就绪后即可操作，聊天和文件预览资源按需加载。网关按照浏览器的 `Accept-Encoding` 提供构建时压缩的脚本和样式。
-- 「应用设置」的网页通知需要受信任的 HTTPS 和 iOS 16.4 或更新版本的主屏幕网页 App，并由用户开启。推送只为最近打开的对话发送通用审批和结束提醒。屏幕常亮仅在支持 Screen Wake Lock 的 HTTPS 页面前台生效，iOS 主屏幕网页 App 需 18.4 或更新版本。
+- 直连和 Hub（含反向代理）均可通过受信任的 HTTPS 地址在「应用设置」主动开启网页通知。iOS 需 16.4 或更新版本，并从主屏幕打开网页 App。推送只为最近打开的对话发送通用审批和结束提醒。屏幕常亮仅在支持 Screen Wake Lock 的 HTTPS 页面前台生效，iOS 主屏幕网页 App 需 18.4 或更新版本。
 
 - 在对话输入框粘贴或拖入图片，在终端对话和终端草稿中粘贴或拖入任意文件（单个上限 700 KB，图片会先压缩）。剪贴板同时带有文字时按文字粘贴。
 
@@ -48,9 +53,9 @@ remotePort = 7001
 
 浏览器打开 `/web/workbench/` 可使用桌面界面，包括对话、侧聊、文件编辑、Git、终端、运行配置、连接和设置。电脑上的 QingCode 需要保持运行，手机继续使用 `/web/`。
 
-1. 用 HTTPS 地址登录手机网页版。局域网可在「网页版外部地址」填写 `https://<电脑 IP>:38500`，首次打开时在浏览器中核对并信任电脑的自签证书。与电脑同机的浏览器可用 `http://localhost`。
-2. 在电脑的「设置 → 远程访问 → 我的设备」点该设备的「⋯」，选择「允许使用完整工作台」并确认。默认关闭，权限等同于坐在这台电脑前。
-3. 刷新网页，在「连接」页点「完整工作台」。入口只在窗口宽度不小于 1024 像素时显示。
+For Hub access, open **My devices → Web access → Desktop web app**, sign in and check the computer name at the bottom left. This grants desktop access including files and terminal commands. Remove the browser to end access for that session.
+
+For direct access, use HTTPS or localhost and sign in with the pairing password. Allow desktop web access in the device menu on the computer. Refresh the mobile connection page and select the desktop view at widths of 1024 px or more.
 
 设计要点：
 

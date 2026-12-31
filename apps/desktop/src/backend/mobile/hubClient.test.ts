@@ -48,6 +48,10 @@ it('rejects the wrong certificate before sending any HTTP bytes or credentials',
   }))
   const host = '127.0.0.1'
   await expect(new HubClient({ host, port, fingerprint: '0'.repeat(64) }).listDevices(key)).rejects.toThrow('证书指纹')
+  const bytes = Buffer.alloc(34)
+  bytes.writeUInt16BE(port)
+  const encoded = Buffer.concat([bytes, Buffer.from(host)]).toString('base64url')
+  await expect(HubClient.signIn('alice@' + encoded + ':custom password')).rejects.toThrow('证书指纹')
   expect(headers).toEqual([])
   const credentials = parseHubLoginCode(`qnhub://login?host=${host}&port=${port}&fp=${certificate.fingerprint}&key=${key}`)
   expect(credentials).toEqual({ host, port, fingerprint: certificate.fingerprint, key })
@@ -171,4 +175,15 @@ it('claims queued streams in batches and falls back to single waits on an older 
   expect(bodies).toEqual(['{"batch":true}', '{"batch":true}', '{}', '{}'])
   legacy = false
   await expect(client.waitForStreams(key, signal)).resolves.toEqual([])
+})
+
+it('decodes the same compact Hub login as Android without dropping the TLS pin', () => {
+  const account = 'alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA'
+  const password = 'AAECAwQFBgcICQoLDA0ODw'
+  const login = parseHubLoginCode(account + ':' + password)
+  expect(login).toEqual({ host: '203.0.113.24', port: 16003, fingerprint: 'ab'.repeat(32),
+    key: '9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8' })
+  expect(parseHubLoginCode(account + ':' + login.key)).toEqual(login)
+  expect(() => parseHubLoginCode(account + ':' + password + '!')).toThrow()
+  expect(() => parseHubLoginCode('alice@AAAA:' + password)).toThrow()
 })

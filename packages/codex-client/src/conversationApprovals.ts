@@ -12,6 +12,7 @@ import type {
   ServerRequest,
 } from './codex-types'
 import { t, translateMessage } from '../../protocol/src/i18n'
+import { parseQuestionTranslation } from '../../protocol/src/translation'
 import {
   asRecord, asRequestId, commandText, itemIdFrom, safeStringify, scalarText, threadIdFrom, turnIdFrom, type JsonRecord,
 } from './conversationPayload'
@@ -114,14 +115,19 @@ export function applyServerRequest(s: ConversationState, r: ServerRequest): Conv
     method,
     raw: r,
     ...(decisions ? { decisions } : {}),
-    ...(method === USER_INPUT_METHOD ? { questions: parseUserInputQuestions(params) } : {}),
+    ...(method === USER_INPUT_METHOD ? {
+      questions: parseUserInputQuestions(params),
+      questionTranslation: parseQuestionTranslation(params.qingcodeQuestionTranslation),
+    } : {}),
     ...(method === ELICITATION_METHOD ? elicitationView(params, detail) : {}),
   }
 
   return withThread(s, threadId, (thread) => {
+    const previous = thread.pendingApprovals.find(existing => existing.requestId === requestId)
+    const translated = previous?.itemId === itemId && previous?.method === method ? previous.questionTranslation : undefined
     const pendingApprovals = [
       ...thread.pendingApprovals.filter((existing) => existing.requestId !== requestId),
-      approval,
+      translated && !approval.questionTranslation ? { ...approval, questionTranslation: translated } : approval,
     ]
     // turnId 明确为 null 的请求（pi 扩展、MCP）可能发生在轮次之外，不能把会话改成运行中。
     if (params.turnId === null) return { ...thread, pendingApprovals }
