@@ -239,6 +239,12 @@ Existing members can enter their username and the original login code's `key` va
 
 Updated desktops accept only a verified Hub grant for Hub browser sessions. An old desktop-specific web password, phone pairing code or old paired browser cookie cannot start a Hub browser session. Native phone pairing is unchanged.
 
+### Optional additional member password
+
+As the Hub service user, run `hubctl users add-password alice --data /var/lib/qingcode-hub --out /private/alice.txt`. The output path must be new and writable. The command waits up to five minutes for the original member to refresh **My devices** or run `hubctl whoami` with their existing login. Only that member can complete the request. A private file holds the new compact login. Move it to a password manager and remove the delivery copy. Running the command again can collect an interrupted delivery but cannot replace an issued password.
+
+Both credentials share the same member scope and device quota. Use the original login when joining an existing native account mesh that relies on matching login proofs. The new password is an additional credential, not a reset. The original login is still valid. Disabling the user invalidates both. Recreating the same username does not recover the previous credentials. Keep the data directory private. The supplemental record includes a salt, verifier and the original credential encrypted with AES-GCM under a key derived from the supplemental credential. The portal needs the matching credential to sign grants for computers registered with either login.
+
 ## 管理接口
 
 控制连接为 TLS 上的 HTTP/1.1。客户端在发出凭据前固定 Hub 的证书指纹。POST 接受 JSON 对象。应用接口错误返回非 2xx 和 `{"error":"…"}`。

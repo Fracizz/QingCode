@@ -234,6 +234,19 @@ func (h *hub) portalLogin(w http.ResponseWriter, r *http.Request, old string) {
 		sendError(w, 401, "invalid login")
 		return
 	}
+	original, additional := key, ""
+	for _, p := range h.passwords {
+		if p.Scope == scope {
+			var valid bool
+			original, additional, valid = p.grantKeys(key)
+			if !valid {
+				h.mu.Unlock()
+				sendError(w, 401, "invalid login")
+				return
+			}
+			break
+		}
+	}
 	// Bind one browser grant per owned device to this login, without retaining the key.
 	for _, d := range h.devices {
 		if d.Scope != scope {
@@ -246,7 +259,14 @@ func (h *hub) portalLogin(w http.ResponseWriter, r *http.Request, old string) {
 			return
 		}
 		payload := fmt.Sprintf("qn-portal-v1:%s:%d:%s", d.ID, s.expires.Unix(), nonce)
-		mac := hmac.New(sha256.New, []byte(key))
+		grantKey := original
+		if d.Additional {
+			if additional == "" {
+				continue
+			}
+			grantKey = additional
+		}
+		mac := hmac.New(sha256.New, []byte(grantKey))
 		mac.Write([]byte(payload))
 		s.tickets[d.ID] = payload + ":" + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	}

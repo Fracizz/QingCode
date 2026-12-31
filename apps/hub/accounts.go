@@ -98,9 +98,11 @@ func (h *hub) reloadMembers() error {
 	if err != nil {
 		return err
 	}
+	passwords := readPasswords(h.cfg.data, users)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.users = users
+	h.passwords = passwords
 	h.sweepPortalLocked()
 	for _, d := range h.devices {
 		if d.Scope != "" && users[d.Scope] == "" {
@@ -119,5 +121,8 @@ func (h *hub) accountScope(auth [32]byte) (string, bool) {
 	scope := hex.EncodeToString(auth[:])
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if p, ok := h.passwords[scope]; ok && h.users[p.Scope] == p.User {
+		return p.Scope, true
+	}
 	return scope, h.users[scope] != ""
 }

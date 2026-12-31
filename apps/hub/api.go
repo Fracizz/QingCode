@@ -43,11 +43,12 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		sendError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	auth, ok := bearer(r)
+	credential, ok := bearer(r)
 	if !ok {
 		sendError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	auth := sha256.Sum256([]byte(credential))
 	if management {
 		scope, allowed := h.accountScope(auth)
 		if !allowed {
@@ -59,13 +60,14 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.mu.Lock()
 			account := h.users[scope]
 			h.mu.Unlock()
+			h.enrollPassword(scope, account, credential)
 			role := "member"
 			if scope == "" {
 				role = "owner"
 			}
 			sendJSON(w, map[string]any{"devices": h.listDevices(scope), "account": account, "role": role, "portal": true})
 		case "/v1/register":
-			h.handleRegister(w, r, scope)
+			h.handleRegister(w, r, scope, scope != "" && digestKey(credential) != scope)
 		case "/v1/revoke":
 			h.handleRevoke(w, r, scope)
 		}
@@ -84,16 +86,16 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func bearer(r *http.Request) ([32]byte, bool) {
+func bearer(r *http.Request) (string, bool) {
 	values := r.Header.Values("Authorization")
 	if len(values) != 1 {
-		return [32]byte{}, false
+		return "", false
 	}
 	scheme, value, ok := strings.Cut(values[0], " ")
 	if !ok || !strings.EqualFold(scheme, "Bearer") || !isToken(value) {
-		return [32]byte{}, false
+		return "", false
 	}
-	return sha256.Sum256([]byte(value)), true
+	return value, true
 }
 
 func validName(name string) bool {
@@ -101,7 +103,7 @@ func validName(name string) bool {
 		utf8.ValidString(name) && strings.IndexFunc(name, unicode.IsControl) == -1
 }
 
-func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope string) {
+func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope string, additional bool) {
 	var body struct {
 		Name        string `json:"name"`
 		Fingerprint string `json:"fingerprint"`
@@ -114,7 +116,7 @@ func (h *hub) handleRegister(w http.ResponseWriter, r *http.Request, scope strin
 		sendError(w, http.StatusBadRequest, "invalid name or fingerprint")
 		return
 	}
-	d, secret, err := h.register(scope, body.Name, body.Fingerprint)
+	d, secret, err := h.register(scope, body.Name, body.Fingerprint, additional)
 	if err != nil {
 		sendHubError(w, err)
 		return

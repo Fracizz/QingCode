@@ -292,7 +292,19 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     await vi.waitFor(async () => {
       await json(await call('hub/login', { account: 'alice', password }))
     }, { timeout: 8500, interval: 500 })
-    await Promise.all([first.hub.login(compact), second.hub.login(compact), other.hub.login(bob)])
+    await Promise.all([first.hub.login(compact), other.hub.login(bob)])
+    const extra = join(root, 'additional')
+    const issue = spawn(executable!, ['ctl', 'users', 'add-password', 'alice', '--data', dir, '--out', extra], { stdio: 'ignore' })
+    try {
+      await vi.waitFor(async () => {
+        await first.hub.devices()
+        expect(issue.exitCode).toBe(0)
+      }, { timeout: 4000, interval: 200 })
+    } finally {
+      await stop(issue)
+    }
+    const supplemental = (await readFile(extra, 'utf8')).trim()
+    await vi.waitFor(() => second.hub.login(supplemental), { timeout: 8500, interval: 500 })
     await Promise.all([first.hub.setEnabled(true), second.hub.setEnabled(true), other.hub.setEnabled(true)])
     await vi.waitFor(async () => {
       expect((await first.hub.devices()).filter(d => d.online)).toHaveLength(2)
@@ -339,7 +351,14 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     expect(await json(await call('session'))).toMatchObject({ desktopName: 'Home', workbench: 'ready' })
     await json(await call('hub/select', { id }))
     expect(await json(await call('session'))).toMatchObject({ id: session.id, workbench: 'ready' })
-    await first.revokeDevice({ id: session.id })
+    const alternate = await call('hub/login', { account: 'alice', password: supplemental.split(':')[1] })
+    await json(alternate)
+    cookie = alternate.headers['set-cookie']![0]!.split(';')[0]!
+    await json(await call('hub/select', { id: home, desktop: true }))
+    await json(await call('hub/select', { id, desktop: true }))
+    const active = await json(await call('session')) as { id: string }
+    expect(active).toMatchObject({ desktopName: 'Office', workbench: 'ready' })
+    await first.revokeDevice({ id: active.id })
     await json(await call('hub/select', { id }), 410)
     await json(await call('session'), 401)
     await json(await call('hub/logout', {}))

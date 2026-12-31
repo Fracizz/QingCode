@@ -67,6 +67,7 @@ type hub struct {
 	sessions    map[string]*portalSession
 	accountHash [32]byte
 	users       map[string]string
+	passwords   map[string]memberPassword
 
 	mu         sync.Mutex
 	devices    map[string]*deviceState
@@ -168,7 +169,7 @@ func (h *hub) listDevices(scope string) []Device {
 	return devices
 }
 
-func (h *hub) register(scope, name, fingerprint string) (Device, string, error) {
+func (h *hub) register(scope, name, fingerprint string, additional bool) (Device, string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
@@ -211,7 +212,7 @@ func (h *hub) register(scope, name, fingerprint string) (Device, string, error) 
 		return Device{}, "", err
 	}
 	digest := sha256.Sum256([]byte(secret))
-	saved := diskDevice{Scope: scope,
+	saved := diskDevice{Scope: scope, Additional: additional,
 		ID: id, Name: name, Port: port, Fingerprint: fingerprint, SecretHash: hex.EncodeToString(digest[:]),
 	}
 	d := h.addDeviceLocked(saved, digest)

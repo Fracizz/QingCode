@@ -32,6 +32,7 @@ const cliHelp = `QingCode Hub 管理工具    hubctl <命令>    或    hub ctl 
 
 服务器本地管理（使用 Hub 服务的系统用户执行）
   users list --data DIR
+  users add-password USER --data DIR --out FILE
   users create USER --data DIR --host HOST [--port 16003] --out FILE [--short]
   users disable USER --data DIR --yes
 
@@ -59,7 +60,7 @@ func runCLI(args []string, w io.Writer) error {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&c.json, "json", false, "")
 	switch c.action {
-	case "hub add", "hub use", "hub remove", "devices revoke", "users create", "users disable":
+	case "hub add", "hub use", "hub remove", "devices revoke", "users create", "users add-password", "users disable":
 		if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 			return errors.New("缺少名称或 ID，请查看 hubctl --help")
 		}
@@ -83,6 +84,9 @@ func runCLI(args []string, w io.Writer) error {
 	}
 	if c.action == "identify" {
 		flags.StringVar(&c.account, "account", "", "")
+	}
+	if c.action == "users add-password" {
+		flags.StringVar(&c.out, "out", "", "")
 	}
 	if c.action == "convert" {
 		flags.StringVar(&c.out, "out", "", "")
@@ -195,7 +199,11 @@ func (c cliOptions) users() error {
 	if !userName.MatchString(c.target) {
 		return errors.New("用户名需以小写字母开头，仅允许小写字母、数字、下划线和连字符，最长 40 位")
 	}
-	if c.action == "users create" {
+	if c.action == "users add-password" {
+		if err := addMemberPassword(c.dir, c.target, c.out); err != nil {
+			return err
+		}
+	} else if c.action == "users create" {
 		if err := createLoginFile(c.dir, c.host, c.port, c.target, c.out, c.compact); err != nil {
 			return err
 		}
