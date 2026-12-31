@@ -130,7 +130,7 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
   }, [open, logout])
 
   return (
-    <dialog ref={dialog} aria-label={title} className="m-auto w-[min(94vw,900px)] rounded-xl border border-qn-border bg-qn-bg p-3 text-sm text-qn-text backdrop:bg-qn-bg/70"
+    <dialog ref={dialog} aria-label={title} className="m-auto w-[min(94vw,900px)] rounded-xl bg-qn-bg p-3 shadow-[var(--qn-shadow-dialog)] forced-colors:border text-sm text-qn-text backdrop:bg-qn-bg/70"
       onCancel={(event) => { event.preventDefault(); done(opened.current) }}>
       <div className="flex items-center justify-between gap-3">
         <strong className="min-w-0 truncate">{title}</strong>

@@ -149,8 +149,8 @@ export function CreateProjectDialog({
         {mode === 'folder' ? (
           <section aria-labelledby={`${formId}-source`} className="space-y-2">
             <h3 id={`${formId}-source`} className="text-ui-sm font-medium text-qn-muted">{t('源文件夹')}</h3>
-            {/* 虚线框表达“待放入文件夹”的落点；选好后路径以标签展示，按钮改为更换。 */}
-            <div className="flex flex-col items-center gap-2.5 rounded-xl border border-dashed border-qn-outline bg-qn-field px-4 py-5">
+            {/* The selected path appears as a tag, and the button then offers to change it. */}
+            <div className="flex flex-col items-center gap-2.5 rounded-xl bg-qn-inset px-4 py-5">
               <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} />
               {path && (
                 <div className="flex max-w-full items-start gap-1.5 rounded-lg bg-qn-active px-2.5 py-1.5 font-mono text-ui-sm text-qn-text">

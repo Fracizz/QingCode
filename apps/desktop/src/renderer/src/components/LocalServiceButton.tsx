@@ -25,7 +25,7 @@ export function LocalServiceButton({ urls, source, size = 'full', className }: P
   const labelClass = size === 'icon' ? 'sr-only' : size === 'auto' ? '@max-[40rem]:sr-only' : undefined
   const button = (
     <button type="button" aria-label={label} data-qn-tip={label}
-      className={cn('flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md border border-qn-border px-1.5 text-ui-xs text-qn-muted hover:text-qn-text focus-visible:outline-qn-outline-hover', className)}
+      className={cn('flex h-6 max-w-44 shrink-0 items-center gap-1 rounded-md bg-qn-fg/5 px-1.5 text-ui-xs text-qn-muted hover:bg-qn-fg/10 hover:text-qn-text focus-visible:outline-qn-outline-hover', className)}
       onClick={several ? undefined : () => openBrowserPreviewLink(first.url, source)}>
       <Globe size={12} className="shrink-0" aria-hidden />
       <span className={cn('truncate', labelClass)}>{first.label}</span>

@@ -670,7 +670,7 @@ function TrafficSummary() {
   }
   const rows = [...result.rows].sort((a, b) => b.down + b.up - a.down - a.up)
   return (
-    <details className="group mb-3 rounded-xl border border-qn-border px-3 py-2 text-sm">
+    <details className="group mb-3 rounded-xl bg-qn-control-soft px-3 py-2 text-sm">
       <summary className="flex min-h-11 list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
         <ChevronRight size={16} aria-hidden className="group-open:rotate-90" />
         {t('本机流量')} · {formatBytes(rows.reduce((n, row) => n + row.up + row.down, 0))}</summary>

@@ -43,7 +43,7 @@ function Thumbnail({ targetId, item }: { targetId: string; item: TerminalAttachm
     return () => { active = false }
   }, [targetId, item.path, item.image])
   return (
-    <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md border border-qn-border bg-qn-bg text-qn-muted">
+    <span className="grid size-12 shrink-0 place-items-center overflow-hidden rounded-md bg-qn-inset text-qn-muted">
       {src
         ? <img src={src} alt="" className="size-full object-cover" draggable={false} onError={() => setSrc(null)} />
         : item.image ? <ImageIcon size={16} /> : <FileText size={16} />}

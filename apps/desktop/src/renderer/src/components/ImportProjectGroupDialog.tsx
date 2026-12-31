@@ -109,7 +109,7 @@ export function ImportProjectGroupDialog({
         )}
         <p className="text-ui-sm leading-5 text-qn-muted">{regroup ? t('勾选的仓库会加入项目组，已在组内的仓库保持不变。') : modeHint}</p>
         {usesRepos && (
-          <div className="qn-scroll max-h-56 space-y-1.5 overflow-y-auto rounded-md border border-qn-border px-3 py-2" role="group" aria-label={t('要添加的仓库')}>
+          <div className="qn-scroll max-h-56 space-y-1.5 overflow-y-auto rounded-lg bg-qn-inset px-3 py-2" role="group" aria-label={t('要添加的仓库')}>
             {scan.repos.map((repo) => {
               const project = outsideProject(repo.path)
               const group = project?.groupId ? projects.find(({ id }) => id === project.groupId) : undefined

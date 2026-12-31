@@ -81,7 +81,7 @@ export function PreviewNotes({
             }
             const capture = canAttachScreenshot ? note.selection.screenshot : undefined
             return (
-              <li key={note.id} data-note-id={note.id} data-active="" className="grid gap-1.5 rounded-lg border border-qn-border px-2 py-1.5">
+              <li key={note.id} data-note-id={note.id} data-active="" className="grid gap-1.5 rounded-lg bg-qn-fg/5 px-2 py-1.5">
                 <div className="flex min-w-0 items-center gap-2">
                   {/* 编号与网页里的标记一致，方便对照位置。 */}
                   <span className={badgeClass}>{index + 1}</span>

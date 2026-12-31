@@ -145,7 +145,7 @@ export function TerminalComposer({ draftKey, seed, onClose, onFill, canFillMulti
       role="dialog"
       aria-label={t('编辑长文本')}
       data-terminal-input
-      className={cn('qn-surface-float absolute z-20 flex min-h-40 min-w-72 flex-col overflow-hidden rounded-lg border border-qn-border-strong bg-qn-float shadow-lg',
+      className={cn('qn-surface-float absolute z-20 flex min-h-40 min-w-72 flex-col overflow-hidden',
         dragging && 'outline-2 outline-qn-brand')}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height, resize: 'both' }}
       onKeyDown={(event) => {

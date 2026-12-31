@@ -661,7 +661,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
           {activeChip && renderTab(activeChip)}
           {stripUnits.map((unit) => unit.group ? (
             <div key={unit.group.ids.join('|')} role="group" aria-label={t('分屏组')}
-              className="flex shrink-0 items-center gap-0.5 rounded-md border border-qn-border px-0.5">
+              className="flex shrink-0 items-center gap-0.5 rounded-md bg-qn-fg/5 px-0.5">
               {unit.group.direction === 'row'
                 ? <Columns2 size={12} className="mx-0.5 shrink-0 text-qn-muted" aria-hidden />
                 : <Rows2 size={12} className="mx-0.5 shrink-0 text-qn-muted" aria-hidden />}

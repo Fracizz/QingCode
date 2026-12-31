@@ -86,7 +86,7 @@ export function AccountCard(props: Props) {
   const method = reading?.method ?? (status === 'apiKey' ? 'API key' : fallback?.type)
   const action = 'qn-button-subtle inline-flex items-center gap-1.5'
   return (
-    <section className="space-y-2 rounded-xl border border-qn-border bg-qn-field px-3 py-2 text-sm text-qn-text" aria-label={t('账户')}>
+    <section className="space-y-2 rounded-xl bg-qn-inset px-3 py-2 text-sm text-qn-text" aria-label={t('账户')}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">{t('账户')}</h3>
         <span role="status" className="ml-auto min-w-0 text-right text-qn-muted">
@@ -102,7 +102,7 @@ export function AccountCard(props: Props) {
         setCheck((value) => value + 1)
       }}>
         <input aria-label={t('提供方 ID')} placeholder={t('提供方 ID')} autoCapitalize="none" autoComplete="off"
-          className="min-w-0 flex-1 rounded-lg border border-qn-outline bg-qn-field px-2" spellCheck={false}
+          className="qn-input min-w-0 flex-1" spellCheck={false}
           value={draft} onChange={(event) => setDraft(event.target.value)} />
         <button className={action} disabled={loading || !/^[a-z\d][a-z\d._-]{0,127}$/i.test(draft.trim())}>{t('检测认证')}</button>
       </form>}

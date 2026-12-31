@@ -90,9 +90,9 @@ export function ProjectExtraDirsDialog({ project, targetName, onClose, restoreFo
           )}
           {error && <ErrorNote message={error} />}
           {dirs.length === 0 ? (
-            <EmptyState className="rounded-lg border border-dashed border-qn-border">{t('还没有附加目录')}</EmptyState>
+            <EmptyState className="rounded-lg bg-qn-inset">{t('还没有附加目录')}</EmptyState>
           ) : (
-            <ul className="divide-y divide-qn-border rounded-lg border border-qn-border">
+            <ul className="divide-y divide-qn-border rounded-lg bg-qn-inset">
               {dirs.map((dir) => (
                 <li key={dir} className="flex min-h-9 items-center gap-2 py-1 pr-1 pl-3">
                   <FolderTree size={14} className="shrink-0 text-qn-muted" />

@@ -45,6 +45,21 @@ const rules: Rule[] = [
     good: ['cursor-default', 'cursor: ew-resize;', '.xterm.xterm-cursor-pointer'],
   },
   {
+    name: '卡片、浮层和按钮不画外框',
+    source: 'docs/design/ui-shell.md 边界与分层',
+    roots: [desktopUi, mobileUi],
+    files: /\.tsx$/,
+    pattern: /(?<![\w:-])border (?:border-dashed )?border-qn-/,
+    bad: ['rounded-xl border border-qn-border', 'border border-dashed border-qn-outline'],
+    good: ['border-b border-qn-border', 'divide-y divide-qn-border', 'border-2 border-dashed border-qn-brand', 'forced-colors:border'],
+    allow: {
+      [`${desktopUi}/components/ui.tsx`]: '复选框靠外框识别',
+      [`${desktopUi}/components/shell/Sidebar.tsx`]: '搜索框是输入控件',
+      [`${desktopUi}/features/handoff/HandoffDialog.tsx`]: '单选圆点靠外框识别',
+      [`${mobileUi}/components/MessageMarkdown.tsx`]: '表格线用于区分单元格',
+    },
+  },
+  {
     name: '电脑版不用原生表单浮层控件',
     source: 'docs/design/ui-shell.md §7',
     roots: [desktopUi],
