@@ -154,7 +154,7 @@ def main():
     if args.base_version and not re.fullmatch(BASE_VERSION, args.base_version):
         parser.error("--base-version 必须为 X.Y.Z")
     if args.target == "all" and not args.remote_only and not shutil.which("go"):
-        parser.error("编译 Hub 部署包需要在本机安装 Go 1.22 或更新版本")
+        parser.error("编译 Hub 部署包需要在本机安装 Go 1.24 或更新版本")
 
     transfer = f"qn-package-{uuid4().hex[:12]}"
     try:

@@ -67,6 +67,7 @@ type hub struct {
 	fingerprint   string
 	sessions      map[string]*portalSession
 	adminSessions map[string]time.Time
+	adminAuthMu   sync.Mutex // Serialize password verification and session issuance with password changes.
 	membersMu     sync.Mutex // Serialize account file changes with the periodic reload.
 	accountHash   [32]byte
 	users         map[string]string

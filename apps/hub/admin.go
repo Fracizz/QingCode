@@ -63,6 +63,8 @@ func (h *hub) admin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch path {
+	case "/admin/api/password":
+		h.changeAdminPassword(w, r, id)
 	case "/admin/api/logout":
 		sendJSON(w, true)
 	case "/admin/api/overview":
@@ -72,7 +74,7 @@ func (h *hub) admin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		sendJSON(w, data)
-	case "/admin/api/users/create", "/admin/api/users/update", "/admin/api/users/delete":
+	case "/admin/api/users/create", "/admin/api/users/update", "/admin/api/users/delete", "/admin/api/users/password":
 		h.adminUser(w, r, strings.TrimPrefix(path, "/admin/api/users/"))
 	case "/admin/api/devices/revoke":
 		h.handleRevoke(w, r, "")
@@ -101,13 +103,9 @@ func (h *hub) adminLogin(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	l, err := parseLogin(strings.TrimSpace(in.Code))
-	if err != nil || !strings.EqualFold(l.host, h.cfg.host) || l.port != strconv.Itoa(h.controlPort()) || l.fingerprint != h.fingerprint {
-		sendError(w, 401, "invalid login")
-		return
-	}
-	scope, ok := h.accountScope(sha256.Sum256([]byte(l.key)))
-	if !ok || scope != "" {
+	h.adminAuthMu.Lock()
+	defer h.adminAuthMu.Unlock()
+	if !h.validAdminCredential(in.Code) {
 		sendError(w, 401, "invalid login")
 		return
 	}
@@ -120,6 +118,15 @@ func (h *hub) adminLogin(w http.ResponseWriter, r *http.Request) {
 	h.adminSessions[id] = time.Now().Add(12 * time.Hour)
 	h.mu.Unlock()
 	sendJSON(w, map[string]string{"session": id})
+}
+
+func (h *hub) validOwnerCode(code string) bool {
+	l, err := parseLogin(strings.TrimSpace(code))
+	if err != nil || !strings.EqualFold(l.host, h.cfg.host) || l.port != strconv.Itoa(h.controlPort()) || l.fingerprint != h.fingerprint {
+		return false
+	}
+	scope, ok := h.accountScope(sha256.Sum256([]byte(l.key)))
+	return ok && scope == ""
 }
 
 func (h *hub) renameDevice(id, name string) error {
@@ -183,7 +190,7 @@ func (h *hub) adminOverview() (map[string]any, error) {
 		}
 		members = append(members, m)
 	}
-	return map[string]any{"users": members, "devices": devices, "totalBytes": total}, nil
+	return map[string]any{"users": members, "devices": devices, "totalBytes": total, "suffix": h.accountSuffix()}, nil
 }
 
 var errMemberChanged = errors.New("member changed")
@@ -199,7 +206,13 @@ func (h *hub) adminUser(w http.ResponseWriter, r *http.Request, action string) {
 		sendError(w, 400, "invalid member")
 		return
 	}
-	code, err := h.changeMember(action, in)
+	var code string
+	var err error
+	if action == "password" {
+		code, err = h.resetMemberPassword(in.User, in.Version)
+	} else {
+		code, err = h.changeMember(action, in)
+	}
 	switch {
 	case errors.Is(err, os.ErrExist):
 		sendError(w, 409, "duplicate user")
@@ -208,7 +221,11 @@ func (h *hub) adminUser(w http.ResponseWriter, r *http.Request, action string) {
 	case err != nil:
 		sendHubError(w, err)
 	default:
-		sendJSON(w, map[string]string{"code": code})
+		if code != "" {
+			sendJSON(w, h.memberCredentials(in.User, code))
+		} else {
+			sendJSON(w, map[string]string{"code": ""})
+		}
 	}
 }
 

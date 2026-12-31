@@ -2,7 +2,7 @@ const el = id => document.getElementById(id)
 const modal = el('modal')
 const pageSize = 10
 const columns = {
-  users: ['登录名', '显示名', '设备数', '在线设备', '备注', '操作'],
+  users: ['账号', '显示名', '设备数', '在线设备', '备注', '操作'],
   devices: ['设备名称', '所属账号', '状态', '最近在线', '中继流量', '操作'],
 }
 let session = ''
@@ -52,8 +52,9 @@ async function api(path, body = {}) {
   })
   if (response.status === 401) {
     signedOut()
-    throw new Error(path === 'login' ? '请输入当前 Hub 的管理员登录码。' : '登录已过期，请重新登录。')
+    throw new Error(path === 'login' ? '管理员密码或登录码不正确。' : '登录已过期，请重新登录。')
   }
+  if (response.status === 403) throw new Error('当前密码或管理员登录码不正确。')
   if (response.status === 409) throw new Error(path === 'users/create' ? '登录名已存在。' : '账号已变更，请刷新列表。')
   if (response.status === 404) throw new Error('设备已移除，请刷新列表。')
   if (response.status === 429) throw new Error('操作频繁，请稍后重试。')
@@ -114,9 +115,13 @@ async function refresh() {
   render()
 }
 
+function account(user) {
+  return user ? user + data.suffix : '管理员'
+}
+
 function userCells(m) {
   return [
-    node('b', m.user), m.displayName || '—', m.total, m.online, m.note || '—',
+    node('b', account(m.user)), m.displayName || '—', m.total, m.online, m.note || '—',
     [action('编辑', () => editUser(m)), action('设备', () => switchView('devices', m.user)),
       action('删除', () => remove(m), true)],
   ]
@@ -124,7 +129,7 @@ function userCells(m) {
 
 function deviceCells(d) {
   return [
-    node('b', d.name), d.user || '管理员', node('span', d.online ? '在线' : '离线', d.online ? 'badge online' : 'badge'),
+    node('b', d.name), account(d.user), node('span', d.online ? '在线' : '离线', d.online ? 'badge online' : 'badge'),
     updatedAt(d.lastSeenAt), traffic(d.bytes),
     [action('详情', () => details(d)), action('重命名', () => rename(d)), action('撤销', () => remove(d), true)],
   ]
@@ -135,7 +140,7 @@ function render() {
   const items = data[view].filter(item => {
     if (owner && item.user !== owner) return false
     if (status !== 'all' && Boolean(item.online) !== (status === 'online')) return false
-    const fields = users ? [item.user, item.displayName, item.note] : [item.name, item.user || '管理员', item.id]
+    const fields = users ? [account(item.user), item.displayName, item.note] : [item.name, account(item.user), item.id]
     return fields.some(value => value.toLowerCase().includes(query))
   })
   const pages = Math.max(1, Math.ceil(items.length / pageSize))
@@ -144,7 +149,7 @@ function render() {
   el('prev').disabled = page === 1
   el('next').disabled = page === pages
   el('count').textContent = '共 ' + items.length + ' 条'
-  el('listTitle').textContent = users ? '普通用户' : owner ? owner + ' 的设备' : '全部设备'
+  el('listTitle').textContent = users ? '普通用户' : owner ? account(owner) + ' 的设备' : '全部设备'
   el('empty').textContent = items.length ? '' : query || status !== 'all' ? '没有匹配的记录' :
     users ? '暂无普通用户，点击「新增用户」创建账号。' : '暂无注册设备'
   for (const button of el('filters').children) button.setAttribute('aria-pressed', button.dataset.status === status)
@@ -172,7 +177,7 @@ function switchView(next, user = '') {
   el('add').hidden = view !== 'users'
   el('filters').hidden = view === 'users'
   for (const id of Object.keys(columns)) el(id).setAttribute('aria-pressed', id === view)
-  el('keyword').placeholder = view === 'users' ? '登录名、显示名或备注' : '设备名称、所属账号或设备 ID'
+  el('keyword').placeholder = view === 'users' ? '账号、显示名或备注' : '设备名称、所属账号或设备 ID'
   el('columns').replaceChildren(...columns[view].map(name => node('th', name)))
   render()
 }
@@ -205,35 +210,19 @@ function field(label, value, limit, required = false) {
 }
 
 function editUser(m) {
-  const user = field('登录名', m?.user || '', 40, true)
+  const user = field(m ? '账号' : '用户名', m ? account(m.user) : '', m ? 512 : 40, true)
   user.lastChild.readOnly = Boolean(m)
   const display = field('显示名', m?.displayName || '', 60)
   const note = field('备注', m?.note || '', 200)
-  const tip = m ? '登录名与密码关联，无法修改。' : '小写字母开头，可含数字、下划线和短横线，最长 40 位。'
+  const tip = m ? '账号固定，编辑资料不会变更密码。' : '小写字母开头，可含数字、下划线和短横线，最长 40 位。自动添加后缀 ' + data.suffix
   dialog(m ? '编辑用户' : '新增用户', [user, node('small', tip), display, note], m ? '保存' : '创建', async () => {
-    const name = user.lastChild.value.trim()
+    const name = m?.user || user.lastChild.value.trim()
     if (!/^[a-z][a-z0-9_-]{0,39}$/.test(name)) throw new Error('请按提示填写登录名。')
     const { code } = await api(m ? 'users/update' : 'users/create', {
       user: name, version: m?.version, displayName: display.lastChild.value, note: note.lastChild.value,
     })
     if (m) return saved('用户资料已更新')
-    const login = node('textarea', code)
-    login.readOnly = true
-    login.setAttribute('aria-label', '完整登录码')
-    login.rows = 4
-    const copy = action('复制登录码', async () => {
-      try {
-        await navigator.clipboard.writeText(code)
-        copy.textContent = '已复制'
-      } catch {
-        login.select()
-        copy.textContent = '已选中，请手动复制'
-      }
-    })
-    const credentials = document.createElement('dl')
-    credentials.append(node('dt', '登录名'), node('dd', name), node('dt', '密码'), node('dd', code.split(':')[1]))
-    dialog('已创建 ' + name, [credentials, node('p', '登录信息仅显示一次，请妥善保存。未预设 Hub 的客户端可使用下方完整登录码。'), login, copy], '我已保存')
-    el('submit').focus()
+    showCredentials(name, code, '已创建用户')
     await refresh()
     switchView('users')
     page = Math.floor(data.users.findIndex(item => item.user === name) / pageSize) + 1
@@ -241,10 +230,56 @@ function editUser(m) {
   })
 }
 
+function showCredentials(name, code, title) {
+  const password = code.split(':')[1]
+  const pair = account(name) + '\n' + password
+  const login = node('textarea', pair)
+  login.readOnly = true
+  login.setAttribute('aria-label', '账号和密码')
+  login.rows = 3
+  const copy = action('复制账号和密码', async () => {
+    try {
+      await navigator.clipboard.writeText(pair)
+      copy.textContent = '已复制'
+    } catch {
+      login.select()
+      copy.textContent = '已选中，请手动复制'
+    }
+  })
+  const more = document.createElement('details')
+  const full = node('textarea', code)
+  full.readOnly = true
+  full.rows = 4
+  full.setAttribute('aria-label', '完整登录码')
+  more.append(node('summary', '兼容旧客户端的完整登录码'), full)
+  dialog(title, [node('p', '第一行是账号，第二行是密码。密码只显示一次，请妥善保存。'), login, copy, more], '我已保存')
+  el('submit').focus()
+}
+
+function changeOwnerPassword() {
+  const current = field('当前密码或管理员登录码', '', 2048, true)
+  const next = field('新密码', '', 256, true)
+  const confirm = field('确认新密码', '', 256, true)
+  for (const label of [current, next, confirm]) {
+    label.lastChild.type = 'password'
+    label.lastChild.autocomplete = label === current ? 'current-password' : 'new-password'
+  }
+  dialog('修改管理员密码', [current, next, confirm,
+    node('p', '首次设置请用管理员登录码验证。保存后所有后台会话退出，管理员登录码仍可用于恢复。')], '保存并退出', async () => {
+    const password = next.lastChild.value
+    if (!password.trim() || password.trim().startsWith('qnhub://')) throw new Error('请输入有效的新密码。')
+    if (password === current.lastChild.value) throw new Error('新密码与当前密码相同。')
+    if (password !== confirm.lastChild.value) throw new Error('两次输入的新密码不一致。')
+    await api('password', { current: current.lastChild.value, password })
+    signedOut()
+    el('loginError').textContent = '管理员密码已更新，请重新登录。'
+  })
+}
+
 function details(d) {
   const list = document.createElement('dl')
   for (const [label, value] of [
-    ['设备名称', d.name], ['所属账号', d.user || '管理员'], ['设备 ID', d.id],
+    ['设备名称', d.name], ['所属账号', account(d.user)], ['设备 ID', d.id],
     ['中继地址', d.host + ':' + d.port], ['最近在线', updatedAt(d.lastSeenAt)], ['中继流量', traffic(d.bytes)],
   ]) list.append(node('dt', label), node('dd', value))
   dialog('设备详情', [list], '关闭')
@@ -264,7 +299,7 @@ function remove(item) {
   const description = device
     ? '将断开设备的中继连接。持有有效登录码的用户可以重新登记。'
     : '将注销该用户的登录码和网页会话，并撤销全部设备（当前 ' + item.total + ' 台）。同名重建无法恢复授权。'
-  const target = device ? item.name + ' · ' + (item.user || '管理员') + ' · ' + item.id : item.user
+  const target = device ? item.name + ' · ' + (account(item.user)) + ' · ' + item.id : account(item.user)
   dialog(title, [node('strong', target), node('p', description)], '确认' + title, async () => {
     if (device) await api('devices/revoke', { id: item.id })
     else await api('users/delete', { user: item.user, version: item.version })
@@ -281,7 +316,7 @@ async function saved(message) {
 el('login').onsubmit = event => {
   event.preventDefault()
   run(async () => {
-    const code = el('code').value.trim()
+    const code = el('code').value
     el('code').value = ''
     session = (await api('login', { code })).session
     await refresh()
@@ -296,6 +331,7 @@ el('logout').onclick = () => run(async () => {
 el('refresh').onclick = () => run(refresh)
 el('users').onclick = () => switchView('users')
 el('devices').onclick = () => switchView('devices')
+el('ownerPassword').onclick = changeOwnerPassword
 el('add').onclick = () => editUser()
 el('cancel').onclick = () => modal.close()
 modal.oncancel = event => { if (busy) event.preventDefault() }

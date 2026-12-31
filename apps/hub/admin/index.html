@@ -86,8 +86,8 @@ SOFTWARE.
     <form id="login">
       <h2>管理员登录</h2>
       <p class="host"><svg><use href="#server"/></svg><span></span></p>
-      <label for="code">管理员登录码</label>
-      <input id="code" type="password" autocomplete="off" required placeholder="粘贴此 Hub 的 qnhub:// 登录码" autofocus>
+      <label for="code">管理员密码或登录码</label>
+      <input id="code" type="password" autocomplete="off" required placeholder="首次登录请粘贴管理员登录码" autofocus>
       <p id="loginError" role="alert"></p>
       <button class="primary">登录管理后台<svg><use href="#arrow"/></svg></button>
       <a href="/web/">前往用户门户</a>
@@ -101,6 +101,7 @@ SOFTWARE.
         <button id="devices"><svg><use href="#monitor"/></svg>设备管理</button>
       </nav>
       <span class="role"><svg><use href="#shield"/></svg>管理员</span>
+      <button id="ownerPassword">修改密码</button>
       <button id="logout"><svg><use href="#exit"/></svg>退出</button>
     </header>
     <main id="dashboard">

@@ -58,7 +58,7 @@ async function refresh() {
   byId('login').hidden = true
   byId('chooser').hidden = false
   byId('admin').hidden = data.account !== ''
-  byId('identity').textContent = (data.account || '管理员') + ' · ' + data.devices.length + ' 台电脑'
+  byId('identity').textContent = (data.account ? data.account + data.suffix : '管理员') + ' · ' + data.devices.length + ' 台电脑'
   const list = byId('devices')
   list.replaceChildren()
   if (!data.devices.length) list.textContent = '暂无电脑，请在电脑端登录同一账号并开启共享。'

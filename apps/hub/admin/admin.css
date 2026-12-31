@@ -147,7 +147,7 @@ section, dialog { background: var(--bg); border: 1px solid var(--line); border-r
 table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed }
 th, td { padding: 6px 12px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; height: 44px }
 th { color: var(--muted); background: var(--canvas); font-weight: 550 }
-th:last-child { width: 190px }
+th:last-child { width: 232px }
 th:nth-child(3) { width: 12% }
 th:last-child, td:last-child { text-align: right }
 td .link + .link { margin-left: 16px }
@@ -185,7 +185,8 @@ dt { color: var(--muted) }
   header { flex-wrap: wrap; padding-top: 8px }
   nav { order: 3; width: 100% }
   nav button { flex: 1; height: 40px }
-  #logout, #refresh { margin-left: auto }
+  #ownerPassword, #refresh { margin-left: auto }
+  #ownerPassword, #logout { padding-inline: 5px }
   section, .summary { padding: 12px }
   .metrics { grid-template-columns: 1fr 1.2fr; gap: 14px 4px; margin-top: 16px }
   .metrics div { font-size: 12px; padding: 0 }
@@ -205,6 +206,8 @@ dt { color: var(--muted) }
   td:last-child::before { display: none }
 }
 @media (max-width: 400px) {
+  header .brand { font-size: 16px; gap: 5px }
+  header .brand img { width: 24px }
   .metrics svg { display: none }
   .metrics div { grid-template-columns: 1fr }
   #filters { margin-left: 0 }

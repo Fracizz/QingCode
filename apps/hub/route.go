@@ -79,3 +79,12 @@ func readMemberPair(value string) (string, error) {
 	}
 	return account + ":" + password, nil
 }
+
+// IPv4 Hubs use a portable short route. Domains and IPv6 keep the pinned endpoint.
+func (h *hub) accountSuffix() string {
+	l := hubLogin{host: h.cfg.host, port: strconv.Itoa(h.controlPort()), fingerprint: h.fingerprint}
+	if suffix := routeSuffix(l); suffix != "" {
+		return "@" + suffix
+	}
+	return shortAccount("", l)
+}

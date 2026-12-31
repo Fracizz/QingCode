@@ -133,6 +133,9 @@ func (h *hub) portal(w http.ResponseWriter, r *http.Request) {
 		}
 		h.portalLogin(w, r, sid)
 		return
+	case "/web/hub/password":
+		h.changeMemberPassword(w, r, sid, s)
+		return
 	case "/web/hub/logout":
 		if r.Method != "POST" {
 			sendError(w, 405, "POST required")
@@ -158,7 +161,7 @@ func (h *hub) portal(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		h.mu.Unlock()
-		sendJSON(w, map[string]any{"account": name, "devices": devices})
+		sendJSON(w, map[string]any{"account": name, "devices": devices, "suffix": h.accountSuffix()})
 		return
 	case "/web/hub/select":
 		if s == nil {
