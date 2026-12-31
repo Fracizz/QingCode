@@ -122,7 +122,7 @@ export const useMobile = create<MobileState>((set, get) => {
       await run(t('更新设备权限'), t('更新设备权限失败'), async () => {
         await call('mobile.setDeviceWorkbench', { id, enabled })
         await refreshDevices()
-        showNotice(enabled ? t('已允许使用完整工作台') : t('已收回完整工作台权限'))
+        showNotice(enabled ? t('已允许使用电脑网页版') : t('已收回电脑网页版权限'))
       })
     },
 

@@ -94,7 +94,7 @@ nav{margin:18px 0}nav button{flex:1}.row{border-top:1px solid var(--color-qn-bor
 <h1>登录 Hub</h1>
 <p>登录后选择要连接的电脑。</p>
 <label for="account">账号</label>
-<input id="account" type="text" placeholder="用户名、短账号或完整登录码" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048" required>
+<input id="account" type="text" placeholder="Hub 用户名或登录码" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="2048" required>
 <div id="passwordRow">
 <label for="password">密码</label>
 <input id="password" type="password" placeholder="Hub 密码" autocomplete="current-password" maxlength="43" required>
@@ -107,7 +107,6 @@ nav{margin:18px 0}nav button{flex:1}.row{border-top:1px solid var(--color-qn-bor
 <p id="identity"></p>
 <nav><button id="mobile">手机网页版</button><button id="desktop">电脑网页版</button></nav>
 <div id="devices"></div>
-<p id="note" hidden>首次打开完整工作台，请在电脑的「我的设备 → 浏览器设备」中允许使用完整工作台。</p>
 <footer><button id="refresh">刷新</button><button id="logout">退出并切换账号</button></footer>
 </div>
 <p id="message" role="status">正在读取登录状态…</p>

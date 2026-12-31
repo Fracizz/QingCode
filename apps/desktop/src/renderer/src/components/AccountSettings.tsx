@@ -29,7 +29,7 @@ const PAIRING_LIFETIME_MS = 5 * 60 * 1000
 const SHARE_POLL_MS = 500
 const SHARE_POLLS = 30
 
-type Panel = 'phone' | 'computer' | 'browser'
+type Panel = 'phone' | 'computer'
 type Phone = { id: string; name: string; online: boolean; client?: AccountClient; paired?: MobileDevice }
 
 const PLATFORM_NAMES: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
@@ -156,10 +156,10 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
 
   useEffect(() => {
     // 配对码用过即失效，出现新手机后收起二维码并告知结果。
-    if (!pairing || devices.every((device) => knownPhones.includes(device.id))) return
+    if (!pairing || devices.every((device) => device.browser || knownPhones.includes(device.id))) return
     setPairing(null)
-    if (panel !== 'browser') setPairNotice('paired')
-  }, [pairing, devices, knownPhones, panel])
+    setPairNotice('paired')
+  }, [pairing, devices, knownPhones])
 
   async function perform(action: () => Promise<void>) {
     if (busy) return
@@ -276,8 +276,8 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
     })
   }
 
-  function generatePairing(target: 'phone' | 'browser' = 'phone') {
-    setPanel(target)
+  function generatePairing() {
+    setPanel('phone')
     void perform(async () => {
       // 先取最新名单作基准，避免把早已配对的手机当成刚连上的。
       const paired = await call('mobile.devices')
@@ -294,7 +294,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
       const info = await call('mobile.hubPairingInfo')
       setKnownPhones(paired.map((phone) => phone.id))
       useMobile.setState({ devices: paired })
-      if (target === 'phone' && !paired.length) setGuiding(true)
+      if (!paired.some((device) => !device.browser)) setGuiding(true)
       setPairNotice(null)
       setPairing(info)
     })
@@ -356,7 +356,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const showGuide = !joined || ready ? hub.status !== null && status !== null && (guiding || phones.length === 0) : false
   const guideSteps = [
     { text: t('在这台电脑上粘贴登录码，登录 Hub。'), done: !!endpoint },
-    { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing && panel !== 'browser' },
+    { text: t('点「添加手机」，显示配对二维码。'), done: !!pairing },
     { text: t('在手机上打开 QingCode，点「扫码连接」，5 分钟内对准二维码。手机无需登录 Hub。'), done: false },
   ]
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
@@ -383,12 +383,10 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const browsers = phones.filter((phone) => phone.paired?.browser)
   const renderPhone = ({ id, name, online, client, paired }: Phone) => {
     const removable = client && ready
+    const hubBrowser = paired?.portal || (paired?.browser && paired.lastIp === 'hub')
     return (
       <DeviceRow key={id} icon={paired?.browser ? MonitorSmartphone : PhoneIcon} name={name}
-        badge={<>
-          <Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>
-          {paired?.workbench && <Badge tone="warn">{t('完整工作台')}</Badge>}
-        </>}
+        badge={<Badge tone={online ? 'ok' : 'muted'}>{online ? t('在线') : t('离线')}</Badge>}
         detail={<>
           {paired ? t('最近在线 {seen} · {source}', { seen: formatDeviceTime(paired.lastSeenAt), source: deviceSource(paired.lastIp) })
             : t('加入于 {time}', { time: new Date(client!.addedAt).toLocaleDateString() })}
@@ -397,11 +395,11 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
         editor={client && renameEditor(client)}
         menu={(removable || paired) && <>
           {removable && renameItem(client)}
-          {paired && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
+          {paired && !hubBrowser && <MenuItem icon={<MonitorSmartphone size={14} />} disabled={busy} onSelect={() => {
             if (paired.workbench) changePhone(() => useMobile.getState().setWorkbench(paired.id, false))
             else setConfirming({ id, action: 'workbench' })
-          }}>{paired.workbench ? t('收回完整工作台') : t('允许使用完整工作台')}</MenuItem>}
-          <MenuSeparator />
+          }}>{paired.workbench ? t('收回电脑网页版') : t('允许使用电脑网页版')}</MenuItem>}
+          {(removable || !hubBrowser) && <MenuSeparator />}
           {removeItem(id, client && !ready ? t('解除配对') : t('移除'))}
         </>}
         confirm={isConfirming(id, 'workbench') && paired ? <ConfirmBar busy={busy} label={t('确认允许')} onCancel={cancelConfirm}
@@ -450,10 +448,9 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
               setPanel(null)
             })} />}
 
-          {hub.status && <HubWebSettings key={hub.status.deviceId} status={hub.status} busy={busy}
+          {hub.status && <HubWebSettings key={hub.status.deviceId} status={hub.status}
             device={hub.devices.find((device) => device.id === hub.status?.deviceId)}
-            onPair={() => generatePairing('browser')} count={browsers.length} online={browsers.filter((browser) => browser.online).length}
-            pairing={panel === 'browser' && pairing && <PhonePairing browser pairing={pairing} busy={busy} onRegenerate={() => generatePairing('browser')} />}>
+            count={browsers.length} online={browsers.filter((browser) => browser.online).length}>
             {browsers.map(renderPhone)}
           </HubWebSettings>}
 

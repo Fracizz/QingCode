@@ -7,15 +7,15 @@ export function WorkbenchEntry({ access }: { access: Connection['workbench'] }) 
   if (!access) return null
   if (access !== 'ready') return <p className="mt-4 hidden text-xs text-qn-muted lg:block">
     {access === 'insecure'
-      ? t('当前地址没有加密。请改用 HTTPS 地址打开本页，再进入完整工作台。')
-      : t('要在这里使用桌面界面，请在电脑上打开「设置 → 远程访问 → 我的设备」，允许这台设备使用完整工作台，然后刷新本页。')}
+      ? t('当前地址没有加密。请改用 HTTPS 地址打开本页，再进入电脑网页版。')
+      : t('要在这里使用桌面界面，请在电脑上打开「设置 → 远程访问 → 我的设备」，允许这台设备使用电脑网页版，然后刷新本页。')}
   </p>
   return (
     <div className="qn-list-group qn-connection-actions hidden lg:block">
       <button type="button" className="qn-row-trigger" onClick={() => window.location.assign('/web/workbench/')}>
         <span className="qn-connection-icon" aria-hidden><Monitor size={20} strokeWidth={1.75} /></span>
         <span className="qn-row-copy qn-connection-details">
-          <span className="qn-list-primary">{t('完整工作台')}</span>
+          <span className="qn-list-primary">{t('电脑网页版')}</span>
           <span className="qn-subtitle qn-connection-address">{t('在浏览器中使用桌面界面，适合电脑屏幕')}</span>
         </span>
         <ChevronRight size={18} className="shrink-0 text-qn-muted" aria-hidden />

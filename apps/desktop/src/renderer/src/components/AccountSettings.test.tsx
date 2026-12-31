@@ -327,17 +327,16 @@ it('同一台手机的配对和账户身份合成一行，移除只有一个入�
   expect(calls('mobile.revokeDevice')).toEqual([{ id: 'web' }])
 })
 
-it('完整工作台在说明后果并确认后才开启，收回不用确认', async () => {
+it('直连电脑网页版在说明后果并确认后才开启，收回不用确认', async () => {
   phones = [device('web', { name: 'Safari' })]
   await render()
-  await choose('Safari', '允许使用完整工作台')
+  await choose('Safari', '允许使用电脑网页版')
   expect(row('Safari').textContent).toContain('等同于坐在这台电脑前')
   expect(calls('mobile.setDeviceWorkbench')).toEqual([])
   phones = [device('web', { name: 'Safari', workbench: true })]
   await click('确认允许')
   expect(calls('mobile.setDeviceWorkbench')).toEqual([{ id: 'web', enabled: true }])
-  expect(row('Safari').textContent).toContain('完整工作台')
-  await choose('Safari', '收回完整工作台')
+  await choose('Safari', '收回电脑网页版')
   expect(calls('mobile.setDeviceWorkbench')).toHaveLength(2)
 })
 
@@ -600,8 +599,6 @@ it('加入链接在新电脑加入后收起，还没取得账户密钥时看不�
 })
 
 const webHost = 'w-' + 'a'.repeat(32) + '.relay.example.test'
-const origin = 'http://' + webHost + ':16003'
-const web = { origin, httpOrigin: origin, proxyOrigin: 'https://' + webHost }
 const webDevice: HubDevice = {
   id: 'share', name: 'PC', host: webHost.slice(2), port: 16003, fingerprint: 'f', online: true, lastSeenAt: 1, bytes: 0,
 }
@@ -609,9 +606,7 @@ const webDevice: HubDevice = {
 it.each([
   [signedOut, '登录 Hub 后'],
   [signedIn, '请开启'],
-  [sharing, '配置网页访问'],
-  [{ ...sharing, web: { origin: 'http://203.0.113.10:16003', httpOrigin: 'http://203.0.113.10:16003', ip: true } }, '--web-device share'],
-  [{ ...sharing, web }, '请升级 Hub'],
+  [sharing, '请升级 Hub'],
 ] as const)('keeps both browser entries visible when unavailable (%s)', async (state, reason) => {
   hub = state
   hubDevices = [webDevice]
@@ -624,73 +619,27 @@ it.each([
   expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
 })
 
-it('configures a separate web password even before the Hub publishes a web address', async () => {
-  hub = sharing
-  others['mobile.saveSettings'] = { hasHubWebPassword: true }
-  await render()
-  await click('设置密码')
-  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="网页版密码"]')!
-  await type(field(), '1234🙂')
-  expect(button('保存密码')?.disabled).toBe(true)
-  const password = '  密码🙂!' + 'a'.repeat(30) + ' '
-  await type(field(), password)
-  await click('保存密码')
-  expect(calls('mobile.saveSettings')).toEqual([{ hubWebPassword: password }])
-  await click('修改密码')
-  expect(field().value).toBe('')
-  others['mobile.saveSettings'] = { hasHubWebPassword: false }
-  await click('移除密码')
-  expect(calls('mobile.saveSettings').at(-1)).toEqual({ hubWebPassword: null })
-  expect(button('设置密码')).toBeTruthy()
-})
-
-it('opens both web apps on the published IP address', async () => {
-  const origin = 'http://203.0.113.10:16003'
-  hub = { ...sharing, web: { origin, httpOrigin: origin, ip: true } }
-  hubDevices = [{ ...webDevice, webHttp: true }]
-  const open = vi.spyOn(window, 'open').mockReturnValue(null)
-  try {
-    await render()
-    await click('打开网页', host.querySelector('[aria-label="手机网页版"]')!)
-    await click('打开网页', host.querySelector('[aria-label="电脑网页版"]')!)
-    expect(open.mock.calls.map(([url]) => url)).toEqual([origin + '/web/', origin + '/web/workbench/'])
-    expect(button('使用 HTTPS 反代地址')).toBeUndefined()
-  } finally {
-    open.mockRestore()
-  }
-})
-
-it('opens and copies Hub URLs, switches proxy links and pairs a browser without granting access', async () => {
-  hub = { ...sharing, web }
-  hubDevices = [{ ...webDevice, webHttp: true }]
-  others['mobile.hubPairingInfo'] = { link: 'x', text: 'x', rows: ['1'] }
-  phones = [device('Chrome', { browser: true, online: true }), device('Pixel')]
+it('opens both Hub views without legacy browser pairing or a second desktop grant', async () => {
+  hub = { ...sharing, portal: true }
+  hubDevices = [webDevice]
+  phones = [device('Chrome', { browser: true, portal: true, online: true }), device('Pixel')]
   const open = vi.spyOn(window, 'open').mockReturnValue(null)
   try {
     await render()
     const section = host.querySelector('section[aria-label="网页版访问"]')!
     const mobile = section.querySelector('[aria-label="手机网页版"]')!
     const desktop = section.querySelector('[aria-label="电脑网页版"]')!
-    expect(section.textContent).toContain('明文传输')
     expect(section.textContent).toContain('浏览器设备（1/1 在线）')
     expect(section.textContent).toContain('Chrome')
-    expect(section.textContent).not.toContain('Pixel')
+    expect(section.textContent).not.toMatch(/Pixel|配对浏览器|网页版密码|完整工作台|单独授权/)
+    await click('打开网页', mobile)
     await click('打开网页', desktop)
-    expect(open).toHaveBeenCalledWith(origin + '/web/workbench/', '_blank', 'noopener,noreferrer')
+    expect(open.mock.calls.map(([url]) => url)).toEqual(['https://hub:1/web/', 'https://hub:1/web/?view=desktop'])
     await click('复制链接', mobile)
-    expect(vi.mocked(copyText).mock.calls[0]?.[0]).toBe(origin + '/web/')
+    expect(vi.mocked(copyText).mock.calls[0]?.[0]).toBe('https://hub:1/web/')
     await click('二维码', mobile)
     expect(section.querySelector('[aria-label="手机网页版二维码"]')).toBeTruthy()
-    await click('使用 HTTPS 反代地址')
-    expect(section.textContent).toContain(web.proxyOrigin + '/web/workbench/')
-    expect(section.querySelector('[aria-label="手机网页版二维码"]')).toBeNull()
-    await click('配对浏览器')
-    expect(section.querySelector('[aria-label="浏览器配对二维码"]')).toBeTruthy()
-    expect(calls('mobile.hubPairingInfo')).toHaveLength(1)
-    expect(calls('mobile.setDeviceWorkbench')).toHaveLength(0)
-    await choose('Chrome', '允许使用完整工作台')
-    await click('确认允许')
-    expect(calls('mobile.setDeviceWorkbench')).toEqual([{ id: 'Chrome', enabled: true }])
+    expect(calls('mobile.hubPairingInfo')).toHaveLength(0)
     await choose('Chrome', '移除')
     await click('确认移除')
     expect(calls('mobile.revokeDevice')).toEqual([{ id: 'Chrome' }])

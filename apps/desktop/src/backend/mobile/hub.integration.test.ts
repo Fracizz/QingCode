@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { createECDH, createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request, type IncomingMessage } from 'node:http'
@@ -55,7 +55,7 @@ function desktop(root: string, desktopName: string) {
   const secrets = new Map<string, string>()
   const service = new MobileService({
     webRoot: root,
-    workbench: { root, createSession: () => { throw new Error('Unexpected workbench event stream') } },
+    workbench: { root, createSession: () => ({ attach: () => {}, dispose: () => {} }) },
     desktopName, userData: join(root, desktopName), bindHost: '127.0.0.1',
     router: {
       onEmit: () => () => {},
@@ -115,64 +115,12 @@ async function checkHttp(service: MobileService, info: PairingInfo, proxy: boole
   const pairing = parsePairingLink((await service.hub.pairingInfo()).link)!
   const body = { code: pairing.code, deviceName: 'Browser', fingerprint: info.fp }
   await json(await call('/web/session', body, { Origin: 'https://wrong.example' }), 403)
-  const password = '  任意密码🙂' + '1'.repeat(25) + ' '
-  const login = (code: string) => call('/web/session', { code, deviceName: 'Browser' })
-  await json(await login(password), 401)
-  const settings = await service.saveSettings({ hubWebPassword: password })
-  expect(settings.hasHubWebPassword).toBe(true)
-  expect(JSON.stringify(settings)).not.toContain(password)
-  await json(await open(info, '/pair', { code: password }), 401)
-  await json(await login(password.trim()), 401)
-  const loggedIn = await login(password)
-  const browser = await json(loggedIn) as { id: string; workbench: string }
-  expect(browser.workbench).toBe('denied')
-  expect(loggedIn.headers['set-cookie']![0]).toContain('HttpOnly')
-  await service.saveSettings({ hubWebPassword: '123456' })
-  await json(await login(password), 401)
-  await json(await login('123456'))
-  expect((await service.saveSettings({ hubWebPassword: null })).hasHubWebPassword).toBe(false)
-  await json(await login('123456'), 401)
-  await json(await call('/web/session', undefined, {
-    Cookie: loggedIn.headers['set-cookie']![0]!.split(';')[0]!, 'X-QingCode-Device': browser.id,
-  }))
-  // The previously issued code must still work exactly once.
-  const response = await call('/web/session', body)
-  const session = await json(response) as { id: string; workbench: string }
-  expect(session.workbench).toBe('denied')
-  expect((await service.devices()).find((device) => device.id === session.id)?.browser).toBe(true)
-  const cookie = response.headers['set-cookie']![0]!
-  expect(cookie.includes('HttpOnly')).toBe(true)
-  expect(cookie.includes('Secure')).toBe(proxy)
-  const headers = { Cookie: cookie.split(';')[0]!, 'X-QingCode-Device': session.id }
-  await json(await call('/web/push'), 401)
-  const push = await json(await call('/web/push', undefined, headers), proxy ? 200 : 404)
-  const restored = await json(await call('/web/session', undefined, headers)) as { historyKey?: string }
-  if (proxy) {
-    expect(push).toMatchObject({ publicKey: expect.any(String), enabled: false })
-    const subscription = {
-      endpoint: 'https://web.push.apple.com/qn-hub-integration-test',
-      keys: { p256dh: createECDH('prime256v1').generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') },
-    }
-    await json(await call('/web/push', { subscription }, headers))
-    expect(await json(await call('/web/push', undefined, headers))).toMatchObject({ enabled: true })
-    expect(restored.historyKey).toHaveLength(44)
-    expect(await json(await call('/web/session', undefined, headers))).toMatchObject({ historyKey: restored.historyKey })
-  } else expect(restored.historyKey).toBeUndefined()
+  await json(await call('/web/session', { code: '123456' }), 401)
   await json(await call('/web/session', body), 401)
-  expect(await json(await call('/web/rpc', { method: 'targets.list' }, headers))).toMatchObject([{ name: 'Desk1' }])
-  const workbench = async (expected: number) => {
-    const page = await call('/web/workbench/', undefined, headers)
-    page.resume()
-    expect(page.statusCode).toBe(expected)
-  }
-  await workbench(302)
-  await service.setDeviceWorkbench({ id: session.id, enabled: true })
-  expect(await json(await call('/web/session', undefined, headers))).toMatchObject({ workbench: 'ready' })
-  await workbench(200)
-  await service.setDeviceWorkbench({ id: session.id, enabled: false })
-  await workbench(302)
-  await service.revokeDevice({ id: session.id })
-  await json(await call('/web/session', undefined, headers), 401)
+  await json(await call('/web/session'), 401)
+  await json(await call('/web/rpc', { method: 'targets.list' }), 401)
+  await json(await open(info, '/pair', body))
+  await json(await open(info, '/pair', body), 401)
 }
 
 async function checkBrowser(service: MobileService, info: PairingInfo, root: string) {
@@ -194,16 +142,8 @@ async function checkBrowser(service: MobileService, info: PairingInfo, root: str
   await json(await open(browser, '/probe'), 404)
   await json(await open(info, '/web/probe', undefined, undefined, { Host: new URL(web.origin).host }), 404)
   await json(await open(browser, '/web/session', body, undefined, { Origin: 'https://wrong.example' }), 403)
-  const response = await open(browser, '/web/session', body, undefined, { Origin: web.origin })
-  const session = await json(response) as { id: string; fingerprint: string }
-  expect(session.fingerprint).toBe(info.fp)
-  const cookie = response.headers['set-cookie']![0]!
-  expect(cookie.startsWith('__Host-')).toBe(true)
-  expect(cookie.includes('HttpOnly; Secure')).toBe(true)
-  const headers = { Cookie: cookie.split(';')[0]!, Origin: web.origin, 'X-QingCode-Device': session.id }
-  expect(await json(await open(browser, '/web/push', undefined, undefined, headers))).toMatchObject({ enabled: false })
-  expect(await json(await open(browser, '/web/rpc', { method: 'targets.list' }, undefined, headers))).toMatchObject([{ name: 'Desk1' }])
-  await json(await open(info, '/pair', body), 401)
+  await json(await open(browser, '/web/session', body, undefined, { Origin: web.origin }), 401)
+  await json(await open(info, '/pair', body))
 }
 
 async function stop(server?: ChildProcess) {
@@ -374,38 +314,44 @@ it.runIf(executable)('isolates portal accounts, private desktop cookies and work
     expect(result.account).toBe('alice')
     expect(result.devices.map(d => d.id).sort()).toEqual([id, home].sort())
     await json(await call('hub/select', { id: foreign }), 404)
-    await json(await call('hub/select', { id }))
+    await json(await call('hub/select', { id, desktop: true }))
+    await json(await call('session', { code: '123456' }), 405)
     const session = await json(await call('session')) as { id: string; workbench: string }
-    expect(session.workbench).toBe('denied')
+    expect(session.workbench).toBe('ready')
     const rpc = (browserId: string) => call('rpc', { method: 'targets.list' }, { 'X-QingCode-Device': browserId })
     expect(await json(await rpc(session.id))).toMatchObject([{ name: 'Office' }])
     const page = await call('workbench/')
-    expect(page.statusCode).toBe(302)
+    expect(page.statusCode).toBe(200)
     page.resume()
-    await first.setDeviceWorkbench({ id: session.id, enabled: true })
-    const granted = await call('workbench/')
-    expect(granted.statusCode).toBe(200)
-    granted.resume()
+    const headers = { 'X-QingCode-Device': session.id }
+    const workbench = await call('workbench/events', undefined, headers)
+    const ended = new Promise<void>((resolve) => workbench.once('close', resolve))
+    workbench.on('error', () => {})
+    const frame = JSON.parse(String((await once(workbench, 'data'))[0]).split('\n')[0]!)
+    await json(await call('workbench/send', { session: frame.session, batch: 1, received: 0, messages: [] }, headers))
     const events = await call('events', undefined, { 'X-QingCode-Device': session.id })
     const closed = new Promise<void>((resolve) => events.once('close', resolve))
     events.on('error', () => {})
     expect(String((await once(events, 'data'))[0])).toContain('ping')
     await json(await call('hub/select', { id: home }))
-    await closed
+    await Promise.all([closed, ended])
     await json(await rpc(session.id), 401)
-    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Home', workbench: 'denied' })
+    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Home', workbench: 'ready' })
     await json(await call('hub/select', { id }))
     expect(await json(await call('session'))).toMatchObject({ id: session.id, workbench: 'ready' })
     await first.revokeDevice({ id: session.id })
-    await json(await call('hub/select', { id }))
+    await json(await call('hub/select', { id }), 410)
     await json(await call('session'), 401)
     await json(await call('hub/logout', {}))
     await json(await call('session'), 401)
-    const relogin = await call('hub/login', { account: bob })
+    await json(await call('hub/login', { account: bob }))
+    const relogin = await call('hub/login', { account: 'bob', password: new URL(bob).searchParams.get('key') })
     await json(relogin)
     cookie = relogin.headers['set-cookie']![0]!.split(';')[0]!
     expect(await json(await call('hub/devices'))).toMatchObject({ account: 'bob', devices: [{ id: foreign }] })
     await json(await call('hub/select', { id }), 404)
+    await json(await call('hub/select', { id: foreign, desktop: true }))
+    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Other', workbench: 'ready' })
     execFileSync(executable!, [...args, '-disable-user', 'bob'], { stdio: 'ignore' })
     await vi.waitFor(async () => { await json(await call('hub/devices'), 401) }, { timeout: 8000, interval: 350 })
   } finally {

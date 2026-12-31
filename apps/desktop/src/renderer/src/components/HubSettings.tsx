@@ -82,8 +82,8 @@ export function HubBar({ status, devices, busy, onEnabled, onLogout }: {
 }
 
 /** 添加手机：一枚单次配对码，手机扫码或粘贴。 */
-export function PhonePairing({ browser, pairing, busy, note, onRegenerate }: {
-  browser?: boolean; pairing: HubPairingInfo | null; busy: boolean; note?: string; onRegenerate: () => void
+export function PhonePairing({ pairing, busy, note, onRegenerate }: {
+  pairing: HubPairingInfo | null; busy: boolean; note?: string; onRegenerate: () => void
 }) {
   const [copied, setCopied] = useState(false)
   const [manual, setManual] = useState(false)
@@ -101,10 +101,10 @@ export function PhonePairing({ browser, pairing, busy, note, onRegenerate }: {
     <>
       {pairing && (
         <>
-          {pairing.rows.length > 0 && <ConnectionQr label={browser ? t('浏览器配对二维码') : t('Hub 手机配对二维码')} rows={pairing.rows} />}
-          <p className="text-ui-sm text-qn-text">{browser ? t('在网页的「导入连接信息」中扫码或粘贴配对信息。') : t('用手机 QingCode 扫码，或复制后在手机上从剪贴板导入。手机无需登录 Hub。')}</p>
+          {pairing.rows.length > 0 && <ConnectionQr label={t('Hub 手机配对二维码')} rows={pairing.rows} />}
+          <p className="text-ui-sm text-qn-text">{t('用手机 QingCode 扫码，或复制后在手机上从剪贴板导入。手机无需登录 Hub。')}</p>
           {note && <p className="text-ui-sm text-qn-text">{note}</p>}
-          <p className="text-ui-sm text-qn-muted">{browser ? t('配对信息 5 分钟内有效，只能使用一次。') : t('5 分钟内有效，只能用一次。连接另一台手机时请重新生成。')}</p>
+          <p className="text-ui-sm text-qn-muted">{t('5 分钟内有效，只能用一次。连接另一台手机时请重新生成。')}</p>
         </>
       )}
       <div className="flex flex-wrap gap-2">

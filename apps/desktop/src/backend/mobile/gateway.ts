@@ -47,7 +47,6 @@ export type MobileGatewayOptions = {
   devices: DeviceStore
   getPairingCode: () => Promise<string | null>
   hubLoginProof?: (message: string) => string | undefined
-  getHubWebPassword?: () => Promise<string | null>
   desktopName: string
   version: string
   now?: () => number
@@ -513,12 +512,15 @@ export class MobileGateway {
 
   private async browserDevice(req: IncomingMessage, origin: string): Promise<MobileDevice | null> {
     const token = readWebCookie(req, origin)
-    return token ? this.options.devices.authenticate(token, clientIp(req), this.now(), { browser: true }) : null
+    if (!token) return null
+    const device = await this.options.devices.authenticate(token, clientIp(req), this.now(), { browser: true })
+    return Boolean(device?.portal) === isHubRequest(req) ? device : null
   }
 
   private workbenchAccess(device: MobileDevice, origin: string, hub: boolean): WorkbenchAccess {
+    if (hub) return device.portal ? 'ready' : 'denied'
     if (!device.workbench) return 'denied'
-    return hub || isSecureWebOrigin(origin) ? 'ready' : 'insecure'
+    return isSecureWebOrigin(origin) ? 'ready' : 'insecure'
   }
 
   private async handleWorkbench(req: IncomingMessage, res: ServerResponse, path: string, origin: string): Promise<void> {
@@ -615,20 +617,20 @@ export class MobileGateway {
     const body = await readJsonBody(req, this.maxBodyBytes)
     if (!isRecord(body)) throw new HttpGatewayError(400, 'invalid_params', '配对请求格式不正确')
     const candidate = typeof body.code === 'string' ? body.code : ''
-    const activeCode = hub && this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null
+    const activeCode = hub && !origin && this.hubCode && this.hubCode.expires > this.now() ? this.hubCode.code : null
     // Keep the single-use path synchronous until consumption, even during a password lockout.
     const singleUse = activeCode !== null && constantTimeEqual(candidate, activeCode)
     let authenticated = singleUse
     let portalExpiresAt: number | undefined
-    if (hub && origin && body.portalTicket !== undefined) {
+    if (hub && origin) {
       portalExpiresAt = this.acceptPortalGrant(body.portalTicket)
       if (!portalExpiresAt) return sendError(res, 401, 'pair_failed', 'Hub 登录已失效')
       authenticated = true
-    } else if (!singleUse && (!hub || origin)) {
+    } else if (!hub) {
       if (this.rejectLockedPair(req, res, ip, this.now())) return
       try {
-        const password = hub ? await this.options.getHubWebPassword?.() : await this.options.getPairingCode()
-        if (!password && !hub) return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
+        const password = await this.options.getPairingCode()
+        if (!password) return sendError(res, 409, 'pairing_unavailable', '请先在电脑上设置配对密码')
         authenticated = !!password && constantTimeEqual(candidate, password)
       } catch {
         return sendError(res, 503, 'pairing_unavailable', '配对密码不可用，请在电脑上重新设置')
@@ -652,7 +654,6 @@ export class MobileGateway {
       }
       this.failures.set(ip, recordPairFailure(this.failures.get(ip), now, this.lockMs))
       if (this.rejectLockedPair(req, res, ip, now)) return
-      if (hub && origin) return sendError(res, 401, 'pair_failed', '网页版密码错误或一次性配对码无效')
       return sendError(res, 401, 'pair_failed', hub ? '配对信息已使用或已过期，请在电脑上重新生成' : '配对密码错误')
     }
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。

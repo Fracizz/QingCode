@@ -1,10 +1,10 @@
 # T45 手机网页版
 
-Safari 与 Android 共用手机界面。每个网页地址对应一台保持在线的电脑，由桌面网关访问已有的本机及 SSH 目标。网页默认打开「连接」页，可输入配对密码，或导入手机连接信息。已有有效会话时直接显示已配对电脑及工作台导航。浏览器使用独立的设备记录，关闭网页后，正在执行的任务继续由电脑和目标服务托管。
+Safari and Android share the mobile interface. Direct browser connections use the computer's gateway and pairing settings. The shared Hub uses account sign-in. Closing the page leaves running tasks on the computer and target services.
 
 ## Shared Hub entry
 
-The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses its own browser pairing. Use the connection page to return to the chooser and switch computers or accounts. The direct and legacy device-specific flows below remain available.
+The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. Choose the desktop view to open the workbench immediately. The connection page returns to the chooser to switch computers or accounts. Pairing instructions below apply to direct connections.
 
 ## 局域网直连
 
@@ -53,9 +53,9 @@ remotePort = 7001
 
 浏览器打开 `/web/workbench/` 可使用桌面界面，包括对话、侧聊、文件编辑、Git、终端、运行配置、连接和设置。电脑上的 QingCode 需要保持运行，手机继续使用 `/web/`。
 
-1. 经 [Hub](../../apps/hub/README.md#网页版访问) 时，使用「我的设备 → 网页版访问」中的 HTTP 链接或域名模式自行反代的 HTTPS 链接登录。纯 IP Hub 可指定一台电脑，从 Hub IP 和中继端口打开。直连时，用 HTTPS 地址登录手机网页版。局域网可在「网页版外部地址」填写 `https://<电脑 IP>:38500`，首次打开时在浏览器中核对并信任电脑的自签证书。与电脑同机的浏览器可用 `http://localhost`。
-2. 在电脑的「设置 → 远程访问 → 我的设备」点该设备的「⋯」，选择「允许使用完整工作台」并确认。默认关闭，权限等同于坐在这台电脑前。
-3. 刷新网页，在「连接」页点「完整工作台」。入口只在窗口宽度不小于 1024 像素时显示。
+For Hub access, open **My devices → Web access → Desktop web app**, sign in and choose your computer. This grants desktop access including files and terminal commands. Remove the browser to end access for that session.
+
+For direct access, use HTTPS or localhost and sign in with the pairing password. Allow desktop web access in the device menu on the computer. Refresh the mobile connection page and select the desktop view at widths of 1024 px or more.
 
 设计要点：
 

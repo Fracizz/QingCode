@@ -25,7 +25,7 @@ export type MobileDeviceRecord = {
   workbench?: true
 }
 
-export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash' | 'portalExpiresAt'>
+export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash' | 'portalExpiresAt'> & { portal?: true }
 
 type JsonRecord = Record<string, unknown>
 
@@ -115,7 +115,7 @@ export function publicDevice(device: MobileDeviceRecord): MobileDevice {
     lastSeenAt: device.lastSeenAt,
     lastIp: device.lastIp,
     ...(device.browser ? { browser: true as const } : {}),
-    ...(device.workbench ? { workbench: true as const } : {}),
+    ...(device.portalExpiresAt !== undefined ? { portal: true as const } : device.workbench ? { workbench: true as const } : {}),
   }
 }
 
@@ -272,12 +272,12 @@ export class DeviceStore {
 
   /** 请求处理期间授权可能刚被收回，执行前同步核对。 */
   canUseWorkbench(id: string): boolean {
-    return this.isPaired(id) && (this.cache?.some((device) => device.id === id && device.workbench === true) ?? false)
+    return this.isPaired(id) && (this.cache?.some((device) => device.id === id && (device.portalExpiresAt !== undefined || device.workbench === true)) ?? false)
   }
 
   async setWorkbench(id: string, enabled: boolean): Promise<boolean> {
     return this.exclusive(async (devices) => {
-      if (!devices.some((device) => device.id === id)) return false
+      if (!devices.some((device) => device.id === id && device.portalExpiresAt === undefined)) return false
       await this.commit(devices.map((device) => {
         if (device.id !== id) return device
         const { workbench: _previous, ...rest } = device

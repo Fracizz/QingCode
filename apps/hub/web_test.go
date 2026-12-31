@@ -93,3 +93,21 @@ func TestIPWebRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestPortalBookmarks(t *testing.T) {
+	h := &hub{cfg: config{host: "127.0.0.1", listen: ":16003"}}
+	for path, want := range map[string]string{
+		"/web/":              "/web/",
+		"/web/workbench/":    "/web/?view=desktop",
+		"/web/?view=desktop": "/web/?view=desktop",
+	} {
+		server, client := net.Pipe()
+		go h.redirectPortal(server, []byte{'G'})
+		_, _ = io.WriteString(client, "ET "+path+" HTTP/1.1\r\nHost: 127.0.0.1:16003\r\n\r\n")
+		response, err := io.ReadAll(client)
+		client.Close()
+		if err != nil || !strings.Contains(string(response), "Location: https://127.0.0.1:16003"+want+"\r\n") {
+			t.Fatalf("redirect %s: %q %v", path, response, err)
+		}
+	}
+}

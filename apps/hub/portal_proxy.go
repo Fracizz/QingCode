@@ -65,28 +65,57 @@ func (h *hub) savePortalCookie(s *portalSession, route *portalRoute, response *h
 	response.Header.Del("Set-Cookie")
 }
 
-func (h *hub) pairPortal(parent context.Context, s *portalSession, route *portalRoute, ticket string) {
+func (h *hub) openPortalSession(parent context.Context, s *portalSession, route *portalRoute, ticket, cookie string, desktop bool) int {
 	ctx, cancel := context.WithTimeout(parent, 15*time.Second)
 	defer cancel()
 	stop := context.AfterFunc(route.ctx, cancel)
 	defer stop()
 	target := h.portalTarget(route)
-	data, _ := json.Marshal(map[string]string{"portalTicket": ticket, "deviceName": "QingCode · Hub Web"})
-	req, err := http.NewRequestWithContext(ctx, "POST", target.String()+"/web/session", strings.NewReader(string(data)))
-	if err != nil {
-		return
+	method := "GET"
+	var body io.Reader
+	if cookie == "" {
+		method = "POST"
+		data, _ := json.Marshal(map[string]string{"portalTicket": ticket, "deviceName": "QingCode · Hub Web"})
+		body = strings.NewReader(string(data))
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req, err := http.NewRequestWithContext(ctx, method, target.String()+"/web/session", body)
+	if err != nil {
+		return 502
+	}
+	if cookie != "" {
+		req.Header.Set("Cookie", cookie)
+	} else {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Origin", target.String())
 	resp, err := route.transport.RoundTrip(req)
 	if err != nil {
-		return
+		return 502
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8192))
-	if resp.StatusCode == 200 {
-		h.savePortalCookie(s, route, resp)
+	if resp.StatusCode == 401 {
+		return 410
 	}
+	if resp.StatusCode != 200 {
+		return 502
+	}
+	var session struct{ Workbench string }
+	if json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&session) != nil {
+		return 502
+	}
+	if cookie == "" {
+		h.savePortalCookie(s, route, resp)
+		h.mu.Lock()
+		cookie = s.cookies[route.device.ID]
+		h.mu.Unlock()
+		if cookie == "" {
+			return 502
+		}
+	}
+	if desktop && session.Workbench != "ready" {
+		return 409
+	}
+	return 200
 }
 
 func (h *hub) portalProxy(w http.ResponseWriter, r *http.Request, s *portalSession, route *portalRoute) {

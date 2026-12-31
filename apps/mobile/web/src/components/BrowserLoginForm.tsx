@@ -1,7 +1,6 @@
 import { t } from '@qn/codex-client'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Monitor } from 'lucide-react'
-import { readBrowserDesktops } from '../browserDesktops'
 import { BrowserPairLockedError } from '../browserGateway'
 import { getGateway } from '../client'
 import { isValidPairingCode, parsePairingLink } from '../link'
@@ -12,7 +11,6 @@ import { Button, Card, Field, Note } from './ui'
 export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: boolean; loadError: string | null }) {
   // Older domain-mode gateways identify themselves only by hostname.
   const hub = Boolean(document.querySelector('meta[name="qingcode-hub"]')) || /^w-[a-f0-9]{32}\./i.test(location.hostname)
-  const [expandImport] = useState(() => hub && !readBrowserDesktops().length)
   const [code, setCode] = useState('')
   const [imported, setImported] = useState<{ name: string; fingerprint: string } | null>(null)
   const [paste, setPaste] = useState('')
@@ -59,8 +57,8 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
     event.preventDefault()
     const browser = getGateway().browser
     if (busy || retryAfter || !browser) return
-    if (hub ? Array.from(code).length < 6 : !isValidPairingCode(code)) {
-      setError(hub ? t('网页版密码至少需要 6 个字符') : t('配对密码需为 6–20 位且不含空白字符'))
+    if (!isValidPairingCode(code)) {
+      setError(t('配对密码需为 6–20 位且不含空白字符'))
       return
     }
     setSaving(true)
@@ -74,6 +72,15 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
       else setError(friendlyError(err, t('登录失败')))
     }
   }
+
+  if (hub) return (
+    <Card className="qn-browser-login">
+      <Note tone="warn" message={t('请从「我的设备 → 网页版访问」打开 Hub 登录页。')} />
+      {location.search?.includes('open=') && <Button variant="primary" onClick={() => location.replace('/web/')}>
+        {t('切换电脑或账号')}
+      </Button>}
+    </Card>
+  )
 
   if (loadError) return (
     <Card className="qn-browser-login">
@@ -90,7 +97,7 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
       <div className="mb-3 flex items-center gap-3">
         <span className="qn-connection-icon" aria-hidden><Monitor size={20} /></span>
         <div className="qn-row-copy qn-connection-details">
-          <span className="qn-list-primary">{hub ? 'QingCode Hub' : t('直连访问')}</span>
+          <span className="qn-list-primary">{t('直连访问')}</span>
           <span className="qn-subtitle qn-connection-address">{location.host}</span>
         </div>
       </div>
@@ -98,12 +105,9 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
         {needsRepair && <Note tone="warn" message={t('网页登录已失效，请重新登录')} />}
         {imported && <Note tone="ok" message={t('已导入 {name} 的连接信息', { name: connectionName(imported.name) })}
           onClose={busy ? undefined : () => { setImported(null); setCode(''); setError(null) }} />}
-        {hub && location.protocol === 'http:' && <Note tone="warn" message={t('HTTP 会明文传输密码和配对码。公网访问建议使用 HTTPS。')} />}
-        <Field label={hub ? t('网页版密码或一次性配对码') : t('配对密码')} hint={hub
-          ? t('在电脑端「我的设备 → 网页版访问」设置密码，或点「配对浏览器」后在下方导入连接信息。')
-          : t('就是你在电脑端「设置 → 远程访问」里设的密码，忘了可以在那里重新设。')}>
+        <Field label={t('配对密码')} hint={t('就是你在电脑端「设置 → 远程访问」里设的密码，忘了可以在那里重新设。')}>
           <input className="qn-input" name="code" type="password" autoComplete="off" autoCapitalize="none"
-            spellCheck={false} required minLength={hub ? undefined : 6} maxLength={hub ? undefined : 20} disabled={busy} value={code}
+            spellCheck={false} required minLength={6} maxLength={20} disabled={busy} value={code}
             onChange={(event) => { setCode(event.target.value); setError(null) }} />
         </Field>
         {pairingError && <div role="alert"><Note tone="error" message={pairingError} /></div>}
@@ -111,8 +115,8 @@ export function BrowserLoginForm({ needsRepair, loadError }: { needsRepair: bool
           {saving ? t('正在登录…') : t('登录')}
         </Button>
       </form>
-      <details className="qn-details mt-2" open={expandImport && !imported ? true : undefined}>
-        <summary>{hub ? t('扫码或粘贴配对信息') : t('导入连接信息')}</summary>
+      <details className="qn-details mt-2">
+        <summary>{t('导入连接信息')}</summary>
         <div className="mb-3 flex flex-wrap gap-2">
           {navigator.clipboard && <Button className="flex-1" disabled={busy} onClick={() => void importFrom(
             () => getGateway().readClipboard(), t('请手动粘贴'))}>{t('从剪贴板导入')}</Button>}

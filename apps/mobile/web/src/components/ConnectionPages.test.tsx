@@ -148,15 +148,14 @@ it('添加连接时粘贴 Hub 登录码会说明用法并清空凭据，Hub 配�
   expect(button('配对并保存')).toBeTruthy()
 })
 
-it('submits Hub passwords without trimming or applying direct pairing rules', async () => {
+it('uses the direct pairing password only on a direct address', async () => {
   const pair = vi.fn().mockRejectedValue(new Error('test rejection'))
   vi.spyOn(client, 'getGateway').mockReturnValue({ browser: { pair } } as unknown as client.Gateway)
-  vi.stubGlobal('location', { hostname: 'w-' + 'a'.repeat(32) + '.relay.example.test', protocol: 'http:' })
+  vi.stubGlobal('location', { hostname: '192.168.1.1', protocol: 'http:' })
   await act(() => root.render(<BrowserLoginForm needsRepair={false} loadError={null} />))
-  expect(host.textContent).toContain('网页版密码或一次性配对码')
-  expect(host.textContent).toContain('明文传输')
+  expect(host.textContent).toContain('配对密码')
   const input = host.querySelector<HTMLInputElement>('input[type=password]')!
-  expect(input.hasAttribute('maxlength')).toBe(false)
+  expect(input.maxLength).toBe(20)
   const submit = async (value: string) => {
     await act(() => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -164,19 +163,17 @@ it('submits Hub passwords without trimming or applying direct pairing rules', as
     })
     await act(() => button('登录')!.click())
   }
-  await submit('1234🙂')
+  await submit('12345')
   expect(pair).not.toHaveBeenCalled()
-  for (const password of ['123456', ' 中文🙂 !' + 'a'.repeat(30) + ' ']) {
-    await submit(password)
-    expect(pair).toHaveBeenLastCalledWith(password, undefined)
-  }
+  await submit('direct123')
+  expect(pair).toHaveBeenCalledWith('direct123', undefined)
 })
 
-it('opens one-time pairing import only on a Hub browser host', async () => {
+it('only offers browser pairing on direct connections', async () => {
   vi.stubGlobal('location', { hostname: 'w-' + 'a'.repeat(32) + '.relay.example.test' })
   await act(() => root.render(<BrowserLoginForm needsRepair={false} loadError={null} />))
-  expect(host.querySelector('details')?.open).toBe(true)
-  expect(host.textContent).toContain('配对浏览器')
+  expect(host.querySelector('form')).toBeNull()
+  expect(host.textContent).toContain('Hub 登录页')
   expect(host.textContent).not.toContain('配对密码')
   vi.stubGlobal('location', { hostname: '192.168.1.1' })
   await act(() => root.render(<BrowserLoginForm key="lan" needsRepair={false} loadError={null} />))
@@ -187,8 +184,8 @@ it('opens one-time pairing import only on a Hub browser host', async () => {
   document.head.append(meta)
   try {
     await act(() => root.render(<BrowserLoginForm key="hub-ip" needsRepair={false} loadError={null} />))
-    expect(host.querySelector('details')?.open).toBe(true)
-    expect(host.textContent).toContain('配对浏览器')
+    expect(host.querySelector('form')).toBeNull()
+    expect(host.textContent).toContain('Hub 登录页')
   } finally {
     meta.remove()
   }

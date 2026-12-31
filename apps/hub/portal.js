@@ -11,7 +11,6 @@ function setView(value) {
   desktop = value
   byId('desktop').setAttribute('aria-pressed', String(value))
   byId('mobile').setAttribute('aria-pressed', String(!value))
-  byId('note').hidden = !value
 }
 
 function showLogin() {
@@ -32,6 +31,8 @@ async function api(action, body) {
     if (action === 'devices') return
     throw new Error(action === 'login' ? '请检查账号、密码和所属 Hub。' : '请重新登录。')
   }
+  if (action === 'select' && result.status === 409) throw new Error('请更新这台电脑的 QingCode，然后退出 Hub 重新登录。')
+  if (action === 'select' && result.status === 410) throw new Error('这台电脑的登录已失效，请退出 Hub 重新登录。')
   if (!result.ok) throw new Error(action === 'select' ? '这台电脑已离线或不可用，请刷新后重试。' : '请求失败，请稍后重试。')
   return result.json()
 }
@@ -73,7 +74,7 @@ async function refresh() {
     button.textContent = '打开'
     button.disabled = !device.online
     button.onclick = () => run(async () => {
-      await api('select', { id: device.id })
+      await api('select', { id: device.id, desktop })
       location.assign(desktop ? '/web/workbench/' : '/web/?open=' + device.id)
     })
     row.append(name, status, button)

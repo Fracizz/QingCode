@@ -105,6 +105,11 @@ func (h *hub) portal(w http.ResponseWriter, r *http.Request) {
 	}
 	h.mu.Unlock()
 	switch path {
+	case "/web/session":
+		if r.Method == "POST" {
+			sendError(w, 405, "use Hub login")
+			return
+		}
 	case "/web/hub/login":
 		if r.Method != "POST" {
 			sendError(w, 405, "POST required")
@@ -258,7 +263,10 @@ func (h *hub) controlPort() int {
 }
 
 func (h *hub) portalSelect(w http.ResponseWriter, r *http.Request, sid string, s *portalSession) {
-	var in struct{ ID string }
+	var in struct {
+		ID      string
+		Desktop bool
+	}
 	if r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 512)).Decode(&in) != nil {
 		sendError(w, 400, "invalid selection")
 		return
@@ -275,6 +283,17 @@ func (h *hub) portalSelect(w http.ResponseWriter, r *http.Request, sid string, s
 		sendError(w, 503, "device offline")
 		return
 	}
+	if d.ClientKind != "desktop" {
+		h.mu.Unlock()
+		sendError(w, 409, "desktop update required")
+		return
+	}
+	ticket, cookie := s.tickets[d.ID], s.cookies[d.ID]
+	if ticket == "" && cookie == "" {
+		h.mu.Unlock()
+		sendError(w, 410, "sign in again")
+		return
+	}
 	if s.active != nil {
 		s.active.cancel()
 	}
@@ -283,13 +302,19 @@ func (h *hub) portalSelect(w http.ResponseWriter, r *http.Request, sid string, s
 	route.transport = h.portalTransport(route)
 	context.AfterFunc(ctx, route.transport.CloseIdleConnections)
 	s.active = route
-	ticket := ""
-	if d.ClientKind == "desktop" {
-		ticket = s.tickets[d.ID]
+	h.mu.Unlock()
+	status := h.openPortalSession(r.Context(), s, route, ticket, cookie, in.Desktop)
+	h.mu.Lock()
+	if s.active != route || h.sessions[sid] != s {
+		status = 410
+	} else if status != 200 {
+		route.cancel()
+		s.active = nil
 	}
 	h.mu.Unlock()
-	if ticket != "" {
-		h.pairPortal(r.Context(), s, route, ticket)
+	if status != 200 {
+		sendError(w, status, "desktop session unavailable")
+		return
 	}
 	sendJSON(w, true)
 }
@@ -307,8 +332,12 @@ func (h *hub) redirectPortal(conn net.Conn, head []byte) (net.Conn, bool) {
 	}
 	defer conn.Close()
 	if (req.Method == "GET" || req.Method == "HEAD") && (req.URL.Path == "/" || req.URL.Path == "/web" || req.URL.Path == "/web/" || req.URL.Path == "/web/workbench/") {
+		path := req.URL.Path
+		if path == "/web/workbench/" || path == "/web/" && req.URL.Query().Get("view") == "desktop" {
+			path = "/web/?view=desktop"
+		}
 		_ = conn.SetWriteDeadline(time.Now().Add(probeTimeout))
-		fmt.Fprintf(conn, "HTTP/1.1 302 Found\r\nLocation: https://%s%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", h.portalHost(), req.URL.Path)
+		fmt.Fprintf(conn, "HTTP/1.1 302 Found\r\nLocation: https://%s%s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", h.portalHost(), path)
 	}
 	return nil, true
 }

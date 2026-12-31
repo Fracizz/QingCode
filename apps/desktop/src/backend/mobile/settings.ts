@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { RouterError } from '../router'
 import { normalizeMobileWebAddress } from '../../shared/mobileWeb'
 import type { SecretCipher } from '../secretStore'
-import { loadSecret, readSecretStore, removeSecret, saveSecret } from '../secretStore'
+import { loadSecret, readSecretStore, saveSecret } from '../secretStore'
 import {
   DEFAULT_PAIRING_PORT,
   formatAddress,
@@ -14,7 +14,6 @@ import {
 
 export const MOBILE_DIRECTORY_NAME = 'mobile'
 export const PAIRING_SECRET_ID = 'mobile.pairing'
-const HUB_WEB_SECRET_ID = 'mobile.hubWebPassword'
 
 export type MobileStoredSettings = {
   enabled: boolean
@@ -32,7 +31,6 @@ export type MobileSettingsPatch = {
   webHttpEnabled?: boolean
   port?: number
   password?: string
-  hubWebPassword?: string | null
   publicAddresses?: string[]
 }
 
@@ -90,12 +88,6 @@ export function parseSettings(raw: unknown): MobileStoredSettings {
   }
 }
 
-function assertHubWebPassword(password: unknown): asserts password is string | null {
-  if (password !== null && (typeof password !== 'string' || Array.from(password).length < 6)) {
-    throw new RouterError('invalid_params', '网页版密码至少需要 6 个字符')
-  }
-}
-
 export function validateSettingsPatch(raw: unknown): MobileSettingsPatch {
   if (raw === undefined || raw === null) return {}
   if (!isRecord(raw)) throw new RouterError('invalid_params', '手机连接设置无效')
@@ -127,10 +119,6 @@ export function validateSettingsPatch(raw: unknown): MobileSettingsPatch {
       throw new RouterError('invalid_params', '配对密码需为 6–20 位且不含空白字符')
     }
     patch.password = raw.password
-  }
-  if ('hubWebPassword' in raw) {
-    assertHubWebPassword(raw.hubWebPassword)
-    patch.hubWebPassword = raw.hubWebPassword
   }
   if ('publicAddresses' in raw) {
     if (!Array.isArray(raw.publicAddresses)) {
@@ -214,20 +202,7 @@ export class MobileSettingsStore {
     const store = await readSecretStore(this.userData)
     return {
       hasPassword: Boolean(store[PAIRING_SECRET_ID]),
-      hasHubWebPassword: Boolean(store[HUB_WEB_SECRET_ID]),
     }
-  }
-
-  async getHubWebPassword(): Promise<string | null> {
-    const secret = await loadSecret(HUB_WEB_SECRET_ID, { userData: this.userData, cipher: this.cipher })
-    return secret?.password ?? null
-  }
-
-  async setHubWebPassword(password: string | null): Promise<void> {
-    assertHubWebPassword(password)
-    const options = { userData: this.userData, cipher: this.cipher }
-    if (password === null) return removeSecret(HUB_WEB_SECRET_ID, options)
-    await saveSecret(HUB_WEB_SECRET_ID, { password }, options)
   }
 
   async getPassword(): Promise<string | null> {

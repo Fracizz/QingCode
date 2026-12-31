@@ -77,7 +77,6 @@ export class MobileService {
       devices: this.deviceStore,
       getPairingCode: () => this.settings.getPassword(),
       hubLoginProof: (message) => this.hub.loginProof(message),
-      getHubWebPassword: () => this.settings.getHubWebPassword(),
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',
       hubWebDirectory: this.settings.directory,
@@ -125,10 +124,6 @@ export class MobileService {
     const patch = validateSettingsPatch(params)
     return this.enqueue(async () => {
       this.assertReady()
-      if (patch.hubWebPassword !== undefined) {
-        await this.settings.setHubWebPassword(patch.hubWebPassword)
-        if (Object.keys(patch).length === 1) return this.snapshot()
-      }
       const current = await this.settings.read()
       const webOrigin = patch.webOrigin ?? current.webOrigin
       const next: MobileStoredSettings = {
@@ -266,7 +261,7 @@ export class MobileService {
       ...DEFAULT_MOBILE_SETTINGS,
       publicAddresses: [],
     }
-    let passwords = { hasPassword: false, hasHubWebPassword: false }
+    let passwords = { hasPassword: false }
     if (this.ready) {
       settings = await this.settings.read()
       passwords = await this.settings.passwordStatus()

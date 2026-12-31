@@ -98,8 +98,9 @@ describe('DeviceStore', () => {
     const store = new DeviceStore(file, () => now)
     const { token, device } = await store.add({ name: 'Portal', browser: true, ip: 'hub', portalExpiresAt: 100 })
     await store.add({ name: 'Legacy', browser: true, ip: 'hub' })
-    await store.setWorkbench(device.id, true)
+    expect(device.portal).toBe(true)
     expect(store.canUseWorkbench(device.id)).toBe(true)
+    expect(await store.setWorkbench(device.id, false)).toBe(false)
     now = 101
     expect(store.canUseWorkbench(device.id)).toBe(false)
     const restored = new DeviceStore(file, () => now)

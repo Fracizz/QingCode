@@ -291,7 +291,6 @@ async function startGatewayFixture() {
     router,
     devices: deviceStore,
     getPairingCode: () => readPairingCode?.() ?? settings.getPassword(),
-    getHubWebPassword: () => settings.getHubWebPassword(),
     hubWebDirectory: directory,
     desktopName: '测试电脑',
     version: '0.0.1',
@@ -2339,10 +2338,8 @@ describe('手机网关 HTTPS 集成', () => {
     }
   })
 
-  it('limits repeated Hub web password failures while keeping single-use pairing available', async () => {
+  it('requires a Hub grant for web sessions and leaves the native phone code intact', async () => {
     const current = gateway!
-    const settings = new MobileSettingsStore(userData, cipher)
-    await settings.setHubWebPassword('123456')
     const hubPort = await current.openHubListener(certificate!, {
       id: 'hub', name: 'Test', port: 16003, host: '127.0.0.1', fingerprint: certificate!.fingerprint,
       online: true, lastSeenAt: now, bytes: 0,
@@ -2352,16 +2349,11 @@ describe('手机网关 HTTPS 集成', () => {
     try {
       expect((await requestJson('/pair', 'POST', { code: '123456' })).status).toBe(401)
       expect((await login(PAIR_CODE)).status).toBe(401)
-      for (let i = 0; i < 8; i++) expect((await login('wrong!')).status).toBe(401)
-      expect((await login('wrong!')).status).toBe(429)
-      expect((await login('123456')).status).toBe(429)
       const code = current.issueHubCode()
-      expect((await login(code)).status).toBe(200)
       expect((await login(code)).status).toBe(401)
-      expect((await login('123456')).status).toBe(200)
+      expect((await requestJson('/pair', 'POST', { code }, undefined, {}, undefined, hubPort)).status).toBe(200)
     } finally {
       await current.closeHubListener()
-      await settings.setHubWebPassword(null)
     }
   })
 

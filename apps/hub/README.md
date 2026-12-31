@@ -124,7 +124,7 @@ docker compose exec hub /hub -host "$HUB_HOST" -listen :16003 -data /data -login
 ./hub -host hub.example.com -domain relay.example.com -listen :443 -ports 443 -data ./hub-data
 ```
 
-桌面使用 `hub.example.com:443` 管理设备和建立转发连接。Android 使用 `<设备 ID>.relay.example.com:443` 和电脑的 TLS 指纹。浏览器通过 `http://w-<设备 ID>.relay.example.com:443/web/` 访问。Hub 用 Host 分流 HTTP 网页请求，用 TLS ClientHello 的 SNI 分流加密连接。若 `-host` 是 IP，控制连接使用不含 SNI 的 ClientHello。需要分开监听时可以将管理端口改成 `-listen :16000`，并保留 `-ports 443`。
+桌面使用 `hub.example.com:443` 管理设备和建立转发连接。Android 使用 `<设备 ID>.relay.example.com:443` 和电脑的 TLS 指纹。浏览器通过 `https://hub.example.com/web/` 登录。Hub 用 Host 分流 HTTP 网页请求，用 TLS ClientHello 的 SNI 分流加密连接。若 `-host` 是 IP，控制连接使用不含 SNI 的 ClientHello。需要分开监听时可以将管理端口改成 `-listen :16000`，并保留 `-ports 443`。
 
 ### 使用 Docker Compose 运行域名模式
 
@@ -207,8 +207,8 @@ WantedBy=multi-user.target
 Open `https://<Hub host>:<management port>/web/` (default port 16003). The desktop's **My devices → Web access** links open this page with the phone or desktop view selected. It uses the existing Hub TLS certificate. Compare its SHA-256 fingerprint with the value shown on the desktop before signing in. When the shared HTTP port has no explicit legacy device binding, its entry page redirects to HTTPS. An existing `--web-device` HTTP binding continues to serve the old device-specific page.
 
 1. Sign in with your username and generated password, or paste the entire compact or legacy login code into the account field. Use a separate member account for each person. The owner sees only computers registered directly to the owner in the portal. The management API keeps its existing administrative visibility.
-2. Select an online computer. Upgraded desktop gateways accept a device-specific grant issued at sign-in. A desktop registered later can be picked up by signing in again. Legacy gateways may still prompt for the web password or a one-time code. Updated headless nodes are excluded.
-3. For full workbench access, approve the browser on that computer under **My devices → Browser devices**. Each computer has its own authorization. Removing the browser invalidates its desktop session.
+2. Select an online computer. The desktop verifies the grant issued at sign-in for that computer. Sign in again for computers registered later. Update older desktops if the chooser reports a version mismatch. Headless nodes are excluded.
+3. **Desktop web app** opens the workbench directly. The signed-in account can use files and terminals on its shared computers. There is no separate browser approval. Removing a browser from the desktop invalidates that session. Direct connections keep their separate pairing and permission settings.
 4. Return to `/web/` to switch computers, sign out, or switch accounts. One browser profile has one active selection per Hub. Changing it disconnects streams for the previous selection across tabs. Default sessions use a browser-session cookie with a 12-hour server lifetime. **Remember** extends this to 30 days. Sessions live in memory and end on Hub restart, sign-out or account deactivation. Sign out on shared computers.
 
 The Hub terminates browser TLS and proxies web traffic through the existing desktop tunnel. Use a trusted Hub and trusted desktops. The login file encodes the address reversibly. A numeric address is still visible in the URL and network connection. Use a DNS hostname for a human-readable URL.
@@ -231,45 +231,13 @@ hubctl convert --login-file ./private/alice.txt --legacy --out ./private/legacy.
 - The endpoint contains the big-endian port, full 32-byte TLS fingerprint and host encoded with unpadded base64url. Newly issued passwords are 22 characters from 16 random bytes. Conversion preserves the original account, key and devices. Converted old credentials retain their 43-character password. Use `--legacy` for old clients.
 - `identify` decodes a short account without its password or a complete file locally. The name is an unverified hint. `whoami` and `status` check the pinned Hub and report its address, role and member name, even without devices. An old server that omits identity fields returns an unverified result. Neither command prints the password. Legacy URLs do not contain a username. Converting them to short form needs an upgraded Hub to confirm the member name.
 
-### Legacy per-device access
+### Migrating an existing Hub
 
-升级 Hub 和桌面端，在「设置 → 远程访问 → 我的设备」开启共享，保持电脑在线。「网页版访问」会显示这台电脑的两个入口。可以使用 Hub IP 地址，或为多台电脑配置通配符域名。
+Keep the data directory, certificate, account files and registered devices. Upgrade the Hub and desktops. Remove the legacy `--web-device` binding (or clear `HUB_WEB_DEVICE` for Compose) and restart the Hub. On the shared port old HTTP entry bookmarks now redirect to the HTTPS portal, including the desktop view. Use the management host for web links in domain mode.
 
-1. 打开手机网页版 `/web/`，或用相机扫描网页二维码。电脑网页版地址为 `/web/workbench/`，未授权时会跳转至手机网页版。
-2. 在电脑端「网页版访问 → 设置密码」为这台电脑设置独立的网页版密码，至少 6 个字符，类型不限，空格也计入密码。在网页输入该密码即可登录。也可不设密码，点「配对浏览器」，在网页的「导入连接信息」中扫码或粘贴一次性配对信息。每个浏览器使用一个新码，5 分钟内有效。修改或移除密码后，已登录的浏览器仍可访问，需撤销时请移除对应的浏览器设备。
-3. 要使用电脑网页版，在「浏览器设备」中打开对应设备的菜单，选择「允许使用完整工作台」并确认，再打开电脑网页版。可从同一菜单收回权限或移除设备。旧浏览器在下次连接后归入该列表。
+Existing members can enter their username and the original login code's `key` value as the password, or paste the entire login code. The server only stores a digest of each member key. Recreating a member changes the device scope. No password reset is needed for this migration.
 
-默认使用 HTTP，无需提供网页证书。HTTP 会明文传输网页版密码、配对码、会话 Cookie、对话和工作台数据，Hub 及传输路径上的观察者可以读取这些内容。完整工作台可以修改文件、执行终端命令。公网访问建议自行反代 HTTPS，使用可信的 Hub 和代理。代理至 Hub 的 HTTP 链路仍为明文。已配置有效 `mobile/hub-web-cert.pem` 和 `mobile/hub-web-key.pem` 的电脑仍可使用原有的直连 HTTPS 地址。手机网页通过受信任的 HTTPS 地址访问时，可在「应用设置」开启 Web Push，只发送最近打开对话的通用审批和结束提醒。HTTP 地址不支持网页推送。
-
-#### 通过 Hub IP 地址使用 HTTP
-
-先在桌面开启共享。在「网页版访问」中查找 `--web-device` 后的设备 ID，也可从 `hubctl devices list --json` 查询。将 `HUB_WEB_DEVICE` 设置为该 ID，再把下例中的 `--web-device` 参数追加到 Hub 的现有启动命令并重新启动。使用 IP 模式 Compose 部署时，导出 `HUB_WEB_DEVICE` 后重新创建 Hub 容器。
-
-```sh
-./hub -host 203.0.113.10 -listen :16003 -data ./hub-data --web-device "$HUB_WEB_DEVICE"
-```
-
-打开 `http://203.0.113.10:16003/` 即可进入手机网页版，电脑网页版位于 `/web/workbench/`。独立端口部署使用被选电脑的中继端口。两种部署均复用现有端口。每个 Hub IP 入口对应一台明确指定的电脑，便于保持浏览器的来源和会话隔离。需要同时发布多台电脑时，可使用下节的独立域名。将同一 IP 网页地址交给另一台电脑前，在已使用过该地址的浏览器中清除该站点数据。
-
-#### 自行反代 HTTPS
-
-将这台电脑的 `w-<设备 ID>.relay.example.com` 指向反向代理，其余设备和管理域名仍指向 Hub。代理在 443 端口提供该域名的 HTTPS，向 Hub 实际地址和中继端口转发 HTTP。若同机运行，确保代理和 Hub 不占用同一监听地址及端口。以下示例假定 Hub 在本机端口 16003，放入已有的 Nginx HTTPS 虚拟主机中。
-
-```nginx
-location /web/ {
-    proxy_pass http://127.0.0.1:16003;
-    proxy_http_version 1.1;
-    proxy_set_header Host $host;
-    proxy_set_header X-Forwarded-Proto https;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_buffering off;
-    proxy_cache off;
-    proxy_read_timeout 120s;
-}
-```
-
-每台电脑使用独立域名，保留浏览器的 Origin。配置好后点击「使用 HTTPS 反代地址」切换打开、复制和二维码中的地址。此操作只切换链接，不会部署代理或关闭 Hub 的 HTTP 入口。HTTP 和 HTTPS 分别配对。
+Updated desktops accept only a verified Hub grant for Hub browser sessions. An old desktop-specific web password, phone pairing code or old paired browser cookie cannot start a Hub browser session. Native phone pairing is unchanged.
 
 ## 管理接口
 
