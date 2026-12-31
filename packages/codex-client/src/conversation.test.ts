@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PI_SESSION_NOTICE_METHOD, PROMPT_SUGGESTION_METHOD } from '../../protocol/src/agents'
-import { OUTGOING_TRANSLATION_METHOD } from '../../protocol/src/translation'
+import { OUTGOING_TRANSLATION_METHOD, REPLY_TRANSLATION_METHOD } from '../../protocol/src/translation'
 import type { RequestId, ServerNotification, ServerRequest, Thread, Turn, UserInput } from './codex-types'
 import {
   DRAFT_THREAD_ID,
@@ -65,6 +65,14 @@ it('shows outgoing translation progress only on the matching pending message unt
   const failed = markOptimisticUserFailed(state, 't1', 'local-id')
   expect(failed.threads.t1?.items[0]).toMatchObject({ sendError: 'failed', translatingSince: undefined })
   expect(applyNotification(failed, update('local-id', 2000))).toBe(failed)
+})
+
+it('ends a pending reply translation when the node restarts', () => {
+  const item = { type: 'agentMessage', id: 'answer', text: 'Done' }
+  let state = applyNotification(emptyState(), note('turn/completed', { threadId: 't1', turn: { id: 'turn', status: 'completed', items: [item] } }))
+  state = applyNotification(state, note(REPLY_TRANSLATION_METHOD, { threadId: 't1', turnId: 'turn', itemId: item.id, status: 'pending' }))
+  expect(state.threads.t1?.items[0]).toMatchObject({ translationStatus: 'pending' })
+  expect(interruptOnServerRestart(state).threads.t1).toMatchObject({ status: 'idle', items: [{ text: 'Done', translationStatus: undefined }] })
 })
 
 it('shows the translated submission on its pending bubble before the agent echo', () => {

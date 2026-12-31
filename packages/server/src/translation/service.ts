@@ -1,6 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { ASYNC_QUESTION_REPLY_START, AUTO_TRANSLATION_LANGUAGE, OUTGOING_TRANSLATION_TIMEOUT_MS, QUESTION_TRANSLATION_METHOD, translationEnabledFor, type OutgoingMessageTranslation, type QuestionTranslation, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
+import { ASYNC_QUESTION_REPLY_START, AUTO_TRANSLATION_LANGUAGE, outgoingTranslationTimeout, QUESTION_TRANSLATION_METHOD, translationEnabledFor, type OutgoingMessageTranslation, type QuestionTranslation, type TranslationBilling, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
 import { parseAsyncQuestions } from '../../../codex-client/src/asyncQuestions'
 import { parseUserInputQuestions, questionTranslationTexts, USER_INPUT_METHOD } from '../../../codex-client/src/userInput'
 import { visibleUserMessageText } from '../../../codex-client/src/userText'
@@ -58,7 +58,7 @@ export class TranslationService {
     const previous = this.state.config
     if (config !== previous) {
       const stopIncoming = (agent: string) => !translationEnabledFor(config, agent) || !config?.translateReplies ||
-        config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey
+        config.replyLanguage !== previous?.replyLanguage || config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey
       this.titles.cancelWhere(agent => !translationEnabledFor(config, agent) || !config?.keepTitleLanguage ||
         config.model !== previous?.model || config.baseUrl !== previous?.baseUrl || config.apiKey !== previous?.apiKey)
       for (const [agent, replies] of this.replies) {
@@ -147,7 +147,7 @@ export class TranslationService {
     const { apiKey, ...visible } = config ?? defaults
     const override = thread ? overrides[key] ?? null : null
     return { ...visible, override, configured: !!config, skipNext: this.skipping.has(key), hasKey: !!apiKey, canConfigure: admin, supportsAutomaticLanguage: true,
-      active: this.active(agent, key), pending: this.pending.has(key), requests, tokens, billing }
+      ...(this.broken && { broken: true }), active: this.active(agent, key), pending: this.pending.has(key), requests, tokens, billing }
   }
 
   manualTitle(agent: string, threadId: string) {
@@ -266,7 +266,7 @@ export class TranslationService {
 
   // Return synchronously when translation is off. The normal delivery path stays synchronous.
   prepare(agent: string, call: TranslationCall, params: Json, skipTranslation = false,
-    onProgress?: (startedAt: number | null, translation?: OutgoingMessageTranslation) => void): Promise<Json> | undefined {
+    onProgress?: (startedAt: number | null, translation?: OutgoingMessageTranslation, timeoutMs?: number) => void): Promise<Json> | undefined {
     const id = call.id
     const key = scopeKey(agent, call.threadId)
     if (!id || !call.threadId || /^[0-9a-f]{8}-5143-8/i.test(id)) return
@@ -289,7 +289,8 @@ export class TranslationService {
     const controller = new AbortController()
     this.pending.set(key, { agent, controller })
     this.changed()
-    const timer = setTimeout(() => controller.abort(), OUTGOING_TRANSLATION_TIMEOUT_MS)
+    const timeoutMs = outgoingTranslationTimeout(masked.masked)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     let translating = false
     let completed: OutgoingMessageTranslation | undefined
     const run = async () => {
@@ -297,7 +298,7 @@ export class TranslationService {
       if (row && row.original !== source.body) throw new TranslationError('本次消息内容已改变，请重新发送')
       if (!row) {
         translating = true
-        onProgress?.(Date.now())
+        onProgress?.(Date.now(), undefined, timeoutMs)
         let sourceLanguage: string | undefined
         const detect = !asyncAnswer && config.keepTitleLanguage && call.method === 'turn/start' && this.titles.needsLanguage(key, masked.masked)
           ? (language: string) => { sourceLanguage = language }

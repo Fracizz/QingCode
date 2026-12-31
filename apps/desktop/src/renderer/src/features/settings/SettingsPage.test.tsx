@@ -366,6 +366,75 @@ it.each([true, false])('关于页默认跟随 Beta 通道 %s，三个开关可�
   }
 })
 
+it('chooses the reply language separately from the outgoing language', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ loaded: true, targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = vi.mocked(call)
+  let saved: Record<string, unknown> = { baseUrl: 'https://example.org/v1', model: 'm', language: 'English', enabled: true, translateReplies: true, replyMode: 'auto',
+    canConfigure: true, configured: true, requests: 0, tokens: 0 }
+  rpc.mockImplementation(async (_method, params) => {
+    const req = params as { method: string; params: object }
+    if (req.method === 'translation.configure') saved = { ...saved, ...req.params }
+    return saved as never
+  })
+  const input = () => host.querySelector<HTMLInputElement>('input[aria-label="自定义回复语言"]')
+  try {
+    await act(() => root.render(<TranslationSection />))
+    expect(host.textContent).toContain('更新目标机服务后可选择回复语言。')
+    await act(() => root.render(null))
+    saved = { ...saved, replyLanguage: 'French' }
+    await act(() => root.render(<TranslationSection />))
+    expect(input()!.value).toBe('French')
+    const enter = async (value: string) => {
+      await act(() => {
+        input()!.focus()
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input(), value)
+        input()!.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => input()!.blur())
+    }
+    const calls = rpc.mock.calls.length
+    await enter('')
+    expect(rpc).toHaveBeenCalledTimes(calls)
+    expect(host.textContent).toContain('填写完整的翻译配置后自动生效')
+    await enter('German')
+    expect(rpc).toHaveBeenLastCalledWith('server.req', expect.objectContaining({ method: 'translation.configure',
+      params: expect.objectContaining({ language: 'English', replyLanguage: 'German' }) }))
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('explains a damaged translation profile and offers to clear it', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const previousTargets = useTargets.getState()
+  useTargets.setState({ loaded: true, targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rpc = vi.mocked(call)
+  rpc.mockResolvedValueOnce({ baseUrl: 'https://example.org/v1', model: '', language: 'English', canConfigure: true, configured: false, broken: true, requests: 0, tokens: 0 })
+  try {
+    await act(() => root.render(<TranslationSection />))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('节点翻译配置损坏，请重新配置')
+    expect(host.textContent).toContain('清除节点翻译配置')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    rpc.mockReset()
+    useTargets.setState(previousTargets, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('shows translation progress in its action and opens fetched models outside the settings layout', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })

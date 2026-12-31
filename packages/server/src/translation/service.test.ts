@@ -310,7 +310,7 @@ it.each(['cancel', 'disable'])('aborts before dispatch on %s and prevents later 
   await vi.waitFor(() => expect(replies).toHaveLength(2))
   expect(host.sent).toEqual([])
   expect(notes).toEqual([
-    { method: OUTGOING_TRANSLATION_METHOD, params: { threadId: scope.threadId, clientUserMessageId: id, startedAt: expect.any(Number) } },
+    { method: OUTGOING_TRANSLATION_METHOD, params: { threadId: scope.threadId, clientUserMessageId: id, startedAt: expect.any(Number), timeoutMs: 12_000 } },
     { method: OUTGOING_TRANSLATION_METHOD, params: { threadId: scope.threadId, clientUserMessageId: id, startedAt: null } },
   ])
 })
@@ -976,4 +976,113 @@ it.each(['codex', 'claude', 'pi'])('%s waits for a manual reply request and reus
   await service.request('translation.toggle', agent, { threadId, enabled: false }, false)
   expect(request).toThrow()
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('lets placeholders move with the target grammar but still requires each exactly once', () => {
+  const source = protect('把 `foo` 移到 `bar` 里', 'English')!
+  const [foo, bar] = source.masked.match(/QC\w+_\d+/g)!
+  expect(source.restore(`Into ${bar}, move ${foo}`)).toBe('Into `bar`, move `foo`')
+  expect(() => source.restore(`Move ${foo}`)).toThrow()
+  expect(() => source.restore(`Move ${foo} and ${foo} into ${bar}`)).toThrow()
+  expect(() => source.restore(`Move ${foo} into ${bar} or ${foo.replace(/\d+$/, '2')}`)).toThrow()
+})
+
+it.each(['看 `a`2x 图', '参考“甲”3rd 版', '用 "x"4k 屏'])('keeps digits next to a literal intact in %s', text => {
+  const source = protect(text, 'English')!
+  expect(source.restore(source.masked)).toBe(text)
+})
+
+it.each([
+  ['已更新 Claude Code 的配置，测试全部通过。', false],
+  ['修复了 pull request 里的问题', false],
+  ['登录 Check the page', true],
+  ['已完成以下修改，请确认：Restart the daemon before you test', true],
+  ['Check the login page', true],
+])('translates %s to Chinese: %s', (text, eligible) => {
+  expect(!!protect(text, 'Simplified Chinese')).toBe(eligible)
+})
+
+it.each(['claude', 'pi'])('restores identical replies from separate %s turns after a restart', async agent => {
+  await service.request('translation.configure', agent, { ...config, translateReplies: true }, true)
+  vi.stubGlobal('fetch', vi.fn(async () => reply('完成。')))
+  const { host, notes } = harness(agent)
+  const threadId = 'thread'
+  const turn = (id: string) => ({ id, status: 'completed', items: [{ type: 'agentMessage', id: id + '-answer', text: 'All done.' }] })
+  for (const count of [1, 2]) {
+    host.receive({ method: 'turn/completed', params: { threadId, turn: turn('live' + count) } })
+    await vi.waitFor(() => expect(notes.filter(n => asRecord(n.params)?.status === 'ready')).toHaveLength(count))
+  }
+  service = new TranslationService(root)
+  const data = [turn('native1'), turn('native2')]
+  service.response(agent, { method: 'thread/turns/list', threadId }, { data })
+  for (const { items } of data) expect(items[0]).toMatchObject({ qingcodeReplyTranslation: '完成。' })
+})
+
+it.each([
+  ['你好', '<think>A greeting.</think>\nHello', 'Hello'],
+  ['删除 <think> 标签', 'Remove the <think> tag', 'Remove the <think> tag'],
+  ['你好', '<think>Unfinished', undefined],
+])('separates provider reasoning from the translation of %s', async (text, output, sent) => {
+  await service.request('translation.configure', 'codex', config, true)
+  vi.stubGlobal('fetch', vi.fn(async () => reply(output)))
+  const result = service.prepare('codex', { method: 'turn/start', threadId: scope.threadId, id }, { input: [{ type: 'text', text }] })
+  if (sent) expect((await result)?.input).toEqual([{ type: 'text', text: sent }])
+  else await expect(result).rejects.toThrow()
+})
+
+it('waits longer for long replies, up to a limit', async () => {
+  await service.request('translation.configure', 'codex', { ...config, translateReplies: true, replyMode: 'manual' }, true)
+  vi.stubGlobal('fetch', vi.fn(async () => reply('完成')))
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
+  try {
+    for (const [index, text] of ['Done', 'word '.repeat(1000), 'word '.repeat(10_000)].entries()) {
+      service.translateReply('codex', { threadId: scope.threadId, turnId: 'turn', itemId: 'item' + index, text }, () => {})
+    }
+    expect(timeout.mock.calls).toEqual([[30_040], [80_000], [180_000]])
+  } finally { timeout.mockRestore() }
+})
+
+it('reports a damaged profile until it is configured again', async () => {
+  saveJson(path.join(root, 'translation', 'settings.json'), { config: 'damaged' })
+  service = new TranslationService(root)
+  expect(await service.request('translation.read', 'codex', scope, true)).toMatchObject({ broken: true, configured: false })
+  await expect(service.prepare('codex', { method: 'turn/start', threadId: scope.threadId, id }, { input })).rejects.toThrow()
+  expect(await service.request('translation.configure', 'codex', config, true)).not.toHaveProperty('broken')
+})
+
+it('translates replies and questions to the chosen language and keeps it when older clients save', async () => {
+  const profile = { ...config, translateReplies: true, replyMode: 'manual', replyLanguage: 'English' }
+  expect(await service.request('translation.configure', 'codex', config, true)).toMatchObject({ replyLanguage: 'Simplified Chinese' })
+  expect(await service.request('translation.configure', 'codex', profile, true)).toMatchObject({ replyLanguage: 'English' })
+  const { replyLanguage: _language, ...legacy } = profile
+  expect(await service.request('translation.configure', 'codex', legacy, true)).toMatchObject({ replyLanguage: 'English' })
+  for (const replyLanguage of ['', AUTO_TRANSLATION_LANGUAGE]) {
+    await expect(service.request('translation.configure', 'codex', { ...profile, replyLanguage }, true)).rejects.toThrow()
+  }
+  const prompts: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const [system, user] = JSON.parse(String(init.body)).messages
+    prompts.push(system.content)
+    return reply(user.content.replace('已完成', 'Done').replace('选择仓库', 'Pick a repo'))
+  }))
+  const notes: Json[] = []
+  const params = { threadId: scope.threadId, turnId: 'turn', itemId: 'answer', text: '已完成' }
+  service.translateReply('codex', params, note => notes.push(note))
+  await vi.waitFor(() => expect(notes.at(-1)).toMatchObject({ params: { status: 'ready', translation: 'Done' } }))
+  const publish = vi.fn()
+  service.questionRequest('codex', { id: 1, method: USER_INPUT_METHOD, params: { threadId: scope.threadId, itemId: 'q',
+    questions: [{ id: 'repo', header: '', question: '选择仓库', options: null }] } }, publish)
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledWith([['选择仓库', 'Pick a repo']]))
+  for (const prompt of prompts) expect(prompt).toMatch(/to English\./)
+  expect(service.translateReply('codex', { ...params, itemId: 'other', text: 'Already English' }, () => {})).toEqual({ accepted: false })
+})
+
+it('gives long outgoing messages more time and reports the limit', async () => {
+  await service.request('translation.configure', 'codex', config, true)
+  vi.stubGlobal('fetch', vi.fn(async () => reply('Check')))
+  for (const [text, timeoutMs] of [['检查', 12_000], ['检查'.repeat(500), 14_000], ['检查'.repeat(5000), 24_000]] as const) {
+    const progress = vi.fn()
+    await service.prepare('codex', { method: 'turn/start', threadId: 't' + timeoutMs, id }, { input: [{ type: 'text', text }] }, false, progress)
+    expect(progress).toHaveBeenNthCalledWith(1, expect.any(Number), undefined, timeoutMs)
+  }
 })

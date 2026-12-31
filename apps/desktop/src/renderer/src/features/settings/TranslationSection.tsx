@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type InputHTMLAttributes, type KeyboardEvent } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import { agentLabel, formatContextWindowTokens, t, translateMessage } from '@qn/codex-client'
 import { AUTO_TRANSLATION_LANGUAGE, isOpenCodeTranslation, OPENCODE_BASE, OPENCODE_GO_BASE, type TranslationRequest, type TranslationSettings, type TranslationUpdate } from '@qn/protocol'
@@ -100,9 +100,36 @@ function canApply(draft: TranslationUpdate, settings: TranslationSettings) {
     const baseUrl = draft.baseUrl.trim().replace(/\/+$/, '')
     const url = new URL(baseUrl)
     return ['http:', 'https:'].includes(url.protocol) && !url.search && !url.hash && !url.username && !url.password &&
-      !!draft.model.trim() && !!draft.language.trim() &&
+      !!draft.model.trim() && !!draft.language.trim() && draft.replyLanguage?.trim() !== '' &&
       (!isOpenCodeTranslation(baseUrl) || !!draft.apiKey?.trim() || retainsKey(draft, settings))
   } catch { return false }
+}
+
+function LanguageField({ label, customLabel, value, languages, custom, disabled, onCustom, onChange, commit }: {
+  label: string
+  customLabel: string
+  value: string
+  languages: string[]
+  /** Undefined until the user picks an option, so a saved custom language opens its input. */
+  custom?: boolean
+  disabled: boolean
+  onCustom: (custom: boolean) => void
+  onChange: (language: string, apply?: boolean) => void
+  commit: Pick<InputHTMLAttributes<HTMLInputElement>, 'onBlur' | 'onKeyDown'>
+}) {
+  const showCustom = custom ?? !languages.includes(value)
+  return <div className="grid w-full gap-2">
+    <Select aria-label={label} value={showCustom ? 'custom' : value} disabled={disabled}
+      options={[
+        ...languages.map(value => ({ value, label: translationLanguageLabel(value) })),
+        { value: 'custom', label: t('其他语言') },
+      ]} onValueChange={value => {
+        onCustom(value === 'custom')
+        onChange(value === 'custom' ? '' : value)
+      }} />
+    {showCustom && <input className={inputClass} aria-label={customLabel}
+      value={value} maxLength={48} {...commit} onChange={e => onChange(e.target.value, false)} />}
+  </div>
 }
 
 function ProfileForm({ targetId, settings, onSaved }: {
@@ -116,9 +143,9 @@ function ProfileForm({ targetId, settings, onSaved }: {
   const writes = useRef(Promise.resolve())
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState('')
-  const [useCustomLanguage, setUseCustomLanguage] = useState<boolean>()
-  const { baseUrl, language, model, enabled, translateReplies, replyMode, enabledAgents, keepTitleLanguage = true } = settings
-  const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, replyMode, enabledAgents, keepTitleLanguage }
+  const [customLanguage, setCustomLanguage] = useState<{ outgoing?: boolean; reply?: boolean }>({})
+  const { baseUrl, language, model, enabled, translateReplies, replyMode, replyLanguage, enabledAgents, keepTitleLanguage = true } = settings
+  const draft = edited ?? { baseUrl, language, model, enabled, translateReplies, replyMode, replyLanguage, enabledAgents, keepTitleLanguage }
   const [models, setModels] = useState<string[]>()
   const [busy, setBusy] = useState<Action>()
   const [error, setError] = useState('')
@@ -127,7 +154,6 @@ function ProfileForm({ targetId, settings, onSaved }: {
   const preset = isOpenCodeTranslation(draft.baseUrl)
   const languages = settings.supportsAutomaticLanguage
     ? [AUTO_TRANSLATION_LANGUAGE, 'English', 'Simplified Chinese'] : ['English', 'Simplified Chinese']
-  const customLanguage = useCustomLanguage ?? !languages.includes(draft.language)
   const keepKey = retainsKey(draft, settings)
   const apply = (next = editedRef.current) => {
     if (!next || submitted.current === next || !canApply(next, settings)) return
@@ -192,7 +218,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
         editedRef.current = undefined
         setEdited(undefined)
         setApplyError('')
-        setUseCustomLanguage(undefined)
+        setCustomLanguage({})
         setModels(undefined)
         setResult(t('已清除翻译配置，历史译文已保留。'))
       }
@@ -208,6 +234,9 @@ function ProfileForm({ targetId, settings, onSaved }: {
     </button>
 
   return <fieldset className="min-w-0" disabled={!!busy}>
+    {settings.broken && <p role="alert" className="mb-3 wrap-anywhere text-ui text-qn-danger">
+      {t('节点翻译配置损坏，请重新配置')}
+    </p>}
     <SettingRow title={t('消息翻译总开关')} description={t('节点仅向翻译服务发送待翻译的内容，不附带对话历史或附件。')}>
       <Switch label={t('消息翻译总开关')} checked={draft.enabled} onChange={enabled => change({ enabled })} />
     </SettingRow>
@@ -232,7 +261,7 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('标题保持原语言')} description={t('新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。')}>
       <Switch label={t('标题保持原语言')} checked={draft.keepTitleLanguage !== false} onChange={keepTitleLanguage => change({ keepTitleLanguage })} />
     </SettingRow>
-    <SettingRow title={t('翻译智能体回复')} description={t('回复译为简体中文，可随时切回原文。两种方式下，智能体提问和选项都会自动翻译。')}>
+    <SettingRow title={t('翻译智能体回复')} description={t('回复显示译文，可随时切回原文。两种方式下，智能体提问和选项都会自动翻译。')}>
       <Switch label={t('翻译智能体回复')} checked={draft.translateReplies === true} onChange={translateReplies => change({ translateReplies })} />
     </SettingRow>
     {draft.translateReplies && <SettingRow title={t('回复翻译方式')} controlClassName={width}
@@ -243,6 +272,13 @@ function ProfileForm({ targetId, settings, onSaved }: {
         options={[{ value: 'manual', label: t('手动') }, { value: 'auto', label: t('自动') }]}
         onChange={value => change({ replyMode: value === 'manual' ? 'manual' : 'auto' })} />
         : <span className="text-ui-sm text-qn-muted">{t('更新目标机服务后可选择手动翻译。')}</span>}
+    </SettingRow>}
+    {draft.translateReplies && <SettingRow title={t('回复目标语言')} controlClassName={width}>
+      {draft.replyLanguage === undefined ? <span className="text-ui-sm text-qn-muted">{t('更新目标机服务后可选择回复语言。')}</span>
+        : <LanguageField label={t('回复目标语言')} customLabel={t('自定义回复语言')} value={draft.replyLanguage}
+          languages={['Simplified Chinese', 'English']} custom={customLanguage.reply} disabled={!!busy} commit={commitInput}
+          onCustom={reply => setCustomLanguage(value => ({ ...value, reply }))}
+          onChange={(replyLanguage, applyNow) => change({ replyLanguage }, applyNow)} />}
     </SettingRow>}
     <SettingRow title={t('翻译服务')} controlClassName={width}>
       <Segmented ariaLabel={t('翻译服务')} value={preset ? 'preset' : 'custom'} className="w-full"
@@ -281,22 +317,14 @@ function ProfileForm({ targetId, settings, onSaved }: {
     <SettingRow title={t('目标语言')} controlClassName={width}
       description={!settings.supportsAutomaticLanguage ? t('更新目标机服务后可使用自动中英互译。')
         : draft.language === AUTO_TRANSLATION_LANGUAGE ? t('发送时，中文译成英语，英语译成简体中文。') : undefined}>
-      <div className="grid w-full gap-2">
-        <Select aria-label={t('目标语言')} value={customLanguage ? 'custom' : draft.language} disabled={!!busy}
-          options={[
-            ...languages.map(value => ({ value, label: translationLanguageLabel(value) })),
-            { value: 'custom', label: t('其他语言') },
-          ]} onValueChange={value => {
-            setUseCustomLanguage(value === 'custom')
-            change({ language: value === 'custom' ? '' : value })
-          }} />
-        {customLanguage && <input className={inputClass} aria-label={t('其他语言')}
-          value={draft.language} maxLength={48} {...commitInput} onChange={e => change({ language: e.target.value }, false)} />}
-      </div>
+      <LanguageField label={t('目标语言')} customLabel={t('其他语言')} value={draft.language}
+        languages={languages} custom={customLanguage.outgoing} disabled={!!busy} commit={commitInput}
+        onCustom={outgoing => setCustomLanguage(value => ({ ...value, outgoing }))}
+        onChange={(language, applyNow) => change({ language }, applyNow)} />
     </SettingRow>
     {edited && !canApply(edited, settings) && <p className="text-ui-sm text-qn-muted">{t('填写完整的翻译配置后自动生效。')}</p>}
     <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-qn-border pt-4">
-      {(settings.configured || settings.requests > 0) && <button type="button" aria-busy={busy === 'translation.clear'}
+      {(settings.configured || settings.broken || settings.requests > 0) && <button type="button" aria-busy={busy === 'translation.clear'}
         className="qn-button-subtle mr-auto inline-flex items-center gap-1.5 whitespace-normal text-qn-danger"
         onClick={() => confirmClear ? void run('translation.clear') : setConfirmClear(true)}>
         {busy === 'translation.clear' && <LoaderCircle size={14} className="animate-spin" aria-hidden />}

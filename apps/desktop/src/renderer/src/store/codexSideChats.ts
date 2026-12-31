@@ -377,8 +377,9 @@ export function createCodexSideChats({ get, set }: CodexStore, {
           patchSide(key, { initialSend: initialSend && { ...initialSend, sendError: 'failed' } })
           return false
         }
-        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input, onLateDelivery })
-        patchSide(key, { initialSend: undefined })
+        const sending = get().send(message, { targetId, agent, threadId, sideKey: key, mode, input, onLateDelivery,
+          skipTranslation: get().sideChats[key]?.draftSkipTranslation })
+        patchSide(key, { initialSend: undefined, draftSkipTranslation: undefined })
         sent = await sending
         const latest = get().sideChats[key]
         if (sent && latest) {

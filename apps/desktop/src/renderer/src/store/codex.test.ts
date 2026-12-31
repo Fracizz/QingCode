@@ -90,6 +90,7 @@ beforeEach(() => {
     sessions: {},
     sideChats: {},
     pendingSends: {},
+    draftSkipTranslation: undefined,
     agents: {},
     currentTargetId: 'local',
     currentCwd: null,
@@ -101,6 +102,58 @@ beforeEach(() => {
     sending: false,
     error: null,
     notice: null,
+  })
+})
+
+describe('first message without translation', () => {
+  const turns = () => callMock.mock.calls.filter(([method, params]) => method === 'codex.send' && params.msg.method === 'turn/start')
+    .map(([, params]) => params.msg.params)
+  const skips = () => callMock.mock.calls.filter(([method, params]) => method === 'server.req' && params.method === 'translation.skip')
+    .map(([, params]) => params.params)
+
+  it('applies to the first message of that draft only', async () => {
+    const { send, setDraftSkipTranslation } = useCodex.getState()
+    setDraftSkipTranslation(true)
+    expect(await send('原文')).toBe(true)
+    expect(turns()[0]).toMatchObject({ threadId: 't1', qingcodeSkipTranslation: true })
+    expect(skips()).toEqual([])
+    useCodex.setState({ sessions: {}, currentThreadId: null })
+    expect(await send('下一个新对话')).toBe(true)
+    expect(turns()[1]).not.toHaveProperty('qingcodeSkipTranslation')
+  })
+
+  it('does not follow the user to another agent', async () => {
+    useCodex.getState().setDraftSkipTranslation(true)
+    useCodex.setState({ currentAgent: 'pi' })
+    expect(await useCodex.getState().send('翻译这条')).toBe(true)
+    expect(turns()[0]).not.toHaveProperty('qingcodeSkipTranslation')
+  })
+
+  it('keeps a side chat choice separate from the main draft and applies it once', async () => {
+    useCodex.setState({ currentThreadId: 'parent' })
+    await useCodex.getState().ensureOpen('local', 'codex')
+    useCodex.getState().openSideChat()
+    const key = currentChatKey(useCodex.getState())
+    useCodex.getState().setDraftSkipTranslation(true, key)
+    expect(useCodex.getState().draftSkipTranslation).toBeUndefined()
+    expect(await useCodex.getState().sendSide('原文', 'queue')).toBe(true)
+    expect(turns()[0]).toMatchObject({ threadId: 't1', qingcodeSkipTranslation: true })
+    expect(useCodex.getState().sideChats[key]?.draftSkipTranslation).toBeUndefined()
+    emitRecv({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn1', status: 'completed', items: [] } } })
+    expect(await useCodex.getState().sendSide('下一条', 'queue')).toBe(true)
+    expect(turns()[1]).not.toHaveProperty('qingcodeSkipTranslation')
+  })
+
+  it('moves the choice to the new thread when the first turn fails', async () => {
+    callMock.mockImplementation(async (method: string, params?: CallParams) => {
+      if (method !== 'codex.send' || params?.msg?.method !== 'turn/start') return fakeCall(method, params)
+      queueMicrotask(() => emitRecv({ id: params.msg!.id, error: { code: -32000, message: 'rejected' } }))
+      return {}
+    })
+    useCodex.getState().setDraftSkipTranslation(true)
+    expect(await useCodex.getState().send('原文')).toBe(false)
+    expect(turns()[0]).toHaveProperty('qingcodeSkipTranslation', true)
+    expect(skips()).toEqual([{ agent: 'codex', threadId: 't1', skip: true }])
   })
 })
 

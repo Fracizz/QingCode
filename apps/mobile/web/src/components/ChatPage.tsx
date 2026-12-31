@@ -868,6 +868,8 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
             <>
               {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
                 <TranslationButton mobile key={chatKey} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
+                  draft={localDraft && !localDraft.pending ? { skip: localDraft.skipTranslation === true,
+                    onSkip: skip => useApp.getState().setDraftSkipTranslation(skip) } : undefined}
                   request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
                   subscribe={load => onServerEvt((desktop, id, name) => {
                     if (desktop === connection.id && id === selectedTargetId && name === 'translation.changed') load()

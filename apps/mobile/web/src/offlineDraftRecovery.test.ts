@@ -158,6 +158,41 @@ it('离线新建和编辑只保存本机，取消未派发的首条消息可继�
   }
 })
 
+it('keeps the first-message translation opt-out while offline and sends it with that message only', async () => {
+  const { gateway, state, workspace, advance, close } = await setup()
+  const actual = gateway.rpc.bind(gateway)
+  const sent: Record<string, unknown>[] = []
+  vi.spyOn(gateway, 'rpc').mockImplementation(async (...args) => {
+    const [, method, raw] = args
+    const value = raw as { operationId?: string; msg?: { method: string; params: Record<string, unknown> } }
+    if (method === 'mobile.agents') return { ...await actual(...args) as object, operationReceipts: true } as never
+    if (method === 'mobile.operation.get') return { state: 'missing' } as never
+    if (value?.operationId && value.msg) {
+      const create = value.msg.method === 'thread/start'
+      if (!create) sent.push(value.msg.params)
+      return { reply: { result: create ? { thread: { id: 't-demo' } } : { turn: { id: 'turn' } } } } as never
+    }
+    return actual(...args)
+  })
+  try {
+    window.__qnNetworkLost?.()
+    await advance(state().openLocalDraft('codex', workspace))
+    const id = state().selectedLocalDraftId!
+    state().setDraftSkipTranslation(true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(restoreLocalDrafts(await advance(gateway.storageGet('offlineDrafts')), [conn])[id]).toMatchObject({ skipTranslation: true })
+    await advance(state().send('按原文发送'))
+    expect(restoreLocalDrafts(await advance(gateway.storageGet('offlineDrafts')), [conn])[id]?.pending).toMatchObject({ skipTranslation: true })
+    window.__qnNetworkAvailable?.()
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toMatchObject({ threadId: 't-demo', qingcodeSkipTranslation: true })
+    expect(state().localDrafts[id]).toBeUndefined()
+  } finally {
+    await close()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('%s 有待发首条消息时在同一项目仍可新建并找回原消息', async (agent) => {
   const { gateway, state, workspace, advance, close } = await setup()
   const rpc = vi.spyOn(gateway, 'rpc')

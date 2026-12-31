@@ -187,9 +187,10 @@ export function createLocalDraftDelivery({
       await markSendAttempt()
       connected()
       if (access.accessMode !== 'default' || access.inheritAccess !== undefined) {
-        const params = { threadId, input, clientUserMessageId: pending.sendId, ...overrides, mobileAccessMode: access }
+        const params = { threadId, input, clientUserMessageId: pending.sendId, ...overrides, mobileAccessMode: access,
+          ...(pending.skipTranslation && { qingcodeSkipTranslation: true }) }
         await session.rpc.request('turn/start', params)
-      } else await sendInput(session.rpc, threadId, input, overrides, pending.sendId)
+      } else await sendInput(session.rpc, threadId, input, overrides, pending.sendId, pending.skipTranslation)
     }
     await completeLocalDraft(item, pending, threadId, epoch)
   }

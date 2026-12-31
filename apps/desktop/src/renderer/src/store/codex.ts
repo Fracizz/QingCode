@@ -22,7 +22,7 @@ import { useThreadPrefs } from './threadPrefs'
 import { readingThread } from '../features/agentctl/viewingConversation'
 import { markThreadUnread } from './unreadSync'
 import {
-  currentChatKey, currentSideChat, currentSideKey, currentThreads, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
+  currentChatKey, currentSideChat, currentSideKey, currentThreads, draftTranslationKey, failureFor, forkedThreadTitle, isMainChat, isOpeningChat,
   parentAddress, pendingSendKey, threadCwd, threadListFor, type ChatAddress, type CodexState,
   type TargetSession, type ThreadRemovalFailure, type ThreadRemovalOptions,
 } from './codexState'
@@ -366,6 +366,13 @@ export const useCodex = create<CodexState>((set, get) => {
         return { currentAgent: agent, draftAgentExplicit: true, error: null, access: resetDraftAccess(state.access) }
       })
     },
+
+    setDraftSkipTranslation: (skip, sideKey) => set((state) => {
+      if (sideKey === undefined) return { draftSkipTranslation: skip ? draftTranslationKey(state) : undefined }
+      const side = state.sideChats[sideKey]
+      if (!side || side.threadId || side.busy) return state
+      return { sideChats: { ...state.sideChats, [sideKey]: { ...side, draftSkipTranslation: skip || undefined } } }
+    }),
 
     setAccessMode: (address, draftRevision, mode, sideKey) => {
       set((state) => {

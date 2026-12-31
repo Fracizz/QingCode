@@ -228,8 +228,9 @@ export class TranslationHistory {
     const replies = this.thread(key).replies
     if (!replies.length) return
     const hash = sourceHash(last.text)
-    const matches = replies.filter(row => row.sourceHash === hash)
-    if (matches.length === 1) last.qingcodeReplyTranslation = matches[0]!.translation
+    // Short replies such as "Done." repeat across turns. Any translation of the same text applies.
+    const match = replies.findLast(row => row.sourceHash === hash)
+    if (match) last.qingcodeReplyTranslation = match.translation
   }
 
   notification(agent: string, msg: Json, observeUser?: ObserveUser) {

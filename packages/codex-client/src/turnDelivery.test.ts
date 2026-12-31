@@ -88,6 +88,19 @@ it('hides an existing slow notice for delayed steer translation and bounds a mis
   expect(vi.getTimerCount()).toBe(0)
 })
 
+it('waits as long as the node allows for a long translation', async () => {
+  const { options, emit, slow } = setup()
+  const result = sendWithReceipt(options, () => new Promise<never>(() => {}))
+  const started = progress(100)
+  emit({ ...started, params: { ...started.params, timeoutMs: 24_000 } })
+  await vi.advanceTimersByTimeAsync(27_000)
+  expect(slow).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1_000)
+  expect(slow).toHaveBeenCalledOnce()
+  emit({ method: 'item/completed', params: { threadId: 'thread', turnId: 'turn', item: user } })
+  await expect(result).resolves.toEqual({ turnId: 'turn' })
+})
+
 it('同步事件先到，迟到的 RPC 错误不覆盖受理结果', async () => {
   const { options, emit, dispose, slow } = setup()
   const result = sendWithReceipt(options, () => {

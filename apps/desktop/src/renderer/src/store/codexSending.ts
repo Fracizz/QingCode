@@ -8,6 +8,7 @@ import {
 } from '@qn/codex-client'
 import { agentChatEnabled } from '@qn/protocol'
 import { canContinueQueued, isPendingBranch, replacePendingText } from './pendingQueue'
+import { call } from '../lib/backend'
 import { friendlyError } from '../lib/errors'
 import { agentLabel, sessionKey } from '../lib/agents'
 import { threadKey, toTimestamp } from '../lib/threads'
@@ -23,7 +24,7 @@ import {
 } from '../features/access/accessModel'
 import { overridesFor, prefsFor, useModels } from './models'
 import {
-  currentSideKey, currentThreads, forkedThreadTitle, isBlankSide, isMainChat, isOpeningChat, newSideChat, nextSideKey, parentAddress,
+  currentSideKey, currentThreads, draftTranslationKey, forkedThreadTitle, isBlankSide, isMainChat, isOpeningChat, newSideChat, nextSideKey, parentAddress,
   pendingSendKey, showSideState, sideKeysOf, type ChatAddress, type CodexState, type CodexStore, type PendingDraftThread,
   type PendingSend, type PendingUser, type SteerRecord, type TargetSession,
 } from './codexState'
@@ -312,6 +313,8 @@ export function createCodexSending({ get, set }: CodexStore, {
       // 本机没记录过的历史会话，先用会话历史里的配置（如侧边对话、排队等未经过模型选择器的路径）。
       const initialView = threadId ? context.sessions[key]?.state.threads[threadId] : undefined
       if (threadId) useModels.getState().seedFromHistory(targetId, agent, threadId, initialView?.lastTurnConfig ?? initialView?.savedConfig)
+      const skipTranslation = options?.skipTranslation === true || (!threadId && !side && targetId === context.currentTargetId &&
+        agent === context.currentAgent && context.draftSkipTranslation === draftTranslationKey(context))
       const usedPrefs = prefsFor(useModels.getState(), targetId, agent, threadId)
       const selectedPreset = useModels.getState().draftPreset
       const draftPreset = !threadId && !side && selectedPreset?.targetId === targetId && selectedPreset.preset.agent === agent
@@ -559,12 +562,16 @@ export function createCodexSending({ get, set }: CodexStore, {
         }
         const outgoing = inserted ? { ...pendingUser, sendMode: 'insert' as const } : pendingUser
         commitPreview(threadId, outgoing)
-        await startTurn(session, threadId, input, overrides, outgoing, () => { submitted = true }, late)
+        await startTurn(session, threadId, input, overrides, outgoing, () => { submitted = true }, late, skipTranslation)
         return true
       } catch (err) {
         const id = threadId ?? DRAFT_THREAD_ID
         const sendError = submittedSteer || (submitted && isMessageDeliveryUnconfirmed(err))
           ? 'unconfirmed' : 'failed'
+        // The draft is gone once its thread exists. Keep the choice on the thread for the retry.
+        if (skipTranslation && threadId && sendError === 'failed') {
+          void call('server.req', { targetId, method: 'translation.skip', params: { agent, threadId, skip: true } }).catch(() => {})
+        }
         patchSession(key, (session) => {
           const state = committed ? session.state : addOptimisticUser(session.state, id, pendingUser)
           return { ...session, state: markOptimisticUserFailed(state, id, pendingUser.id, sendError) }

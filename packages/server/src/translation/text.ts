@@ -34,11 +34,20 @@ const literals = /```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`|^[ \t]*>[^
 // Keep explicitly delimited URLs and other internationalized URLs intact.
 const numericUrlProse = /^https?:\/\/[!-~]+[?&][\w.%~-]+=\d+(\p{Script=Han}+)$/u
 
+// Chinese prose often names English products. Skip it unless English carries much of the text.
+function mostlyChinese(prose: string) {
+  const han = prose.match(/\p{Script=Han}/gu)?.length ?? 0
+  const words = prose.match(/[a-z]{2,}/gi)?.length ?? 0
+  return han > words && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|(?:[a-z]{2,}\s+){4}[a-z]{2,}/iu.test(prose)
+}
+
 export function protect(body: string, language: string, skillNames: readonly string[] = []) {
   const fragments: string[] = []
   const prefix = 'QC' + randomUUID().slice(0, 8) + '_'
   const skillPattern = skillNames.map(name => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
-  const literalPattern = skillPattern ? new RegExp(`(?<!\\S)[/$](?:${skillPattern})(?!\\S)|${literals.source}`, literals.flags) : literals
+  const skill = skillPattern ? `(?<!\\S)[/$](?:${skillPattern})(?!\\S)|` : ''
+  // Take digits that touch a literal along with it, or they would read as part of the placeholder number.
+  const literalPattern = new RegExp(`(?:${skill}${literals.source})\\d*`, literals.flags)
   const masked = body.replace(literalPattern, (value: string, offset: number) => {
     const prose = numericUrlProse.exec(value)?.[1]
     const leading = body.slice(Math.max(0, offset - 2), offset)
@@ -49,18 +58,20 @@ export function protect(body: string, language: string, skillNames: readonly str
   })
   const pattern = new RegExp(prefix + '\\d+', 'g')
   const prose = masked.replace(pattern, '')
-  if (language === 'Simplified Chinese' && /\p{Script=Han}/u.test(prose) &&
-    !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[a-z]{2,}\s+[a-z]{2,}/iu.test(prose)) return
+  if (language === 'Simplified Chinese' && mostlyChinese(prose)) return
   if (!/\p{L}/u.test(prose) || (/^(english|en|英语)$/i.test(language) && !/[^\u0000-\u024f\p{P}\p{S}\s]/u.test(prose))) return
   return {
     masked,
     restore(result: string) {
-      let next = 0
+      // Chinese and English order clauses differently, so a placeholder may move but must appear exactly once.
+      const used = new Set<string>()
       const restored = result.replace(pattern, token => {
-        if (token !== prefix + next || next >= fragments.length) throw new TranslationError('译文中的受保护内容已变化')
-        return fragments[next++]!
+        const fragment = fragments[Number(token.slice(prefix.length))]
+        if (fragment === undefined || used.has(token)) throw new TranslationError('译文中的受保护内容已变化')
+        used.add(token)
+        return fragment
       })
-      if (next !== fragments.length || restored.includes(prefix)) throw new TranslationError('译文缺少受保护的内容')
+      if (used.size !== fragments.length || restored.includes(prefix)) throw new TranslationError('译文缺少受保护的内容')
       return restored
     },
   }

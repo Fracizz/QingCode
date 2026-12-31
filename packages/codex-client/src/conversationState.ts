@@ -195,8 +195,10 @@ export function failActiveThreads(state: ConversationState, error: string): Conv
 function endActiveThreads(state: ConversationState, error: string, activity: 'failed' | 'interrupted'): ConversationState {
   const active = (thread: ThreadView) => thread.status === 'running' || thread.pendingApprovals.length > 0
   const translating = (item: ItemView): item is Extract<ItemView, { kind: 'user' }> => item.kind === 'user' && item.translatingSince !== undefined
+  // The node's reply translation jobs end with its process and cannot report a result.
+  const translatingReply = (item: ItemView): item is Extract<ItemView, { kind: 'agent' }> => item.kind === 'agent' && item.translationStatus === 'pending'
   const affected = Object.values(state.threads).filter(thread => active(thread) || thread.backgroundTasks?.length ||
-    thread.promptSuggestion || thread.items.some(translating))
+    thread.promptSuggestion || thread.items.some(item => translating(item) || translatingReply(item)))
   if (!affected.length) return state
   const threads = { ...state.threads }
   for (const thread of affected) {
@@ -212,7 +214,10 @@ function endActiveThreads(state: ConversationState, error: string, activity: 'fa
     // 后台任务随 Agent 进程结束，进程没了就不会再发清空通知。
     delete next.backgroundTasks
     delete next.promptSuggestion
-    if (next.items.some(translating)) next.items = next.items.map(item => translating(item) ? { ...item, translatingSince: undefined } : item)
+    if (next.items.some(item => translating(item) || translatingReply(item))) {
+      next.items = next.items.map(item => translating(item) ? { ...item, translatingSince: undefined }
+        : translatingReply(item) ? { ...item, translationStatus: undefined } : item)
+    }
     threads[thread.id] = next
   }
   return { threads }

@@ -416,6 +416,7 @@ export type AppState = FileViewerActions & QuotaActions & SendActions & DesktopC
   /** 默认从当前对话分支。字符串指定截止轮次，列表入口直接指定来源对话和项目。 */
   forkConversation: (from?: string | { thread: DiscoveredThread; project: Project }, onOpened?: (id: string) => void) => Promise<boolean>
   setDraftText: (text: string, images?: readonly DraftImage[]) => void
+  setDraftSkipTranslation: (skip: boolean) => void
   setAccessMode: (mode: SessionAccessSelection) => void
   /** 读取当前会话轮次外仍在运行的后台任务（打开会话或重连后）。 */
   refreshBackgroundTasks: () => Promise<void>
@@ -3188,6 +3189,16 @@ export const useApp = create<AppState>((set, get, api) => {
         annotations: state.annotations }, true)
     },
 
+    setDraftSkipTranslation: (skip) => {
+      const state = get()
+      const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
+      if (!item || !localSelectionMatches(item) || item.pending) return
+      void changeLocalDrafts((all) => {
+        const current = all[item.id]
+        return current && !current.pending ? { ...all, [item.id]: { ...current, skipTranslation: skip || undefined } } : all
+      }).catch(() => { if (localSelectionMatches(item)) set({ error: t('无法保存离线草稿') }) })
+    },
+
     setAccessMode: (mode) => {
       const state = get()
       const item = state.selectedLocalDraftId ? state.localDrafts[state.selectedLocalDraftId] : undefined
@@ -3313,6 +3324,7 @@ export const useApp = create<AppState>((set, get, api) => {
         : modelPrefsOf(initial, item.project.targetId, item.agent, null))
       const pending: PendingDraftSend = { createId: makeId(), sendId: makeId(), pairingId: conn.pairingId, sentAt: Date.now(),
         text, annotations: initial.annotations, attachments, delegate, prefs,
+        ...(item.skipTranslation && { skipTranslation: true as const }),
         ...(initial.draftImages.length ? { images: initial.draftImages } : {}) }
       const input = queuedInput(item.agent, pending)
       if (!input.length) return false

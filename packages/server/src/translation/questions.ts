@@ -1,4 +1,4 @@
-import type { QuestionTranslation, TranslationUpdate } from '@qn/protocol'
+import { DEFAULT_REPLY_LANGUAGE, type QuestionTranslation, type TranslationUpdate } from '@qn/protocol'
 import { asRecord } from '../agentV2'
 import { translate, type TranslationUsage } from './provider'
 import { protect } from './text'
@@ -20,7 +20,7 @@ export class QuestionTranslator {
     const id = JSON.stringify([key, identity, texts])
     if (this.jobs.has(id)) return
     const fields = texts.flatMap((original, index) => {
-      const source = protect(original, 'Simplified Chinese')
+      const source = protect(original, config.replyLanguage ?? DEFAULT_REPLY_LANGUAGE)
       return source ? [{ id: 'QC' + index, original, source }] : []
     })
     if (!fields.length) return

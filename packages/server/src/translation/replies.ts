@@ -1,4 +1,4 @@
-import { REPLY_TRANSLATION_METHOD, type TranslationUpdate } from '@qn/protocol'
+import { DEFAULT_REPLY_LANGUAGE, REPLY_TRANSLATION_METHOD, type TranslationUpdate } from '@qn/protocol'
 import { asRecord, scalarText, type Json } from '../agentV2'
 import { scopeKey, type TranslationHistory } from './history'
 import { translate, type TranslationUsage } from './provider'
@@ -13,6 +13,11 @@ function candidate(turnId: string, item: Json | null): Candidate | undefined {
   const itemId = scalarText(item.id)
   const text = scalarText(item.text)
   if (itemId && text.trim()) return { turnId, itemId, text }
+}
+
+// The response is not streamed, so the wait has to cover generating the whole translation.
+function replyTimeout(text: string) {
+  return Math.min(180_000, 30_000 + text.length * 10)
 }
 
 export class ReplyTranslator {
@@ -74,12 +79,12 @@ export class ReplyTranslator {
       publish('ready', cached)
       return true
     }
-    const source = protect(text, 'Simplified Chinese')
+    const source = protect(text, config.replyLanguage ?? DEFAULT_REPLY_LANGUAGE)
     if (!source) return false
     const controller = new AbortController()
     this.jobs.set(id, { key, controller })
     publish('pending')
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(replyTimeout(source.masked))])
     void translate(config, source.masked, signal, this.recorder(), key, 'reply').then(result => {
       signal.throwIfAborted()
       const translation = source.restore(result)

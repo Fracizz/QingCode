@@ -19,6 +19,14 @@ export function parseQuestionTranslation(value: unknown): QuestionTranslation | 
 }
 
 export const OUTGOING_TRANSLATION_TIMEOUT_MS = 12_000
+const MAX_OUTGOING_TRANSLATION_TIMEOUT_MS = 24_000
+
+/** Long prompts take longer to generate. The cap leaves time to start the turn within the 30-second relay timeout. */
+export function outgoingTranslationTimeout(text: string): number {
+  return Math.min(MAX_OUTGOING_TRANSLATION_TIMEOUT_MS, OUTGOING_TRANSLATION_TIMEOUT_MS + Math.max(0, text.length - 500) * 4)
+}
+
+export const DEFAULT_REPLY_LANGUAGE = 'Simplified Chinese'
 export const AUTO_TRANSLATION_LANGUAGE = 'auto-zh-en'
 
 export type TranslationConfig = {
@@ -26,6 +34,8 @@ export type TranslationConfig = {
   keepTitleLanguage?: boolean
   translateReplies: boolean
   replyMode?: 'manual' | 'auto'
+  /** Target language of agent replies and questions. */
+  replyLanguage?: string
   baseUrl: string
   model: string
   language: string
@@ -45,6 +55,8 @@ export type TranslationBilling = {
 
 export type TranslationSettings = TranslationConfig & {
   configured: boolean
+  /** The saved profile cannot be read. Sends stay blocked until it is configured again or cleared. */
+  broken?: boolean
   skipNext: boolean
   hasKey: boolean
   canConfigure: boolean

@@ -80,7 +80,7 @@ export type RelayRequest = {
  * 与 store 里 startMessageTurn 的参数保持一致：默认权限且未继承总控时走 codex.send。
  */
 export function relayRequest(
-  targetId: string, threadId: string, agent: AgentKind, item: Pick<QueuedSend, 'text' | 'annotations' | 'attachments' | 'delegate' | 'overrides'>,
+  targetId: string, threadId: string, agent: AgentKind, item: Pick<QueuedSend, 'text' | 'annotations' | 'attachments' | 'delegate' | 'overrides'> & { skipTranslation?: boolean },
   access: MobileTurnAccess, accessSupported: boolean, clientUserMessageId: string,
 ): RelayRequest {
   // i18n-ignore: 随发送队列持久化，展示时用 translateMessage 翻译
@@ -94,6 +94,7 @@ export function relayRequest(
     ...(overrides.model ? { model: overrides.model } : {}),
     ...(overrides.effort ? { effort: overrides.effort } : {}),
     ...(overrides.serviceTier !== undefined ? { serviceTier: overrides.serviceTier } : {}),
+    ...(item.skipTranslation && { qingcodeSkipTranslation: true }),
   }
   const msg = { method: 'turn/start' as const, params }
   return access.accessMode === 'default' && access.inheritAccess === undefined

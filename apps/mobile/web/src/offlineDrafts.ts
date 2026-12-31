@@ -20,6 +20,7 @@ export type PendingDraftSend = DraftMessage & {
   pairingId?: string
   prefs: ModelPrefs
   images?: readonly DraftImage[]
+  skipTranslation?: true
   createAttempt?: Dispatch
   threadId?: string
   sendAttempt?: { via: Dispatch; overrides: TurnOverrides; access: MobileTurnAccess }
@@ -37,6 +38,8 @@ export type LocalConversationDraft = {
   access?: SessionAccessSelection
   /** access 为 plan 时，退出或计划获批后恢复的选择。 */
   planReturn?: AccessSelection
+  /** Deliver the first message untranslated. */
+  skipTranslation?: true
   pending?: PendingDraftSend
 }
 
@@ -60,6 +63,7 @@ export function restoreLocalDrafts(raw: string | null, connections: readonly Con
         ? { access } : {}),
       ...(access === 'plan' && (planReturn === 'inherit' || planReturn === 'default' || planReturn === 'auto' || planReturn === 'fullAccess')
         ? { planReturn } : {}),
+      ...(entry.skipTranslation === true ? { skipTranslation: true as const } : {}),
       ...(pending ? { pending: { ...pending, images: Array.isArray(pending.images) ? pending.images.filter(isDraftImage) : undefined } as PendingDraftSend } : {}) }
   }
   return drafts

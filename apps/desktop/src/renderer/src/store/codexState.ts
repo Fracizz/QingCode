@@ -34,6 +34,11 @@ export type TargetSession = {
   lastSeq: number | null
 }
 
+/** Identifies the current unsent chat. Leaving it or switching agents advances the draft revision. */
+export function draftTranslationKey(state: Pick<CodexState, 'currentTargetId' | 'currentAgent' | 'access'>): string {
+  return JSON.stringify([state.currentTargetId, state.currentAgent, state.access.draftRevision])
+}
+
 /** 草稿首条消息已发出、会话 id 还没返回时的侧栏占位。 */
 export type PendingDraftThread = { targetId: string; cwd: string | null; agent: AgentKind; title: string }
 
@@ -48,6 +53,8 @@ type SendOptions = {
   onLateDelivery?: () => void
   onThreadCreated?: (threadId: string) => void
   sideKey?: string
+  /** Deliver this message untranslated. */
+  skipTranslation?: boolean
   delegate?: boolean
 }
 
@@ -99,6 +106,8 @@ export type SideChatState = {
   skills?: SkillRef[]
   draftModel?: ModelPrefs
   draftAccess?: SessionAccessSelection
+  /** Deliver the first message untranslated. */
+  draftSkipTranslation?: true
   annotations: Annotation[]
   open: boolean
   busy: boolean
@@ -323,6 +332,8 @@ export type CodexState = {
   access: AccessMemory
   /** 区分草稿页的每次导航，避免迟到的发送错误覆盖当前页面。 */
   composerDraftRevision: number
+  /** The draft (see draftTranslationKey) whose first message is delivered untranslated. */
+  draftSkipTranslation?: string
   pendingSends: Record<string, PendingSend[]>
   compacting: Record<string, true>
   error: string | null
@@ -350,6 +361,7 @@ export type CodexState = {
   defaultAgentFor: (targetId: string) => AgentKind
   /** 草稿态下切换下一条消息使用的 Agent；已打开会话时 Agent 跟随会话，不可切换。 */
   setDraftAgent: (agent: AgentKind) => void
+  setDraftSkipTranslation: (skip: boolean, sideKey?: string) => void
   setAccessMode: (address: AccessAddress, draftRevision: number, mode: SessionAccessSelection, sideKey?: string) => void
   openThread: (threadId: string, agent?: AgentKind, options?: { restoreReadingPosition?: boolean }) => Promise<void>
   loadEarlierHistory: (beforeApply: () => void, sideKey?: string) => Promise<void>

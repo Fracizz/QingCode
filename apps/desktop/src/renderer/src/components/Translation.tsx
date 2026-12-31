@@ -10,6 +10,8 @@ type Props = {
   scope: TranslationScope
   mobile?: boolean
   onConfigure?: () => void
+  /** A new chat has no thread to hold the one-time skip, so the client keeps it with the draft. */
+  draft?: { skip: boolean; onSkip: (skip: boolean) => void }
   request: (method: TranslationMethod, params: unknown) => Promise<unknown>
   subscribe: (load: () => void) => () => void
   dialog: (body: ReactNode, close: () => void) => ReactNode
@@ -24,14 +26,19 @@ export function translationLanguageLabel(language: string) {
   return language
 }
 
-export function TranslationButton({ scope, request, subscribe, dialog, mobile, onConfigure }: Props) {
+// Without access to settings, this control is the only way to turn a disabled node back on.
+function controlVisible(settings: TranslationSettings, agent: string, hasSettings: boolean) {
+  return translationEnabledFor(hasSettings ? settings : { ...settings, enabled: true }, agent)
+}
+
+export function TranslationButton({ scope, request, subscribe, dialog, mobile, onConfigure, draft }: Props) {
   const [settings, set] = useState<TranslationSettings>()
   const [open, show] = useState(false)
   const [error, report] = useState('')
   const [busy, wait] = useState<TranslationMethod | 'reset'>()
   const revision = useRef(0)
-  const latest = useRef({ request, scope })
-  latest.current = { request, scope }
+  const latest = useRef({ request, scope, onConfigure })
+  latest.current = { request, scope, onConfigure }
   const translateReply = useCallback(async (params: Omit<TranslationRequest['translation.reply']['params'], 'agent'>) =>
     await latest.current.request('translation.reply', { ...params, agent: latest.current.scope.agent }) as TranslationRequest['translation.reply']['result'], [])
   useRegisterManualReply(settings?.active && settings.translateReplies && settings.replyMode === 'manual'
@@ -43,7 +50,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       try {
         const result = await latest.current.request('translation.read', latest.current.scope) as TranslationSettings
         if (version !== revision.current || typeof result?.active !== 'boolean') return
-        if (!translationEnabledFor(result, latest.current.scope.agent)) {
+        if (!controlVisible(result, latest.current.scope.agent, !!latest.current.onConfigure)) {
           show(false)
           report('')
         }
@@ -55,16 +62,18 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
     return () => { ++revision.current; off() }
   }, [])
 
-  if (!settings?.configured || !translationEnabledFor(settings, scope.agent)) return null
+  if (!settings?.configured || !controlVisible(settings, scope.agent, !!onConfigure)) return null
+  const active = settings.enabled && settings.active
   const close = () => {
     show(false)
     report('')
   }
-  const run = async (method: TranslationMethod, args: object = {}) => {
+  const run = async (method: TranslationMethod, args: object = {}, target: TranslationScope = scope) => {
     report('')
     wait('enabled' in args && args.enabled === null ? 'reset' : method)
     try {
-      const result = await request(method, { ...scope, ...args })
+      let result = await request(method, { ...target, ...args })
+      if (target !== scope) result = await request('translation.read', scope)
       ++revision.current
       set(result as TranslationSettings)
       close()
@@ -76,18 +85,20 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   const automatic = settings.language === AUTO_TRANSLATION_LANGUAGE
   const language = translationLanguageLabel(settings.language)
   const enabledLabel = automatic ? t('发送时自动中英互译') : t('发送时翻译为{language}', { language })
-  const label = settings.skipNext ? t('下一条发原文') : settings.pending ? t('正在翻译…') : settings.active
+  const skipDraft = !scope.threadId && active && draft?.skip === true
+  const skipping = settings.skipNext || skipDraft
+  const label = skipDraft ? t('首条消息发原文') : settings.skipNext ? t('下一条发原文') : settings.pending ? t('正在翻译…') : active
     ? enabledLabel : t('消息翻译')
   const configure = settings.canConfigure && !mobile ? onConfigure : undefined
-  const shortcut = configure && !scope.threadId ? configure : undefined
+  const shortcut = configure && !scope.threadId && !(draft && active) ? configure : undefined
   return <>
-    <button type="button" aria-label={label} aria-pressed={settings.active} aria-expanded={shortcut ? undefined : open}
+    <button type="button" aria-label={label} aria-pressed={active} aria-expanded={shortcut ? undefined : open}
       data-qn-tip={mobile ? undefined : label}
       className={mobile ? 'qn-icon-button relative shrink-0' : 'qn-button-subtle relative inline-flex shrink-0 items-center gap-1'}
       onClick={shortcut ?? (() => show(true))}>
       <Languages size={16} aria-hidden />
-      {settings.skipNext && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-qn-warn forced-colors:outline" />}
-      {!mobile && settings.active && !settings.skipNext && <span className="max-w-16 truncate text-xs">{automatic ? t('自动') : language}</span>}
+      {skipping && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-qn-warn forced-colors:outline" />}
+      {!mobile && active && !skipping && <span className="max-w-16 truncate text-xs">{automatic ? t('自动') : language}</span>}
     </button>
     {open && dialog(<div className="qn-translation flex min-w-0 flex-col gap-3 whitespace-normal text-sm text-qn-text">
       <p className="text-qn-muted">{t('节点仅向翻译服务发送待翻译的内容，不附带对话历史或附件。')}</p>
@@ -95,16 +106,18 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       <p className="text-xs text-qn-muted">{t('节点已翻译 {count} 次，共 {tokens} tokens', { count: settings.requests, tokens: settings.tokens })}</p>
       {settings.pending && <button type="button" className={action} disabled={!!busy}
         onClick={() => void run('translation.cancel')}>{progress('translation.cancel')}{t('取消翻译')}</button>}
-      {scope.threadId && settings.active && !settings.pending &&
+      {!scope.threadId && active && draft && <button type="button" className={action} disabled={!!busy}
+        onClick={() => { draft.onSkip(!draft.skip); close() }}>{draft.skip ? t('取消首条消息发原文') : t('首条消息发原文')}</button>}
+      {scope.threadId && active && !settings.pending &&
         <button type="button" className={action} disabled={!!busy} onClick={() => void run('translation.skip', { skip: !settings.skipNext })}>
           {progress('translation.skip')}{settings.skipNext ? t('取消下一条发原文') : t('此对话下一条发原文（所有设备）')}
         </button>}
       <button type="button" className="qn-button flex items-center justify-center gap-1" disabled={!!busy}
-        onClick={() => void run('translation.toggle', { enabled: !settings.active })}>
-        {progress('translation.toggle')}{scope.threadId ? (settings.active ? t('关闭此对话的翻译') : t('开启此对话的翻译'))
-          : settings.active ? t('关闭节点默认翻译') : t('开启节点默认翻译')}
+        onClick={() => void run('translation.toggle', { enabled: !active }, settings.enabled ? scope : { agent: scope.agent })}>
+        {progress('translation.toggle')}{scope.threadId && settings.enabled ? (active ? t('关闭此对话的翻译') : t('开启此对话的翻译'))
+          : active ? t('关闭节点默认翻译') : t('开启节点默认翻译')}
       </button>
-      {settings.override !== null && <button type="button" className={action} disabled={!!busy}
+      {settings.enabled && settings.override !== null && <button type="button" className={action} disabled={!!busy}
         onClick={() => void run('translation.toggle', { enabled: null })}>{progress('reset')}{t('跟随节点默认设置')}</button>}
       {configure && <button type="button" disabled={!!busy} className={action}
         onClick={() => { close(); configure() }}>{t('配置节点翻译服务')}</button>}

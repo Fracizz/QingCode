@@ -184,7 +184,7 @@ export function sendWithReceipt(options: DeliveryOptions, submit: () => Promise<
           scheduleNotice()
         } else if (translation === 'unknown' && positive(params.startedAt) !== null) {
           translation = 'active'
-          scheduleNotice(OUTGOING_TRANSLATION_TIMEOUT_MS + NOTICE_MS)
+          scheduleNotice((positive(params.timeoutMs) ?? OUTGOING_TRANSLATION_TIMEOUT_MS) + NOTICE_MS)
         }
         return
       }

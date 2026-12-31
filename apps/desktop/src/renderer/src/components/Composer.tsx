@@ -25,7 +25,7 @@ import { ComposerShortcutBar } from '../features/composer/ComposerShortcutBar'
 import type { ComposerShortcut } from '../features/composer/shortcuts'
 import { openFile } from '../features/workspace/openers'
 import { pendingSendKey, useCodex } from '../store/codex'
-import { threadCwd } from '../store/codexState'
+import { draftTranslationKey, threadCwd } from '../store/codexState'
 import { useUi } from '../store/ui'
 import { cn } from '../lib/cn'
 import { CHAT_CONTENT_WIDTH_CLASS, SIDE_CHAT_CONTENT_PADDING_CLASS } from '../lib/layout'
@@ -194,6 +194,8 @@ export function Composer({
   const untrustedCwd = rootUntrusted ? root : conversationUntrusted ? conversationCwd : null
   const accessDisabled = Boolean(disabled || sending || compactionStarting)
   const translationSupported = useCodex(s => !!targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.messageTranslation === true)
+  const skipFirstTranslation = useCodex((s) => sideScope ? s.sideChats[sideScope.key]?.draftSkipTranslation === true
+    : s.draftSkipTranslation === draftTranslationKey(s))
   const accessSupported = useCodex((s) => Boolean(targetId && s.sessions[sessionKey(targetId, agent)]?.openedConfig?.accessModes))
   const sendingPending = useCodex((s) => Boolean(targetId && threadId && s.pendingSends[pendingSendKey({ targetId, agent, threadId })]?.[0]?.sending))
   const footerRef = useRef<HTMLDivElement>(null)
@@ -533,6 +535,8 @@ export function Composer({
               {!terminalScope && targetId && translationSupported && <TranslationButton key={JSON.stringify([targetId, agent, threadId])}
                 onConfigure={isWebWorkbench() ? undefined : () => openSettings('translation', targetId)}
                 scope={{ agent, threadId: threadId ?? undefined }}
+                draft={threadId || sending ? undefined : { skip: skipFirstTranslation,
+                  onSkip: skip => useCodex.getState().setDraftSkipTranslation(skip, sideScope?.key) }}
                 request={(method, params) => call('server.req', { targetId, method, params })}
                 subscribe={load => onServerEvt('translation.changed', id => { if (id === targetId) load() })}
                 dialog={(body, close) => <Modal title={t('消息翻译')} onClose={close}>{body}</Modal>} />}

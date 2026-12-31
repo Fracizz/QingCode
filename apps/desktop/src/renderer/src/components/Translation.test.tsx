@@ -91,18 +91,73 @@ it.each([
   }
 })
 
-it.each([false, true])('hides the composer control and closes its dialog when the node is disabled (mobile = %s)', async mobile => {
+it.each([false, true])('offers the original for the first message of a new chat only (mobile = %s)', async mobile => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const request = vi.fn(async () => ({ ...settings, active: true, override: null }))
+  const configure = vi.fn()
+  const onSkip = vi.fn()
+  const button = (label: string) => Array.from(host.querySelectorAll('button')).find(item => item.textContent === label)
+  const render = (skip: boolean, threadId?: string) => act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId }} mobile={mobile}
+    onConfigure={mobile ? undefined : configure} draft={{ skip, onSkip }} request={request} subscribe={() => () => {}} dialog={body => <div>{body}</div>} />))
+  try {
+    await render(false)
+    await act(async () => host.querySelector('button')!.click())
+    expect(configure).not.toHaveBeenCalled()
+    await act(async () => button('首条消息发原文')!.click())
+    expect(onSkip).toHaveBeenLastCalledWith(true)
+    expect(request).toHaveBeenCalledOnce()
+    await render(true)
+    const trigger = host.querySelector('button')!
+    expect(trigger.getAttribute('aria-label')).toBe('首条消息发原文')
+    expect(trigger.querySelector('.bg-qn-warn')).toBeTruthy()
+    await act(async () => trigger.click())
+    await act(async () => button('取消首条消息发原文')!.click())
+    expect(onSkip).toHaveBeenLastCalledWith(false)
+    await render(true, 'thread')
+    expect(trigger.querySelector('.bg-qn-warn')).toBeNull()
+  } finally { act(() => root.unmount()) }
+})
+
+it.each([undefined, 'sample'])('keeps the phone entry so a disabled node can be turned back on (thread = %s)', async threadId => {
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  let enabled = false
+  const request = vi.fn(async (method: string, _params: unknown) => {
+    if (method === 'translation.toggle') enabled = true
+    return { ...settings, enabled, active: enabled, override: null }
+  })
+  try {
+    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId }} mobile
+      request={request} subscribe={() => () => {}} dialog={body => <div>{body}</div>} />))
+    const trigger = host.querySelector('button')!
+    expect(trigger.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => trigger.click())
+    const actions = Array.from(host.querySelectorAll<HTMLButtonElement>('.qn-translation button'))
+    expect(actions.map(item => item.textContent)).toEqual(['开启节点默认翻译'])
+    await act(async () => actions[0]!.click())
+    const [, params] = request.mock.calls.find(([method]) => method === 'translation.toggle')!
+    expect(params).toEqual(threadId ? { agent: 'codex', enabled: true } : expect.objectContaining({ agent: 'codex', enabled: true }))
+    expect(trigger.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('.qn-translation')).toBeNull()
+  } finally { act(() => root.unmount()) }
+})
+
+it.each([false, true])('hides the composer control and closes its dialog when it no longer applies (mobile = %s)', async mobile => {
   const host = document.createElement('div')
   const root = createRoot(host)
   let reload!: () => void
-  let enabled = false
+  // The phone keeps its entry when the node is off, so only the agent selection hides it there.
+  let enabled = mobile
   let enabledAgents = ['codex', 'pi']
   const request = async () => ({ ...settings, enabled, enabledAgents, active: true, override: true })
   try {
-    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId: 'sample' }} mobile={mobile}
+    if (mobile) enabledAgents = ['pi']
+    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId: 'sample' }} mobile={mobile} onConfigure={mobile ? undefined : () => {}}
       request={request} subscribe={load => { reload = load; return () => {} }} dialog={body => <div>{body}</div>} />))
     expect(host.childElementCount).toBe(0)
     enabled = true
+    enabledAgents = ['codex', 'pi']
     await act(async () => reload())
     await act(async () => host.querySelector('button')!.click())
     expect(host.querySelector('.qn-translation')).toBeTruthy()
@@ -113,10 +168,12 @@ it.each([false, true])('hides the composer control and closes its dialog when th
     await act(async () => reload())
     expect(host.querySelector('.qn-translation')).toBeNull()
     await act(async () => host.querySelector('button')!.click())
-    enabled = false
+    if (mobile) enabledAgents = ['pi']
+    else enabled = false
     await act(async () => reload())
     expect(host.childElementCount).toBe(0)
     enabled = true
+    enabledAgents = ['codex']
     await act(async () => reload())
     expect(host.querySelector('.qn-translation')).toBeNull()
     expect(host.querySelector('button')).toBeTruthy()
