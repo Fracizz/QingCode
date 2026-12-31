@@ -239,6 +239,7 @@ export type MobileDeviceInfo = MobileDevice
 export type MobileConnectionInfo = { text: string; link: string }
 export type MobileRegenerateResult = { fingerprint: string }
 export type HubDevice = {
+  portal?: boolean
   webHttp?: boolean
   user?: string
   id: string
@@ -252,6 +253,8 @@ export type HubDevice = {
 }
 export type HubWebStatus = { origin: string; httpOrigin: string; proxyOrigin?: string; ip?: true }
 export type HubStatus = {
+  hubFingerprint?: string
+  portal?: boolean
   web?: HubWebStatus
   endpoint?: string
   deviceId?: string

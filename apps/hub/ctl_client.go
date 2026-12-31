@@ -59,7 +59,19 @@ func parseLogin(code string) (hubLogin, error) {
 	var login hubLogin
 	query, ok := strings.CutPrefix(code, "qnhub://login?")
 	invalid := errors.New("无效的 Hub 登录码")
-	if !ok || strings.ContainsAny(query, "# \r\n\t") {
+	if !ok {
+		account, password, found := strings.Cut(code, ":")
+		l, user, err := parseAccount(account)
+		if !found || err != nil {
+			return login, invalid
+		}
+		l.key = passwordKey(user, password)
+		if l.key == "" {
+			return login, invalid
+		}
+		return l, nil
+	}
+	if strings.ContainsAny(query, "# \r\n\t") {
 		return login, invalid
 	}
 	q, err := url.ParseQuery(query)
@@ -120,8 +132,21 @@ func (l hubLogin) request(method, path string, body []byte, result any) error {
 	return nil
 }
 
+type deviceList struct {
+	Devices []Device
+	Account string
+	Role    string
+}
+
 func (l hubLogin) devices() ([]Device, error) {
-	var result struct{ Devices []Device }
+	result, err := l.list()
+	if err != nil {
+		return nil, err
+	}
+	return result.Devices, nil
+}
+func (l hubLogin) list() (*deviceList, error) {
+	var result deviceList
 	if err := l.request(http.MethodGet, "/v1/devices", nil, &result); err != nil {
 		return nil, err
 	}
@@ -134,7 +159,10 @@ func (l hubLogin) devices() ([]Device, error) {
 			return nil, errors.New("Hub 返回的设备信息无效")
 		}
 	}
-	return result.Devices, nil
+	if result.Account != "" && !userName.MatchString(result.Account) || result.Role != "" && result.Role != "owner" && result.Role != "member" {
+		return nil, errors.New("无效的 Hub 账户信息")
+	}
+	return &result, nil
 }
 
 func (l hubLogin) revoke(id string) error {

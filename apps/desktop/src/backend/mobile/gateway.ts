@@ -46,6 +46,7 @@ export type MobileGatewayOptions = {
   router: RouterGateway
   devices: DeviceStore
   getPairingCode: () => Promise<string | null>
+  hubLoginProof?: (message: string) => string | undefined
   getHubWebPassword?: () => Promise<string | null>
   desktopName: string
   version: string
@@ -81,7 +82,7 @@ export class MobileGateway {
   private readonly historySeed = randomBytes(32)
   private readonly workbench: WorkbenchChannels | null
   private listener: MobileGatewayListener | null = null
-  private hub: { listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
+  private hub: { deviceId?: string; listener: MobileGatewayListener; fingerprint: string; web?: HubWebStatus } | null = null
   private hubCode: { code: string; expires: number } | null = null
   private webHttpEnabled = false
   private publicWebOrigins = new Set<string>()
@@ -222,7 +223,7 @@ export class MobileGateway {
     try {
       await listener.listen(0, '127.0.0.1')
       if (!listener.port) throw new Error('Hub gateway unavailable')
-      this.hub = { listener, fingerprint: certificate.fingerprint, web: web?.status }
+      this.hub = { deviceId: device?.id, listener, fingerprint: certificate.fingerprint, web: web?.status }
       this.subscribe()
       return listener.port
     } catch (err) {
@@ -591,6 +592,22 @@ export class MobileGateway {
     return true
   }
 
+  private readonly portalGrants = new Map<string, number>()
+
+  private acceptPortalGrant(ticket: unknown): number | undefined {
+    if (typeof ticket !== 'string' || !this.hub?.deviceId) return undefined
+    const match = /^(qn-portal-v1:([a-f0-9]{32}):([0-9]{10}):[a-f0-9]{32}):([a-zA-Z0-9_-]{43})$/.exec(ticket)
+    if (!match || match[2] !== this.hub.deviceId) return undefined
+    const now = this.now()
+    const expires = Number(match[3]) * 1000
+    if (expires <= now || this.portalGrants.has(match[1]!)) return undefined
+    const expected = this.options.hubLoginProof?.(match[1]!)
+    if (!expected || !constantTimeEqual(expected, match[4]!)) return undefined
+    for (const [key, until] of this.portalGrants) if (until <= now) this.portalGrants.delete(key)
+    this.portalGrants.set(match[1]!, expires)
+    return expires
+  }
+
   private async handlePair(req: IncomingMessage, res: ServerResponse, origin?: string, hub = false): Promise<void> {
     const ip = clientIp(req)
     if (!hub && this.rejectLockedPair(req, res, ip, this.now())) return
@@ -602,7 +619,12 @@ export class MobileGateway {
     // Keep the single-use path synchronous until consumption, even during a password lockout.
     const singleUse = activeCode !== null && constantTimeEqual(candidate, activeCode)
     let authenticated = singleUse
-    if (!singleUse && (!hub || origin)) {
+    let portalExpiresAt: number | undefined
+    if (hub && origin && body.portalTicket !== undefined) {
+      portalExpiresAt = this.acceptPortalGrant(body.portalTicket)
+      if (!portalExpiresAt) return sendError(res, 401, 'pair_failed', 'Hub 登录已失效')
+      authenticated = true
+    } else if (!singleUse && (!hub || origin)) {
       if (this.rejectLockedPair(req, res, ip, this.now())) return
       try {
         const password = hub ? await this.options.getHubWebPassword?.() : await this.options.getPairingCode()
@@ -616,7 +638,7 @@ export class MobileGateway {
     }
     // Another request may have reached the failure limit while the secret was being read.
     const now = this.now()
-    if (!singleUse && this.rejectLockedPair(req, res, ip, now)) return
+    if (!singleUse && !portalExpiresAt && this.rejectLockedPair(req, res, ip, now)) return
     const fingerprint = hub ? this.hub?.fingerprint : this.fingerprint
     if (!fingerprint || (origin && body.fingerprint !== undefined && normalizeFingerprint(body.fingerprint) !== fingerprint)) {
       return sendError(res, 409, 'fingerprint', '地址指向了另一台电脑或证书已重新生成，请从电脑重新复制连接信息')
@@ -636,7 +658,7 @@ export class MobileGateway {
     // 校验和消耗之间不能 await，防止同一码在并发请求中配对两次。
     if (singleUse) this.hubCode = null
     this.failures.delete(ip)
-    const created = await this.options.devices.add({ name: body.deviceName, ip, now, browser: !!origin })
+    const created = await this.options.devices.add({ name: body.deviceName, ip, now, browser: !!origin, portalExpiresAt })
     if (origin) return sendJson(res, 200, this.webSession(created.device, fingerprint, origin, hub), { 'Set-Cookie': webCookie(created.token, origin) })
     return sendJson(res, 200, {
       token: created.token,

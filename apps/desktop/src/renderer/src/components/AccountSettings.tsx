@@ -222,7 +222,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   /** 登录码、加入链接和恢复码共用一个输入框，按内容判断。 */
   function submitCode(code: string) {
     void perform(async () => {
-      if (!code.startsWith('qnhub://')) {
+      if (!code.startsWith('qnhub://') && !/^[a-z][a-z0-9_-]{0,39}@/.test(code)) {
         const next = await call('account.join', { code, autostart: true })
         setStatus(next)
         setAccountNotice(null)
@@ -362,7 +362,7 @@ export function AccountSettings({ onOpenDirect, terminalEnabled, onTerminalChang
   const loading = (!status && !refreshError) || (!hub.status && !hub.error)
   const loginForm = (label: string, hint: string) => (
     <div className="space-y-2">
-      <CodeForm key="login" label={label} hint={hint} placeholder="qnhub://login?…" submit={t('继续')} busy={busy} onSubmit={submitCode} />
+      <CodeForm key="login" label={label} hint={hint} hubLogin placeholder={t('账号、完整登录码或加入链接')} submit={t('继续')} busy={busy} onSubmit={submitCode} />
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-ui-sm text-qn-muted">
         {t('还没有登录码？向 Hub 管理员索取，或自行部署。')}
         <button type="button" className="inline-flex items-center gap-1 text-qn-accent hover:underline"

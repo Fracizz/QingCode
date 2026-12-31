@@ -92,6 +92,21 @@ describe('配对纯逻辑', () => {
 })
 
 describe('DeviceStore', () => {
+  it('expires portal grants across restarts while retaining legacy browser pairings', async () => {
+    const file = deviceFilePath(await tempDir())
+    let now = 10
+    const store = new DeviceStore(file, () => now)
+    const { token, device } = await store.add({ name: 'Portal', browser: true, ip: 'hub', portalExpiresAt: 100 })
+    await store.add({ name: 'Legacy', browser: true, ip: 'hub' })
+    await store.setWorkbench(device.id, true)
+    expect(store.canUseWorkbench(device.id)).toBe(true)
+    now = 101
+    expect(store.canUseWorkbench(device.id)).toBe(false)
+    const restored = new DeviceStore(file, () => now)
+    expect(await restored.authenticate(token, 'hub')).toBeNull()
+    expect(await restored.list()).toMatchObject([{ name: 'Legacy' }])
+  })
+
   it('recognizes legacy browser pairings by cookie use and persists their type without changing access', async () => {
     const file = deviceFilePath(await tempDir())
     const store = new DeviceStore(file)

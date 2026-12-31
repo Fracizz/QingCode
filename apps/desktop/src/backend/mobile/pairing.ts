@@ -17,6 +17,7 @@ export type MobileDeviceRecord = {
   id: string
   name: string
   tokenHash: string
+  portalExpiresAt?: number
   pairedAt: number
   lastSeenAt: number
   lastIp: string
@@ -24,7 +25,7 @@ export type MobileDeviceRecord = {
   workbench?: true
 }
 
-export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash'>
+export type MobileDevice = Omit<MobileDeviceRecord, 'tokenHash' | 'portalExpiresAt'>
 
 type JsonRecord = Record<string, unknown>
 
@@ -139,6 +140,7 @@ export function parseDeviceRecords(raw: unknown): MobileDeviceRecord[] {
       pairedAt,
       lastSeenAt,
       lastIp: typeof lastIp === 'string' ? lastIp : '',
+      ...(typeof item.portalExpiresAt === 'number' ? { portalExpiresAt: item.portalExpiresAt } : {}),
       ...(item.browser === true ? { browser: true as const } : {}),
       ...(workbench === true ? { workbench: true as const } : {}),
     })
@@ -177,7 +179,12 @@ export class DeviceStore {
   }
 
   private exclusive<T>(fn: (devices: MobileDeviceRecord[]) => Promise<T> | T): Promise<T> {
-    const task = this.queue.catch(() => undefined).then(async () => fn(await this.load()))
+    const task = this.queue.catch(() => undefined).then(async () => {
+      const stored = await this.load()
+      const devices = stored.filter((device) => device.portalExpiresAt === undefined || device.portalExpiresAt > this.now())
+      if (devices.length !== stored.length) await this.commit(devices)
+      return fn(devices)
+    })
     this.queue = task.then(() => undefined, () => undefined)
     return task
   }
@@ -190,7 +197,7 @@ export class DeviceStore {
     )
   }
 
-  async add(input: { browser?: boolean; name: unknown; ip: string; now?: number; token?: string }): Promise<{
+  async add(input: { portalExpiresAt?: number; browser?: boolean; name: unknown; ip: string; now?: number; token?: string }): Promise<{
     token: string
     device: MobileDevice
   }> {
@@ -202,6 +209,7 @@ export class DeviceStore {
         ...(input.token ? { token: input.token } : {}),
       })
       if (input.browser) created.device.browser = true
+      if (input.portalExpiresAt) created.device.portalExpiresAt = input.portalExpiresAt
       await this.commit([...devices, created.device])
       return { token: created.token, device: publicDevice(created.device) }
     })
@@ -259,12 +267,12 @@ export class DeviceStore {
 
   /** 已认证请求继续处理前，可同步核对设备是否仍在配对表中。 */
   isPaired(id: string): boolean {
-    return this.cache?.some((device) => device.id === id) ?? false
+    return this.cache?.some((device) => device.id === id && (device.portalExpiresAt === undefined || device.portalExpiresAt > this.now())) ?? false
   }
 
   /** 请求处理期间授权可能刚被收回，执行前同步核对。 */
   canUseWorkbench(id: string): boolean {
-    return this.cache?.some((device) => device.id === id && device.workbench === true) ?? false
+    return this.isPaired(id) && (this.cache?.some((device) => device.id === id && device.workbench === true) ?? false)
   }
 
   async setWorkbench(id: string, enabled: boolean): Promise<boolean> {

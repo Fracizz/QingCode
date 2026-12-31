@@ -91,11 +91,13 @@ export function ConfirmBar({ text, label, danger, busy, onCancel, onConfirm }: {
 }
 
 /** 粘贴登录码、加入链接或恢复码。内容等同于凭据，按密码显示。 */
-export function CodeForm({ label, hint, placeholder, submit, busy, onSubmit }: {
-  label: string; hint: string; placeholder: string; submit: string; busy: boolean; onSubmit: (code: string) => void
+export function CodeForm({ label, hint, hubLogin, placeholder, submit, busy, onSubmit }: {
+  hubLogin?: boolean; label: string; hint: string; placeholder: string; submit: string; busy: boolean; onSubmit: (code: string) => void
 }) {
   const [code, setCode] = useState('')
-  const value = code.trim()
+  const [password, setPassword] = useState('')
+  const split = hubLogin && /^[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]+$/.test(code.trim())
+  const value = split ? (password ? code.trim() + ':' + password.trim() : '') : code.trim()
   return (
     <form className="space-y-2" onSubmit={(event) => {
       event.preventDefault()
@@ -103,8 +105,12 @@ export function CodeForm({ label, hint, placeholder, submit, busy, onSubmit }: {
     }}>
       <FormField label={label} hint={hint}>
         {(control) => <input {...control} type="password" autoComplete="off" className="qn-input" placeholder={placeholder}
-          maxLength={4096} value={code} disabled={busy} onChange={(event) => setCode(event.target.value)} />}
+          maxLength={4096} value={code} disabled={busy} onChange={(event) => { setCode(event.target.value); setPassword('') }} />}
       </FormField>
+      {split && <FormField label={t('Hub 密码')}>
+        {(control) => <input {...control} className="qn-input" type="password" autoComplete="off"
+          value={password} disabled={busy} onChange={(event) => setPassword(event.target.value)} />}
+      </FormField>}
       <button className="qn-button" type="submit" disabled={busy || !value}>{submit}</button>
     </form>
   )

@@ -38,6 +38,20 @@ export function isHubKey(key: unknown): key is string {
 
 export function parseHubLoginCode(input: unknown): HubCredentials {
   const code = typeof input === 'string' && input.length <= 2048 ? input.trim() : ''
+  const compact = /^([a-z][a-z0-9_-]{0,39})@([A-Za-z0-9_-]{47,400}):([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})$/.exec(code)
+  if (compact) {
+    const [, user = '', encoded = '', password = ''] = compact
+    const bytes = Buffer.from(encoded, 'base64url')
+    const host = bytes.subarray(34).toString('utf8')
+    const port = bytes.readUInt16BE(0)
+    if (bytes.toString('base64url') !== encoded || !port || !isValidHost(host) || host !== host.trim() ||
+        (password.length === 22 && Buffer.from(password, 'base64url').toString('base64url') !== password)) {
+      throw new HubError('请输入有效的 QingCode Hub 登录码。')
+    }
+    const key = password.length === 43 ? password :
+      createHash('sha256').update('qingcode-hub-v1:' + user + ':' + password).digest('base64url')
+    return { host: hubDialHost(host), port, fingerprint: bytes.subarray(2, 34).toString('hex'), key }
+  }
   if (!code.startsWith('qnhub://login?') || /[\s#]/.test(code)) {
     throw new HubError('请输入有效的 QingCode Hub 登录码。')
   }
@@ -54,7 +68,7 @@ export function parseHubLoginCode(input: unknown): HubCredentials {
 }
 
 export function parseHubDevice(value: unknown): HubDevice {
-  const { webHttp, user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
+  const { portal, webHttp, user, id, name, host, port, fingerprint, online, lastSeenAt, bytes } = record(value)
   if (typeof id !== 'string' || !id || id.length > 128 || typeof name !== 'string' || !name ||
       name.length > 255 || typeof host !== 'string' || host !== host.trim() || !isValidHost(host) ||
       typeof port !== 'number' || parsePort(port) === null || typeof fingerprint !== 'string' ||
@@ -65,6 +79,7 @@ export function parseHubDevice(value: unknown): HubDevice {
   }
   return {
     ...(typeof user === 'string' && /^[a-z][a-z0-9_-]{0,39}$/.test(user) ? { user } : {}),
+    ...(portal === true ? { portal: true } : {}),
     ...(webHttp === true ? { webHttp: true } : {}),
     id, name, host, port, fingerprint, online, lastSeenAt, bytes,
   }
@@ -91,11 +106,12 @@ type Upgraded = { socket: Duplex; head: Buffer }
 export class HubClient {
   /** 旧版 Hub 不认识 batch 字段会回 400，之后这个客户端只按单条领取。 */
   private batchWait = true
+  portal = false
 
   // 每个中继独享连接池。长轮询结束后，下一次轮询或 Upgrade 可以直接取用已握手的连接。
   private readonly agent = new Agent({ keepAlive: true, maxFreeSockets: 1 })
 
-  constructor(private readonly address: HubAddress) {
+  constructor(private readonly address: HubAddress, private readonly kind: 'desktop' | 'node' = 'desktop') {
     const { host, port, fingerprint } = address
     // 握手与指纹核对在交给 HTTP 之前完成，并关闭 Nagle，否则中继里的小包要多等一个往返。
     this.agent.createConnection = (_options, callback) => {
@@ -109,6 +125,7 @@ export class HubClient {
   async listDevices(key: string): Promise<HubDevice[]> {
     const response = record(await this.request('/v1/devices', key))
     if (!Array.isArray(response.devices)) throw invalidResponse()
+    this.portal = response.portal === true
     return response.devices.map(parseHubDevice)
   }
 
@@ -193,6 +210,7 @@ export class HubClient {
         agent: this.agent,
         headers: {
           Host: formatAddress(host, port),
+          ...(path === '/v1/wait' ? { 'X-QingCode-Client': this.kind } : {}),
           ...(upgrade
             ? { Connection: 'Upgrade', Upgrade: UPGRADE }
             : { Connection: path === '/v1/wait' ? 'keep-alive' : 'close' }),

@@ -100,11 +100,12 @@ export function HubWebSettings({ status, device, busy, onPair, pairing, count, o
   children: ReactNode
 }) {
   const [proxy, setProxy] = useState(false)
-  const reason = unavailable(status, device)
+  const portal = (status.portal || device?.portal) && status.endpoint ? new URL('https://' + status.endpoint).origin : ''
+  const reason = portal ? '' : unavailable(status, device)
   const web = status.web
-  const proxyOrigin = device?.webHttp ? web?.proxyOrigin : undefined
+  const proxyOrigin = !portal && device?.webHttp ? web?.proxyOrigin : undefined
   const usingProxy = proxy && !!proxyOrigin
-  const origin = !reason && web ? (usingProxy ? proxyOrigin : web.origin) : ''
+  const origin = portal || (!reason && web ? (usingProxy ? proxyOrigin : web.origin) : '')
   return (
     <section aria-label={t('网页版访问')} className="space-y-3 rounded-lg bg-qn-inset p-3 text-ui-sm text-qn-muted">
       <div className="flex flex-wrap items-center gap-2">
@@ -117,10 +118,16 @@ export function HubWebSettings({ status, device, busy, onPair, pairing, count, o
       {reason ? <p className="select-text break-words">{reason}</p> : usingProxy
         ? <p>{t('需自行配置同域名 HTTPS 反代，保留 Host 并设置 X-Forwarded-Proto 为 https。')}</p>
         : origin.startsWith('http:') && <p className="text-qn-warn">{t('HTTP 会明文传输密码、配对信息和会话内容。公网访问建议自行反代 HTTPS。')}</p>}
-      <HubWebPassword />
+      {portal ? <p>{t('用 Hub 账号登录后选择自己的电脑。首次访问请核对 Hub 证书指纹，完整工作台需单独授权。')}</p> : <HubWebPassword />}
+      {portal && status.hubFingerprint && <p className="select-text break-all font-mono text-ui-xs">SHA-256 · {status.hubFingerprint}</p>}
       <WebLink key={'mobile' + origin} desktop={false} link={origin && origin + '/web/'} />
-      <WebLink key={'desktop' + origin} desktop link={origin && origin + WORKBENCH_PATH} />
-      {origin && <>
+      <WebLink key={'desktop' + origin} desktop link={portal ? portal + '/web/?view=desktop' : origin && origin + WORKBENCH_PATH} />
+      {portal && device && <details className="qn-details">
+        <summary className="cursor-default text-qn-text">{t('旧版网页密码与配对')}</summary>
+        <HubWebPassword />
+        {pairing || <button type="button" disabled={busy} className="qn-button-subtle qn-button-sm" onClick={onPair}>{t('配对浏览器')}</button>}
+      </details>}
+      {origin && !portal && <>
         <p>{t('可用网页版密码登录，也可导入一次性配对信息。使用电脑网页版还需在浏览器设备菜单中允许使用完整工作台。')}</p>
         {pairing || <button type="button" disabled={busy} className="qn-button-subtle qn-button-sm" onClick={onPair}>{t('配对浏览器')}</button>}
       </>}

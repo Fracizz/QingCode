@@ -1,8 +1,9 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { createECDH, createHash, randomBytes, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { request, type IncomingMessage } from 'node:http'
+import { request as requestTls } from 'node:https'
 import { createServer, isIP } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -317,3 +318,99 @@ it.runIf(executable).each(['ipv4', 'domain'])('两台电脑经同一个 %s 入�
     await rm(root, { recursive: true, force: true })
   }
 }, 75_000)
+
+it.runIf(executable)('isolates portal accounts, private desktop cookies and workbench grants on a shared IP', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'qn-hub-portal-'))
+  const port = await freePort()
+  const origin = 'https://127.0.0.1:' + port
+  const dir = join(root, 'hub')
+  const args = ['-data', dir, '-host', '127.0.0.1', '-listen', '127.0.0.1:' + port]
+  const server = spawn(executable!, args, { stdio: 'ignore' })
+  const first = desktop(root, 'Office')
+  const second = desktop(root, 'Home')
+  const other = desktop(root, 'Other')
+  let cookie = ''
+  const call = (path: string, body?: object, extra: Record<string, string> = {}) =>
+    new Promise<IncomingMessage>((resolve, reject) => {
+      const req = requestTls(origin + '/web/' + path, {
+        method: body ? 'POST' : 'GET', rejectUnauthorized: false,
+        headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json', ...extra },
+      }, resolve)
+      req.on('error', reject)
+      req.end(body ? JSON.stringify(body) : undefined)
+    })
+  try {
+    const bob = await loginCode([...args, '-user', 'bob'])
+    const file = join(root, 'alice')
+    execFileSync(executable!, ['ctl', 'users', 'create', 'alice', '--short', '--out', file,
+      '--data', dir, '--host', '127.0.0.1', '--port', String(port)], { stdio: 'ignore' })
+    const compact = (await readFile(file, 'utf8')).trim()
+    expect(compact.includes('127.0.0.1')).toBe(false)
+    const [account, password] = compact.split(':')
+    await writeFile(join(root, 'index.html'), '<html><head></head><body>Web client</body></html>')
+    await Promise.all([first.start(), second.start(), other.start()])
+    await vi.waitFor(async () => {
+      await json(await call('hub/login', { account: 'alice', password }))
+    }, { timeout: 8500, interval: 500 })
+    await Promise.all([first.hub.login(compact), second.hub.login(compact), other.hub.login(bob)])
+    await Promise.all([first.hub.setEnabled(true), second.hub.setEnabled(true), other.hub.setEnabled(true)])
+    await vi.waitFor(async () => {
+      expect((await first.hub.devices()).filter(d => d.online)).toHaveLength(2)
+      expect((await other.hub.devices()).filter(d => d.online)).toHaveLength(1)
+    })
+    const id = first.hub.status().deviceId!
+    const home = second.hub.status().deviceId!
+    const foreign = other.hub.status().deviceId!
+    await json(await call('session'), 401)
+    await json(await call('hub/devices'), 401)
+    await json(await call('hub/login', { account: 'bob', password }), 401)
+    await json(await call('hub/login', { account, password }, { Origin: 'https://other.example' }), 403)
+    const login = await call('hub/login', { account, password, remember: true })
+    await json(login)
+    const header = login.headers['set-cookie']![0]!
+    expect(header.includes('Max-Age=2592000') && header.includes('HttpOnly') && header.includes('Secure')).toBe(true)
+    cookie = header.split(';')[0]!
+    const result = await json(await call('hub/devices')) as { account: string; devices: { id: string }[] }
+    expect(result.account).toBe('alice')
+    expect(result.devices.map(d => d.id).sort()).toEqual([id, home].sort())
+    await json(await call('hub/select', { id: foreign }), 404)
+    await json(await call('hub/select', { id }))
+    const session = await json(await call('session')) as { id: string; workbench: string }
+    expect(session.workbench).toBe('denied')
+    const rpc = (browserId: string) => call('rpc', { method: 'targets.list' }, { 'X-QingCode-Device': browserId })
+    expect(await json(await rpc(session.id))).toMatchObject([{ name: 'Office' }])
+    const page = await call('workbench/')
+    expect(page.statusCode).toBe(302)
+    page.resume()
+    await first.setDeviceWorkbench({ id: session.id, enabled: true })
+    const granted = await call('workbench/')
+    expect(granted.statusCode).toBe(200)
+    granted.resume()
+    const events = await call('events', undefined, { 'X-QingCode-Device': session.id })
+    const closed = new Promise<void>((resolve) => events.once('close', resolve))
+    events.on('error', () => {})
+    expect(String((await once(events, 'data'))[0])).toContain('ping')
+    await json(await call('hub/select', { id: home }))
+    await closed
+    await json(await rpc(session.id), 401)
+    expect(await json(await call('session'))).toMatchObject({ desktopName: 'Home', workbench: 'denied' })
+    await json(await call('hub/select', { id }))
+    expect(await json(await call('session'))).toMatchObject({ id: session.id, workbench: 'ready' })
+    await first.revokeDevice({ id: session.id })
+    await json(await call('hub/select', { id }))
+    await json(await call('session'), 401)
+    await json(await call('hub/logout', {}))
+    await json(await call('session'), 401)
+    const relogin = await call('hub/login', { account: bob })
+    await json(relogin)
+    cookie = relogin.headers['set-cookie']![0]!.split(';')[0]!
+    expect(await json(await call('hub/devices'))).toMatchObject({ account: 'bob', devices: [{ id: foreign }] })
+    await json(await call('hub/select', { id }), 404)
+    execFileSync(executable!, [...args, '-disable-user', 'bob'], { stdio: 'ignore' })
+    await vi.waitFor(async () => { await json(await call('hub/devices'), 401) }, { timeout: 8000, interval: 350 })
+  } finally {
+    await Promise.all([first.dispose(), second.dispose(), other.dispose()])
+    await stop(server)
+    await rm(root, { recursive: true, force: true })
+  }
+}, 45_000)

@@ -32,6 +32,9 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<HubStatus | null>(null)
   const [devices, setDevices] = useState<HubDevice[] | null>(null)
   const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const split = /^[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]+$/.test(code.trim())
+  const loginCode = split ? (password ? code.trim() + ':' + password.trim() : '') : code.trim()
   const [error, setError] = useState<string | null>(null)
   const [refreshId, setRefreshId] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -84,7 +87,7 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
   }
 
   function login() {
-    if (!code.trim()) return
+    if (!loginCode) return
     // 配对信息贴到登录框时直接转去配对，无需用户重新粘贴。
     if (parsePairingLink(code)) {
       onClose()
@@ -94,8 +97,9 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
       return
     }
     void perform(async () => {
-      setStatus(await callDevice<HubStatus>('hub.login', { code: code.trim() }))
+      setStatus(await callDevice<HubStatus>('hub.login', { code: loginCode }))
       setCode('')
+      setPassword('')
       setSignedInNow(true)
       refresh()
     }, t('登录失败'))
@@ -200,10 +204,14 @@ export function HubConnections({ onClose }: { onClose: () => void }) {
             <p className="mb-3 text-sm text-qn-muted">{t('登录后可申请加入你的账户，直接使用所有设备，也可以查看和撤销电脑的 Hub 共享。电脑就在手边时，扫配对二维码也能加入，不用登录。')}</p>
             <Field label={t('Hub 登录码')} hint={t('与电脑登录 Hub 时使用的是同一个登录码。')}>
               <input className="qn-input qn-mono" type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off"
-                spellCheck={false} placeholder="qnhub://login?…" maxLength={2048} value={code} disabled={pending}
-                onChange={(event) => setCode(event.target.value)} />
+                spellCheck={false} placeholder={t('账号或完整登录码')} maxLength={2048} value={code} disabled={pending}
+                onChange={(event) => { setCode(event.target.value); setPassword('') }} />
             </Field>
-            <Button type="submit" variant="primary" className="qn-button-cta w-full" disabled={pending || !code.trim()}>
+            {split && <Field label={t('Hub 密码')}>
+              <input className="qn-input" type="password" autoComplete="off" value={password}
+                disabled={pending} onChange={(event) => setPassword(event.target.value)} />
+            </Field>}
+            <Button type="submit" variant="primary" className="qn-button-cta w-full" disabled={pending || !loginCode}>
               {busy ? t('正在登录…') : t('登录')}
             </Button>
           </form>

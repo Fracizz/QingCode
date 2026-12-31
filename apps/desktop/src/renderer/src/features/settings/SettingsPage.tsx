@@ -38,6 +38,7 @@ import {
   SETTINGS_SECTIONS,
   SETTING_ITEMS,
   filterSettings,
+  settingsSection,
   type SettingsSectionId,
 } from './settingsModel'
 import { useSettings } from './settingsStore'
@@ -122,12 +123,15 @@ export function SettingsPage({
     if (scrollRef.current) scrollRef.current.scrollTop = 0
   }, [active, filter.query])
 
+  const currentSection = settingsSection(active)
   const shown = searching
     ? filter.sections
-    : SETTINGS_SECTIONS.filter((section) => section.id === active).map((section) => ({
-        id: section.id,
-        itemIds: SETTING_ITEMS.filter((item) => item.section === section.id).map((item) => item.id),
-      }))
+    : currentSection
+      ? [{
+          id: currentSection.id,
+          itemIds: SETTING_ITEMS.filter((item) => item.section === currentSection.id).map((item) => item.id),
+        }]
+      : []
 
   const renderSection = (id: SettingsSectionId, visible: (itemId: string) => boolean): ReactNode => {
     switch (id) {
@@ -246,7 +250,7 @@ export function SettingsPage({
               <EmptyState>{t('没有匹配的设置项，试试别的关键词。')}</EmptyState>
             ) : (
               shown.map(({ id, itemIds }) => {
-                const section = SETTINGS_SECTIONS.find((item) => item.id === id)
+                const section = settingsSection(id)
                 const content = renderSection(id, (itemId) => itemIds.includes(itemId))
                 return (
                   <section key={id} className="mb-8 last:mb-0">

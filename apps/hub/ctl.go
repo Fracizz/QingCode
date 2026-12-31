@@ -22,22 +22,26 @@ const cliHelp = `QingCode Hub 管理工具    hubctl <命令>    或    hub ctl 
   hub remove NAME --yes               仅移除本地配置
 
 远程管理（默认使用当前 Hub，也可在命令后加 --hub NAME 或 --login-file FILE）
+  whoami [--login-file FILE]          核实服务器与账号，可加 --all
+  convert --login-file FILE --out FILE [--legacy]  转换普通用户的登录文件
+  identify --account USER@CODE        离线识别短账号，无需密码
+  identify --login-file FILE          离线解析短账号或登录文件（未验证）
   status [--all]                      检查连接并统计可见设备
   devices list                        列出设备、用户、在线状态和流量
   devices revoke ID --yes             撤销指定设备的中继授权
 
 服务器本地管理（使用 Hub 服务的系统用户执行）
   users list --data DIR
-  users create USER --data DIR --host HOST [--port 16003] --out FILE
+  users create USER --data DIR --host HOST [--port 16003] --out FILE [--short]
   users disable USER --data DIR --yes
 
 命令末尾加 --json 输出 JSON。环境变量 QN_HUB_HOME 指定本地配置目录。
 `
 
 type cliOptions struct {
-	action, target, profile, file, dir, host, port, out string
-	all, yes, json                                      bool
-	w                                                   io.Writer
+	action, target, profile, file, dir, host, port, out, account string
+	all, yes, json, compact, legacy                              bool
+	w                                                            io.Writer
 }
 
 func runCLI(args []string, w io.Writer) error {
@@ -47,7 +51,7 @@ func runCLI(args []string, w io.Writer) error {
 	}
 	c := cliOptions{w: w, action: args[0]}
 	args = args[1:]
-	if c.action != "status" && len(args) > 0 {
+	if c.action != "status" && c.action != "whoami" && c.action != "identify" && c.action != "convert" && len(args) > 0 {
 		c.action += " " + args[0]
 		args = args[1:]
 	}
@@ -60,14 +64,14 @@ func runCLI(args []string, w io.Writer) error {
 			return errors.New("缺少名称或 ID，请查看 hubctl --help")
 		}
 		c.target, args = args[0], args[1:]
-	case "hub list", "devices list", "users list", "status":
+	case "hub list", "devices list", "users list", "status", "whoami", "identify", "convert":
 	default:
 		return errors.New("未知命令，请查看 hubctl --help")
 	}
-	if c.action == "status" {
+	if c.action == "status" || c.action == "whoami" {
 		flags.BoolVar(&c.all, "all", false, "")
 	}
-	remote := c.action == "status" || strings.HasPrefix(c.action, "devices ")
+	remote := c.action == "status" || c.action == "whoami" || c.action == "identify" || c.action == "convert" || strings.HasPrefix(c.action, "devices ")
 	if remote {
 		flags.StringVar(&c.profile, "hub", "", "")
 	}
@@ -77,9 +81,17 @@ func runCLI(args []string, w io.Writer) error {
 	if strings.HasPrefix(c.action, "users ") {
 		flags.StringVar(&c.dir, "data", "", "")
 	}
+	if c.action == "identify" {
+		flags.StringVar(&c.account, "account", "", "")
+	}
+	if c.action == "convert" {
+		flags.StringVar(&c.out, "out", "", "")
+		flags.BoolVar(&c.legacy, "legacy", false, "")
+	}
 	if c.action == "users create" {
 		flags.StringVar(&c.host, "host", "", "")
 		flags.StringVar(&c.port, "port", "16003", "")
+		flags.BoolVar(&c.compact, "short", false, "")
 		flags.StringVar(&c.out, "out", "", "")
 	}
 	destructive := c.action == "hub remove" || c.action == "devices revoke" || c.action == "users disable"
@@ -124,6 +136,12 @@ func runCLI(args []string, w io.Writer) error {
 			return err
 		}
 		return c.done()
+	}
+	if c.account != "" {
+		if _, _, err := parseAccount(c.account); err != nil || c.file != "" || c.profile != "" {
+			return errors.New("请单独指定不含密码的短账号")
+		}
+		return c.remote(cliStore{Current: "(account)", Hubs: map[string]string{"(account)": c.account}})
 	}
 	if c.file != "" {
 		if c.all || c.profile != "" {
@@ -178,7 +196,7 @@ func (c cliOptions) users() error {
 		return errors.New("用户名需以小写字母开头，仅允许小写字母、数字、下划线和连字符，最长 40 位")
 	}
 	if c.action == "users create" {
-		if err := createLoginFile(c.dir, c.host, c.port, c.target, c.out); err != nil {
+		if err := createLoginFile(c.dir, c.host, c.port, c.target, c.out, c.compact); err != nil {
 			return err
 		}
 	} else if err := os.Remove(memberFile(c.dir, c.target)); err != nil {
@@ -192,7 +210,10 @@ type profileStatus struct {
 	Address string `json:"address"`
 	Current bool   `json:"current"`
 	*deviceCounts
-	Error string `json:"error,omitempty"`
+	Account  string `json:"account,omitempty"`
+	Role     string `json:"role,omitempty"`
+	Verified bool   `json:"verified"`
+	Error    string `json:"error,omitempty"`
 }
 
 type deviceCounts struct {
@@ -216,18 +237,59 @@ func (c cliOptions) remote(s cliStore) error {
 	failed := false
 	for _, name := range names {
 		login, err := s.login(name)
+		var hint string
+		if c.action == "identify" || c.action == "hub list" {
+			account, _, _ := strings.Cut(s.Hubs[name], ":")
+			if parsed, user, e := parseAccount(account); e == nil {
+				if c.action == "identify" && account == s.Hubs[name] {
+					login, err = parsed, nil
+				}
+				hint = user
+			}
+		}
 		if err != nil {
 			return err
 		}
-		row := profileStatus{Name: name, Address: login.address(), Current: name == s.Current}
+		row := profileStatus{Name: name, Account: hint, Address: login.address(), Current: name == s.Current}
+		if c.action == "convert" {
+			if c.out == "" {
+				return errors.New("请指定 --out")
+			}
+			var code string
+			if c.legacy {
+				code = ownerLoginURL(config{listen: ":" + login.port, host: login.host}, identity{account: login.key, fingerprint: login.fingerprint})
+			} else {
+				result, err := login.list()
+				if err != nil {
+					return err
+				}
+				if result.Role != "member" || result.Account == "" {
+					return errors.New("请使用支持账号识别的 Hub 和普通用户登录码")
+				}
+				code = shortAccount(result.Account, login) + ":" + login.key
+				if _, pass, found := strings.Cut(s.Hubs[name], ":"); found && len(pass) == 22 {
+					code = shortAccount(result.Account, login) + ":" + pass
+				}
+			}
+			if err := writeLoginFile(c.out, code); err != nil {
+				return err
+			}
+			return c.done()
+		}
 		if c.action == "devices revoke" {
 			if err := login.revoke(c.target); err != nil {
 				return err
 			}
 			return c.done()
 		}
-		if c.action != "hub list" {
-			devices, err := login.devices()
+		if c.action != "hub list" && c.action != "identify" {
+			result, err := login.list()
+			var devices []Device
+			if err == nil {
+				devices = result.Devices
+				row.Account, row.Role = result.Account, result.Role
+				row.Verified = row.Role == "owner" || row.Role == "member" && row.Account != ""
+			}
 			if err != nil {
 				if !c.all {
 					return err
@@ -259,6 +321,16 @@ func (c cliOptions) remote(s cliStore) error {
 				mark = "*"
 			}
 			fmt.Fprintf(c.w, "%s %s  %s", mark, r.Name, r.Address)
+			if r.Role == "owner" {
+				fmt.Fprint(c.w, "  管理员")
+			} else if r.Account != "" {
+				fmt.Fprintf(c.w, "  %s", r.Account)
+			} else if r.Error == "" {
+				fmt.Fprint(c.w, "  账号未知")
+			}
+			if !r.Verified && r.Error == "" {
+				fmt.Fprint(c.w, "  (未核实)")
+			}
 			if r.Error != "" {
 				fmt.Fprintf(c.w, "  %s", r.Error)
 			} else if c.action == "status" {

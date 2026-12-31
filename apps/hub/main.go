@@ -34,6 +34,7 @@ type config struct {
 	firstPort   int
 	lastPort    int
 	loginCode   bool
+	short       bool
 	user        string
 	disableUser string
 }
@@ -50,11 +51,12 @@ func parseConfig(args []string) (config, error) {
 	flags.StringVar(&c.data, "data", "./hub-data", "private identity and device state directory")
 	flags.StringVar(&c.user, "user", "", "create an isolated user with -login-code (print once)")
 	flags.StringVar(&c.disableUser, "disable-user", "", "revoke a user and all of their devices")
+	flags.BoolVar(&c.short, "short", false, "generate a compact member login with -login-code -user NAME")
 	flags.BoolVar(&c.loginCode, "login-code", false, "print the owner login code for an initialized Hub and exit")
 	if err := flags.Parse(args); err != nil {
 		return c, err
 	}
-	if (c.user != "" && (!c.loginCode || !userName.MatchString(c.user))) ||
+	if (c.short && c.user == "") || (c.user != "" && (!c.loginCode || !userName.MatchString(c.user))) ||
 		(c.disableUser != "" && (c.loginCode || !userName.MatchString(c.disableUser))) {
 		return c, errors.New("use -login-code -user NAME or -disable-user NAME with a lowercase name")
 	}
@@ -194,6 +196,18 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
+		if cfg.short {
+			_, port, _ := net.SplitHostPort(cfg.listen)
+			code, key, err := newShortLogin(cfg.user, hubLogin{host: cfg.host, port: port, fingerprint: identity.fingerprint})
+			if err != nil {
+				log.Fatal(err)
+			}
+			if err := publishMember(cfg.data, cfg.user, key); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(code)
+			return
+		}
 		if cfg.user != "" {
 			identity.account, err = createMember(cfg.data, cfg.user)
 			if err != nil {
@@ -245,6 +259,7 @@ func run(ctx context.Context, cfg config) error {
 	if err != nil {
 		return err
 	}
+	h.fingerprint = identity.fingerprint
 	server := &http.Server{
 		Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 8 * time.Second,
 		WriteTimeout: 30 * time.Second, IdleTimeout: 35 * time.Second, MaxHeaderBytes: 8192,

@@ -47,6 +47,7 @@ export class HubService {
   private certificate: MobileCertificate | null = null
   private controller: AbortController | null = null
   private listening = false
+  private portal = false
   private connection: HubStatus['connection'] = 'disabled'
   private error: string | undefined
   private queue: Promise<unknown> = Promise.resolve()
@@ -92,6 +93,8 @@ export class HubService {
     return {
       ...(account ? { endpoint: formatAddress(account.host, account.port) } : {}),
       ...(device ? { deviceId: device.id } : {}),
+      ...(account && (device || this.portal) ? { hubFingerprint: account.fingerprint } : {}),
+      ...(account && this.portal ? { portal: true } : {}),
       ...(device && enabled && this.listening && device.fingerprint === this.certificate?.fingerprint
         ? { address: formatAddress(publicHubHost(device), device.port) }
         : {}),
@@ -105,7 +108,9 @@ export class HubService {
     return this.enqueue(async () => {
       if (this.config) throw new HubError('请先退出登录，再连接其他 Hub 账号。')
       const account = parseHubLoginCode(code)
-      await new HubClient(account).listDevices(account.key)
+      const client = new HubClient(account)
+      await client.listDevices(account.key)
+      this.portal = client.portal
       await this.save({ account, enabled: false })
       this.error = undefined
       return this.status()
@@ -115,8 +120,10 @@ export class HubService {
   async devices(): Promise<HubDevice[]> {
     const config = this.config
     if (!config) return []
-    const devices = await new HubClient(config.account).listDevices(config.account.key)
+    const client = new HubClient(config.account)
+    const devices = await client.listDevices(config.account.key)
     if (this.config?.account !== config.account) return []
+    this.portal = client.portal
     if (this.listening && devices.some((device) => device.id === this.config?.registration?.device.id && device.online)) {
       this.connection = 'online'
       this.error = undefined
@@ -197,6 +204,7 @@ export class HubService {
         throw new HubError('无法移除已保存的 Hub 登录信息。')
       }
       this.config = null
+      this.portal = false
       if (config?.registration) {
         const { account, registration } = config
         await new HubClient(account).revokeDevice(account.key, registration.device.id, AbortSignal.timeout(2_000)).catch((error: unknown) => {

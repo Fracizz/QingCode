@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>QingCode Hub</title>
+<style>
+/* Token values mirror apps/mobile/web/src/styles/theme.css for the standalone binary. */
+:root{color-scheme:dark;--color-qn-bg:#0e1110;--color-qn-panel:#181c1b;--color-qn-raised:#262c2a;--color-qn-outline:#6f7a77;--color-qn-border:#303735;--color-qn-text:#f4f6f5;--color-qn-muted:#a9b2af;--color-qn-accent:#68dfc6;--color-qn-warn:#edcb8d}
+*{box-sizing:border-box}body{margin:0;background:var(--color-qn-bg);color:var(--color-qn-text);font:15px/1.55 system-ui,sans-serif}
+main{max-width:480px;margin:clamp(32px,10vh,120px) auto;padding:0 18px}
+header,nav,.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header{font-size:21px;font-weight:600;margin-bottom:24px}
+header svg{width:36px;height:36px}section{background:var(--color-qn-panel);border:1px solid var(--color-qn-border);padding:clamp(18px,5vw,28px);border-radius:18px}
+h1{font-size:22px;line-height:1.4;margin:0 0 6px}p,small{font-size:14px;color:var(--color-qn-muted);margin:0;overflow-wrap:anywhere}
+label{display:block;margin:18px 0 6px}input,button{border:1px solid var(--color-qn-outline);border-radius:9px;background:var(--color-qn-bg);color:inherit;font:inherit;padding:10px 13px}
+input{width:100%;font-size:16px}button{cursor:default;background:var(--color-qn-raised);border-color:transparent;font-weight:550}
+button:hover,button:focus-visible,input:focus{outline:2px solid var(--color-qn-accent);outline-offset:2px}
+.primary,[aria-pressed=true]{background:var(--color-qn-accent);color:var(--color-qn-bg)}button:disabled{opacity:.58}form button{width:100%;margin-top:16px}
+nav{margin:18px 0}nav button{flex:1}.row{border-top:1px solid var(--color-qn-border);padding:15px 0}.row strong{flex:1;min-width:96px;overflow-wrap:anywhere}
+.online{color:var(--color-qn-accent)}#message{color:var(--color-qn-warn);margin-top:12px}footer{margin-top:12px;display:flex;gap:6px;flex-wrap:wrap}footer button{font-size:14px;padding:8px 10px}
+</style>
+<script src="/web/hub/portal.js" defer></script>
+</head>
+<body>
+<main>
+<header><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+
+  <style>
+    .medium, .small, .tiny { display: none }
+    @media (max-width: 48px) { .detail { display: none } .medium { display: inline } }
+    @media (max-width: 20px) { .medium { display: none } .small { display: inline } }
+    @media (max-width: 16px) { .small { display: none } .tiny { display: inline } }
+  </style>
+  <defs>
+    <path id="tile" d="M178.5 0L333.5 0C384.9 0 410.6 0 438.3 8.7C468.9 18.3 493.7 43.1 503.3 73.7C512 101.4 512 127.1 512 178.5L512 333.5C512 384.9 512 410.6 503.3 438.3C493.7 468.9 468.9 493.7 438.3 503.3C410.6 512 384.9 512 333.5 512L178.5 512C127.1 512 101.4 512 73.7 503.3C43.1 493.7 18.3 468.9 8.7 438.3C0 410.6 0 384.9 0 333.5L0 178.5C0 127.1 0 101.4 8.7 73.7C18.3 43.1 43.1 18.3 73.7 8.7C101.4 0 127.1 0 178.5 0Z"/>
+    <linearGradient id="ring" gradientUnits="userSpaceOnUse" x1="128" y1="88" x2="331" y2="401">
+      <stop offset="0" stop-color="#0ada9d"/>
+      <stop offset=".22" stop-color="#00c595"/>
+      <stop offset=".5" stop-color="#00a697"/>
+      <stop offset=".73" stop-color="#007c81"/>
+      <stop offset="1" stop-color="#004750"/>
+    </linearGradient>
+    <linearGradient id="tail" gradientUnits="userSpaceOnUse" x1="243" y1="355.6" x2="436" y2="386.8">
+      <stop offset="0" stop-color="#009d8a"/>
+      <stop offset=".48" stop-color="#00caa0"/>
+      <stop offset="1" stop-color="#0ce2a5"/>
+    </linearGradient>
+    <linearGradient id="fold" gradientUnits="userSpaceOnUse" x1="175" y1="342" x2="279" y2="398">
+      <stop stop-color="#002e36" stop-opacity="0"/>
+      <stop offset="1" stop-color="#002e36" stop-opacity=".63137255"/>
+    </linearGradient>
+    <clipPath id="bend">
+      <rect x="140" y="338" width="201" height="96"/>
+    </clipPath>
+    <filter id="s" x="-50%" y="-50%" width="200%" height="220%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="6" stdDeviation="12" flood-color="#008f77" flood-opacity=".17"/>
+    </filter>
+    <linearGradient id="ringMid" x1=".15" y1="0" x2=".76" y2=".95">
+      <stop offset="0" stop-color="#0cd498"/>
+      <stop offset=".49" stop-color="#00aa91"/>
+      <stop offset=".81" stop-color="#007575"/>
+      <stop offset="1" stop-color="#005b60"/>
+    </linearGradient>
+    <linearGradient id="tailMid" x1="0" y1=".2" x2="1" y2=".6">
+      <stop offset="0" stop-color="#008673"/>
+      <stop offset=".43" stop-color="#00b28d"/>
+      <stop offset="1" stop-color="#03c98f"/>
+    </linearGradient>
+  </defs>
+  <use href="#tile" fill="#ffffff"/>
+  <g class="detail">
+    <g filter="url(#s)" transform="translate(256 256) scale(1.006679594914889) translate(-256 -256)">
+      <path fill="url(#ring)" d="M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z"/>
+      <path fill="url(#fold)" d="M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z" clip-path="url(#bend)"/>
+      <path fill="url(#tail)" d="M243 418 C274 418 280 340 329 340 H436 C403 340 402 418 348 418 Z"/>
+    </g>
+  </g>
+  <g class="medium">
+    <path fill="url(#ringMid)" d="M244 426 A173 173 0 1 1 411.04 298 H334.42 A101 101 0 1 0 244 354 H338 L314 413 L244 426 Z"/>
+    <path fill="url(#fold)" d="M244 426 A173 173 0 1 1 411.04 298 H334.42 A101 101 0 1 0 244 354 H338 L314 413 L244 426 Z" clip-path="url(#bend)"/>
+    <path fill="url(#tailMid)" d="M243 426 C276 426 280 343 331 343 H444 C414 350 409 426 354 426 Z"/>
+  </g>
+  <g class="small">
+    <path fill="#008472" d="M230.4 435 A179.2 179.2 0 1 1 421.36 281.6 H341.55 A102.4 102.4 0 1 0 230.4 357.59 Z"/>
+    <path fill="#009980" d="M266 435.2 C302 400 296 358.4 348 358.4 H456 C425 390 429 435.2 366 435.2 Z"/>
+  </g>
+  <g class="tiny">
+    <path fill="#008472" d="M224 446.28 A192 192 0 1 1 429.32 288 H343.69 A108.8 108.8 0 1 0 224 363.62 Z"/>
+    <path fill="#009980" d="M260 448 C297 399 290 352 348 352 H456 C425 388 429 448 366 448 Z"/>
+  </g>
+</svg> QingCode Hub</header>
+<section>
+<form id="login" hidden>
+<h1>登录 Hub</h1>
+<p>登录后选择要连接的电脑。</p>
+<label for="account">账号</label>
+<input id="account" type="text" placeholder="用户名、短账号或完整登录码" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="2048" required>
+<div id="passwordRow">
+<label for="password">密码</label>
+<input id="password" type="password" placeholder="Hub 密码" autocomplete="current-password" maxlength="43" required>
+</div>
+<button type="button" id="remember" aria-pressed="false">记住登录 · 30 天</button>
+<button class="primary" type="submit">登录</button>
+</form>
+<div id="chooser" hidden>
+<h1>选择电脑</h1>
+<p id="identity"></p>
+<nav><button id="mobile">手机网页版</button><button id="desktop">电脑网页版</button></nav>
+<div id="devices"></div>
+<p id="note" hidden>首次打开完整工作台，请在电脑的「我的设备 → 浏览器设备」中允许使用完整工作台。</p>
+<footer><button id="refresh">刷新</button><button id="logout">退出并切换账号</button></footer>
+</div>
+<p id="message" role="status">正在读取登录状态…</p>
+</section>
+</main>
+</body></html>

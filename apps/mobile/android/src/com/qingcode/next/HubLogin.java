@@ -4,6 +4,10 @@ import java.io.UnsupportedEncodingException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -31,6 +35,9 @@ final class HubLogin {
   static HubLogin parse(Object input) throws BridgeException {
     if (!(input instanceof String) || ((String) input).length() > 2048) throw invalidCode();
     String code = trim((String) input);
+    if (code.matches("[a-z][a-z0-9_-]{0,39}@[A-Za-z0-9_-]{47,400}:([A-Za-z0-9_-]{22}|[A-Za-z0-9_-]{43})")) {
+      return compact(code);
+    }
     if (!code.startsWith(PREFIX) || INVALID_CODE.matcher(code).find()) throw invalidCode();
     Map<String, String> fields = new HashMap<>();
     try {
@@ -59,6 +66,34 @@ final class HubLogin {
     if (port < 1 || port > 65535) throw invalidCode();
     return new HubLogin(host.charAt(0) == '[' ? host.substring(1, host.length() - 1) : host,
       port, fingerprint, key);
+  }
+
+  private static HubLogin compact(String code) throws BridgeException {
+    int at = code.indexOf('@');
+    int colon = code.indexOf(':');
+    String encoded = code.substring(at + 1, colon);
+    String password = code.substring(colon + 1);
+    Base64.Encoder encoder = Base64.getUrlEncoder().withoutPadding();
+    try {
+      byte[] data = Base64.getUrlDecoder().decode(encoded);
+      if (data.length <= 34 || !encoder.encodeToString(data).equals(encoded)) throw invalidCode();
+      int port = ((data[0] & 255) << 8) | (data[1] & 255);
+      String host = new String(data, 34, data.length - 34, StandardCharsets.US_ASCII);
+      if (port == 0 || !validHost(host)) throw invalidCode();
+      StringBuilder fp = new StringBuilder();
+      for (int i = 2; i < 34; i++) {
+        fp.append(Character.forDigit((data[i] & 255) >>> 4, 16)).append(Character.forDigit(data[i] & 15, 16));
+      }
+      String key = password;
+      if (password.length() == 22) {
+        if (!encoder.encodeToString(Base64.getUrlDecoder().decode(password)).equals(password)) throw invalidCode();
+        String value = "qingcode-hub-v1:" + code.substring(0, at) + ":" + password;
+        key = encoder.encodeToString(MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.US_ASCII)));
+      }
+      return new HubLogin(host, port, fp.toString(), key);
+    } catch (IllegalArgumentException | NoSuchAlgorithmException error) {
+      throw invalidCode();
+    }
   }
 
   String endpoint() {

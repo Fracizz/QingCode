@@ -193,6 +193,9 @@ public final class PureLogicTest {
     String fingerprint = "a".repeat(64);
     String key = "k".repeat(43);
     String code = "qnhub://login?fp=" + fingerprint + "&host=" + host + "&key=" + key + "&port=16003";
+    HubLogin shortLogin = HubLogin.parse("alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA:AAECAwQFBgcICQoLDA0ODw");
+    check(shortLogin.endpoint().equals("203.0.113.24:16003") && shortLogin.fingerprint.equals("ab".repeat(32)) &&
+      shortLogin.key.equals("9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8"), "compact Hub login");
     HubLogin login = HubLogin.parse("\uFEFF  " + code + "\n");
     check("203.0.113.24:16003".equals(login.endpoint()), "IP Hub login on shared port");
     check(fingerprint.equals(login.fingerprint) && key.equals(login.key), "Hub credentials retained in native parser");

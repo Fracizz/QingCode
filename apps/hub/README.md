@@ -6,7 +6,7 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 
 - **已有团队 Hub**：向管理员索取普通用户登录码，直接[连接手机](#连接手机)。
 - **没有公网 IP**：推荐 Android 用户[用 Cloudflare 免费连接 Hub（复制 AI 提示词）](./cloudflare.md)，无需域名或端口映射。
-- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。Safari 等浏览器可[通过 Hub IP 地址使用 HTTP](#通过-hub-ip-地址使用-http)。
+- **有公网 IPv4**：Android 可用 [TCP 16003 直连](#ip-直连部署)。浏览器可从 [Hub 统一入口](#网页版访问) 登录并选择自己的电脑。
 
 ### 让 AI 帮你部署（公网 IPv4）
 
@@ -23,7 +23,7 @@ QingCode Hub 管理桌面授权，让公网手机在电脑保持在线时访问�
 持久化 hub-data，配置开机自启。检查服务状态、监听端口和公网连通性，
 说明哪些检查已通过，哪些需要我在外网验证或在云安全组中放行。
 
-最后给我一条可在服务器私有终端执行的命令，为普通用户 [用户名] 生成登录码。
+最后给我一条可在服务器私有终端执行的命令，为普通用户 [用户名] 生成短登录码（新版加 -short，旧客户端保留原格式）。
 请写清工作目录并使用实际部署参数。不要替我运行这条命令，也不要读取或输出凭据。
 请指导我在电脑上登录、共享并用手机切换到蜂窝网络验证连接。
 ```
@@ -201,6 +201,37 @@ WantedBy=multi-user.target
 电脑登录后点击「添加手机」，会自动打开「通过 Hub 共享这台电脑」并生成配对信息。Android 扫码或粘贴，首次配对需要公网连通。信息含随机单次码，5 分钟过期，重新生成会使旧码失效。局域网网关可独立关闭。开启时，配对链接可能携带一个私网 IPv4 备用地址。关闭 Hub 不会撤销本机手机授权，关闭所有远程入口需要同时检查原直连和 FRP 设置。
 
 ### 网页版访问
+
+### Shared Hub portal
+
+Open `https://<Hub host>:<management port>/web/` (default port 16003). The desktop's **My devices → Web access** links open this page with the phone or desktop view selected. It uses the existing Hub TLS certificate. Compare its SHA-256 fingerprint with the value shown on the desktop before signing in. When the shared HTTP port has no explicit legacy device binding, its entry page redirects to HTTPS. An existing `--web-device` HTTP binding continues to serve the old device-specific page.
+
+1. Sign in with your username and generated password, or paste the entire compact or legacy login code into the account field. Use a separate member account for each person. The owner sees only computers registered directly to the owner in the portal. The management API keeps its existing administrative visibility.
+2. Select an online computer. Upgraded desktop gateways accept a device-specific grant issued at sign-in. A desktop registered later can be picked up by signing in again. Legacy gateways may still prompt for the web password or a one-time code. Updated headless nodes are excluded.
+3. For full workbench access, approve the browser on that computer under **My devices → Browser devices**. Each computer has its own authorization. Removing the browser invalidates its desktop session.
+4. Return to `/web/` to switch computers, sign out, or switch accounts. One browser profile has one active selection per Hub. Changing it disconnects streams for the previous selection across tabs. Default sessions use a browser-session cookie with a 12-hour server lifetime. **Remember** extends this to 30 days. Sessions live in memory and end on Hub restart, sign-out or account deactivation. Sign out on shared computers.
+
+The Hub terminates browser TLS and proxies web traffic through the existing desktop tunnel. Use a trusted Hub and trusted desktops. The login file encodes the address reversibly. A numeric address is still visible in the URL and network connection. Use a DNS hostname for a human-readable URL.
+
+### Compact credentials and account identification
+
+Use a new private output file. The default format is still compatible with old clients. Add `--short` for a compact member account. Set `SHORT_ACCOUNT` to the part before the colon, without the password.
+
+```sh
+hubctl users create alice --data /var/lib/qingcode-hub --host hub.example.com --port 16003 --short --out ./private/alice.txt
+hubctl identify --account "$SHORT_ACCOUNT" --json
+hubctl identify --login-file ./private/alice.txt --json
+hubctl whoami --login-file ./private/alice.txt --json
+hubctl whoami --all
+hubctl convert --login-file ./private/old.txt --out ./private/compact.txt
+hubctl convert --login-file ./private/alice.txt --legacy --out ./private/legacy.txt
+```
+
+- The private format is `username@encoded-endpoint:password`. Paste it whole, or enter the part before the colon as the account on desktop or Android and the part after it as the password. The portal also accepts the plain username. Keep the entire file private. The native Hub binary also accepts `-login-code -user NAME -short` for a new member in a private terminal.
+- The endpoint contains the big-endian port, full 32-byte TLS fingerprint and host encoded with unpadded base64url. Newly issued passwords are 22 characters from 16 random bytes. Conversion preserves the original account, key and devices. Converted old credentials retain their 43-character password. Use `--legacy` for old clients.
+- `identify` decodes a short account without its password or a complete file locally. The name is an unverified hint. `whoami` and `status` check the pinned Hub and report its address, role and member name, even without devices. An old server that omits identity fields returns an unverified result. Neither command prints the password. Legacy URLs do not contain a username. Converting them to short form needs an upgraded Hub to confirm the member name.
+
+### Legacy per-device access
 
 升级 Hub 和桌面端，在「设置 → 远程访问 → 我的设备」开启共享，保持电脑在线。「网页版访问」会显示这台电脑的两个入口。可以使用 Hub IP 地址，或为多台电脑配置通配符域名。
 

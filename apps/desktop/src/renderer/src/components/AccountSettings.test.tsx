@@ -698,3 +698,19 @@ it('opens and copies Hub URLs, switches proxy links and pairs a browser without 
     open.mockRestore()
   }
 })
+
+it('routes a split short login to Hub and prefers the shared portal on upgraded servers', async () => {
+  hub = signedOut
+  account = none
+  others['mobile.hubLogin'] = () => { hub = { ...sharing, endpoint: '127.0.0.1:16003' }; return hub }
+  others['account.autoCreate'] = () => { account = ready; return { result: 'created' } }
+  hubDevices = [{ ...webDevice, portal: true }]
+  await render()
+  const name = 'alice@' + 'a'.repeat(60)
+  await type(host.querySelector('input')!, name)
+  await type(host.querySelectorAll('input')[1]!, 'a'.repeat(22))
+  await click('继续')
+  expect(calls('mobile.hubLogin')).toEqual([{ code: name + ':' + 'a'.repeat(22) }])
+  expect(calls('account.join')).toHaveLength(0)
+  expect(host.textContent).toContain('https://127.0.0.1:16003/web/')
+})

@@ -172,3 +172,14 @@ it('claims queued streams in batches and falls back to single waits on an older 
   legacy = false
   await expect(client.waitForStreams(key, signal)).resolves.toEqual([])
 })
+
+it('decodes the same compact Hub login as Android without dropping the TLS pin', () => {
+  const account = 'alice@PoOrq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urqzIwMy4wLjExMy4yNA'
+  const password = 'AAECAwQFBgcICQoLDA0ODw'
+  const login = parseHubLoginCode(account + ':' + password)
+  expect(login).toEqual({ host: '203.0.113.24', port: 16003, fingerprint: 'ab'.repeat(32),
+    key: '9KbgseC1CCn_RpgVtoktYYbP-Qb_jQvU9xtcjiHZuA8' })
+  expect(parseHubLoginCode(account + ':' + login.key)).toEqual(login)
+  expect(() => parseHubLoginCode(account + ':' + password + '!')).toThrow()
+  expect(() => parseHubLoginCode('alice@AAAA:' + password)).toThrow()
+})

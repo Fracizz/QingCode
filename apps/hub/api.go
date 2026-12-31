@@ -17,6 +17,10 @@ const upgradeProtocol = "qingcode-relay"
 
 func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.Path == "/" || r.URL.Path == "/web" || strings.HasPrefix(r.URL.Path, "/web/") {
+		h.portal(w, r)
+		return
+	}
 	if !h.controlRate.allow(r.RemoteAddr) {
 		sendError(w, http.StatusTooManyRequests, "too many requests")
 		return
@@ -52,9 +56,14 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		switch r.URL.Path {
 		case "/v1/devices":
-			sendJSON(w, struct {
-				Devices []Device `json:"devices"`
-			}{h.listDevices(scope)})
+			h.mu.Lock()
+			account := h.users[scope]
+			h.mu.Unlock()
+			role := "member"
+			if scope == "" {
+				role = "owner"
+			}
+			sendJSON(w, map[string]any{"devices": h.listDevices(scope), "account": account, "role": role, "portal": true})
 		case "/v1/register":
 			h.handleRegister(w, r, scope)
 		case "/v1/revoke":
@@ -142,6 +151,14 @@ func (h *hub) handleWait(w http.ResponseWriter, r *http.Request, d *deviceState)
 	}
 	if !readJSON(w, r, &body) {
 		return
+	}
+	if kind := r.Header.Get("X-QingCode-Client"); kind == "desktop" || kind == "node" {
+		h.mu.Lock()
+		if d.ClientKind != kind {
+			d.ClientKind = kind
+			h.dirty = true
+		}
+		h.mu.Unlock()
 	}
 	ids, err := h.waitForStream(r.Context(), d, body.Batch)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

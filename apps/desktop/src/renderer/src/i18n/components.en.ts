@@ -1,5 +1,9 @@
 // 键为中文原文，值为英文。
 export default {
+  '账号、完整登录码或加入链接': 'Account, full login code or invitation link',
+  'Hub 密码': 'Hub password',
+  '用 Hub 账号登录后选择自己的电脑。首次访问请核对 Hub 证书指纹，完整工作台需单独授权。': 'Sign in to Hub and choose your computer. Verify the Hub certificate fingerprint on your first visit. Full workbench access requires separate approval.',
+  '旧版网页密码与配对': 'Legacy web password and pairing',
   '网页版密码': 'Web password',
   '修改密码': 'Change password',
   '设置密码': 'Set password',

@@ -76,6 +76,7 @@ export class MobileService {
       router: options.router,
       devices: this.deviceStore,
       getPairingCode: () => this.settings.getPassword(),
+      hubLoginProof: (message) => this.hub.loginProof(message),
       getHubWebPassword: () => this.settings.getHubWebPassword(),
       desktopName: this.desktopName,
       version: options.version ?? '0.0.1',

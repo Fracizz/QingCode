@@ -2,6 +2,10 @@
 
 Safari 与 Android 共用手机界面。每个网页地址对应一台保持在线的电脑，由桌面网关访问已有的本机及 SSH 目标。网页默认打开「连接」页，可输入配对密码，或导入手机连接信息。已有有效会话时直接显示已配对电脑及工作台导航。浏览器使用独立的设备记录，关闭网页后，正在执行的任务继续由电脑和目标服务托管。
 
+## Shared Hub entry
+
+The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses its own browser pairing. Use the connection page to return to the chooser and switch computers or accounts. The direct and legacy device-specific flows below remain available.
+
 ## 局域网直连
 
 1. 在电脑的「设置 → 远程访问」开启网关并设置配对密码。

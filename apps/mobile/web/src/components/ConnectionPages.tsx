@@ -120,6 +120,9 @@ export function ConnectionsPage() {
                 : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             )}
             <div className="flex">
+              {browserBuild && new URLSearchParams(location.search).has('open') && (
+                <Button variant="ghost" onClick={() => location.assign('/web/')}>{t('切换电脑或账号')}</Button>
+              )}
               {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
                 <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>

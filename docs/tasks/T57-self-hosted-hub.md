@@ -30,3 +30,9 @@ pnpm --filter @qn/mobile build:web
 1. 两台电脑共用公网端口，管理和 Android 经 TLS 分流。域名网页按 Host 转发，纯 IP 网页只转发到指定电脑。Web Host 或 Origin 不匹配时拒绝。错误证书、跨设备令牌、单次码重用、手机调用管理 RPC 均失败。
 2. 电脑撤销使活动事件流断开，手机本地撤销后 RPC 失效。中心重启后原地址和授权恢复。停用普通用户不影响其他用户。
 3. 真机验证 Android Wi-Fi 与蜂窝切换、锁屏恢复和 iPhone Safari 登录、下载。对三种 Agent 逐一验证对话、审批、队列恢复、终端、电脑主聊和侧聊。确认现有局域网和 FRP 在关闭 Hub 后仍可用。
+
+## Shared browser portal and compact login
+
+The Hub serves its own HTTPS login and device chooser at the management origin under `/web/`. See the [operator guide](../../apps/hub/README.md#网页版访问). The portal lists only exact account-scope matches, including for the owner. The Hub rechecks device ownership on selection and relay, keeps browser cookies per computer, and cancels the old route on switch, logout, expiry or account removal. Workbench permission remains a per-browser desktop decision. Legacy HTTP bindings and native TLS relays continue to work.
+
+Acceptance covers two users sharing one IP, two computers in one account, denied foreign selections, stale RPC and event streams, explicit workbench grants, browser revocation, member deactivation, compact and legacy logins, and identity queries with no registered devices. Run `go test -race ./...` in `apps/hub`, then set `QN_HUB_TEST_BINARY` to a freshly built Hub when running the desktop Hub integration tests.

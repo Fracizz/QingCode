@@ -1,5 +1,8 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '账号或完整登录码': 'Account or full login code',
+  'Hub 密码': 'Hub password',
+  '切换电脑或账号': 'Switch computer or account',
   '直连访问': 'Direct access',
   '扫码或粘贴配对信息': 'Scan or paste pairing info',
   '通过 Hub 接收通知需要使用 HTTPS 网页地址。': 'Use an HTTPS web address for Hub notifications.',

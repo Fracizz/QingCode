@@ -101,6 +101,7 @@ func (h *hub) reloadMembers() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.users = users
+	h.sweepPortalLocked()
 	for _, d := range h.devices {
 		if d.Scope != "" && users[d.Scope] == "" {
 			delete(h.devices, d.ID)
