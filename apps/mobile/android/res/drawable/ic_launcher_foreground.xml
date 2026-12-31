@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 翡翠折带。与桌面母版同形，日夜配色由系统资源选择，最远点距中心约 28dp。 -->
+<!-- 翡翠折带。与桌面母版同形，日夜配色和圆环轮廓由系统资源选择，最远点距中心约 28dp。 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
@@ -11,7 +11,7 @@
         android:scaleY="0.140625"
         android:translateX="18"
         android:translateY="18">
-        <path android:pathData="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z">
+        <path android:pathData="@string/qn_icon_loop_path">
             <aapt:attr name="android:fillColor">
                 <gradient
                     android:startX="128" android:startY="88"
@@ -27,7 +27,7 @@
         </path>
         <group>
             <clip-path android:pathData="M140,338H341V434H140Z" />
-            <path android:pathData="M244 418 A165 165 0 1 1 399.21 309 H331.64 A104 104 0 1 0 244 357 H335 L305 410 L244 418 Z">
+            <path android:pathData="@string/qn_icon_loop_path">
                 <aapt:attr name="android:fillColor">
                     <gradient
                         android:startX="175" android:startY="342"

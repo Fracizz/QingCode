@@ -1,4 +1,4 @@
-// 用 Electron 按实际尺寸渲染纯白桌面图标、墨黑主题图标和 Android / Web 主屏图标。
+// 用 Electron 按实际尺寸渲染纯白桌面图标、墨黑主题图标和 Web 主屏图标。
 // 同时生成更新安装窗口（build/update-window.nsh）顶部的图标位图。
 // 运行：pnpm icons（= electron scripts/render-icons.cjs）
 const { app, BrowserWindow } = require('electron')
@@ -16,7 +16,6 @@ const PNG_OUT = [
   ['branding/icon-512.png', 512, windowsSvg],
   ['branding/icon-dark-512.png', 512, darkSvg],
   ['branding/icon-home-512.png', 512, homeSvg],
-  ['apps/mobile/android/res/mipmap-xxxhdpi/ic_launcher.png', 192, homeSvg],
   ['apps/desktop/src/renderer/public/icon.png', 256, windowsSvg],
   ['apps/desktop/src/renderer/public/tray.png', 16, windowsSvg],
 ]

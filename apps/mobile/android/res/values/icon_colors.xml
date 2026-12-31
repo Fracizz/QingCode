@@ -1,15 +1,17 @@
 <resources>
     <color name="qn_icon_plate_0">#FFFFFF</color>
-    <color name="qn_icon_plate_1">#F7FBFA</color>
-    <color name="qn_icon_plate_2">#DEEEEB</color>
-    <color name="qn_icon_loop_0">#26E5A6</color>
-    <color name="qn_icon_loop_1">#0AD29C</color>
-    <color name="qn_icon_loop_2">#00B29F</color>
-    <color name="qn_icon_loop_3">#008385</color>
+    <color name="qn_icon_plate_1">#FFFFFF</color>
+    <color name="qn_icon_plate_2">#FFFFFF</color>
+    <color name="qn_icon_loop_0">#0ADA9D</color>
+    <color name="qn_icon_loop_1">#00C595</color>
+    <color name="qn_icon_loop_2">#00A697</color>
+    <color name="qn_icon_loop_3">#007C81</color>
     <color name="qn_icon_loop_4">#004750</color>
     <color name="qn_icon_fold_0">#00002E36</color>
-    <color name="qn_icon_fold_1">#D6002E36</color>
-    <color name="qn_icon_tail_0">#009789</color>
-    <color name="qn_icon_tail_1">#00CDA5</color>
-    <color name="qn_icon_tail_2">#37E9AD</color>
+    <color name="qn_icon_fold_1">#A1002E36</color>
+    <color name="qn_icon_tail_0">#008376</color>
+    <color name="qn_icon_tail_1">#00A081</color>
+    <color name="qn_icon_tail_2">#00A97F</color>
+    <!-- The light ring is thicker on the inside, as in branding/icon-home.svg. -->
+    <string name="qn_icon_loop_path" translatable="false">M244 418 A165 165 0 1 1 399.21 309 H325.639 A99 99 0 1 0 244 352 H335 L305 410 L244 418 Z</string>
 </resources>
