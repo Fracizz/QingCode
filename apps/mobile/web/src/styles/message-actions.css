@@ -100,6 +100,50 @@
   color: var(--color-qn-muted);
 }
 
+.qn-sheet-action-label > small {
+  display: block;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* A menu beside the held content. The dialog's padding is the safe area the menu must stay in. */
+.qn-dialog[open][data-placement="popup"] {
+  --qn-popup-bottom: env(safe-area-inset-bottom, 0px);
+  display: block;
+  padding: calc(var(--qn-top) + 8px) calc(var(--qn-right) + 8px) calc(var(--qn-popup-bottom) + 8px) calc(var(--qn-left) + 8px);
+}
+
+.qn-dialog[data-placement="popup"]::backdrop { background: rgb(0 0 0 / 22%); }
+
+.qn-dialog[open][data-placement="popup"] > .qn-dialog-panel {
+  position: absolute;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(300px, calc(100% - var(--qn-left) - var(--qn-right) - 16px));
+  max-height: calc(100% - var(--qn-top) - var(--qn-popup-bottom) - 16px);
+  padding: 6px;
+  border-radius: var(--radius-card);
+  background: var(--color-qn-popup);
+  box-shadow: 0 0 0 1px var(--qn-edge), var(--qn-float-shadow);
+}
+
+.qn-dialog[data-placement="popup"] .qn-sheet-action { min-height: 44px; gap: 12px; padding: 6px 10px; border-radius: var(--radius-lg); }
+.qn-dialog[data-placement="popup"] .qn-sheet-action-icon { width: 20px; height: 20px; background: none; }
+.qn-dialog[data-placement="popup"] .qn-sheet-quote { margin: 4px 4px 6px; font-size: 13px; -webkit-line-clamp: 2; }
+
+.qn-popup-caption {
+  display: -webkit-box;
+  padding: 6px 10px;
+  overflow: hidden;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 /* 底部菜单占满弹层宽度，整行可点，各行沿同一左边缘排列。 */
 .qn-sheet-actions,
 .qn-sheet-options {

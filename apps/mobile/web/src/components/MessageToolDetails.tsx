@@ -1,25 +1,52 @@
-import { Check, ChevronRight, CircleStop, CircleX, FilePen, GitCompare, MessageSquarePlus } from 'lucide-react'
+import { Check, ChevronRight, CircleStop, CircleX, Copy, FilePen, GitCompare, MessageSquarePlus, Quote } from 'lucide-react'
 import { changeKindLabel, countDiffLines, diffLineNumber, diffSelectionQuote, isAbsolutePath, parseUnifiedDiff, projectPathKey,
   selectDiffLine, selectedDiffLine, t, type DiffSelection, type ItemView } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
-import { useContext, useMemo, useState, type ReactNode } from 'react'
+import { useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createPortal, flushSync } from 'react-dom'
 import { toolStatus, type ToolStatus } from '../chatGroups'
+import { copyWithFeedback } from '../clipboard'
 import { resolvePath } from '../fileLinks'
+import type { PopupAnchor } from '../popup'
+import { useHold } from './HoldMenu'
 import { MessageActions } from './MessageActions'
 import { FileActionsContext } from './MessageMarkdown'
 import { TerminalIcon } from './TerminalIcon'
-import { Button, LoadingIcon } from './ui'
+import { Button, Dialog, DialogHost, LoadingIcon, SheetAction } from './ui'
 
-export function LazyDetails({ className, summary, children, entryKey }: {
-  className: string; summary: ReactNode; children: ReactNode; entryKey?: string
+/** What holding a step's row offers, so its text can be copied without opening it. Entries without text are left out.
+ * Text is read only when the row is held, because a collapsed step must not load long output. */
+export interface StepHold {
+  copy: { label: string; text: () => string | undefined }[]
+  onQuote?: (text: string) => void
+}
+
+export function LazyDetails({ className, summary, children, entryKey, hold }: {
+  className: string; summary: ReactNode; children: ReactNode; entryKey?: string; hold?: StepHold
 }) {
   const [expanded, setExpanded] = useState(false)
-  return (
-    <details className={className} data-chat-entry={entryKey} onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
+  const [menu, setMenu] = useState<{ anchor: PopupAnchor; copies: { label: string; text: string }[] } | null>(null)
+  const details = useRef<HTMLDetailsElement>(null)
+  const host = useContext(DialogHost)
+  useHold(details, hold && ((anchor) => {
+    const copies = hold.copy.flatMap(({ label, text }) => { const value = text(); return value?.trim() ? [{ label, text: value }] : [] })
+    if (copies.length) setMenu({ anchor, copies })
+  }), 'summary')
+  const close = () => setMenu(null)
+  return <>
+    <details ref={details} className={className} data-chat-entry={entryKey} onToggle={(event) => updateDetailsOpen(event, setExpanded)}>
       {summary}
       {expanded && children}
     </details>
-  )
+    {/* A closed <details> hides everything but its summary, so the menu lives outside it. */}
+    {menu && createPortal(<Dialog openedByLongPress anchor={menu.anchor} title={t('步骤操作')} onClose={close}>
+      <div className="qn-sheet-actions">
+        {menu.copies.map(({ label, text }) => <SheetAction key={label} icon={Copy}
+          onClick={() => { flushSync(close); void copyWithFeedback(text) }}>{label}</SheetAction>)}
+        {hold?.onQuote && <SheetAction icon={Quote} onClick={() => { close(); hold.onQuote?.(menu.copies[0]!.text.slice(0, 4000)) }}>{t('引用到对话')}</SheetAction>}
+      </div>
+    </Dialog>, host ?? document.body)}
+  </>
 }
 
 export function ToolPages<T>({ items, renderItem, className }: {
@@ -112,7 +139,7 @@ export function CommandItem({
   // CLI 退出或被停止时命令没有结果，不能显示成已完成。
   const interrupted = item.status === 'interrupted'
   return (
-    <LazyDetails className="qn-tool" summary={
+    <LazyDetails className="qn-tool" hold={{ copy: [{ label: t('复制命令'), text: () => item.command }, { label: t('复制输出'), text: () => item.output }], onQuote }} summary={
       <summary className="qn-tool-row">
         <TerminalIcon running={status === 'running'} className={status === 'running' ? '' : 'text-qn-muted'} />
         <span className="min-w-0 flex-1 truncate">{status === 'running' ? t('正在运行 ') : interrupted ? t('已中断 ') : t('已运行 ')}<code className="qn-mono">{item.command || t('（命令）')}</code></span>
@@ -189,7 +216,9 @@ export function FileChangeItem({
   const status = toolStatus(item)
   const fileCount = item.changes.filter((change) => change.kind !== 'output').length
   return (
-    <LazyDetails className="qn-tool qn-file-change" summary={
+    <LazyDetails className="qn-tool qn-file-change" hold={{
+      copy: [{ label: t('复制路径'), text: () => item.changes.filter((change) => change.kind !== 'output').map((change) => change.path).join('\n') }], onQuote,
+    }} summary={
       <summary className="qn-file-change-head qn-tool-row">
         <FilePen size={14} className="shrink-0 text-qn-muted" aria-hidden />
         <span className="min-w-0 flex-1 truncate">

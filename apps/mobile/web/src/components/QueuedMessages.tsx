@@ -11,7 +11,8 @@ import { queuedInput, UNCONFIRMED_QUEUED_SEND, type QueuedSend } from '../queued
 import { chatPathUntrusted, selectedAccessPreference, selectedQueuedSends, useApp, type QueuedThreadMode } from '../store'
 import { MODE_ICONS } from './AccessModePicker'
 import { ChatQueueCard, ChatQueueRow } from '../../../../desktop/src/renderer/src/components/ChatQueue'
-import { ChatQueueActionSheet, ChatQueueMore, ChatQueueRemove } from './ChatQueueActions'
+import type { PopupAnchor } from '../popup'
+import { ChatQueueActionMenu, ChatQueueMore, ChatQueueRemove } from './ChatQueueActions'
 import { Composer } from './Composer'
 import { Badge, Button, Dialog, LoadingIcon, Note, NoteClose, SheetAction, useNoticeDismissal } from './ui'
 
@@ -46,7 +47,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
   const [resumingId, setResumingId] = useState<string | null>(null)
   const [steeringId, setSteeringId] = useState<string | null>(null)
   const [editError, setEditError] = useState(false)
-  const [actionsFor, setActionsFor] = useState<string | null>(null)
+  const [actionsFor, setActionsFor] = useState<{ id: string; anchor: PopupAnchor } | null>(null)
   const [destination, setDestination] = useState<{ id: string; mode: QueuedThreadMode } | null>(null)
   const [moving, setMoving] = useState(false)
   const [moveError, setMoveError] = useState<string | null>(null)
@@ -149,7 +150,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
   }
   const accessLabel = (selection?: SessionAccessSelection) => accessOption(selection)?.label
   const destinationAccess = accessForBranch(agent, globalAccessModes, accessPreference ?? 'inherit')
-  const actionMessage = queue.find((item) => item.id === actionsFor)
+  const actionMessage = queue.find((item) => item.id === actionsFor?.id)
   // 电脑代发按会话收回。断线时仍可查看正文，修改队列等连上后再执行。
   const queueOffline = !connected && queue.some((message) => !!message.relaySession)
   const queueOfflineReason = queueOffline ? t('重连后可修改队列。') : undefined
@@ -254,7 +255,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
                         onClick={() => void sendFirst(message.id)}>{t('立即发送')}</Button>
                     )}
                     {!message.compact && !parseAsyncQuestionReply(message.text) && (
-                      <ChatQueueMore onClick={() => setActionsFor(message.id)} />
+                      <ChatQueueMore onClick={(anchor) => setActionsFor({ id: message.id, anchor })} />
                     )}
                   </>}
                   <ChatQueueRemove index={index}
@@ -275,9 +276,9 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
             )
           })}
       </ChatQueueCard>
-      {/* 低频操作收进底部面板：一行只留引导、更多、移除，正文不再被挤成几个字。 */}
-      {actionMessage && (
-        <ChatQueueActionSheet onClose={() => setActionsFor(null)}
+      {/* 低频操作收进菜单：一行只留引导、更多、移除，正文不再被挤成几个字。 */}
+      {actionMessage && actionsFor && (
+        <ChatQueueActionMenu anchor={actionsFor.anchor} onClose={() => setActionsFor(null)}
           preview={formatQueuedMessageText(actionMessage.text, actionMessage.attachments) || t('附件或引用')}>
           {queueOfflineReason && <Note message={queueOfflineReason} />}
           {actionSteerBlock && <Note message={actionSteerBlock} />}
@@ -301,7 +302,7 @@ export function QueuedMessages({ running, canSteer, skills, bubbleId, imageUnava
               void startEdit(actionMessage)
             }}>{t('重新编辑')}</SheetAction>
           </div>
-        </ChatQueueActionSheet>
+        </ChatQueueActionMenu>
       )}
       {edit && edited && (
         <Dialog title={t('重新编辑排队消息')} onClose={() => { if (!saving) closeEditor() }}>

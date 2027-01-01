@@ -34,6 +34,8 @@
   --color-qn-status-dock-accent: #a9c8ff;
   --color-qn-status-dock-warn: var(--color-qn-warn);
   --color-qn-status-dock-danger: #fabfb6;
+  /* Menu floating beside the held content, one step above sheets. */
+  --color-qn-popup: var(--color-qn-raised);
   --color-qn-card-highlight: var(--color-qn-raised);
   --color-qn-field: #0e1110;
   --color-qn-border: #353535;

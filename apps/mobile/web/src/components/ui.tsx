@@ -1,9 +1,10 @@
 import { t, translateMessage } from '@qn/codex-client'
-import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
+import { Check, ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type MouseEventHandler, type ReactNode, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
+import { popupPosition, type PopupAnchor } from '../popup'
 import { registerToastHost } from '../toast'
 import { registerBackHandler } from '../workspace'
 
@@ -175,6 +176,7 @@ export function Dialog({
   placement = 'bottom',
   dragHandleOnly = false,
   openedByLongPress = false,
+  anchor,
   className = '',
   background = false,
 }: {
@@ -186,6 +188,8 @@ export function Dialog({
   children: ReactNode
   onClose: () => void
   placement?: 'bottom' | 'full'
+  /** Shows a compact menu next to this content instead of a sheet. It has no title bar. */
+  anchor?: PopupAnchor
   dragHandleOnly?: boolean
   openedByLongPress?: boolean
   className?: string
@@ -216,16 +220,36 @@ export function Dialog({
     node.showModal()
     // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
     node.focus({ preventScroll: true })
+    const panel = node.querySelector<HTMLElement>(':scope > .qn-dialog-panel')
+    const place = (point?: PopupAnchor) => {
+      if (!anchor?.element.isConnected || !panel) return
+      const view = node.getBoundingClientRect()
+      const inset = getComputedStyle(node)
+      const { left, top, origin } = popupPosition(anchor.element.getBoundingClientRect(), { width: panel.offsetWidth, height: panel.offsetHeight }, {
+        left: view.left + parseFloat(inset.paddingLeft), top: view.top + parseFloat(inset.paddingTop),
+        right: view.right - parseFloat(inset.paddingRight), bottom: view.bottom - parseFloat(inset.paddingBottom),
+      }, point?.x === undefined || point.y === undefined ? undefined : { x: point.x, y: point.y })
+      panel.style.left = `${left - view.left}px`
+      panel.style.top = `${top - view.top}px`
+      panel.style.transformOrigin = origin
+    }
+    place(anchor)
+    // Focus leaves the composer, so the keyboard closes and the content moves under an open menu.
+    const follow = () => place()
+    if (anchor) window.addEventListener('resize', follow)
+    if (anchor) window.visualViewport?.addEventListener('resize', follow)
     node.dataset.entering = ''
     const unregister = registerBackHandler(() => close.current())
     const unregisterToastHost = registerToastHost(node)
     return () => {
+      window.removeEventListener('resize', follow)
+      window.visualViewport?.removeEventListener('resize', follow)
       unregister()
       delete node.dataset.entering
       node.close()
       unregisterToastHost()
     }
-  }, [background])
+  }, [background, anchor])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
   const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
@@ -281,7 +305,7 @@ export function Dialog({
   }
 
   const dialog = (
-    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={placement} aria-label={title}
+    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={anchor ? 'popup' : placement} aria-label={title}
       // Chromium 长按松手后可能把合成点击投到刚打开的菜单或遮罩上，等下一次实际按下再接受触摸点击。
       onPointerDownCapture={openedByLongPress ? () => { waitingForPress.current = false } : undefined}
       onClickCapture={openedByLongPress ? (event) => {
@@ -296,8 +320,8 @@ export function Dialog({
         if (event.target === event.currentTarget) onClose()
       }}>
       <div className="qn-dialog-panel" data-drag-handle-only={placement === 'bottom' && dragHandleOnly ? '' : undefined}
-        {...(placement === 'bottom' ? swipe : {})}>
-        {!hideHeader && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
+        {...(placement === 'bottom' && !anchor ? swipe : {})}>
+        {!hideHeader && !anchor && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>
           {subtitle ? <div className="min-w-0 flex-1">
             <h2 className="qn-title">{title}</h2>
             <p className="qn-subtitle">{subtitle}</p>
@@ -308,6 +332,8 @@ export function Dialog({
           </Button>
         </div>}
         {placement === 'full' ? <DialogHost value={null}>{children}</DialogHost> : children}
+        {/* The menu closes by tapping outside, which a screen reader cannot do. */}
+        {anchor && <button type="button" className="sr-only" onClick={onClose}>{t('关闭')}</button>}
         {placement === 'bottom' && dragHandleOnly && <div ref={dragHandle} className="qn-dialog-drag-handle" aria-hidden />}
       </div>
     </dialog>
@@ -367,13 +393,18 @@ export function AgentTag({ agent }: { agent: AgentKind }) {
 }
 
 /** 底部弹层里的菜单行，整行可点。 */
-export function SheetAction({ icon: Icon, children, onClick, danger = false, disabled, className = '' }: {
+export function SheetAction({ icon: Icon, children, hint, selected, onClick, danger = false, disabled, className = '' }: {
+  /** One line on what the action does. */
+  hint?: string
+  /** Marks the current choice. Leave it out for plain actions. */
+  selected?: boolean
   icon: LucideIcon; children: ReactNode; onClick: MouseEventHandler<HTMLButtonElement>; danger?: boolean; disabled?: boolean; className?: string
 }) {
   return (
-    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} onClick={onClick}>
+    <button type="button" className={`qn-sheet-action${danger ? ' qn-sheet-action-danger' : ''} ${className}`} disabled={disabled} aria-pressed={selected} onClick={onClick}>
       <span className="qn-sheet-action-icon"><Icon size={18} strokeWidth={1.75} aria-hidden /></span>
-      <span className="qn-sheet-action-label">{children}</span>
+      <span className="qn-sheet-action-label">{children}{hint && <small>{hint}</small>}</span>
+      {selected && <Check size={18} className="ml-auto shrink-0 text-qn-accent" aria-hidden />}
     </button>
   )
 }

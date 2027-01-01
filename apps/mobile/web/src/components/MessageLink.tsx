@@ -5,6 +5,8 @@ import { useContext, useEffect, useRef, useState, type MouseEvent, type PointerE
 import { createPortal, flushSync } from 'react-dom'
 import { t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
+import type { PopupAnchor } from '../popup'
+import { LONG_PRESS_MS } from '../sortable'
 import { Dialog, DialogHost, SheetAction } from './ui'
 
 type LinkTarget =
@@ -16,7 +18,7 @@ export function MessageLink({ link, children, imageButton }: {
   children: ReactNode
   imageButton?: { ref: Ref<HTMLButtonElement>; className: string; label?: string }
 }) {
-  const [menu, setMenu] = useState<{ label: string } | null>(null)
+  const [menu, setMenu] = useState<{ label: string; anchor: PopupAnchor } | null>(null)
   const press = useRef<{ timer: number; x: number; y: number } | null>(null)
   const longPressed = useRef(false)
   useEffect(() => cancelPress, [])
@@ -31,10 +33,11 @@ export function MessageLink({ link, children, imageButton }: {
     press.current = null
   }
 
-  function showMenu(element: HTMLElement) {
+  function showMenu(element: HTMLElement, x: number, y: number) {
     cancelPress()
     longPressed.current = true
-    setMenu({ label: element.textContent?.trim() ?? '' })
+    navigator.vibrate?.(12)
+    setMenu({ label: element.textContent?.trim() ?? '', anchor: { element, x, y } })
   }
 
   const activate = () => {
@@ -42,12 +45,13 @@ export function MessageLink({ link, children, imageButton }: {
   }
   const trigger = {
     'aria-haspopup': 'dialog' as const,
+    'data-own-hold': '',
     onPointerDown(event: PointerEvent<HTMLElement>) {
       longPressed.current = false
       cancelPress()
       if (event.pointerType !== 'touch' || !event.isPrimary) return
-      const element = event.currentTarget
-      press.current = { timer: window.setTimeout(() => showMenu(element), 500), x: event.clientX, y: event.clientY }
+      const { currentTarget: element, clientX: x, clientY: y } = event
+      press.current = { timer: window.setTimeout(() => showMenu(element, x, y), LONG_PRESS_MS), x, y }
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {
       const start = press.current
@@ -58,7 +62,8 @@ export function MessageLink({ link, children, imageButton }: {
     onContextMenu(event: MouseEvent<HTMLElement>) {
       event.preventDefault()
       event.stopPropagation()
-      showMenu(event.currentTarget)
+      // The browser's own long press can arrive after the timer has already opened the menu.
+      if (!menu) showMenu(event.currentTarget, event.clientX, event.clientY)
     },
     onClick(event: MouseEvent<HTMLElement>) {
       if (longPressed.current && event.detail > 0) {
@@ -101,7 +106,8 @@ export function MessageLink({ link, children, imageButton }: {
         target={native ? undefined : '_blank'} rel="noreferrer" {...trigger}>
         {children}
       </a>}
-    {menu && createPortal(<Dialog openedByLongPress title={t('链接操作')} onClose={close}>
+    {menu && createPortal(<Dialog openedByLongPress anchor={menu.anchor} title={t('链接操作')} onClose={close}>
+      <p className="qn-popup-caption" dir="ltr">{link.kind === 'file' ? link.path : link.href}</p>
       <div className="qn-sheet-actions">
         {link.kind === 'file' ? <>
           <SheetAction icon={FileText} onClick={() => { close(); link.open() }}>{t('打开文件')}</SheetAction>

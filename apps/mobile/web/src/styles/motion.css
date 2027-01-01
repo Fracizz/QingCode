@@ -78,6 +78,8 @@
 .qn-dialog[open][data-entering] > .qn-dialog-panel { animation: qn-sheet-up var(--qn-motion-page) var(--qn-ease-sheet) backwards; }
 .qn-dialog[data-placement="full"][open][data-entering] > .qn-dialog-panel { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
 
+.qn-dialog[data-placement="popup"][open][data-entering] > .qn-dialog-panel { animation: qn-popup-in var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
+
 .qn-dialog-panel {
   border: 0;
   box-shadow: var(--qn-elev-3);
@@ -107,6 +109,7 @@
 .qn-viewer[data-image] { animation: qn-fade var(--qn-motion-short) var(--qn-ease-out) backwards; }
 
 @keyframes qn-fade { from { opacity: 0; } }
+@keyframes qn-popup-in { from { opacity: 0; transform: scale(0.92); } }
 @keyframes qn-sheet-up { from { transform: translateY(100%); } }
 
 .qn-spin { animation: qn-spin 2s linear infinite; }

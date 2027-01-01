@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ComponentP
 import type { TerminalQueueControls } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { queuedTerminalImages, type TerminalChatDraft } from '../terminalChatDraft'
 import { Composer } from './Composer'
+import type { PopupAnchor } from '../popup'
 import { HoldMenuButton } from './HoldMenu'
 import { Button, Dialog, Note, SheetAction } from './ui'
 
@@ -25,17 +26,18 @@ export const QueueAttachments = createContext<{
   skills: TerminalChatState['skills']
 } | null>(null)
 
-export function ChatQueueMore({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+export function ChatQueueMore({ onClick, disabled }: { onClick: (anchor: PopupAnchor) => void; disabled?: boolean }) {
   return <HoldMenuButton row=".qn-queue-item" variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
-    onClick={onClick} disabled={disabled}><MoreHorizontal size={17} aria-hidden /></HoldMenuButton>
+    onClick={(event) => onClick({ element: event.currentTarget.closest('.qn-queue-item') ?? event.currentTarget })} disabled={disabled}><MoreHorizontal size={17} aria-hidden /></HoldMenuButton>
 }
 
-export function ChatQueueActionSheet({ preview, onClose, children }: {
+export function ChatQueueActionMenu({ preview, anchor, onClose, children }: {
   preview: string
+  anchor: PopupAnchor
   onClose: () => void
   children: ReactNode
 }) {
-  return <Dialog title={t('排队消息')} onClose={onClose}>
+  return <Dialog openedByLongPress anchor={anchor} title={t('排队消息')} onClose={onClose}>
     <blockquote className="qn-sheet-quote">{preview}</blockquote>
     {children}
   </Dialog>
@@ -113,18 +115,18 @@ function TerminalQueueEditor({ item, busy, stale, canSave, onChange, onSave, onC
 
 export const mobileTerminalQueueControls: TerminalQueueControls = {
   More: function TerminalQueueMore({ preview, actions }) {
-    const [open, setOpen] = useState(false)
+    const [anchor, setAnchor] = useState<PopupAnchor | null>(null)
     const unavailable = actions.find(({ disabled, hint }) => disabled && hint)?.hint
     return <>
-      <ChatQueueMore onClick={() => setOpen(true)} />
-      {open && <ChatQueueActionSheet preview={preview} onClose={() => setOpen(false)}>
+      <ChatQueueMore onClick={setAnchor} />
+      {anchor && <ChatQueueActionMenu anchor={anchor} preview={preview} onClose={() => setAnchor(null)}>
         {unavailable && <Note message={unavailable} />}
         <div className="qn-sheet-actions">
           {actions.map(({ label, Icon, disabled, onSelect }) => (
-            <SheetAction key={label} icon={Icon} disabled={disabled} onClick={() => { setOpen(false); onSelect() }}>{label}</SheetAction>
+            <SheetAction key={label} icon={Icon} disabled={disabled} onClick={() => { setAnchor(null); onSelect() }}>{label}</SheetAction>
           ))}
         </div>
-      </ChatQueueActionSheet>}
+      </ChatQueueActionMenu>}
     </>
   },
   Remove: ChatQueueRemove,

@@ -125,6 +125,7 @@
   --color-qn-status-dock-warn: #654517;
   --color-qn-status-dock-danger: #6a2221;
   --color-qn-card-highlight: color-mix(in srgb, var(--color-qn-text) 5%, var(--color-qn-card));
+  --color-qn-popup: #ffffff;
   --color-qn-field: #ffffff;
   /* 只做分组的细线，按 1.4:1 下限取淡一档（对白底 1.48、对弹层底 1.42）。 */
   --color-qn-border: #d4d4d7;

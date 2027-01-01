@@ -8,7 +8,8 @@ import type { ImageSupport } from '../../../../desktop/src/renderer/src/features
 import { useMessageRevision, type AddedImage, type AddedImages } from '../../../../desktop/src/renderer/src/features/composer/useMessageRevision'
 import { useRevisionImages } from '../../../../desktop/src/renderer/src/features/composer/useRevisionImages'
 import { CircleAlert, FileText, ImageIcon, Pencil, Play, Quote, Reply, RotateCcw, X } from 'lucide-react'
-import { useContext, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { attachmentDraftText, attachmentReferenceText, attachmentTextPattern, editUserMessage, embeddedImageName, formatSentTime, imagePlaceholder, joinDraftQuotes, quoteView, removePlaceholder,
   sentMessageParts, splitComposerTokens, splitSentInlineCode, splitUserText, t, userFileReferences, userImageNames, userMessageDraft,
   type ItemView, type MessageRevisionNote, type UserInput } from '@qn/codex-client'
@@ -19,6 +20,8 @@ import { useMobilePreferences } from '../mobilePreferences'
 import { basename, isAbsolutePath, isImagePath, parseFileHref, resolvePath } from '../fileLinks'
 import { ComposerImages } from './ComposerImages'
 import { ImagePreviewGroup } from './ImageThumbnail'
+import type { PopupAnchor } from '../popup'
+import { useHold } from './HoldMenu'
 import { MessageActions, MessageCopyButton } from './MessageActions'
 import { canPreviewMessageImage, FileActionsContext, MessageImage } from './MessageMarkdown'
 import { Button, Dialog, LoadingIcon } from './ui'
@@ -71,7 +74,17 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
   const { draft: revisionDraft, begin, cancel, setBody, setQuotes, addImages, submit } = useMessageRevision(revisionScope, item.id)
   const edit = onResend || revisionDraft?.saving ? revisionDraft : null
   const saving = edit?.saving === true
-  const [menu, setMenu] = useState(false)
+  const [menu, setMenu] = useState<PopupAnchor | null>(null)
+  const bubble = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const [selecting, setSelecting] = useState(false)
+  useHold(bubble, setMenu)
+  useEffect(() => {
+    if (!selecting) return
+    const check = () => { if (!window.getSelection()?.toString()) setSelecting(false) }
+    document.addEventListener('selectionchange', check)
+    return () => document.removeEventListener('selectionchange', check)
+  }, [selecting])
   const translated = item.translation?.text
   const view = useTranslationView(item.text, translated)
   const fileActions = useContext(FileActionsContext)
@@ -165,6 +178,12 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       : text
   })
 
+  // Holding the bubble opens the menu, so the menu offers the text selection that a hold would normally start.
+  function selectText() {
+    flushSync(() => { setSelecting(true); setExpanded(true) })
+    if (content.current) window.getSelection()?.selectAllChildren(content.current)
+  }
+
   async function resend() {
     if (!onResend || !revision || !canSave) return
     await submit(() => addedImages.length ? onResend(revision.text, revision.attachments, removedImages, addedImages)
@@ -177,11 +196,11 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
       <div className="flex flex-col items-end">
       <SendModeBadge item={item} mobile waiting={!!submission?.stopWaiting} />
       {/* 长按气泡或右键打开操作，已有选区时交给系统的文本菜单。 */}
-      <div className="qn-user-bubble" data-send-error={item.sendError} onContextMenu={(event) => {
-        if (window.getSelection()?.toString().trim()) return
+      <div ref={bubble} className="qn-user-bubble" data-send-error={item.sendError} data-selecting={selecting || undefined} onContextMenu={(event) => {
+        // A touch hold is handled above and has already cancelled this event.
+        if (event.defaultPrevented || window.getSelection()?.toString().trim()) return
         event.preventDefault()
-        navigator.vibrate?.(10)
-        setMenu(true)
+        setMenu({ element: event.currentTarget, x: event.clientX, y: event.clientY })
       }}>
         {files.length > 0 && <div className={`flex flex-wrap gap-1.5${hasBody ? ' mb-1' : ''}`}>
           {files.map(({ path, name }) => (
@@ -190,7 +209,7 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
             </span>
           ))}
         </div>}
-        {hasBody && <div className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
+        {hasBody && <div ref={content} className={`whitespace-pre-wrap break-words${long && !expanded ? ' line-clamp-8' : ''}`}>
           {parts.map((part, index) => {
             if (part.kind === 'text') return <div key={index} className="qn-sent-text">{renderText(part.text)}</div>
             const view = quoteView(part.quote)
@@ -271,7 +290,8 @@ export function UserMessage({ item, onQuote, onResend, imageSupport, onOpenRewin
           )}
         </div>
       )}
-      <MessageActions text={view.text} onQuote={onQuote} hideTrigger open={menu} onOpenChange={setMenu} onEdit={startEdit} />
+      <MessageActions text={view.text} onQuote={onQuote} held={{ anchor: menu, onClose: () => setMenu(null) }} onEdit={startEdit}
+        onSelectText={hasBody ? selectText : undefined} />
       {edit !== null && (
         <Dialog title={t('编辑并重发')} onClose={cancel}>
           <form onSubmit={(event) => { event.preventDefault(); void resend() }}>

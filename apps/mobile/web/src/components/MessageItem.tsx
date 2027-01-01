@@ -146,7 +146,7 @@ export function MessageItem({
       )
     case 'reasoning':
       return (
-        <LazyDetails className="qn-tool qn-surface px-3 py-2 text-xs" summary={
+        <LazyDetails className="qn-tool qn-surface px-3 py-2 text-xs" hold={{ copy: [{ label: t('复制文本'), text: () => item.summary }], onQuote }} summary={
           <summary className="qn-tool-row text-qn-muted">
             {item.streaming ? <ThinkingIndicator /> : <Lightbulb size={14} strokeWidth={1.75} aria-hidden />}
             <span>{item.streaming ? t('正在思考') : t('思考过程')}</span>
@@ -244,7 +244,7 @@ export function MessageItem({
       // 提交的计划：审批结束后仍能在对话里回看全文。
       if (item.plan) {
         return (
-          <LazyDetails className="group qn-tool text-xs" summary={
+          <LazyDetails className="group qn-tool text-xs" hold={{ copy: [{ label: t('复制文本'), text: () => item.plan }], onQuote }} summary={
             <summary className="qn-tool-row list-none [&::-webkit-details-marker]:hidden">
               <ListChecks size={14} className="shrink-0" aria-hidden />
               <span className="min-w-0 flex-1 truncate">{t('提交的计划')}</span>
@@ -261,7 +261,7 @@ export function MessageItem({
         const { args, result, images, omittedImages } = item.toolDetails
         return (
           <>
-            <LazyDetails className="qn-tool" summary={
+            <LazyDetails className="qn-tool" hold={{ copy: [{ label: t('复制结果'), text: () => result }], onQuote }} summary={
               <summary className="qn-tool-row">
                 <ToolKindIcon item={item} className="shrink-0" />
                 <span className="min-w-0 flex-1 truncate"><ToolName name={toolStepName(item)} target={item.toolDetails.target} /></span>
@@ -290,7 +290,7 @@ export function MessageItem({
       // 其他系统提示：长文本只显示一行摘要，点开看全文（参考 Orca 手机版 notice disclosure）。
       if (item.summary.length > 80 || item.summary.includes('\n')) {
         return (
-          <LazyDetails className="group qn-tool text-xs" summary={
+          <LazyDetails className="group qn-tool text-xs" hold={{ copy: [{ label: t('复制文本'), text: () => item.summary }], onQuote }} summary={
             <summary className="qn-tool-row list-none [&::-webkit-details-marker]:hidden">
               <span className="shrink-0 text-2xs">{item.type}</span>
               <span className="min-w-0 flex-1 truncate">{item.summary.split('\n')[0]}</span>

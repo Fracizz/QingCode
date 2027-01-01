@@ -9,7 +9,7 @@ import {
 } from '@qn/codex-client'
 import { bindImageSelection } from '@qn/codex-client/browser/image-selection'
 import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/browser/composer-mirror'
-import { ArrowUp, ChevronDown, FoldVertical, Image as ImageIcon, ImagePlus, ListTodo, MessageSquareText, Play, Quote, Reply, X } from 'lucide-react'
+import { ArrowUp, ChevronDown, CornerDownRight, FoldVertical, Image as ImageIcon, ImagePlus, ListEnd, ListStart, ListTodo, MessageSquareText, Play, Quote, Reply, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { browserBuild } from '../browserGateway'
 import { prepareBrowserImages } from '../browserImages'
@@ -27,7 +27,8 @@ import { matchingSlashCommands, matchingTerminalCommands } from '../slashCommand
 import type { AgentKind, Project } from '../types'
 import { InputHistoryDialog } from './InputHistoryDialog'
 import { ComposerImages } from './ComposerImages'
-import { Button, Dialog, LoadingIcon } from './ui'
+import type { PopupAnchor } from '../popup'
+import { Button, Dialog, LoadingIcon, SheetAction } from './ui'
 import { toast } from '../toast'
 
 /** 终端只接收已上传的图片路径，回执和草稿由 PTY 控制器管理。 */
@@ -849,13 +850,13 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
   onPress: (event: ReactPointerEvent<HTMLButtonElement>) => void
   ignoreClick: (event: MouseEvent<HTMLButtonElement>) => boolean
 }) {
-  const [open, setOpen] = useState(false)
+  const [anchor, setAnchor] = useState<PopupAnchor | null>(null)
   const timer = useRef<number | undefined>(undefined)
   const longPressed = useRef(false)
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   function select(mode: SendMode) {
-    setOpen(false)
+    setAnchor(null)
     onSend(mode)
   }
 
@@ -877,17 +878,18 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
           longPressed.current = false
           if (!running || disabled) return
           cancelPress()
+          const element = event.currentTarget
           timer.current = window.setTimeout(() => {
             longPressed.current = true
             navigator.vibrate?.(12)
-            setOpen(true)
+            setAnchor({ element })
           }, LONG_PRESS_MS)
         }}
         onPointerUp={cancelPress} onPointerLeave={cancelPress} onPointerCancel={cancelPress}
         onContextMenu={(event) => {
           if (!running) return
           event.preventDefault()
-          if (!longPressed.current && !disabled) setOpen(true)
+          if (!longPressed.current && !disabled) setAnchor({ element: event.currentTarget })
           longPressed.current = true
         }}
         onClick={(event) => {
@@ -901,18 +903,14 @@ function SendButton({ running, actualMode, sending, continuing, disabled, canSte
           ? <Play size={16} strokeWidth={2.5} aria-hidden /> : <ArrowUp size={18} strokeWidth={2.5} aria-hidden />}
       </Button>
       {/* 发送键旁不再放下拉箭头：手机上几乎不用，还挤占输入区；其他发送方式靠长按发送键。 */}
-      {open && running && !disabled && (
-        <Dialog openedByLongPress title={t('发送方式')} onClose={() => setOpen(false)}>
-          <div className="qn-sheet-options gap-2">
-            <Button className="justify-between! text-left" onClick={() => select('queue')}>
-              <span className="wrap-anywhere">{t('排队')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('本轮结束后发送')}</span>
-            </Button>
-            <Button className="justify-between! text-left" disabled={!canSteer} onClick={() => select('steer')}>
-              <span className="wrap-anywhere">{t('引导')}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{canSteer ? steerHint : t('当前无法引导')}</span>
-            </Button>
-            <Button className="justify-between! text-left" disabled={!canInsert} onClick={() => select('immediate')}>
-              <span className="wrap-anywhere">{MODE_LABELS.immediate}</span><span className="wrap-anywhere text-right text-xs text-qn-muted">{t('停止本轮后发送')}</span>
-            </Button>
+      {anchor && running && !disabled && (
+        <Dialog openedByLongPress anchor={anchor} title={t('发送方式')} onClose={() => setAnchor(null)}>
+          <div className="qn-sheet-actions">
+            <SheetAction icon={ListEnd} hint={t('本轮结束后发送')} selected={actualMode === 'queue'} onClick={() => select('queue')}>{t('排队')}</SheetAction>
+            <SheetAction icon={CornerDownRight} hint={canSteer ? steerHint : t('当前无法引导')} selected={actualMode === 'steer'} disabled={!canSteer}
+              onClick={() => select('steer')}>{t('引导')}</SheetAction>
+            <SheetAction icon={ListStart} hint={t('停止本轮后发送')} selected={actualMode === 'immediate'} disabled={!canInsert}
+              onClick={() => select('immediate')}>{MODE_LABELS.immediate}</SheetAction>
           </div>
         </Dialog>
       )}
