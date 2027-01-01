@@ -3,11 +3,13 @@ import { hubChooser, hubView, loadHubMenu, openHubDevice, signOutHub, type HubMe
 import { Check, ChevronRight, ChevronsUpDown, KeyRound, LogOut, Monitor, Shield } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { browserBuild } from '../browserGateway'
+import { keepHubTab, rememberHubComputers, useHubComputers } from '../hubComputers'
 import { friendlyError } from '../state'
 import { useApp } from '../store'
 import { gatewayAvailable } from '../targetConnection'
 import { toast } from '../toast'
 import type { Connection } from '../types'
+import { useWorkspace } from '../workspace'
 import { Latency } from './AccountMachines'
 import { Badge, Button, Dialog, Loading, Note, StatusDot } from './ui'
 
@@ -23,6 +25,7 @@ export function useHubMenu(enabled = true) {
       const next = await loadHubMenu(controller.signal)
       if (controller.signal.aborted) return
       setData(next)
+      rememberHubComputers(next.devices)
       setError(false)
     } catch {
       if (!controller.signal.aborted) setError(true)
@@ -45,14 +48,18 @@ function useCurrentState() {
       : { tone: 'warn', label: t('连接中…') } as const
 }
 
-/** Names the open computer above the workspace lists and in the chat sidebar. Tap to switch. */
+/** Names the open computer above the workspace lists and in the chat sidebar. Tap to switch. Hidden when the account has no other. */
 export function HubPortalMenu() {
   const current = useApp(s => s.connections.find(c => c.id === s.activeId))
   const id = browserBuild && current?.hubDeviceId
   const name = current?.desktopName
   const { tone, label } = useCurrentState()
   const [open, setOpen] = useState(false)
-  if (!id || !name) return null
+  const { several, checked } = useHubComputers()
+  // A new computer also shows up here after the connections page or the sheet has listed it.
+  const { error } = useHubMenu(!!id && !checked)
+  // If the Hub cannot say, keep the switcher, because its sheet leads back to the Hub.
+  if (!id || !name || !(several ?? error)) return null
   return (
     <div className="qn-machine-switcher">
       <button type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={t('切换电脑 · {name}', { name })}
@@ -70,6 +77,10 @@ export function HubPortalMenu() {
 function HubSheet({ id, close }: { id: string; close: () => void }) {
   const { data, error } = useHubMenu()
   const current = useCurrentState()
+  const switchTo = (device: string) => {
+    if (useApp.getState().page === 'workspace') keepHubTab(useWorkspace.getState().tab)
+    openHubDevice(device)
+  }
   return (
     <Dialog title={t('切换电脑')} onClose={close} subtitle={data && accountLabel(data)}>
       {error ? <>
@@ -83,7 +94,7 @@ function HubSheet({ id, close }: { id: string; close: () => void }) {
               const { tone, label } = selected ? current : deviceState(device.online)
               return (
                 <button type="button" key={device.id} className="qn-row qn-project-filter-option disabled:opacity-45" aria-pressed={selected}
-                  disabled={!selected && !device.online} onClick={() => selected ? close() : openHubDevice(device.id)}>
+                  disabled={!selected && !device.online} onClick={() => selected ? close() : switchTo(device.id)}>
                   <span className="qn-project-host-icon"><Monitor size={16} strokeWidth={1.75} aria-hidden /></span>
                   <span className="min-w-0 flex-1 break-words">{device.name}</span>
                   <Badge tone={tone}>{label}</Badge>

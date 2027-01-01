@@ -3,8 +3,10 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as portal from '@qn/codex-client/browser/hubPortal'
+import { takeHubTab, useHubComputers } from '../hubComputers'
 import { useApp } from '../store'
 import type { Connection } from '../types'
+import { useWorkspace } from '../workspace'
 import { ConnectionsPage } from './ConnectionPages'
 import { HubPortalMenu } from './HubPortalMenu'
 import { ProjectSourceTag } from './WorkspaceHome'
@@ -33,6 +35,9 @@ beforeEach(() => {
   HTMLDialogElement.prototype.showModal = vi.fn()
   HTMLDialogElement.prototype.close = vi.fn()
   vi.mocked(portal.loadHubMenu).mockResolvedValue(menu)
+  localStorage.clear()
+  sessionStorage.clear()
+  useHubComputers.setState({ several: undefined, checked: false })
   useApp.setState({ connections: [conn], activeId: conn.id, booting: false, refreshStatuses: vi.fn().mockResolvedValue(undefined) })
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
@@ -90,4 +95,40 @@ it('the switcher sheet holds computers only', async () => {
   expect(button('Away', dialog).disabled).toBe(true)
   await act(() => button('Home', dialog).click())
   expect(portal.openHubDevice).toHaveBeenCalledExactlyOnceWith('home')
+})
+
+it('hides the switcher for a single computer and remembers that for the next visit', async () => {
+  vi.mocked(portal.loadHubMenu).mockResolvedValue({ ...menu, devices: [menu.devices[1]!] })
+  const source = <ProjectSourceTag target={{ id: 'local', kind: 'local', name: 'Office' }} />
+  await act(() => root.render(<><HubPortalMenu />{source}</>))
+  expect(host.querySelector('.qn-machine-current')).toBeNull()
+  expect(host.querySelector('.qn-source-tag')?.textContent).toBe('本机')
+  expect(localStorage.getItem('qn-hub-several')).toBe('0')
+  // The list is read once per page load, and again when the connections page shows it.
+  await act(() => root.render(<HubPortalMenu key="again" />))
+  expect(portal.loadHubMenu).toHaveBeenCalledOnce()
+  vi.mocked(portal.loadHubMenu).mockResolvedValue(menu)
+  await act(() => root.render(<><HubPortalMenu /><ConnectionsPage /></>))
+  expect(host.querySelector('.qn-machine-current')?.textContent).toContain('Office')
+})
+
+it('keeps the switcher when the Hub cannot list computers on the first visit', async () => {
+  vi.mocked(portal.loadHubMenu).mockRejectedValue(new Error('offline'))
+  await act(() => root.render(<HubPortalMenu />))
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-machine-current')!.click())
+  expect(button('返回 Hub 选择电脑')).toBeDefined()
+})
+
+it('carries the open list across the reload only when switching from a list', async () => {
+  const switchFrom = async (page: 'workspace' | 'chat') => {
+    useApp.setState({ page })
+    useWorkspace.setState({ tab: 'usage' })
+    await act(() => root.render(<HubPortalMenu key={page} />))
+    await act(() => host.querySelector<HTMLButtonElement>('.qn-machine-current')!.click())
+    await act(() => button('Home', document.querySelector('dialog')!).click())
+    return takeHubTab()
+  }
+  expect(await switchFrom('workspace')).toBe('usage')
+  expect(takeHubTab()).toBeNull()
+  expect(await switchFrom('chat')).toBeNull()
 })

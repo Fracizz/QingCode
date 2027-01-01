@@ -7,6 +7,7 @@ import { t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
 import type { PopupAnchor } from '../popup'
 import { LONG_PRESS_MS } from '../sortable'
+import { blockSelectionWhileTouched } from './HoldMenu'
 import { Dialog, DialogHost, SheetAction } from './ui'
 
 type LinkTarget =
@@ -51,6 +52,7 @@ export function MessageLink({ link, children, imageButton }: {
       cancelPress()
       if (event.pointerType !== 'touch' || !event.isPrimary) return
       const { currentTarget: element, clientX: x, clientY: y } = event
+      blockSelectionWhileTouched(element, event.target)
       press.current = { timer: window.setTimeout(() => showMenu(element, x, y), LONG_PRESS_MS), x, y }
     },
     onPointerMove(event: PointerEvent<HTMLElement>) {

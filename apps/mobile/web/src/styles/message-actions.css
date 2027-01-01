@@ -107,6 +107,11 @@
   line-height: 1.4;
 }
 
+/* The system's long press must not select text under a hold menu. It can also land on the menu that just opened.
+   `data-hold-touch` is set only while the finger is down. */
+[data-hold-touch],
+.qn-dialog[data-placement="popup"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
 /* A menu beside the held content. The dialog's padding is the safe area the menu must stay in. */
 .qn-dialog[open][data-placement="popup"] {
   --qn-popup-bottom: env(safe-area-inset-bottom, 0px);

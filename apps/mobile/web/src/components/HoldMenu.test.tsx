@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest'
 import { LONG_PRESS_MS } from '../sortable'
 import { HoldMenuButton } from './HoldMenu'
 import { MessageItem } from './MessageItem'
+import { MessageLink } from './MessageLink'
 
 function touch(target: Element, type: string, y = 20) {
   const point = { identifier: 1, clientX: 80, clientY: y }
@@ -113,6 +114,40 @@ it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
       else Reflect.deleteProperty(HTMLDialogElement.prototype, name)
     }
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('blocks the system text selection only while a finger is on content with a hold menu', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const blocked = () => host.querySelector('[data-hold-touch]')
+  try {
+    await act(() => root.render(<>
+      <MessageItem item={{ kind: 'user', id: 'own', text: 'my words' }} />
+      <MessageItem item={{ kind: 'command', id: 'step', command: 'pnpm test', status: 'completed' } as never} />
+      <p>see <MessageLink link={{ kind: 'file', path: '/a.ts', open: () => {} }}><code>a.ts</code></MessageLink></p>
+      <div className="row"><p>Office</p><HoldMenuButton row=".row">⋯</HoldMenuButton></div>
+    </>))
+    for (const [target, held] of [['.qn-sent-text', '.qn-user-bubble'], ['summary span', 'summary'], ['.qn-message-link code', '.qn-message-link'], ['.row p', '.row']]) {
+      const element = host.querySelector(target!)!
+      const press = () => {
+        element.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', isPrimary: true }))
+        touch(element, 'touchstart')
+      }
+      await act(press)
+      expect(blocked()).toBe(host.querySelector(held!))
+      // Selecting the text around it later must still include it.
+      await act(() => { touch(element, 'touchend') })
+      expect(blocked()).toBeNull()
+      await act(press)
+      await act(() => { touch(element, 'touchcancel') })
+      expect(blocked()).toBeNull()
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

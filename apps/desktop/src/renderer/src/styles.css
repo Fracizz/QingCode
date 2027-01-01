@@ -85,7 +85,17 @@
   --color-qn-image-scrim: rgb(0 0 0 / 0.60);
   /* 表单字段底 */
   --color-qn-field: #181818;
-  /* 项目首字母头像实色底：配白字对比度均 ≥ 4.5:1，深浅主题通用，让项目行像分组标题、与会话行的状态点区分开。 */
+  /* Project icons: saturated fills for white letters, at least 4.5:1, shared by all themes. Keep desktop and mobile identical. */
+  --color-qn-project-1: #dc2626;
+  --color-qn-project-2: #c94a00;
+  --color-qn-project-3: #a36100;
+  --color-qn-project-4: #4a8000;
+  --color-qn-project-5: #128040;
+  --color-qn-project-6: #0a7f78;
+  --color-qn-project-7: #0078a8;
+  --color-qn-project-8: #2563eb;
+  --color-qn-project-9: #d6247f;
+  /* Subagent avatars and chart categories. */
   --color-qn-avatar-1: #3f72af;
   --color-qn-avatar-2: #2f8466;
   --color-qn-avatar-3: #a8622f;

@@ -1,6 +1,5 @@
-import { HubPortalMenu } from './HubPortalMenu'
 import { useDisplayTargets, useManyDevices } from '../devices'
-import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { isTargetDisabled, projectAvatarSlot, projectInitials, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
@@ -35,7 +34,7 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
-import { MachineSwitcher } from './AccountMachines'
+import { WorkspaceHeader } from './WorkspaceHeader'
 import { Dialog, Empty, Loading, Note } from './ui'
 import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
@@ -187,24 +186,25 @@ function ProjectHostFilterDialog({ targets, selectedId, onSelect, onClose }: {
   )
 }
 
-// 首字母头像与电脑版项目树一致：同样的取色算法和尺寸，同一项目在两端颜色相同。
-const INITIAL_COLORS = [
-  'bg-qn-avatar-1', 'bg-qn-avatar-2', 'bg-qn-avatar-3', 'bg-qn-avatar-4', 'bg-qn-avatar-5', 'bg-qn-avatar-6',
-  'bg-qn-avatar-7', 'bg-qn-avatar-8', 'bg-qn-avatar-9', 'bg-qn-avatar-10', 'bg-qn-avatar-11', 'bg-qn-avatar-12',
+// Same letters and colours as the desktop project tree.
+const PROJECT_COLORS = [
+  'bg-qn-project-1', 'bg-qn-project-2', 'bg-qn-project-3', 'bg-qn-project-4', 'bg-qn-project-5',
+  'bg-qn-project-6', 'bg-qn-project-7', 'bg-qn-project-8', 'bg-qn-project-9',
 ]
 
 function ProjectInitial({ name }: { name: string }) {
-  const ch = (Array.from(name.replace(/^[^\p{L}\p{N}]+/u, ''))[0] ?? Array.from(name)[0] ?? '?').toUpperCase()
-  const color = INITIAL_COLORS[projectAvatarSlot(name) - 1]
-  // 用 SVG 按字形几何居中：CSS 行盒按 ascent/descent 居中，大写字母会偏上。
-  // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
-  const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)
+  const text = projectInitials(name)
+  const color = PROJECT_COLORS[projectAvatarSlot(name) - 1]
+  // SVG centres by glyph geometry; a CSS line box would leave capitals too high.
+  // Letters and digits sit on the baseline, 0.36em below the middle. Chinese, Japanese and Korean use the central baseline.
+  const latin = /^[\p{Script=Latin}\p{N}]+$/u.test(text)
+  const pair = Array.from(text).length > 1
   return (
     <span aria-hidden className={`inline-flex size-(--qn-session-icon-size) shrink-0 rounded-lg text-white ${color}`}>
       <svg viewBox="0 0 18 18" className="block size-full">
-        <text x="9" y={latin ? 13 : 9} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
-          fontSize="11" fontWeight="600" fill="currentColor">
-          {ch}
+        <text x="9" y={!latin ? 9 : pair ? 12.25 : 13} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
+          fontSize={pair ? 9 : 11} fontWeight="600" fill="currentColor">
+          {text}
         </text>
       </svg>
     </span>
@@ -276,8 +276,6 @@ export function WorkspaceHome() {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
-  const beginRepair = useApp((s) => s.beginRepair)
-  const accountNode = useApp((s) => Boolean(s.connections.find((item) => item.id === s.activeId)?.accountNode))
   const targets = useDisplayTargets()
   const cachedTargets = useDisplayTargets('cached')
   const loadTargets = useApp((s) => s.loadTargets)
@@ -410,12 +408,7 @@ export function WorkspaceHome() {
       connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
       {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部只放机器切换条。 */}
-      <MachineSwitcher />
-      <HubPortalMenu />
-      {repairReason && desktopId && (
-        <Note message={accountNode ? t('账户登录失败，设备可能已移出账户') : repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
-          tone="error" actionLabel={accountNode ? t('重新登录') : t('重新配对')} onAction={() => beginRepair(desktopId)} />
-      )}
+      <WorkspaceHeader />
       {connected && projectList?.error && !repairReason && (
         <Note message={t('读取项目失败，请检查电脑和网络。')} tone="error" actionLabel={t('重试')} onAction={() => void refresh()} />
       )}

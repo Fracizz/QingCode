@@ -7,6 +7,22 @@ import { Button } from './ui'
 export const HOLD_MENU = '[data-hold-menu]'
 
 /**
+ * Keeps the system's own long press from selecting the text of an element that has a hold menu.
+ * It lasts only while the finger is down, so the text still belongs to a selection made around it.
+ */
+export function blockSelectionWhileTouched(element: HTMLElement, target: EventTarget) {
+  element.dataset.holdTouch = ''
+  const release = () => {
+    delete element.dataset.holdTouch
+    target.removeEventListener('touchend', release)
+    target.removeEventListener('touchcancel', release)
+  }
+  // Touch events keep going to the node that was touched, even after it leaves the page.
+  target.addEventListener('touchend', release)
+  target.addEventListener('touchcancel', release)
+}
+
+/**
  * Reports a touch held still on an element. Listeners are native because touchmove and touchend must be cancelable.
  * `accepts` decides at touch start whether this touch may become a hold. It can name the part that is held.
  */
@@ -25,10 +41,12 @@ function listenForHold(element: HTMLElement, accepts: (target: Element) => boole
     const accepted = touch && event.touches.length === 1 && accepts(event.target as Element)
     if (!accepted) return
     const point = { x: touch.clientX, y: touch.clientY }
+    const pressed = accepted === true ? element : accepted
+    if (pressed instanceof HTMLElement && event.target) blockSelectionWhileTouched(pressed, event.target)
     start = point
     timer = window.setTimeout(() => {
       held = true
-      onHold({ element: accepted === true ? element : accepted, ...point })
+      onHold({ element: pressed, ...point })
     }, LONG_PRESS_MS)
   }
   const move = (event: TouchEvent) => {
