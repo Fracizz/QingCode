@@ -195,9 +195,10 @@
   line-height: 1.6;
 }
 
-/* Holding these opens a menu. "Select text" in that menu lifts the limit on the bubble. */
+/* 触屏由 QingCode 接管选字；鼠标仍可直接拖选。 */
 @media (pointer: coarse) {
-  .qn-user-bubble:not([data-selecting]),
+  .qn-user-bubble,
+  .qn-reply-body,
   .qn-tool > .qn-tool-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 }
 

@@ -1278,20 +1278,23 @@ it('引用斜杠命令时使用聊天引文格式，不调用终端命令', asyn
     }))
     await mount('chat')
     flushXterm()
-    await act(() => button('消息操作').click())
-    await act(() => button('回复').click())
-    expect(button('取消回复').parentElement?.textContent).toBe('回复/permissions')
-    expect(document.activeElement).toBe(chatInput())
+    const quoteCommand = async () => {
+      await act(() => button('消息操作').click())
+      expect(button('回复')).toBeUndefined()
+      for (const selector of ['dialog[aria-label="消息操作"]', 'dialog[aria-label="引用"]', '.qn-quote-draft']) {
+        await act(() => [...host.querySelectorAll<HTMLButtonElement>(selector + ' button')].find(item => item.textContent === '引用')!.click())
+      }
+    }
+    await quoteCommand()
     expect(chatInput().value).toBe('')
     expect(send).not.toHaveBeenCalled()
     await act(() => button('发送').click())
-    expect(send).toHaveBeenCalledWith('> 回复你之前的这条消息：\n> /permissions', undefined, expect.any(Function))
+    expect(send).toHaveBeenCalledWith('> /permissions', undefined, expect.any(Function))
     // 技能带引用时 /技能名 仍在开头，引用接在参数后面。
-    await act(() => button('消息操作').click())
-    await act(() => button('回复').click())
+    await quoteCommand()
     await act(() => editMessage('/sshctl 检查'))
     await act(() => button('发送').click())
-    expect(send).toHaveBeenLastCalledWith('/sshctl 检查\n\n> 回复你之前的这条消息：\n> /permissions', undefined, expect.any(Function))
+    expect(send).toHaveBeenLastCalledWith('/sshctl 检查\n\n> /permissions', undefined, expect.any(Function))
     expect(host.querySelector('.qn-terminal-stage > .qn-chat-header + .qn-chat-surface')).not.toBeNull()
   } finally {
     for (const method of methods) Reflect.deleteProperty(dialog, method)
@@ -1983,7 +1986,7 @@ it('终端聊天上翻后可划词引用并一键回到最新，保留已有草�
   await act(() => button('引用选中文字').click())
   expect(host.querySelector('.qn-quote-draft-text')?.textContent).toBe('回复')
   expect(chatInput().value).toBe('已有草稿')
-  await act(() => button('引用').click())
+  await act(() => host.querySelector<HTMLButtonElement>('.qn-quote-draft button')!.click())
   await act(() => button('1 条引用').click())
   expect(host.querySelector('.qn-sent-quote')?.textContent).toBe('回复')
   await act(() => button('删除引用').click())

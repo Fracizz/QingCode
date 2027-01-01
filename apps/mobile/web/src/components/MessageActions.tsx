@@ -1,9 +1,10 @@
-import { Check, Copy, Ellipsis, FileCode, Pencil, Quote, Reply, Split, TextCursor } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronLeft, Copy, Ellipsis, EllipsisVertical, FileCode, Pencil, Quote, Split, TextCursor } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { claudeModelName, replyQuote, t } from '@qn/codex-client'
+import { claudeModelName, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
-import type { PopupAnchor } from '../popup'
+import { MESSAGE_PASSAGE, useMessageHold, type MessageAnchor } from './HoldMenu'
+import { MessageTextSelection, PassagePicker, QUOTE_LIMIT, type PassageList } from './MessageTextSelection'
 import { Button, Dialog, SheetAction } from './ui'
 
 export function MessageCopyButton({ text, label, className }: { text: string | (() => string); label: string; className: string }) {
@@ -26,19 +27,58 @@ export function MessageCopyButton({ text, label, className }: { text: string | (
   </Button>
 }
 
-export function MessageActions({ text, model, onQuote, onReply, getPlainText, onEdit, onFork, onSelectText, held, translationAction }: {
-  text: string; model?: string; onQuote?: (text: string) => void; onReply?: (quote: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
-  onSelectText?: () => void
-  /** Replaces the ⋯ button for a message whose menu opens by holding it. */
-  held?: { anchor: PopupAnchor | null; onClose: () => void }
+/** 仅长按时把次要操作放在第二页。菜单按钮仍打开完整列表。 */
+function MessageActionRow({ children, more }: { children: ReactNode; more?: ReactNode }) {
+  const [second, setSecond] = useState(false)
+  if (!more) return <div className="qn-sheet-actions">{children}</div>
+  return <div className="qn-action-pages">
+    <div key={String(second)} className="qn-sheet-actions">{second ? more : children}</div>
+    <button type="button" aria-label={second ? t('返回') : t('更多操作')} className="qn-action-page"
+      onClick={() => setSecond(!second)}>
+      {second ? <ChevronLeft size={20} aria-hidden /> : <EllipsisVertical size={20} aria-hidden />}
+    </button>
+  </div>
+}
+
+export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onFork, holdRef, hideToolbar, translationAction }: {
+  text: string; model?: string; onQuote?: (text: string) => void; getPlainText?: () => string; onEdit?: () => void; onFork?: () => void
+  holdRef?: RefObject<HTMLElement | null>
+  hideToolbar?: boolean
   translationAction?: ReactNode
 }) {
-  const [pressed, setPressed] = useState<PopupAnchor | null>(null)
-  const anchor = held ? held.anchor : pressed
-  const close = held ? held.onClose : () => setPressed(null)
+  const [anchor, setAnchor] = useState<MessageAnchor | null>(null)
+  const [selection, setSelection] = useState<string | PassageList | null>(null)
+  useMessageHold(holdRef, setAnchor)
+  const close = () => setAnchor(null)
   const hasText = Boolean(text.trim())
-  if (!hasText && !onEdit) return null
-  if (held && !anchor) return null
+  if (!hasText && !onEdit) return translationAction ?? null
+  const compact = anchor?.x !== undefined
+  const code = anchor?.code
+  const plainText = () => getPlainText?.() || text
+
+  // 按显示的正文分段，保留代码块里的空行。用节点定位长按处，重复的段落也能选对。
+  function choosePassage() {
+    const body = holdRef?.current
+    if (!body) return
+    const passages: string[] = []
+    let initial = 0
+    for (const node of body.querySelectorAll<HTMLElement>(MESSAGE_PASSAGE)) {
+      if (body.contains(node.closest('dialog, [hidden]'))) continue
+      let value = node.innerText ?? node.textContent
+      // 嵌套列表的子项和独立段落会各自列出，只保留当前项自己的行内文字。
+      if (node.matches('li') && node.querySelector('ul, ol, p, pre')) {
+        value = [...node.childNodes].filter(child => !(child instanceof Element && child.matches('ul, ol, p, pre')))
+          .map(child => child.textContent).join('')
+      }
+      value = node.matches('pre') ? value.replace(/\n$/, '') : value.trim()
+      if (!value.trim()) continue
+      if (node === anchor?.element) initial = passages.length
+      passages.push(value)
+    }
+    if (!passages.length) passages.push(plainText())
+    setSelection({ passages, initial })
+    close()
+  }
 
   function copy(value: string) {
     // 局域网 HTTP 网页上的复制回退需要先关掉原生弹层，才能选中临时文本框。
@@ -46,29 +86,58 @@ export function MessageActions({ text, model, onQuote, onReply, getPlainText, on
     void copyWithFeedback(value)
   }
 
-  const menu = anchor && (
-    <Dialog openedByLongPress={!!held} anchor={anchor} title={t('消息操作')} onClose={close}>
-      {model && <p className="qn-popup-caption" dir="ltr">{t('回复模型：{model}', { model: claudeModelName(model) })}</p>}
-      <div className="qn-sheet-actions">
-        {hasText && <SheetAction icon={Copy} onClick={() => copy(getPlainText ? getPlainText() : text)}>{getPlainText ? t('复制纯文本') : t('复制文本')}</SheetAction>}
-        {hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>}
-        {hasText && onSelectText && <SheetAction icon={TextCursor} onClick={() => { flushSync(close); onSelectText() }}>{t('选择文字')}</SheetAction>}
-        {hasText && onReply && <SheetAction icon={Reply} onClick={() => { flushSync(close); onReply(replyQuote(text)) }}>{t('回复')}</SheetAction>}
-        {hasText && onQuote && <SheetAction icon={Quote} onClick={() => { close(); onQuote(text.slice(0, 4000)) }}>{t('引用到对话')}</SheetAction>}
-        {onFork && <SheetAction icon={Split} onClick={() => { close(); onFork() }}>{t('新建对话继续')}</SheetAction>}
-        {onEdit && <SheetAction icon={Pencil} onClick={() => { close(); onEdit() }}>{t('编辑并重发')}</SheetAction>}
-      </div>
-    </Dialog>
-  )
+  function quote(value: string) {
+    flushSync(close)
+    if (value.length > QUOTE_LIMIT) setSelection(value)
+    else onQuote?.(value)
+  }
+
+  const selectText = hasText && holdRef && <SheetAction icon={TextCursor} onClick={() => {
+    setSelection(code || plainText())
+    close()
+  }}>{t('选择')}</SheetAction>
+  const canQuotePassage = Boolean(hasText && getPlainText && holdRef && onQuote)
+  const copyMarkdown = hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>
+  const fork = onFork && <SheetAction icon={Split} onClick={() => { close(); onFork() }}>{t('新建对话继续')}</SheetAction>
+  const more = compact && (copyMarkdown || fork) && <>{copyMarkdown}{fork}</>
+  const copyLabel = getPlainText ? (compact ? t('复制') : t('复制纯文本')) : t('复制文本')
+  const menu = typeof selection === 'string'
+    ? <MessageTextSelection text={selection} onQuote={onQuote} onClose={() => setSelection(null)} />
+    : selection && onQuote
+    ? <PassagePicker list={selection} onQuote={onQuote} onSelect={setSelection} onClose={() => setSelection(null)} />
+    : anchor && (
+      <Dialog openedByLongPress={compact} actionBar={compact} anchor={anchor} title={t('消息操作')} onClose={close}>
+        {code ? (
+          <div className="qn-sheet-actions">
+            <SheetAction icon={Copy} onClick={() => copy(code)}>{t('复制代码')}</SheetAction>
+            {onQuote && <SheetAction icon={Quote} onClick={() => quote(code)}>{t('引用代码')}</SheetAction>}
+            {selectText}
+          </div>
+        ) : <>
+          {!compact && model && <p className="qn-popup-caption" dir="ltr">{t('回复模型：{model}', { model: claudeModelName(model) })}</p>}
+          <MessageActionRow more={more}>
+            {hasText && <SheetAction icon={Copy} onClick={() => copy(plainText())}>{copyLabel}</SheetAction>}
+            {!compact && copyMarkdown}
+            {selectText}
+            {canQuotePassage && <SheetAction icon={Quote} onClick={choosePassage}>{t('引用')}</SheetAction>}
+            {hasText && onQuote && !getPlainText && <SheetAction icon={Quote} onClick={() => quote(text)}>{t('引用到对话')}</SheetAction>}
+            {!compact && fork}
+            {onEdit && <SheetAction icon={Pencil} onClick={() => { close(); onEdit() }}>{t('编辑并重发')}</SheetAction>}
+          </MessageActionRow>
+        </>}
+      </Dialog>
+    )
   // A wrapper would take up space and push the conversation down while the menu is open.
-  if (held) return menu
+  if (hideToolbar) return <>{translationAction}{menu}</>
 
   return (
     <div className="qn-message-actions" data-reply={getPlainText ? true : undefined}>
       {hasText && getPlainText && <MessageCopyButton text={text} label={t('复制 Markdown 源文')} className="qn-reply-action" />}
+      {canQuotePassage && <Button variant="ghost" className="qn-icon-button qn-reply-action" aria-label={t('引用')}
+        aria-haspopup="dialog" onClick={choosePassage}><Quote size={15} aria-hidden /></Button>}
       {translationAction}
       <Button variant="ghost" className={`qn-icon-button ${getPlainText ? 'qn-reply-action' : 'qn-message-more'}`} aria-label={t('消息操作')}
-        aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(event) => setPressed({ element: event.currentTarget })}><Ellipsis size={16} aria-hidden /></Button>
+        aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(event) => setAnchor({ element: event.currentTarget })}><Ellipsis size={16} aria-hidden /></Button>
       {menu}
     </div>
   )

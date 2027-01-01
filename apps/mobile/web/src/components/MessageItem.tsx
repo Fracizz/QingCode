@@ -85,7 +85,6 @@ export function WorkGroup({ work, onQuote }: { work: WorkGroupEntry; onQuote: (t
 export function MessageItem({
   item,
   onQuote,
-  onReply,
   agentName,
   active,
   onResend,
@@ -102,8 +101,6 @@ export function MessageItem({
 }: {
   item: ItemView
   onQuote?: (text: string) => void
-  /** 回复整条 Agent 消息，参数为可直接加入草稿的引用文字。 */
-  onReply?: (quote: string) => void
   agentName?: string
   active?: boolean
   /** 编辑并重发；不传表示这条消息现在不能改（运行中或该消息无法定位到回退边界）。 */
@@ -133,13 +130,12 @@ export function MessageItem({
           {!replyTimeInSummary && !item.streaming && item.completedAtMs !== undefined && item.text.trim() && <ReplyTime completedAtMs={item.completedAtMs} />}
           <ReplyTranslation key={item.id} item={item} mobile>
             {(text, translationAction) => <>
-              <div ref={markdownRef} className="qn-markdown break-words text-sm">
+              <div ref={markdownRef} className="qn-reply-body qn-markdown break-words text-sm">
                 <Markdown text={text} streaming={item.streaming === true} />
               </div>
-              {showActions && !item.streaming
-                ? <MessageActions text={text} model={item.model} onReply={onReply} getPlainText={() => markdownRef.current?.innerText ?? text}
-                  onFork={onFork} translationAction={translationAction} />
-                : translationAction}
+              <MessageActions text={text} model={item.model} holdRef={markdownRef} hideToolbar={!showActions || item.streaming}
+                getPlainText={() => markdownRef.current?.innerText ?? text} onQuote={onQuote} translationAction={translationAction}
+                onFork={item.streaming ? undefined : onFork} />
             </>}
           </ReplyTranslation>
         </div>

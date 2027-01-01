@@ -137,6 +137,59 @@
 .qn-dialog[data-placement="popup"] .qn-sheet-action-icon { width: 20px; height: 20px; background: none; }
 .qn-dialog[data-placement="popup"] .qn-sheet-quote { margin: 4px 4px 6px; font-size: 13px; -webkit-line-clamp: 2; }
 
+/* 长按操作像文字工具栏一样贴近内容。窄屏或大字号下仅动作行横向滚动。 */
+.qn-dialog[data-action-bar]::backdrop { background: transparent; }
+.qn-dialog[open][data-placement="popup"][data-action-bar] > .qn-dialog-panel {
+  min-width: 0;
+  max-width: calc(100% - var(--qn-left) - var(--qn-right) - 16px);
+  padding: 2px 5px;
+  border-radius: var(--radius-xl);
+}
+.qn-dialog[data-action-bar] .qn-popup-caption {
+  max-width: min(360px, 100%);
+  padding-bottom: 0;
+  -webkit-line-clamp: 1;
+}
+.qn-action-pages { display: flex; align-items: center; }
+.qn-dialog[data-action-bar] .qn-sheet-actions {
+  display: flex;
+  gap: 0;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+.qn-dialog[data-action-bar] .qn-sheet-actions::-webkit-scrollbar { display: none; }
+.qn-dialog[data-action-bar] .qn-sheet-action,
+.qn-action-page {
+  display: flex;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 clamp(7px, 3.5vw, 16px);
+  border-radius: var(--radius-lg);
+  color: var(--color-qn-text);
+  font-size: 15px;
+  font-weight: 500;
+}
+/* 链接和可编辑的用户消息有较长的动作名，先压缩间距，仍保留至少 44px 触控区。 */
+.qn-dialog[data-action-bar] .qn-popup-caption + .qn-sheet-actions .qn-sheet-action,
+.qn-dialog[data-action-bar] .qn-dialog-panel > .qn-sheet-actions:has(> :nth-child(4)) .qn-sheet-action {
+  padding-inline: clamp(6px, 2.25vw, 16px);
+}
+@media (max-width: 370px) {
+  .qn-dialog[data-action-bar] .qn-sheet-action { padding-inline: 7px; font-size: 14px; }
+}
+.qn-dialog[data-action-bar] .qn-sheet-action-label { white-space: nowrap; }
+.qn-dialog[data-action-bar] .qn-sheet-action-icon { display: none; }
+.qn-action-page { padding: 0; }
+.qn-action-page:active { background: var(--qn-press); }
+.qn-dialog[data-action-bar] button:focus-visible { outline-offset: -2px; }
+
 .qn-popup-caption {
   display: -webkit-box;
   padding: 6px 10px;
@@ -325,4 +378,76 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   height: 6px;
   border-radius: 1.5px;
   background: var(--color-qn-muted);
+}
+
+.qn-text-selection {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.qn-text-selection > .qn-dialog-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.qn-text-selection-body {
+  position: relative;
+  padding: 20px 18px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: start;
+  font-size: var(--chat-font, 16px);
+  line-height: 1.75;
+}
+.qn-text-selection-body mark {
+  color: inherit;
+  background: color-mix(in srgb, var(--color-qn-accent) 24%, transparent);
+}
+.qn-text-handle {
+  position: absolute;
+  width: 36px;
+  height: 36px;
+  touch-action: none;
+  transform: translate(-50%, calc(0.875em - 100%));
+}
+.qn-text-handle[data-edge="end"] { transform: translate(-50%, 0.875em); }
+.qn-text-handle::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: auto;
+  border-radius: 50%;
+  background: var(--color-qn-accent);
+}
+.qn-text-handle::after {
+  content: "";
+  position: absolute;
+  left: calc(50% - 1px);
+  top: 50%;
+  width: 2px;
+  height: 50%;
+  background: var(--color-qn-accent);
+}
+.qn-text-handle[data-edge="end"]::after { top: 0; }
+
+.qn-quote-passage {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  color: var(--color-qn-muted);
+  font-size: 15px;
+  line-height: 1.6;
+  text-align: start;
+}
+.qn-quote-passage[aria-pressed="false"] > span { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.qn-quote-passage[aria-pressed="true"] {
+  background: var(--color-qn-card);
+  color: var(--color-qn-text);
 }

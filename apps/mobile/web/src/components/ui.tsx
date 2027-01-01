@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
-import { popupPosition, type PopupAnchor } from '../popup'
+import { actionBarPosition, popupPosition, type PopupAnchor } from '../popup'
 import { registerToastHost } from '../toast'
 import { registerBackHandler } from '../workspace'
 
@@ -176,6 +176,7 @@ export function Dialog({
   placement = 'bottom',
   dragHandleOnly = false,
   openedByLongPress = false,
+  actionBar = false,
   anchor,
   className = '',
   background = false,
@@ -192,6 +193,8 @@ export function Dialog({
   anchor?: PopupAnchor
   dragHandleOnly?: boolean
   openedByLongPress?: boolean
+  /** 单行文字操作条优先放在长按点上方。 */
+  actionBar?: boolean
   className?: string
   /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
   background?: boolean
@@ -221,27 +224,36 @@ export function Dialog({
     // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
     node.focus({ preventScroll: true })
     const panel = node.querySelector<HTMLElement>(':scope > .qn-dialog-panel')
-    const place = (point?: PopupAnchor) => {
-      if (!anchor?.element.isConnected || !panel) return
+    const point = anchor?.x !== undefined && anchor.y !== undefined ? { x: anchor.x, y: anchor.y } : undefined
+    const place = (initial: boolean) => {
+      if (!anchor || !panel || (!anchor.element.isConnected && !actionBar)) return
       const view = node.getBoundingClientRect()
       const inset = getComputedStyle(node)
-      const { left, top, origin } = popupPosition(anchor.element.getBoundingClientRect(), { width: panel.offsetWidth, height: panel.offsetHeight }, {
+      const bounds = {
         left: view.left + parseFloat(inset.paddingLeft), top: view.top + parseFloat(inset.paddingTop),
         right: view.right - parseFloat(inset.paddingRight), bottom: view.bottom - parseFloat(inset.paddingBottom),
-      }, point?.x === undefined || point.y === undefined ? undefined : { x: point.x, y: point.y })
+      }
+      const size = { width: panel.offsetWidth, height: panel.offsetHeight }
+      const { left, top, origin } = actionBar && point
+        ? actionBarPosition(point, size, bounds)
+        : popupPosition(anchor.element.getBoundingClientRect(), size, bounds, initial ? point : undefined)
       panel.style.left = `${left - view.left}px`
       panel.style.top = `${top - view.top}px`
       panel.style.transformOrigin = origin
     }
-    place(anchor)
+    place(true)
     // Focus leaves the composer, so the keyboard closes and the content moves under an open menu.
-    const follow = () => place()
+    const follow = () => place(false)
+    // 「更多」和「返回」会改变横向浮条宽度，仍以手指位置居中。
+    const observer = actionBar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(follow) : null
+    if (panel) observer?.observe(panel)
     if (anchor) window.addEventListener('resize', follow)
     if (anchor) window.visualViewport?.addEventListener('resize', follow)
     node.dataset.entering = ''
     const unregister = registerBackHandler(() => close.current())
     const unregisterToastHost = registerToastHost(node)
     return () => {
+      observer?.disconnect()
       window.removeEventListener('resize', follow)
       window.visualViewport?.removeEventListener('resize', follow)
       unregister()
@@ -249,7 +261,7 @@ export function Dialog({
       node.close()
       unregisterToastHost()
     }
-  }, [background, anchor])
+  }, [background, anchor, actionBar])
 
   // 底部弹层：内容滚到顶时向下拖动跟手，超过 80px 松手关闭，否则回弹。
   const drag = useRef<{ x: number; y: number; dy: number } | null>(null)
@@ -305,8 +317,9 @@ export function Dialog({
   }
 
   const dialog = (
-    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-placement={anchor ? 'popup' : placement} aria-label={title}
+    <dialog ref={ref} className={`qn-dialog outline-none ${className}`} data-action-bar={actionBar || undefined} data-placement={anchor ? 'popup' : placement} aria-label={title}
       // Chromium 长按松手后可能把合成点击投到刚打开的菜单或遮罩上，等下一次实际按下再接受触摸点击。
+      onContextMenu={anchor ? (event) => event.preventDefault() : undefined}
       onPointerDownCapture={openedByLongPress ? () => { waitingForPress.current = false } : undefined}
       onClickCapture={openedByLongPress ? (event) => {
         if (waitingForPress.current && (event.nativeEvent as PointerEvent).pointerType === 'touch') {

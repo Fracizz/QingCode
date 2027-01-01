@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { LONG_PRESS_MS } from '../sortable'
 import { HoldMenuButton } from './HoldMenu'
 import { MessageItem } from './MessageItem'
@@ -52,7 +52,7 @@ it('opens the row menu on hold but leaves the other buttons, taps and scrolls al
   }
 })
 
-it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
+function chatMenus() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const writeText = vi.fn().mockResolvedValue(undefined)
@@ -66,7 +66,6 @@ it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
     return { name, descriptor }
   })
   const onQuote = vi.fn()
-  const output = vi.fn(() => 'ok')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const hold = (selector: string) => act(() => {
@@ -77,36 +76,7 @@ it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
   })
   const labels = () => [...document.querySelectorAll('dialog[open] .qn-sheet-action')].map((item) => item.textContent)
   const choose = (label: string) => act(async () => [...document.querySelectorAll<HTMLButtonElement>('dialog[open] button')].find((item) => item.textContent === label)!.click())
-  try {
-    await act(() => root.render(<>
-      <MessageItem item={{ kind: 'user', id: 'own', text: 'my words' }} onQuote={onQuote} />
-      <MessageItem item={{ kind: 'command', id: 'step', command: 'pnpm test', status: 'completed', get output() { return output() } } as never} onQuote={onQuote} />
-    </>))
-    expect(output).not.toHaveBeenCalled()
-
-    expect((await hold('.qn-user-bubble')).defaultPrevented).toBe(true)
-    expect(document.querySelector('dialog')?.dataset.placement).toBe('popup')
-    expect(labels()).toEqual(['复制文本', '选择文字', '引用到对话'])
-    await choose('选择文字')
-    expect(window.getSelection()?.toString()).toBe('my words')
-    // With text selected, holding belongs to the browser.
-    expect((await hold('.qn-user-bubble')).defaultPrevented).toBe(false)
-    expect(document.querySelector('dialog')).toBeNull()
-    await act(() => { window.getSelection()?.removeAllRanges(); document.dispatchEvent(new Event('selectionchange')) })
-    expect(host.querySelector('[data-selecting]')).toBeNull()
-
-    expect((await hold('summary span')).defaultPrevented).toBe(true)
-    expect(host.querySelector('details')?.open).toBe(false)
-    expect(labels()).toEqual(['复制命令', '复制输出', '引用到对话'])
-    await choose('复制输出')
-    expect(writeText).toHaveBeenLastCalledWith('ok')
-    await hold('summary span')
-    await choose('引用到对话')
-    expect(onQuote).toHaveBeenLastCalledWith('pnpm test')
-    await hold('summary span')
-    await choose('关闭')
-    expect(document.querySelector('dialog')).toBeNull()
-  } finally {
+  onTestFinished(async () => {
     await act(() => root.unmount())
     host.remove()
     for (const { name, descriptor } of methods) {
@@ -115,7 +85,140 @@ it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
     }
     vi.useRealTimers()
     vi.unstubAllGlobals()
+  })
+  return { host, root, hold, labels, choose, writeText, onQuote }
+}
+
+it('opens chat menus on hold and keeps collapsed steps collapsed', async () => {
+  const { host, root, hold, labels, choose, writeText, onQuote } = chatMenus()
+  const output = vi.fn(() => 'ok')
+  await act(() => root.render(<>
+    <MessageItem item={{ kind: 'user', id: 'own', text: 'my words' }} onQuote={onQuote} />
+    <MessageItem item={{ kind: 'command', id: 'step', command: 'pnpm test', status: 'completed', get output() { return output() } } as never} onQuote={onQuote} />
+  </>))
+  expect(output).not.toHaveBeenCalled()
+
+  expect((await hold('.qn-user-bubble')).defaultPrevented).toBe(true)
+  expect(document.querySelector<HTMLDialogElement>('dialog[data-action-bar]')?.dataset.placement).toBe('popup')
+  expect(labels()).toEqual(['复制文本', '选择', '引用到对话'])
+  await choose('选择')
+  expect(window.getSelection()?.toString()).toBe('')
+  expect(document.querySelector('dialog mark')?.textContent).toBe('my words')
+  const end = document.querySelector('[data-edge="end"]')!
+  await act(() => end.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
+  expect(document.querySelector('dialog mark')?.textContent).toBe('my word')
+  await choose('全选')
+  await choose('引用')
+  expect(onQuote).toHaveBeenLastCalledWith('my words')
+  expect(document.querySelector('dialog')).toBeNull()
+
+  expect((await hold('summary span')).defaultPrevented).toBe(true)
+  expect(host.querySelector('details')?.open).toBe(false)
+  expect(labels()).toEqual(['复制命令', '复制输出', '引用到对话'])
+  await choose('复制输出')
+  expect(writeText).toHaveBeenLastCalledWith('ok')
+  await hold('summary span')
+  await choose('引用到对话')
+  expect(onQuote).toHaveBeenLastCalledWith('pnpm test')
+  await hold('summary span')
+  await choose('关闭')
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('offers just the held code or the whole reply without stealing links, button taps or scrolling', async () => {
+  const { host, root, hold, labels, choose, writeText, onQuote } = chatMenus()
+  const reply = { kind: 'agent' as const, id: 'reply', streaming: false, text: '提交 `7570d338` [文档](https://example.org)\n\n```sh\ngit status\n```' }
+  await act(() => root.render(<MessageItem item={reply} onQuote={onQuote} />))
+  const code = host.querySelector('p code')!
+  const context = () => new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+  await act(() => {
+    touch(code, 'touchstart')
+    expect(code.dispatchEvent(context())).toBe(false)
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+  })
+  expect(document.querySelector('dialog[data-action-bar]')).not.toBeNull()
+  expect(document.querySelector('dialog .qn-popup-caption')).toBeNull()
+  expect(labels()).toEqual(['复制代码', '引用代码', '选择'])
+  expect(document.querySelector('dialog')!.dispatchEvent(context())).toBe(false)
+  expect(touch(code, 'touchend').defaultPrevented).toBe(true)
+  await choose('复制代码')
+  expect(writeText).toHaveBeenLastCalledWith('7570d338')
+  await hold('pre code')
+  await choose('引用代码')
+  expect(onQuote).toHaveBeenLastCalledWith('git status')
+
+  await act(() => code.dispatchEvent(context()))
+  await choose('选择')
+  expect(document.querySelector('dialog mark')?.textContent).toBe('7570d338')
+  await choose('复制')
+  expect(writeText).toHaveBeenLastCalledWith('7570d338')
+
+  expect((await hold('p')).defaultPrevented).toBe(true)
+  expect(labels()).toEqual(['复制', '选择', '引用'])
+  const page = (label: string) => act(() => host.querySelector<HTMLButtonElement>(`dialog button[aria-label="${label}"]`)!.click())
+  await page('更多操作')
+  expect(labels()).toEqual(['复制 Markdown 源文'])
+  await page('返回')
+  expect(labels()).toEqual(['复制', '选择', '引用'])
+  await page('更多操作')
+  await choose('复制 Markdown 源文')
+  expect(writeText).toHaveBeenLastCalledWith(reply.text)
+  for (const selector of ['a', '.qn-code-copy']) {
+    expect((await hold(selector)).defaultPrevented).toBe(false)
+    expect(document.querySelector('dialog')).toBeNull()
   }
+  await act(() => {
+    touch(code, 'touchstart')
+    expect(touch(code, 'touchmove', 40).defaultPrevented).toBe(false)
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+    touch(code, 'touchend')
+  })
+  expect(document.querySelector('dialog')).toBeNull()
+})
+
+it('starts at the held paragraph even for repeated passages, then quotes the chosen text', async () => {
+  const { host, root, hold, choose, onQuote } = chatMenus()
+  const text = '相同内容\n\n测试 **通过**\n\n相同内容\n\n```sh\na\n\nb\n```'
+  await act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'p', text, streaming: false }} onQuote={onQuote} />))
+  await hold('p:nth-of-type(3)')
+  await choose('引用')
+  const choices = [...host.querySelectorAll<HTMLButtonElement>('.qn-quote-passage')]
+  expect(choices.map(node => node.textContent)).toEqual(['相同内容', '测试 通过', '相同内容', 'a\n\nb'])
+  expect(choices[2]!.getAttribute('aria-pressed')).toBe('true')
+  await act(() => choices[1]!.click())
+  await choose('选择')
+  expect(host.querySelector('mark')?.textContent).toBe('测试 通过')
+  await choose('引用')
+  expect(onQuote).toHaveBeenCalledExactlyOnceWith('测试 通过')
+  expect(window.getSelection()?.toString()).toBe('')
+})
+
+it('keeps the full passage available for copying and asks to shorten an oversized quote', async () => {
+  const { host, root, hold, choose, writeText, onQuote } = chatMenus()
+  const text = '字'.repeat(4001)
+  await act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'long', text, streaming: false }} onQuote={onQuote} />))
+  await hold('.qn-reply-body')
+  await choose('引用')
+  expect(host.querySelector('dialog [role="status"]')?.textContent).toContain('4000')
+  await choose('引用')
+  await choose('选择')
+  await choose('引用')
+  expect(onQuote).not.toHaveBeenCalled()
+  await choose('复制')
+  expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
+})
+
+it('keeps the selected reply text stable as more output arrives', async () => {
+  const { host, root, hold, choose, onQuote } = chatMenus()
+  const render = (text: string) => act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'reply', text, streaming: true }} onQuote={onQuote} />))
+  await render('第一段')
+  expect(host.querySelector('.qn-message-actions')).toBeNull()
+  await hold('.qn-reply-body')
+  await choose('选择')
+  await render('第一段和第二段')
+  expect(document.querySelector('dialog mark')?.textContent).toBe('第一段')
+  await choose('引用')
+  expect(onQuote).toHaveBeenLastCalledWith('第一段')
 })
 
 it('blocks the system text selection only while a finger is on content with a hold menu', async () => {

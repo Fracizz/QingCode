@@ -509,10 +509,8 @@ export function TerminalChat({
           open={tasksOpen} onOpen={() => setTasksOpen(true)} />}>
         <SandboxImageLoaderContext.Provider value={loadImage}>
           <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
-            lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
-              addAnnotation(text, '')
-              input.current?.focus()
-            }} messageOptions={(item) => {
+            lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote}
+            messageOptions={(item) => {
               const actions = history.message(item)
               return {
                 onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,

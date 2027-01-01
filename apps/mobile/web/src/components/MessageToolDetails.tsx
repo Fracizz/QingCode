@@ -39,7 +39,7 @@ export function LazyDetails({ className, summary, children, entryKey, hold }: {
       {expanded && children}
     </details>
     {/* A closed <details> hides everything but its summary, so the menu lives outside it. */}
-    {menu && createPortal(<Dialog openedByLongPress anchor={menu.anchor} title={t('步骤操作')} onClose={close}>
+    {menu && createPortal(<Dialog actionBar openedByLongPress anchor={menu.anchor} title={t('步骤操作')} onClose={close}>
       <div className="qn-sheet-actions">
         {menu.copies.map(({ label, text }) => <SheetAction key={label} icon={Copy}
           onClick={() => { flushSync(close); void copyWithFeedback(text) }}>{label}</SheetAction>)}

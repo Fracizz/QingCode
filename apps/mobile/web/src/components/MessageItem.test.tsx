@@ -736,7 +736,6 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
   const root = createRoot(host)
   const onQuote = vi.fn()
   const text = '**原文**'
-  const onReply = vi.fn()
   const buttons = () => [...host.querySelectorAll('button')]
   const toolbar = () => host.querySelector<HTMLButtonElement>('button[aria-label="消息操作"]')!
   const copyReply = () => host.querySelector<HTMLButtonElement>('button[aria-label="复制 Markdown 源文"]')!
@@ -745,8 +744,13 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     const reply = { kind: 'agent' as const, id: 'reply', text }
     await act(() => root.render(<MessageItem item={{ ...reply, streaming: true }} onQuote={onQuote} />))
     expect(buttons()).toEqual([])
-    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} onReply={onReply} />))
-    expect(buttons()).toEqual([copyReply(), toolbar()])
+    await act(() => root.render(<MessageItem item={{ ...reply, streaming: false }} onQuote={onQuote} />))
+    const quote = host.querySelector<HTMLButtonElement>('button[aria-label="引用"]')!
+    expect(buttons()).toEqual([copyReply(), quote, toolbar()])
+    await act(() => quote.click())
+    expect(host.querySelector('.qn-quote-passage[aria-pressed="true"]')?.textContent).toBe('原文')
+    await act(() => action('引用').click())
+    expect(onQuote).toHaveBeenCalledExactlyOnceWith('原文')
     await act(async () => copyReply().click())
     expect(writeText).toHaveBeenCalledExactlyOnceWith(text)
     expect(host.querySelector('dialog')).toBeNull()
@@ -776,8 +780,8 @@ it('回复可直接复制 Markdown，菜单可复制纯文本或引用，自己�
     expect(host.querySelector('dialog[open]')).not.toBeNull()
     expect(host.querySelector('.qn-message-actions [role="status"]')).toBeNull()
     expect(action('引用到对话')).toBeUndefined()
-    await act(() => action('回复').click())
-    expect(onReply).toHaveBeenCalledExactlyOnceWith(replyQuote(text))
+    expect(action('回复')).toBeUndefined()
+    await act(() => action('关闭').click())
     expect(host.querySelector('dialog')).toBeNull()
 
     const fallbackCopy = vi.fn(() => {

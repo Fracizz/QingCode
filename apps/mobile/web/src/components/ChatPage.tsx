@@ -216,7 +216,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const hasInputHistory = useSyncExternalStore(inputHistory.subscribe, () => inputHistory.getEntries(historyScope).length > 0)
   const [historyDialogKey, setHistoryDialogKey] = useState<string | null>(null)
   useEffect(() => { setHistoryDialogKey(null) }, [chatKey])
-  const composerInput = useRef<HTMLTextAreaElement>(null)
   const [quote, setQuote] = useState<{ key: string; text: string } | null>(null)
   const [stopRequest, setStopRequest] = useState<{ chatKey: string; turnId: string } | null>(null)
   const [dockSheet, setDockSheet] = useState<{ key: string; sheet: DockSheet } | null>(null)
@@ -777,10 +776,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               submittingId={submittingId} stopWaiting={waitingId ? slowSend?.stop : undefined} onCancelSubmit={localDraft && pendingDraft && !pendingDraft.createAttempt
                 ? () => void cancelLocalDraftSend() : undefined}
               onQuote={(text) => setQuote({ key: chatKey, text })}
-              onReply={previewKey && !needsRepair && !terminalLink ? (text) => {
-                addAnnotation(text, '', previewKey)
-                composerInput.current?.focus()
-              } : undefined}
               revisionFor={revisionFor} forkAction={forkAction} />
           </SubagentAvatarsProvider>
         </ChatReadingArea>}
@@ -821,7 +816,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </>}
         composer={<ChatComposer
           key={chatKey}
-          inputRef={composerInput}
           piExtensionUi={view?.piExtensionUi}
           promptSuggestion={availablePromptSuggestion(view, eventsConnected, queuedCount > 0, approvals.length > 0)}
           draftKey={chatKey}

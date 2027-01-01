@@ -100,6 +100,45 @@ export function useHold(ref: RefObject<HTMLElement | null>, onHold: ((anchor: Po
   }, [ref, enabled, part])
 }
 
+export const MESSAGE_PASSAGE = 'p, pre, li, tr, h1, h2, h3, h4, h5, h6'
+export type MessageAnchor = PopupAnchor & { code?: string }
+
+/** 正文和代码共用消息菜单。链接、内嵌控件和已打开的弹层处理自己的手势。 */
+export function useMessageHold(ref: RefObject<HTMLElement | null> | undefined, open: (anchor: MessageAnchor) => void) {
+  useEffect(() => {
+    const element = ref?.current
+    if (!element) return
+    const part = (target: Element) => {
+      const control = target.closest('[data-own-hold], button, input, textarea, select, [contenteditable], dialog')
+      if (control && element.contains(control)) return false
+      const block = target.closest(`code, ${MESSAGE_PASSAGE}`)
+      return block && element.contains(block) ? block : element
+    }
+    // 在触发时读取代码，避免流式更新改变菜单里的复制目标。
+    const show = (anchor: PopupAnchor) => {
+      const code = anchor.element.matches('pre, code') ? anchor.element.textContent?.replace(/\n$/, '') : undefined
+      open({ ...anchor, code })
+    }
+    const stop = listenForHold(element, part, (anchor) => {
+      navigator.vibrate?.(12)
+      show(anchor)
+    })
+    // 触摸长按由计时器处理。鼠标或只发送 contextmenu 的设备也使用同一菜单。
+    const contextMenu = (event: MouseEvent) => {
+      if (event.defaultPrevented || !(event.target instanceof Element)) return
+      const pressed = part(event.target)
+      if (!pressed || window.getSelection()?.toString().trim()) return
+      event.preventDefault()
+      show({ element: pressed, x: event.clientX, y: event.clientY })
+    }
+    element.addEventListener('contextmenu', contextMenu)
+    return () => {
+      stop()
+      element.removeEventListener('contextmenu', contextMenu)
+    }
+  }, [ref, open])
+}
+
 /** A menu button that also opens when the surrounding row is held. For rows outside a SortableList, which handles its own holds. */
 export function HoldMenuButton({ row: rowSelector, ...props }: ComponentProps<typeof Button> & { row: string }) {
   const button = useRef<HTMLButtonElement>(null)

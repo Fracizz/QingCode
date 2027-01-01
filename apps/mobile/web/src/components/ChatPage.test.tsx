@@ -1981,15 +1981,19 @@ it.each(['codex', 'claude', 'pi'] as const)('%s 可以从对话菜单或已结�
     await act(() => buttons().find((button) => button.textContent === '创建分支对话')!.click())
     expect(forkConversation).toHaveBeenCalledTimes(2)
     expect(forkConversation).toHaveBeenLastCalledWith(agent === 'codex' ? undefined : 'done')
-    // 再回复另一条时替换，输入框获得焦点。
+    // 快捷按钮和消息菜单都走同一套引用和评论流程。
     await act(() => useApp.setState({ page: 'chat', activeId: 'reply-desktop',
       connections: [{ id: 'reply-desktop', name: '电脑', desktopName: '电脑', host: 'local', port: 38500, createdAt: 0, fp: 'fp' }] }))
-    for (const [index, text] of ['第一答', '第二答'].entries()) {
-      await act(() => triggers()[index]!.click())
-      await act(() => buttons().find((button) => button.textContent === '回复')!.click())
-      expect([...host.querySelectorAll('button[aria-label="取消回复"]')].map((button) => button.parentElement!.textContent)).toEqual(['回复' + text])
-    }
-    expect(document.activeElement).toBe(host.querySelector('.qn-composer textarea'))
+    await act(() => buttons().find((button) => button.getAttribute('aria-label') === '引用')!.click())
+    await act(() => buttons().find((button) => button.textContent === '引用')!.click())
+    expect(host.querySelector('.qn-quote-draft-text')?.textContent).toBe('第一答')
+    expect(host.querySelector('input[aria-label="引用评论"]')).not.toBeNull()
+    await act(() => buttons().find((button) => button.getAttribute('aria-label') === '取消引用')!.click())
+    await act(() => triggers()[1]!.click())
+    expect(buttons().some((button) => button.textContent === '回复')).toBe(false)
+    await act(() => buttons().find((button) => button.textContent === '引用')!.click())
+    await act(() => buttons().find((button) => button.textContent === '引用')!.click())
+    expect(host.querySelector('.qn-quote-draft-text')?.textContent).toBe('第二答')
   } finally {
     await act(() => root.unmount())
     host.remove()
