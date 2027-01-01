@@ -85,16 +85,16 @@
   --color-qn-image-scrim: rgb(0 0 0 / 0.60);
   /* 表单字段底 */
   --color-qn-field: #181818;
-  /* Project icons: saturated fills for white letters, at least 4.5:1, shared by all themes. Keep desktop and mobile identical. */
-  --color-qn-project-1: #dc2626;
-  --color-qn-project-2: #c94a00;
-  --color-qn-project-3: #a36100;
-  --color-qn-project-4: #4a8000;
-  --color-qn-project-5: #128040;
-  --color-qn-project-6: #0a7f78;
-  --color-qn-project-7: #0078a8;
-  --color-qn-project-8: #2563eb;
-  --color-qn-project-9: #d6247f;
+  /* Project icons: medium-saturation fills for white letters, at least 4.5:1, shared by all themes. Keep desktop and mobile identical. */
+  --color-qn-project-1: #ca434b;
+  --color-qn-project-2: #b85820;
+  --color-qn-project-3: #9d6917;
+  --color-qn-project-4: #557f22;
+  --color-qn-project-5: #2c834b;
+  --color-qn-project-6: #1b817a;
+  --color-qn-project-7: #247aaa;
+  --color-qn-project-8: #3e70d2;
+  --color-qn-project-9: #c2447f;
   /* Subagent avatars and chart categories. */
   --color-qn-avatar-1: #3f72af;
   --color-qn-avatar-2: #2f8466;

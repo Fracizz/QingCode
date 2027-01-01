@@ -221,7 +221,7 @@ Mobile primary buttons use a borderless `qn-primary` fill with dark `qn-primary-
 | 聚焦环 / 搜索框底（最小值） | 4.60 | 4.42 | 5.08 |
 | 聚焦环 / 弹层底 | 5.57 | 5.90 | 6.92 |
 
-Project icons use `qn-project-1` to `qn-project-9` as solid fills with white letters. The colours are saturated red, orange, amber, grass, green, teal, sky, blue and pink, with the same values on desktop and mobile and in every theme. White on each fill is at least 4.5:1 (lowest 4.71:1).
+Project icons use `qn-project-1` to `qn-project-9` as solid fills with white letters. The colours are medium-saturation red, orange, amber, grass, green, teal, sky, blue and pink, with the same values on desktop and mobile and in every theme. White on each fill is at least 4.5:1 (lowest 4.70:1).
 
 两端子代理头像共用 `qn-avatar-1` 至 `qn-avatar-8` 配色。4、8、11 号在电脑版是紫色，手机版换成棕 `#7d6152`、橄榄 `#6b7326` 和砖红 `#b6433b`，其余与电脑版同值。头像底为 18% 色调，前景使用 52% 色调与 `qn-text` 混合。在列表和弹层的纯色表面上，图标与头像底的最低对比度为电脑版深色 4.53:1、手机版深色 4.88:1、石墨灰 3.30:1、浅色 5.97:1。
 
