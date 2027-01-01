@@ -1,5 +1,5 @@
 import { parseAccountInvite, t } from '@qn/codex-client'
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { TerminalLauncher } from './components/TerminalLauncher'
 import { startAccount } from './account'
 import { offerAccountInvite } from './accountState'
@@ -147,18 +147,31 @@ export function App() {
     setNav({ key: pageKey, motion, unanimatedNavigation })
   }
 
+  // Banners push the page down, so floating toasts start from the page's own top edge.
+  useLayoutEffect(() => {
+    const element = pageRef.current
+    const app = element?.parentElement
+    if (!element || !app) return
+    const update = () => app.style.setProperty('--qn-page-top', `${element.offsetTop}px`)
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [pageKey])
+
   return (
     <div className="qn-app" data-grouped={page !== 'chat' || undefined}>
       {/* 背景挂在页面外层，页面切换动画不会带着它一起滑动。 */}
       {showConnections && <InkBloom />}
       {!booting && inLaunchSafeMode() && page !== 'chat' && (
-        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3" role="status">
+        <div className="qn-app-banner shrink-0 px-3" role="status">
           <Note message={t('连续两次启动未完成，已在安全模式下打开工作台。')} tone="warn" actionLabel={t('照常打开')}
             onAction={() => void callDevice('launch.openNormally').catch(() => undefined)} />
         </div>
       )}
       {connectionWarning && page !== 'form' && (
-        <div className="qn-app-banner shrink-0 border-b border-qn-border bg-qn-panel px-3" role="status">
+        <div className="qn-app-banner shrink-0 px-3" role="status">
           <Note message={connectionWarning} tone={versionWarning ? 'error' : 'warn'} actionLabel={t('立即重连')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>

@@ -3,7 +3,7 @@
  * 顶栏紧接对话区时叠在消息上方，消息从标题和按钮底下滚过并渐隐；
  * 中间插有提示条时保持实底，避免提示条钻到顶栏下面。
  */
-.qn-chat-layout {
+:is(.qn-chat-layout, .qn-app:has(.qn-chat-layout) > .qn-app-banner) {
   --qn-chat-top-color: color-mix(in srgb, var(--color-qn-ink-1) 14%, var(--color-qn-bg));
 }
 

@@ -739,7 +739,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </Dialog>
       )}
       {needsRepair && activeId && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden">
+        <div className="px-3 pt-2 empty:hidden">
           <Note
             tone="warn"
             message={accountNode ? t('账户登录失败，设备可能已移出账户') : t('电脑连接需要重新配对')}
@@ -749,7 +749,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
         </div>
       )}
       {eventsConnected && syncError && !isMissingPiExecutable(syncError) && (
-        <div className="border-b border-qn-divider bg-qn-panel px-3 pt-2 empty:hidden" role="status">
+        <div className="px-3 pt-2 empty:hidden" role="status">
           <Note key={chatKey} message={syncError} tone="warn" actionLabel={t('重试')}
             onAction={() => void useApp.getState().retryRecovery()} />
         </div>

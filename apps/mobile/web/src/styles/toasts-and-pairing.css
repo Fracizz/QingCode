@@ -12,9 +12,11 @@
   pointer-events: none;
 }
 
-/* 对话页提示避开顶栏的操作按钮，弹层内仍按原来的位置显示。 */
+/* 顶部有提示条时从页面上缘算起，不盖住提示条和顶栏。弹层内仍按原来的位置显示。 */
+.qn-app > .qn-toaster { top: calc(var(--qn-page-top, var(--qn-top)) + 8px); }
+/* 对话页提示避开顶栏的操作按钮。 */
 .qn-page:has(> .qn-chat-layout) ~ .qn-toaster {
-  top: calc(var(--qn-top) + var(--qn-chat-header-height) + 8px);
+  top: calc(var(--qn-page-top, var(--qn-top)) + var(--qn-chat-header-height) + 8px);
 }
 
 .qn-toast {
