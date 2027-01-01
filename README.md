@@ -168,7 +168,7 @@ Stable builds receive stable updates. Beta builds can receive newer beta or stab
 
 <br />
 
-The old QingCode was a terminal workbench built with Tauri and Rust. Its last stable release is v0.1.23, and the code is archived on the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch.
+The old QingCode was a terminal workbench built with Tauri and Rust. Its last stable release is v0.1.23. Use the [`archive/rust-tauri`](https://github.com/Fracizz/QingCode/tree/archive/rust-tauri) branch as a read-only reference when looking up that implementation.
 
 - **Windows:** The installer replaces the old version and keeps its data. On launch, QingCode offers to import your old connections and projects.
 - **Android:** The APK installs over the old app.
@@ -197,6 +197,8 @@ pnpm --filter @qn/desktop exec install-electron   # download the Electron binary
 pnpm dev      # build the server and start the desktop app
 pnpm check    # type checks and tests
 ```
+
+See the [development workflow](./docs/development.md) for local Git and Agent checks, generated files and platform acceptance.
 
 | Path | Contents |
 |---|---|

@@ -13,7 +13,10 @@
     "dev": "pnpm build:server && pnpm --filter @qn/desktop dev",
     "build": "pnpm build:server && pnpm --filter @qn/desktop build",
     "package": "pnpm build && pnpm --filter @qn/desktop package",
-    "check": "pnpm typecheck && pnpm test",
+    "check": "pnpm typecheck && pnpm test && pnpm check:local",
+    "check:local": "node --test scripts/agent-guard.test.mjs",
+    "check:lockfile": "pnpm install --lockfile-only --frozen-lockfile --offline --ignore-scripts",
+    "check:protocol": "node scripts/check-codex-protocol.mjs",
     "icons": "pnpm --filter @qn/desktop exec electron ../../scripts/render-icons.cjs"
   },
   "devDependencies": {

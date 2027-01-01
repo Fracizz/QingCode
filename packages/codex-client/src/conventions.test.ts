@@ -1,7 +1,7 @@
 // 工程约定守卫：把 CLAUDE.md 与设计规范里能静态判断的条目变成测试。
 // 每条规则都配有反例，规则失效时这里先失败。新增例外写进 allow 并说明原因。
-import { readFileSync, readdirSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
@@ -245,8 +245,24 @@ describe('常驻区域的元素清单（docs/design/ui-shell.md 核心规范 4�
   })
 })
 
-it('AGENTS.md 与 CLAUDE.md 全文一致', () => {
-  expect(read('AGENTS.md') === read('CLAUDE.md')).toBe(true)
+it('repository agent instructions are byte-identical', () => {
+  expect(readFileSync(join(root, 'AGENTS.md')).equals(readFileSync(join(root, 'CLAUDE.md')))).toBe(true)
+})
+
+it('the repository guide stays within 50–100 lines and routes to files in the checkout', () => {
+  const guide = read('AGENTS.md')
+  const lines = guide.trimEnd().split('\n').length
+  expect(lines).toBeGreaterThanOrEqual(50)
+  expect(lines).toBeLessThanOrEqual(100)
+
+  const links = [...guide.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)].map((match) => match[1]!)
+  expect(links.length).toBeGreaterThan(0)
+  const unresolved = links.filter((link) => {
+    const target = resolve(root, link)
+    const fromRoot = relative(root, target)
+    return isAbsolute(link) || fromRoot.startsWith('..') || !existsSync(target)
+  })
+  expect(unresolved).toEqual([])
 })
 
 describe('动效档位（docs/design/ui-shell.md §8）', () => {

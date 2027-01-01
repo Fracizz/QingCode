@@ -1,0 +1,30 @@
+#!/bin/sh
+
+while read -r local_ref local_oid remote_ref remote_oid; do
+  case "$local_ref" in
+    '(delete)') continue ;;
+  esac
+  case "$remote_oid" in
+    *[!0]*) ;;
+    *) continue ;;
+  esac
+
+  case "$remote_ref" in
+    refs/tags/*)
+      if [ "$local_oid" != "$remote_oid" ]; then
+        echo "Push blocked: use a new tag rather than replacing $remote_ref." >&2
+        exit 1
+      fi
+      ;;
+    refs/heads/*)
+      if ! git cat-file -e "$remote_oid^{commit}" 2>/dev/null; then
+        echo "Cannot verify $remote_ref. Fetch the remote branch and retry." >&2
+        exit 1
+      fi
+      if ! git merge-base --is-ancestor "$remote_oid" "$local_oid"; then
+        echo "Push blocked: integrate the remote history of $remote_ref or push a new branch." >&2
+        exit 1
+      fi
+      ;;
+  esac
+done

@@ -1,0 +1,20 @@
+{
+  "context": {
+    "fileName": ["AGENTS.md", "GEMINI.md"]
+  },
+  "hooks": {
+    "BeforeTool": [
+      {
+        "matcher": "^(run_shell_command|write_file|replace)$",
+        "hooks": [
+          {
+            "name": "qingcode-agent-guard",
+            "type": "command",
+            "command": "node -e \"import(require('node:url').pathToFileURL(require('node:path').join(process.env.GEMINI_PROJECT_DIR, 'scripts/agent-guard.mjs')).href)\"",
+            "timeout": 5000
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$(git rev-parse --show-toplevel)/scripts/agent-guard.mjs\"",
+            "commandWindows": "node (Join-Path (git rev-parse --show-toplevel) 'scripts/agent-guard.mjs')",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
