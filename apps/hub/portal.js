@@ -33,8 +33,10 @@ function setView(value) {
   for (const mode of views) byId(mode).setAttribute('aria-pressed', String(mode === view))
 }
 
+// A tablet can be as wide as a laptop, so Auto also checks the primary pointer.
+// Touch laptops report a fine pointer while their trackpad or mouse is attached.
 function useDesktop() {
-  return view === 'desktop' || (view === 'auto' && matchMedia('(min-width: 1024px)').matches)
+  return view === 'desktop' || (view === 'auto' && matchMedia('(min-width: 1024px)').matches && !matchMedia('(pointer: coarse)').matches)
 }
 
 function showLogin() {

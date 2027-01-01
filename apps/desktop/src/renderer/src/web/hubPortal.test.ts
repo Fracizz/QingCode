@@ -15,7 +15,7 @@ const devices = [
 
 beforeEach(() => localStorage.clear())
 
-async function visit(path: string, width: number, list = devices, status = 200) {
+async function visit(path: string, width: number, list = devices, status = 200, touch = false) {
   document.body.innerHTML = html.split('<body>')[1]!.split('</body>')[0]!
   const replace = vi.fn()
   const select = vi.fn()
@@ -32,7 +32,7 @@ async function visit(path: string, width: number, list = devices, status = 200) 
   runInNewContext(script, {
     document, localStorage, location: Object.assign(new URL(path, 'https://hub'), { replace }),
     window: { addEventListener: (_: string, listener: typeof show) => { show = listener } },
-    matchMedia: (query: string) => ({ matches: width >= Number(query.match(/\d+/)?.[0]) }),
+    matchMedia: (query: string) => ({ matches: query === '(pointer: coarse)' ? touch : width >= Number(query.match(/\d+/)?.[0]) }),
     URLSearchParams, fetch,
   })
   await show({ persisted: false })
@@ -54,6 +54,11 @@ it('honors the saved layout and explicit entry links', async () => {
   expect((await visit('/web/?view=desktop', 390)).replace).toHaveBeenCalledWith('/web/workbench/')
   expect((await visit('/web/workbench/', 390)).replace).toHaveBeenCalledWith('/web/workbench/')
   expect((await visit('/web/?view=auto', 1920)).replace).toHaveBeenCalledWith('/web/workbench/')
+})
+
+it('opens the mobile layout on wide touch tablets unless the desktop view was chosen', async () => {
+  expect((await visit('/web/', 1696, devices, 200, true)).replace).toHaveBeenCalledWith('/web/?open=a')
+  expect((await visit('/web/?view=desktop', 1696, devices, 200, true)).replace).toHaveBeenCalledWith('/web/workbench/')
 })
 
 it('leaves management, offline and failed selections actionable without a redirect loop', async () => {
