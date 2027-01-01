@@ -5,6 +5,7 @@ export interface PopupAnchor {
   /** Where the finger was. Used when the element is too tall to put the menu beside it. */
   x?: number
   y?: number
+  selection?: Pick<Box, 'top' | 'bottom'>
 }
 
 interface Box { left: number; top: number; right: number; bottom: number }
@@ -14,12 +15,13 @@ const GAP = 6
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max))
 
 /** 文字操作条跟随按住的那一行，长段落也无需滚到段首。顶部空间不足时翻到下方。 */
-export function actionBarPosition(point: { x: number; y: number }, panel: { width: number; height: number }, bounds: Box) {
+export function actionBarPosition(point: { x: number; y: number }, panel: { width: number; height: number }, bounds: Box, selection?: PopupAnchor['selection']) {
   const left = clamp(point.x - panel.width / 2, bounds.left, Math.max(bounds.left, bounds.right - panel.width))
   const gap = 26
-  const above = point.y - gap - panel.height
+  const above = (selection ? selection.top - 10 : point.y - gap) - panel.height
   const fitsAbove = above >= bounds.top
-  const top = clamp(fitsAbove ? above : point.y + gap, bounds.top, Math.max(bounds.top, bounds.bottom - panel.height))
+  const below = selection ? selection.bottom + 32 : point.y + gap
+  const top = clamp(fitsAbove ? above : below, bounds.top, Math.max(bounds.top, bounds.bottom - panel.height))
   const origin = clamp(point.x - left, 0, panel.width)
   return { left, top, origin: `${origin}px ${fitsAbove ? 'bottom' : 'top'}` }
 }

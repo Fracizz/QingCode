@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'rea
 import { flushSync } from 'react-dom'
 import { claudeModelName, t } from '@qn/codex-client'
 import { copyWithFeedback } from '../clipboard'
-import { MESSAGE_PASSAGE, useMessageHold, type MessageAnchor } from './HoldMenu'
+import { MESSAGE_PASSAGE } from './HoldMenu'
+import { useInlineSelection } from './InlineSelection'
 import { MessageTextSelection, PassagePicker, QUOTE_LIMIT, type PassageList } from './MessageTextSelection'
 import { Button, Dialog, SheetAction } from './ui'
 
@@ -46,10 +47,9 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
   hideToolbar?: boolean
   translationAction?: ReactNode
 }) {
-  const [anchor, setAnchor] = useState<MessageAnchor | null>(null)
+  const { anchor, open, selected, overlay } = useInlineSelection(holdRef)
   const [selection, setSelection] = useState<string | PassageList | null>(null)
-  useMessageHold(holdRef, setAnchor)
-  const close = () => setAnchor(null)
+  const close = () => open(null)
   const hasText = Boolean(text.trim())
   if (!hasText && !onEdit) return translationAction ?? null
   const compact = anchor?.x !== undefined
@@ -106,21 +106,21 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
     : selection && onQuote
     ? <PassagePicker list={selection} onQuote={onQuote} onSelect={setSelection} onClose={() => setSelection(null)} />
     : anchor && (
-      <Dialog openedByLongPress={compact} actionBar={compact} anchor={anchor} title={t('消息操作')} onClose={close}>
+      <Dialog openedByLongPress={compact} actionBar={compact} anchor={anchor} overlay={overlay} title={t('消息操作')} onClose={close}>
         {code ? (
           <div className="qn-sheet-actions">
-            <SheetAction icon={Copy} onClick={() => copy(code)}>{t('复制代码')}</SheetAction>
-            {onQuote && <SheetAction icon={Quote} onClick={() => quote(code)}>{t('引用代码')}</SheetAction>}
+            <SheetAction icon={Copy} onClick={() => copy(selected ?? code)}>{t('复制代码')}</SheetAction>
+            {onQuote && <SheetAction icon={Quote} onClick={() => quote(selected ?? code)}>{t('引用代码')}</SheetAction>}
             {selectText}
           </div>
         ) : <>
           {!compact && model && <p className="qn-popup-caption" dir="ltr">{t('回复模型：{model}', { model: claudeModelName(model) })}</p>}
           <MessageActionRow more={more}>
-            {hasText && <SheetAction icon={Copy} onClick={() => copy(plainText())}>{copyLabel}</SheetAction>}
+            {hasText && <SheetAction icon={Copy} onClick={() => copy(selected ?? plainText())}>{copyLabel}</SheetAction>}
             {!compact && copyMarkdown}
             {selectText}
-            {canQuotePassage && <SheetAction icon={Quote} onClick={choosePassage}>{t('引用')}</SheetAction>}
-            {hasText && onQuote && !getPlainText && <SheetAction icon={Quote} onClick={() => quote(text)}>{t('引用到对话')}</SheetAction>}
+            {canQuotePassage && <SheetAction icon={Quote} onClick={() => selected ? quote(selected) : choosePassage()}>{t('引用')}</SheetAction>}
+            {hasText && onQuote && !getPlainText && <SheetAction icon={Quote} onClick={() => quote(selected ?? text)}>{t('引用到对话')}</SheetAction>}
             {!compact && fork}
             {onEdit && <SheetAction icon={Pencil} onClick={() => { close(); onEdit() }}>{t('编辑并重发')}</SheetAction>}
           </MessageActionRow>
@@ -137,7 +137,7 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
         aria-haspopup="dialog" onClick={choosePassage}><Quote size={15} aria-hidden /></Button>}
       {translationAction}
       <Button variant="ghost" className={`qn-icon-button ${getPlainText ? 'qn-reply-action' : 'qn-message-more'}`} aria-label={t('消息操作')}
-        aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(event) => setAnchor({ element: event.currentTarget })}><Ellipsis size={16} aria-hidden /></Button>
+        aria-haspopup="dialog" aria-expanded={!!anchor} onClick={(event) => open({ element: event.currentTarget })}><Ellipsis size={16} aria-hidden /></Button>
       {menu}
     </div>
   )

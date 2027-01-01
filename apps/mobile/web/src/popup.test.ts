@@ -45,3 +45,8 @@ describe('actionBarPosition', () => {
     expect(actionBarPosition({ x: 374, y: 830 }, { ...bar, width: 210 }, bounds).left).toBe(172)
   })
 })
+
+it('places the action bar below both handles when the first line is near the top', () => {
+  const position = actionBarPosition({ x: 120, y: 65 }, { width: 200, height: 48 }, bounds, { top: 54, bottom: 128 })
+  expect(position.top).toBeGreaterThanOrEqual(128 + 20)
+})

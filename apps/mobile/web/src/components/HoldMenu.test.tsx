@@ -254,3 +254,44 @@ it('blocks the system text selection only while a finger is on content with a ho
     vi.unstubAllGlobals()
   }
 })
+
+it('shows both handles on the original message before release and copies or quotes only the adjusted range', async () => {
+  const { host, root, hold, choose, writeText, onQuote } = chatMenus()
+  // jsdom 不排版，模拟一行等宽文字。长按点 (80, 20) 落在第二个词。
+  Object.defineProperty(Range.prototype, 'getClientRects', {
+    configurable: true,
+    value(this: Range) { return [new DOMRect(4 + this.startOffset * 10, 10, (this.endOffset - this.startOffset) * 10, 20)] },
+  })
+  onTestFinished(() => { Reflect.deleteProperty(Range.prototype, 'getClientRects') })
+  await act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'id', streaming: false, text: 'start 7570d338 end' }} onQuote={onQuote} />))
+  const paragraph = host.querySelector('p')!
+  await act(() => {
+    touch(paragraph, 'touchstart')
+    vi.advanceTimersByTime(LONG_PRESS_MS)
+  })
+  const dialog = host.querySelector('dialog[data-action-bar]')!
+  expect(dialog.querySelector('.qn-inline-highlight')).toMatchObject({ style: { left: '64px', width: '80px' } })
+  expect(dialog.querySelector('mark')).toBeNull()
+  expect(window.getSelection()?.toString()).toBe('')
+  const handles = dialog.querySelectorAll('.qn-inline-handle')
+  expect([...handles].map(button => button.getAttribute('aria-label'))).toEqual(['选区起点', '选区终点'])
+  expect(touch(paragraph, 'touchend').defaultPrevented).toBe(true)
+  const adjust = (index: number, key: string) => act(() => {
+    handles[index]!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  })
+  await adjust(0, 'ArrowRight')
+  await adjust(1, 'ArrowLeft')
+  await choose('引用')
+  expect(onQuote).toHaveBeenCalledWith('570d33')
+  expect(host.querySelector('dialog')).toBeNull()
+  await hold('p')
+  await choose('复制')
+  expect(writeText).toHaveBeenCalledWith('7570d338')
+  expect(paragraph.textContent).toBe('start 7570d338 end')
+
+  await act(() => root.render(<MessageItem item={{ kind: 'agent', id: 'id', streaming: false, text: '1234567 test' }} onQuote={onQuote} />))
+  await hold('p')
+  expect(host.querySelectorAll('.qn-inline-handle')).toHaveLength(2)
+  await choose('复制')
+  expect(writeText).toHaveBeenLastCalledWith('test')
+})

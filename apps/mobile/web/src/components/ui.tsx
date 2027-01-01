@@ -177,6 +177,7 @@ export function Dialog({
   dragHandleOnly = false,
   openedByLongPress = false,
   actionBar = false,
+  overlay,
   anchor,
   className = '',
   background = false,
@@ -195,6 +196,8 @@ export function Dialog({
   openedByLongPress?: boolean
   /** 单行文字操作条优先放在长按点上方。 */
   actionBar?: boolean
+  /** 与浮动面板同层的选区手柄，使用视口坐标。 */
+  overlay?: ReactNode
   className?: string
   /** 后台页：保持挂载和原尺寸，但不可见、不可交互，也不占用返回键和提示宿主。 */
   background?: boolean
@@ -223,10 +226,25 @@ export function Dialog({
     node.showModal()
     // 自动打开时先聚焦弹窗，按 Tab 再进入面板内的控件。
     node.focus({ preventScroll: true })
+    node.dataset.entering = ''
+    const unregister = registerBackHandler(() => close.current())
+    const unregisterToastHost = registerToastHost(node)
+    return () => {
+      unregister()
+      delete node.dataset.entering
+      node.close()
+      unregisterToastHost()
+    }
+  }, [background])
+
+  // 拖动手柄只重定位操作条，保持弹层和指针捕获。
+  useLayoutEffect(() => {
+    const node = ref.current
+    if (!node || background || !anchor) return
     const panel = node.querySelector<HTMLElement>(':scope > .qn-dialog-panel')
-    const point = anchor?.x !== undefined && anchor.y !== undefined ? { x: anchor.x, y: anchor.y } : undefined
+    const point = anchor.x !== undefined && anchor.y !== undefined ? { x: anchor.x, y: anchor.y } : undefined
     const place = (initial: boolean) => {
-      if (!anchor || !panel || (!anchor.element.isConnected && !actionBar)) return
+      if (!panel || (!anchor.element.isConnected && !actionBar)) return
       const view = node.getBoundingClientRect()
       const inset = getComputedStyle(node)
       const bounds = {
@@ -235,7 +253,7 @@ export function Dialog({
       }
       const size = { width: panel.offsetWidth, height: panel.offsetHeight }
       const { left, top, origin } = actionBar && point
-        ? actionBarPosition(point, size, bounds)
+        ? actionBarPosition(point, size, bounds, anchor.selection)
         : popupPosition(anchor.element.getBoundingClientRect(), size, bounds, initial ? point : undefined)
       panel.style.left = `${left - view.left}px`
       panel.style.top = `${top - view.top}px`
@@ -247,19 +265,12 @@ export function Dialog({
     // 「更多」和「返回」会改变横向浮条宽度，仍以手指位置居中。
     const observer = actionBar && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(follow) : null
     if (panel) observer?.observe(panel)
-    if (anchor) window.addEventListener('resize', follow)
-    if (anchor) window.visualViewport?.addEventListener('resize', follow)
-    node.dataset.entering = ''
-    const unregister = registerBackHandler(() => close.current())
-    const unregisterToastHost = registerToastHost(node)
+    window.addEventListener('resize', follow)
+    window.visualViewport?.addEventListener('resize', follow)
     return () => {
       observer?.disconnect()
       window.removeEventListener('resize', follow)
       window.visualViewport?.removeEventListener('resize', follow)
-      unregister()
-      delete node.dataset.entering
-      node.close()
-      unregisterToastHost()
     }
   }, [background, anchor, actionBar])
 
@@ -332,6 +343,7 @@ export function Dialog({
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}>
+      {overlay}
       <div className="qn-dialog-panel" data-drag-handle-only={placement === 'bottom' && dragHandleOnly ? '' : undefined}
         {...(placement === 'bottom' && !anchor ? swipe : {})}>
         {!hideHeader && !anchor && <div className={`mb-3 min-h-11 items-center gap-2 ${headerActions ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]' : 'flex'}`}>

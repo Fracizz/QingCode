@@ -451,3 +451,33 @@ button.qn-file-change-path .qn-file-change-name { text-decoration: underline; te
   background: var(--color-qn-card);
   color: var(--color-qn-text);
 }
+
+/* 选区覆盖原文字形。水滴朝外，单字选区的两个触摸区域也不相交。 */
+.qn-inline-highlight {
+  position: fixed;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-qn-accent) 32%, transparent);
+}
+.qn-inline-handle {
+  position: fixed;
+  width: 40px;
+  height: 42px;
+  transform: translate(-88%, -7px);
+  touch-action: none;
+}
+.qn-inline-handle[data-edge="end"] { transform: translate(-12%, -7px); }
+.qn-inline-handle::before {
+  content: "";
+  position: absolute;
+  top: 7px;
+  right: 12%;
+  width: 20px;
+  height: 20px;
+  background: var(--color-qn-accent);
+  border-radius: 50% 0 50% 50%;
+}
+.qn-inline-handle[data-edge="end"]::before {
+  left: 12%;
+  border-radius: 0 50% 50% 50%;
+}
+.qn-dialog:has(> .qn-inline-handle:active) > .qn-dialog-panel { visibility: hidden; }

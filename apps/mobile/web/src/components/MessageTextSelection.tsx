@@ -3,6 +3,7 @@ import { Check, Copy, Quote, TextCursor } from 'lucide-react'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { copyWithFeedback } from '../clipboard'
+import { wordAt, adjacentOffset } from '../messageSelection'
 import { Button, Dialog } from './ui'
 
 export const QUOTE_LIMIT = 4000
@@ -45,9 +46,6 @@ export function PassagePicker({ list, onQuote, onSelect, onClose }: {
     </div>
   </Dialog>
 }
-
-const words = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'word' }) : null
-const characters = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : null
 
 // 只用浏览器定位文字，不设置系统选区。旧版 WebView 和 Safari 使用 Range 接口。
 function offsetAt(body: HTMLElement, x: number, y: number, tap = false) {
@@ -104,9 +102,7 @@ export function MessageTextSelection({ text, onClose, onQuote }: {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
         event.preventDefault()
         const offset = first ? start : end
-        const left = event.key === 'ArrowLeft'
-        const length = characters?.segment(text).containing(left ? offset - 1 : offset)?.segment.length ?? 1
-        move(offset + (left ? -length : length))
+        move(adjacentOffset(text, offset, event.key === 'ArrowLeft'))
       }} />
   }
 
@@ -116,10 +112,9 @@ export function MessageTextSelection({ text, onClose, onQuote }: {
         const offset = offsetAt(event.currentTarget, event.clientX, event.clientY, true)
         if (offset === undefined) return
         const index = Math.min(offset, text.length - 1)
-        const word = words?.segment(text).containing(index)
-        const from = word?.index ?? index
-        setStart(from)
-        setEnd(from + (word?.segment.length ?? 1))
+        const word = wordAt(text, index)
+        setStart(word.start)
+        setEnd(word.end)
       }}>
       {text.slice(0, start)}<mark>{handle(true)}{selected}{handle(false)}</mark>{text.slice(end)}
     </div>
