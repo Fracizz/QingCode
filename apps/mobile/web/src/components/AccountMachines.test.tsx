@@ -288,6 +288,36 @@ it('快速切换立即显示各自缓存，只刷新最后一台，重复点当�
   expect(host.querySelector('.qn-pull-indicator')).toBeNull()
 })
 
+it('在用量页切换设备时留在用量页，快速切换只读取最后一台，单台时不显示切换条', async () => {
+  vi.useFakeTimers()
+  const loadTargets = vi.fn(async () => {})
+  const loadAgentSettings = vi.fn(async () => {})
+  const activate = vi.fn(async (activeId: string) => { useApp.setState({ activeId, eventsConnected: true }) })
+  useApp.setState({ page: 'workspace', booting: false, init: () => () => {}, activate, loadTargets, loadAgentSettings, connections: pairedComputers,
+    targets: [{ id: 'local', name: '本机', kind: 'local' }] })
+  await act(() => root.render(<App />))
+  await act(async () => { useWorkspace.getState().setTab('usage'); await import('./UsagePage') })
+  await act(() => vi.advanceTimersByTimeAsync(0))
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('.qn-machine-tab')]
+  expect(tabs().length).toBe(pairedComputers.length)
+  expect(host.querySelector('.qn-usage-host')).not.toBeNull()
+  expect(host.textContent).not.toContain('1 台主机')
+  // Past the debounce of the read on entering the page.
+  await act(() => vi.advanceTimersByTime(6_000))
+  loadTargets.mockClear()
+  await act(() => tabs()[0]!.click())
+  await act(() => vi.advanceTimersByTime(80))
+  await act(() => tabs()[1]!.click())
+  await act(() => vi.advanceTimersByTime(80))
+  expect(loadTargets).not.toHaveBeenCalled()
+  await act(() => vi.advanceTimersByTime(200))
+  expect(loadTargets).toHaveBeenCalledExactlyOnceWith('reuse')
+  expect(useApp.getState().activeId).toBe(server.id)
+  expect(useWorkspace.getState().tab).toBe('usage')
+  await act(() => useApp.setState({ connections: pairedComputers.filter(({ id }) => id === server.id) }))
+  expect(tabs()).toEqual([])
+})
+
 it('切换后等连接就绪再刷新会话，复用激活时发起的目标与设置查询', async () => {
   vi.useFakeTimers()
   const loadProjects = vi.fn(async () => {})

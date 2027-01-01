@@ -16,6 +16,7 @@ import { CredentialDialog, DirectoryDialog } from './components/Dialogs'
 import { Toaster } from './components/Toaster'
 import { WorkspaceHome, WorkspaceNav } from './components/WorkspaceHome'
 import { Loading, Note } from './components/ui'
+import { takeHubTab } from './hubComputers'
 import { parsePairingLink } from './link'
 import { useMobileAppearance } from './mobilePreferences'
 import { startNotificationNavigation } from './notificationNavigation'
@@ -127,7 +128,9 @@ export function App() {
   useEffect(() => {
     // 从顶部切换设备时保留当前列表，从连接页进入仍默认显示会话。
     if (useWorkspace.getState().deviceRefresh?.desktopId === activeId) return
-    useWorkspace.setState({ tab: 'sessions' })
+    // Switching computers on the Hub website reloads the page, so the list comes from before the reload.
+    const tab = browserBuild && activeId ? takeHubTab() : null
+    useWorkspace.setState({ tab: tab === 'projects' || tab === 'usage' ? tab : 'sessions' })
   }, [activeId])
 
   const browserLogin = browserBuild && (!paired || needsRepair)

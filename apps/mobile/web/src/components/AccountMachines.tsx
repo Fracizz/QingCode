@@ -407,7 +407,7 @@ function MachineTabs({ items, activeKey }: { items: NamedDevice[]; activeKey: st
   )
 }
 
-/** 会话和项目页顶部、对话列表底部的机器切换栏，只有一台时不显示。 */
+/** 会话、项目和用量页顶部、对话列表底部的机器切换栏，只有一台时不显示。 */
 export function MachineSwitcher({ notice = true }: { notice?: boolean }) {
   const connections = useApp((s) => s.connections)
   const activeId = useApp((s) => s.activeId)

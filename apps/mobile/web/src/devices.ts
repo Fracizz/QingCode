@@ -2,6 +2,7 @@
 import { t } from '@qn/codex-client'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
+import { useHubComputers } from './hubComputers'
 import { connectionName } from './names'
 import { useApp, type AppState } from './store'
 import type { Connection, Target } from './types'
@@ -79,7 +80,8 @@ export function pickRoute(state: RouteState, device: Device): Connection {
 /** With several computers, "this computer" is ambiguous, so local projects show their computer's name. */
 export function useManyDevices(): boolean {
   const connections = useApp((s) => s.connections)
-  return useMemo(() => connections.some((conn) => conn.hubDeviceId) || groupDevices(connections).length > 1, [connections])
+  const several = useHubComputers((s) => s.several !== false)
+  return useMemo(() => several && connections.some((conn) => conn.hubDeviceId) || groupDevices(connections).length > 1, [connections, several])
 }
 
 /** The host a chat runs on, named only when there is more than one computer to confuse it with. */

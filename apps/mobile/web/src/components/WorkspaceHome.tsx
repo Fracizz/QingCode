@@ -1,4 +1,3 @@
-import { HubPortalMenu } from './HubPortalMenu'
 import { useDisplayTargets, useManyDevices } from '../devices'
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
@@ -35,7 +34,7 @@ import {
   type WorkspaceThread,
   toggleProjectCollapse,
 } from '../workspace'
-import { MachineSwitcher } from './AccountMachines'
+import { WorkspaceHeader } from './WorkspaceHeader'
 import { Dialog, Empty, Loading, Note } from './ui'
 import { MarkReadButton } from './MarkReadButton'
 import { NewSessionButton } from './NewSessionButton'
@@ -276,8 +275,6 @@ export function WorkspaceHome() {
   const desktopId = useApp((s) => s.activeId)
   const connected = useApp((s) => s.eventsConnected)
   const repairReason = useApp((s) => s.activeId ? s.needsRepair[s.activeId] : undefined)
-  const beginRepair = useApp((s) => s.beginRepair)
-  const accountNode = useApp((s) => Boolean(s.connections.find((item) => item.id === s.activeId)?.accountNode))
   const targets = useDisplayTargets()
   const cachedTargets = useDisplayTargets('cached')
   const loadTargets = useApp((s) => s.loadTargets)
@@ -410,12 +407,7 @@ export function WorkspaceHome() {
       connection="reuse" onRefresh={pullRefresh}
       scrollKey={JSON.stringify(['workspace', tab, desktopId])}>
       {/* 大标题、电脑延迟与设置入口统一放在「连接」页，会话和项目页顶部只放机器切换条。 */}
-      <MachineSwitcher />
-      <HubPortalMenu />
-      {repairReason && desktopId && (
-        <Note message={accountNode ? t('账户登录失败，设备可能已移出账户') : repairReason === 'fingerprint' ? t('电脑证书已变化，请核对后重新配对。') : t('电脑已撤销此设备的授权。')}
-          tone="error" actionLabel={accountNode ? t('重新登录') : t('重新配对')} onAction={() => beginRepair(desktopId)} />
-      )}
+      <WorkspaceHeader />
       {connected && projectList?.error && !repairReason && (
         <Note message={t('读取项目失败，请检查电脑和网络。')} tone="error" actionLabel={t('重试')} onAction={() => void refresh()} />
       )}

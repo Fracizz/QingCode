@@ -44,11 +44,13 @@ import { defaultAgentFor, useApp, type AppState } from '../store'
 import { cachedQuotaReading, displayedQuota, quotaReadAt } from '../store/quota'
 import { displayTargetState, gatewayAvailable, targetStateLabel, targetStateTone } from '../targetConnection'
 import type { AgentKind, Target } from '../types'
+import { useWorkspace } from '../workspace'
 import { PullToRefresh } from './PullToRefresh'
 import { OpenCodeGoDetails, usePiQuota, quotaFillStyle, quotaReached, QuotaTimeLabel, QuotaTimeTick, ResetCreditsSummary, useAccountUsageFallback } from './RateLimitView'
 import { useCcusageInstallHint } from './ccusageInstall'
 import { DailyChart, UsageCharts, UsageHistorySection } from './UsageHistorySection'
 import { AgentTag, Button, Dialog, Empty, Loading, Note, StatusDot } from './ui'
+import { WorkspaceHeader } from './WorkspaceHeader'
 
 type QuotaAgent = 'codex' | 'claude'
 
@@ -150,22 +152,30 @@ export function UsageHome() {
   const eventsError = useApp((s) => s.eventsError)
   const error = useApp((s) => s.error)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const switchedAt = useWorkspace((s) => s.deviceRefresh?.desktopId === activeId ? s.deviceRefresh!.dueAt : 0)
   const selected = targets.find((target) => target.id === selectedId)
 
   const onList = !selected
   // 切到用量页或从详情返回时自动刷新。
   useEffect(() => {
-    if (onList && eventsConnected) void debounced(`auto:${activeId}`, () => refreshHosts(false))
-  }, [onList, eventsConnected, activeId])
+    if (!onList || !eventsConnected) return
+    const refresh = () => void debounced(`auto:${activeId}`, () => refreshHosts(false))
+    // While computers are being switched quickly, only the last one is read.
+    const wait = switchedAt - Date.now()
+    if (wait <= 0) return refresh()
+    const timer = setTimeout(refresh, wait)
+    return () => clearTimeout(timer)
+  }, [onList, eventsConnected, activeId, switchedAt])
   const refresh = useCallback(() => debounced(`pull:${activeId}`, () => refreshHosts(true)), [activeId])
 
   return (
     <>
       <PullToRefresh className="qn-body qn-scroll qn-workspace qn-workspace-home" label={pageName('usage')}
         disabled={!activeId || !!selected} onRefresh={refresh} scrollKey={JSON.stringify(['workspace', 'usage', activeId])}>
+        <WorkspaceHeader />
         {targets.length === 0 ? (eventsError || error ? <Empty>{t('没有可用的目标。')}</Empty> : <Loading text={t('正在读取目标…')} />) : (
           <>
-            <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>
+            {targets.length > 1 && <div className="qn-list-label"><span>{t('{count} 台主机', { count: targets.length })}</span></div>}
             <div className="qn-usage-hosts">
               {targets.map((target) => <UsageHostCard key={target.id} target={target} onOpen={() => setSelectedId(target.id)} />)}
             </div>
