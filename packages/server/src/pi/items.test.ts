@@ -96,6 +96,20 @@ it('重开历史保留通用工具输出、真实补丁、退出码及显式可�
   ])
 })
 
+it('历史里的扩展工具图片随结果下发，读取图片文件只留路径', () => {
+  const image = { type: 'image', data: 'AA==', mimeType: 'image/png' }
+  const call = (id: string, name: string, args: object) => ({ type: 'toolCall', id, name, arguments: args })
+  const { items } = messagesToThread({ id: 's1', cwd: '/work' }, [
+    { role: 'user', content: '检查' },
+    { role: 'assistant', content: [call('r', 'read', { path: 'a.png' }), call('s', 'screenshot', {})] },
+    { role: 'toolResult', toolCallId: 'r', content: [image] },
+    { role: 'toolResult', toolCallId: 's', content: [image] },
+  ])
+  expect(items.slice(1).map((item) => item.contentItems)).toEqual([
+    [{ type: 'text', text: '' }], [{ type: 'text', text: '' }, { type: 'inputImage', imageUrl: 'data:image/png;base64,AA==' }],
+  ])
+})
+
 describe('真实 pi 录制事件回放 → v2 通知', () => {
   it('fixture 是真实录制的会话事件且不含凭据字段', () => {
     const events = realEvents()

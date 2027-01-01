@@ -1,7 +1,7 @@
 import type { ImageSupport } from '../../../../desktop/src/renderer/src/features/composer/images'
 import { ChevronDown, ChevronRight, CircleX, Layers, Lightbulb, ListChecks, Minimize2, Terminal, Workflow } from 'lucide-react'
 import { outputSpeedLabel } from '@qn/codex-client'
-import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, t, toolTargetLabel, translateMessage } from '@qn/codex-client'
+import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, localReplyDay, parseHookNotice, subscribeToReplyDay, workSummaryLabel, type ItemView, type MessageRevisionNote, omittedImagesLabel, t, toolStepName, toolTargetLabel, translateMessage } from '@qn/codex-client'
 import { useContext, useRef, useSyncExternalStore } from 'react'
 import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { ReplyTranslation } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
@@ -10,6 +10,8 @@ import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { FileActionsContext, Markdown } from './MessageMarkdown'
 import { CommandItem, FileChangeItem, LazyDetails, ToolPages, ToolStatusIcon } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
+import { ToolImages } from './ToolImages'
+import { ToolKindIcon } from '../../../../desktop/src/renderer/src/components/ToolKindIcon'
 import { TerminalIcon } from './TerminalIcon'
 import { UserMessage, type ContinueAction, type Resend } from './UserMessage'
 import { LoadingIcon, ThinkingIndicator } from './ui'
@@ -39,19 +41,23 @@ export function ToolGroup({ items, onQuote, trail = false }: {
   // 与电脑版一致：含命令的分组用终端图标，运行中由图标动效表示；失败时随整行标红。
   const hasCommands = items.some((item) => item.kind === 'command')
   return (
-    <LazyDetails className={`qn-tool-group${trail ? ' qn-tool-trail' : ''}${failed ? ' qn-tool-failed' : ''}`} summary={
-      <summary className="qn-tool-row">
-        {hasCommands ? <TerminalIcon running={running} />
-          : running ? <LoadingIcon className="text-qn-accent" />
-          : failed ? <CircleX size={14} className="shrink-0 text-qn-danger" aria-hidden />
-            : <ListChecks size={14} className="shrink-0 text-qn-muted" aria-hidden />}
-        <span className="min-w-0 flex-1 truncate">{toolSummary(items)}</span>
-        <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
-      </summary>
-    }>
-      <ToolPages items={items} className="qn-tool-group-body qn-scroll mt-1 space-y-1"
-        renderItem={(item) => <MessageItem key={item.id} item={item} onQuote={onQuote} />} />
-    </LazyDetails>
+    <>
+      <LazyDetails className={`peer qn-tool-group${trail ? ' qn-tool-trail' : ''}${failed ? ' qn-tool-failed' : ''}`} summary={
+        <summary className="qn-tool-row">
+          {hasCommands ? <TerminalIcon running={running} />
+            : running ? <LoadingIcon className="text-qn-accent" />
+            : failed ? <CircleX size={14} className="shrink-0 text-qn-danger" aria-hidden />
+              : <ListChecks size={14} className="shrink-0 text-qn-muted" aria-hidden />}
+          <span className="min-w-0 flex-1 truncate">{toolSummary(items)}</span>
+          <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
+        </summary>
+      }>
+        <ToolPages items={items} className="qn-tool-group-body qn-scroll mt-1 space-y-1"
+          renderItem={(item) => <MessageItem key={item.id} item={item} onQuote={onQuote} />} />
+      </LazyDetails>
+      {/* 展开后每张图片跟在各自的步骤下面，这里不再重复。 */}
+      <div className="peer-open:hidden"><ToolImages items={items} /></div>
+    </>
   )
 }
 
@@ -252,22 +258,33 @@ export function MessageItem({
       }
       if (item.toolDetails) {
         const status = toolStatus(item)
+        const { args, result, images, omittedImages } = item.toolDetails
         return (
-          <LazyDetails className="qn-tool" summary={
-            <summary className="qn-tool-row">
-              <ListChecks size={14} className="shrink-0" aria-hidden />
-              <span className="min-w-0 flex-1 truncate"><ToolName {...item.toolDetails} /></span>
-              <ToolStatusIcon status={status} />
-              <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
-            </summary>
-          }>
-            <div className="qn-tool-body">
-              <pre className="qn-pre qn-scroll qn-limit-body whitespace-pre-wrap break-words">
-                {item.toolDetails.result || (status === 'running' ? t('等待输出…') : t('无输出'))}
-              </pre>
-              {item.toolDetails.result && <MessageActions text={item.toolDetails.result} onQuote={onQuote} />}
-            </div>
-          </LazyDetails>
+          <>
+            <LazyDetails className="qn-tool" summary={
+              <summary className="qn-tool-row">
+                <ToolKindIcon item={item} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate"><ToolName name={toolStepName(item)} target={item.toolDetails.target} /></span>
+                <ToolStatusIcon status={status} />
+                <ChevronRight size={14} className="qn-tool-chevron shrink-0 text-qn-dim" aria-hidden />
+              </summary>
+            }>
+              <div className="qn-tool-body">
+                {args && <dl className="mb-1.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-xs">
+                  {args.map(([name, value]) => <div key={name} className="contents">
+                    <dt className="text-qn-muted">{name}</dt>
+                    <dd className="qn-mono wrap-anywhere">{value}</dd>
+                  </div>)}
+                </dl>}
+                {(result || !(images || omittedImages)) && <pre className="qn-pre qn-scroll qn-limit-body whitespace-pre-wrap break-words">
+                  {result || (status === 'running' ? t('等待输出…') : t('无输出'))}
+                </pre>}
+                {!!omittedImages && <div className="text-xs text-qn-muted">{omittedImagesLabel(omittedImages)}</div>}
+                {result && <MessageActions text={result} onQuote={onQuote} />}
+              </div>
+            </LazyDetails>
+            <ToolImages items={[item]} />
+          </>
         )
       }
       // 其他系统提示：长文本只显示一行摘要，点开看全文（参考 Orca 手机版 notice disclosure）。

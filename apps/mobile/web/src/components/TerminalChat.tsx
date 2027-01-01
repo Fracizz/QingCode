@@ -21,7 +21,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, us
 import { isAgentKind } from '../agents'
 import { readChatFont } from '../chatFont'
 import { terminalReplyProgress } from '../chatGroups'
-import { serverRpc } from '../client'
+import { getGateway, serverRpc } from '../client'
 import { imageDataUrl } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -32,6 +32,7 @@ import { ChatReadingArea } from './ChatReadingArea'
 import { ChatSurface } from './ChatSurface'
 import { ContextUsage } from './ContextUsage'
 import { ModelPicker } from './ModelSheet'
+import { sandboxImageLoader } from '../sandboxImages'
 import { useApp } from '../store'
 import { takeTerminalAutoSend, type TerminalChatDraft } from '../terminalChatDraft'
 import { TerminalLaunchSending } from '../terminalLaunch'
@@ -40,7 +41,7 @@ import { toast } from '../toast'
 import type { Project } from '../types'
 import { hasWorkspaceTitle } from '../workspace'
 import { TranscriptRows } from './ChatTranscript'
-import { canPreviewMessageImage } from './MessageMarkdown'
+import { canPreviewMessageImage, SandboxImageLoaderContext } from './MessageMarkdown'
 import { BackgroundTasksSheet } from './BackgroundTasks'
 import { TerminalTasksDock } from './StatusDock'
 import { ApprovalDock } from './PendingApprovals'
@@ -253,6 +254,8 @@ export function TerminalChat({
     const src = imageDataUrl(file.content, path)
     return canPreviewMessageImage(src) ? src : null
   }, [desktopId, targetId])
+  const connection = useApp((s) => s.activeId === desktopId ? s.connections.find((entry) => entry.id === desktopId) : undefined)
+  const loadImage = useMemo(() => connection ? sandboxImageLoader(getGateway(), connection, targetId) : null, [connection, targetId])
   const queueEdit = useTerminalQueueEdit(state, controller, queueDisabled)
   const revisionScope = JSON.stringify(['terminal', desktopId, id, targetId, termId, sessionId])
   const history = useTerminalHistory({
@@ -504,28 +507,30 @@ export function TerminalChat({
         empty={empty && !background}
         status={<TerminalTasksDock key={`dock:${sessionId}`} scrollRef={scrollRef} count={background?.tasks.length ?? 0}
           open={tasksOpen} onOpen={() => setTasksOpen(true)} />}>
-        <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
-          lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
-            addAnnotation(text, '')
-            input.current?.focus()
-          }} messageOptions={(item) => {
-            const actions = history.message(item)
-            return {
-              onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,
-              onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
-              submission: item.id === submittingId ? {} : undefined,
-              onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,
-            }
-          }}>
-          {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
-          {ready && lastVisible === timeline.length && (question?.record ?? (!decision && <TerminalLive mobile state={state}
-            onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
-            onTerminal={onTerminal} />))}
-          {delivery && ready && lastVisible === timeline.length && <TurnSummary view={delivery} actions={fileActions} />}
-          {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
-            <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
-          )}
-        </TranscriptRows>
+        <SandboxImageLoaderContext.Provider value={loadImage}>
+          <TranscriptRows chatKey={sessionId} fileActions={fileActions} timeline={timeline} firstVisible={firstVisible}
+            lastVisible={lastVisible} enterFrom={enterFrom} agentName={name} onQuote={quote} onReply={(text) => {
+              addAnnotation(text, '')
+              input.current?.focus()
+            }} messageOptions={(item) => {
+              const actions = history.message(item)
+              return {
+                onResend: actions.onEdit, imageSupport: actions.imageSupport, resendNote: actions.editNote, revisionScope: actions.revisionScope,
+                onOpenRewindMenu: actions.onEdit && history.rewind, continueAction: actions.continueAction, retryAction: actions.retryAction,
+                submission: item.id === submittingId ? {} : undefined,
+                onFork: onContinueInNewChat && forkPoints.has(item.id) ? () => onContinueInNewChat(forkPoints.get(item.id)) : undefined,
+              }
+            }}>
+            {visible && ready && !onStartupSettled && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
+            {ready && lastVisible === timeline.length && (question?.record ?? (!decision && <TerminalLive mobile state={state}
+              onCloseSide={canInput ? () => void controller.current?.closeSideQuestion?.() : undefined}
+              onTerminal={onTerminal} />))}
+            {delivery && ready && lastVisible === timeline.length && <TurnSummary view={delivery} actions={fileActions} />}
+            {(actionError || state?.error || info.status?.state === 'error' && terminalMessage) && (
+              <Note message={actionError || state?.error || terminalMessage || ''} tone="error" actionLabel={t('转到终端')} onAction={onTerminal} />
+            )}
+          </TranscriptRows>
+        </SandboxImageLoaderContext.Provider>
       </ChatReadingArea>}
       status={<>
         {progress && <RunStrip text={progress} />}

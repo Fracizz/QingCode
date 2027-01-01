@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import path from 'node:path'
-import { imageDataUrl, isHtmlPath, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
+import { imageDataUrl, isHtmlPath, isRasterImagePath, normalizePath, pathStyle, sandboxImagePath, sandboxRelativePath, SANDBOX_DOWNLOAD_ID, SANDBOX_IMAGE_ROOT } from '@qn/codex-client'
 import type { MobileFileMethod } from '@qn/protocol'
 import { RouterError } from '../router'
 import { mobileThumbnail } from './imageThumbnail'
@@ -17,15 +17,18 @@ export async function mobileSandboxImage(
   invoke: (method: string, params: unknown) => Promise<unknown>,
   raw: unknown,
 ): Promise<string | { thumbnail: string | null }> {
-  if (!isRecord(raw) || typeof raw.targetId !== 'string' || !raw.targetId || typeof raw.url !== 'string') {
+  const file = isRecord(raw) && typeof raw.path === 'string' ? raw.path : undefined
+  if (!isRecord(raw) || typeof raw.targetId !== 'string' || !raw.targetId || (file === undefined && typeof raw.url !== 'string')) {
     throw new RouterError('invalid_params', '图片预览缺少目标或地址')
   }
-  const path = sandboxImagePath(raw.url)
+  const path = file ?? sandboxImagePath(String(raw.url))
   if (!path) throw new RouterError('forbidden', '仅支持沙箱目录中的图片预览')
-  const result = await invoke('server.req', {
+  if (!isRasterImagePath(path)) throw new RouterError('forbidden', '仅支持预览图片文件')
+  // Agent 查看过的图片按路径读取，范围与手机打开文件相同：已添加的项目、沙箱目录和系统临时目录。
+  const result = file === undefined ? await invoke('server.req', {
     targetId: raw.targetId, method: 'fs.project.preview',
     params: { root: SANDBOX_IMAGE_ROOT, path, encoding: 'base64', length: MOBILE_IMAGE_BYTES },
-  })
+  }) : await mobileProjectPreview(invoke, { targetId: raw.targetId, params: { path, encoding: 'base64', length: MOBILE_IMAGE_BYTES } })
   if (isRecord(result) && result.truncated === true) throw new RouterError('too_large', '图片超过手机预览上限')
   if (!isRecord(result) || result.encoding !== 'base64' || result.truncated !== false ||
       typeof result.content !== 'string' || !result.content) {

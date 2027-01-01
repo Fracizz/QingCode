@@ -1,7 +1,7 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { ChartNoAxesGantt, CircleX, FileText, Layers, Lightbulb, ListChecks, Minimize2, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
-import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, isCompactionItem, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
+import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, isCompactionItem, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolStepName, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import type { SkillRef } from '../lib/attachments'
 import { formatStoppedDuration, isEmptyReasoning, isGroupRunning, summarizeTools, type FlowEntry } from '../lib/turnGroups'
@@ -16,8 +16,10 @@ import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
 import { ReplyTranslation } from './ReplyTranslation'
 import { ReplyMarkdown } from './MessageMarkdown'
-import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolRow } from './MessageToolDetails'
+import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolResult, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
+import { ToolImages } from './ToolImages'
+import { ToolKindIcon } from './ToolKindIcon'
 import type { ImageSupport } from '../features/composer/images'
 import { UserMessage, type ContinueAction, type EditMessage } from './UserMessage'
 import { useMessageFileContext } from './useMessageFileContext'
@@ -226,12 +228,13 @@ function MessageContent({ item, attachmentContext, availableSkills, onReply, onF
         const status = item.status ?? ''
         const label = isRunning(status) ? t('进行中') : statusTone(status) === 'danger' ? t('失败') : t('已完成')
         return (
-          <ToolRow icon={<ListChecks size={14} aria-hidden />} summary={<ToolName {...item.toolDetails} />}
-            trailing={<><Badge tone={statusTone(status)}>{label}</Badge><StepDuration item={item} /></>}>
-            <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-text">
-              {item.toolDetails.result || (isRunning(status) ? t('等待输出…') : t('无输出'))}
-            </pre>
-          </ToolRow>
+          <div>
+            <ToolRow icon={<ToolKindIcon item={item} />} summary={<ToolName name={toolStepName(item)} target={item.toolDetails.target} />}
+              trailing={<><Badge tone={statusTone(status)}>{label}</Badge><StepDuration item={item} /></>}>
+              <ToolResult item={item} running={isRunning(status)} />
+            </ToolRow>
+            <ToolImages items={[item]} />
+          </div>
         )
       }
       return (
@@ -253,16 +256,20 @@ export const ToolGroup = memo(function ToolGroup({ items }: { items: ItemView[] 
   // 实时思考和用时由下方的进度行显示，组头只反映工具步骤，免得图标和用时随思考来回切换。
   const running = isGroupRunning(items.filter((item) => item.kind !== 'reasoning'))
   return (
-    <ActivityDetails summary={
-      <>
-        {commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
-          : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
-        <span className="min-w-0 truncate">{summarizeTools(items)}</span>
-      </>
-    }>
-      <ToolPages items={items} className="mt-1 space-y-0.5 border-l border-qn-border pl-3"
-        renderItem={(item) => <MessageItem key={item.id} item={item} />} />
-    </ActivityDetails>
+    <div>
+      <ActivityDetails className="peer" summary={
+        <>
+          {commands.length ? <TerminalIcon running={isGroupRunning(commands)} />
+            : running ? <LoadingIcon size={14} /> : <ListChecks size={14} />}
+          <span className="min-w-0 truncate">{summarizeTools(items)}</span>
+        </>
+      }>
+        <ToolPages items={items} className="mt-1 space-y-0.5 border-l border-qn-border pl-3"
+          renderItem={(item) => <MessageItem key={item.id} item={item} />} />
+      </ActivityDetails>
+      {/* 展开后每张图片跟在各自的步骤下面，这里不再重复。 */}
+      <div className="peer-open:hidden"><ToolImages items={items} /></div>
+    </div>
   )
 })
 

@@ -1376,6 +1376,7 @@ export default {
   '本机流量': 'Device traffic',
   '图片预览': 'Image preview',
   '点按查看原图': 'Tap to view original',
+  '{label}（图片加载失败）': '{label} (image unavailable)',
   '缩略图请求': 'Thumbnails',
   '补读对话': 'History recovery',
   '打开对话': 'Open conversation',

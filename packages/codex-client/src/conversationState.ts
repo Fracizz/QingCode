@@ -131,7 +131,13 @@ export type ItemView =
     /** Context size around a compaction. Only contextCompaction items have it. */
     compaction?: { before?: number; after?: number }
     /** target 是操作的对象，例如读取的文件或搜索的内容。 */
-    toolDetails?: { name: string; result: string; target?: string } } & StepTiming
+    toolDetails?: { name: string; result: string; target?: string
+      /** 其余的简短参数，展开步骤时逐行列出。 */
+      args?: [name: string, value: string][]
+      /** 工具结果里内嵌的图片（data 地址）。 */
+      images?: string[]
+      /** 因体积或数量上限没有传来的图片数。 */
+      omittedImages?: number } } & StepTiming
   /** 本机提示的 anchor 为对应用户消息 ID；带 tone 的通知来自 Agent。 */
   | { kind: 'notice'; id: string; text: string; recap?: true; anchor?: string; tone?: 'info' | 'warning' | 'error'; images?: string[]; persistent?: true }
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { replyQuote } from '@qn/codex-client'
+import { replyQuote, type ItemView } from '@qn/codex-client'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import ReactMarkdown from 'react-markdown'
@@ -1047,6 +1047,37 @@ it('shows a context compaction with its token counts and distinguishes progress 
     expect(await row('上下文已压缩', 'completed')).toEqual(['上下文已压缩(382K → 33.7K token)', true])
     expect(await row('正在压缩对话…', 'inProgress')).toEqual(['正在压缩对话…', false])
     expect(await row('对话压缩失败', 'failed')).toEqual(['对话压缩失败', false])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('查看过的图片进入视口才取缩略图，工具返回的图片直接显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const load = vi.fn(async (path: string) => {
+    if (path.endsWith('gone.png')) throw new Error('forbidden')
+    return 'data:image/jpeg;base64,AA=='
+  })
+  const read = (id: string, target: string) => ({ kind: 'other', id, type: 'dynamicToolCall', summary: 'read', status: 'completed',
+    toolDetails: { name: 'read', result: '', target } }) as const
+  const shot: ItemView = { kind: 'other', id: 's', type: 'mcpToolCall', summary: 'shot', status: 'completed',
+    toolDetails: { name: 'browser · shot', result: '', images: ['data:image/png;base64,BB=='] } }
+  const show = (loader: typeof load | null) => act(() => root.render(<SandboxImageLoaderContext.Provider value={loader}>
+    <ToolGroup items={[read('a', '/repo/a.png'), read('b', '/home/gone.png'), shot]} onQuote={vi.fn()} />
+  </SandboxImageLoaderContext.Provider>))
+  const images = () => [...host.querySelectorAll('[data-tool-images] img')].map((image) => image.getAttribute('src'))
+  try {
+    await show(load)
+    expect(load.mock.calls).toEqual([['/repo/a.png', true], ['/home/gone.png', true]])
+    expect(images()).toEqual(['data:image/jpeg;base64,AA==', 'data:image/png;base64,BB=='])
+    expect(host.querySelector('[role="img"][aria-label="gone.png（图片加载失败）"]')).not.toBeNull()
+    // 没有可用连接时只留工具自带的图片。
+    await show(null)
+    expect(images()).toEqual(['data:image/png;base64,BB=='])
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

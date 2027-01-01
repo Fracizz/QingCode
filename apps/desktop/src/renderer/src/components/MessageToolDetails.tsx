@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, FileDiff } from 'lucide-react'
-import { countDiffLines, formatStepDuration, itemDurationMs, t, type ItemView, type TimedItem } from '@qn/codex-client'
+import { countDiffLines, formatStepDuration, itemDurationMs, omittedImagesLabel, t, type ItemView, type TimedItem } from '@qn/codex-client'
 import { toolPage, updateDetailsOpen } from '@qn/codex-client/browser/message-tools'
 import { FileChangeActions } from '../features/files'
 import { LineStats } from '../features/git/LineStats'
@@ -21,8 +21,9 @@ export const statusTone = (status: string): 'muted' | 'accent' | 'danger' | 'ok'
 
 export const isRunning = (status: string) => /progress|running|started/i.test(status)
 
-export function ActivityDetails({ summary, summaryClassName, inline, children }: {
+export function ActivityDetails({ summary, summaryClassName, inline, className, children }: {
   summary: ReactNode
+  className?: string
   summaryClassName?: string
   inline?: boolean
   children: ReactNode
@@ -33,7 +34,7 @@ export function ActivityDetails({ summary, summaryClassName, inline, children }:
   const Chevron = inline ? ChevronDown : ChevronRight
   return (
     <details
-      className="qn-details text-ui"
+      className={cn('qn-details text-ui', className)}
       onToggle={(event) => updateDetailsOpen(event, (open) => {
         setExpanded(open)
         if (open) setMounted(true)
@@ -112,6 +113,25 @@ export function ToolRow({
     <ActivityDetails summary={content} summaryClassName="rounded-lg">
       <div className="mt-1.5 pl-8">{children}</div>
     </ActivityDetails>
+  )
+}
+
+/** 展开的工具步骤：其余参数、文字结果，以及没能传来的图片数量。图片本身排在步骤下方。 */
+export function ToolResult({ item, running }: { item: Extract<ItemView, { kind: 'other' }>; running: boolean }) {
+  const { args, result, images, omittedImages } = item.toolDetails!
+  return (
+    <div className="space-y-1.5">
+      {args && <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-ui-sm">
+        {args.map(([name, value]) => <div key={name} className="contents">
+          <dt className="text-qn-muted">{name}</dt>
+          <dd className="wrap-anywhere font-mono text-qn-text/90">{value}</dd>
+        </div>)}
+      </dl>}
+      {(result || !(images || omittedImages)) && <pre className="qn-scroll max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-qn-code px-3 py-2 font-mono text-ui-sm text-qn-text">
+        {result || (running ? t('等待输出…') : t('无输出'))}
+      </pre>}
+      {!!omittedImages && <div className="text-ui-sm text-qn-muted">{omittedImagesLabel(omittedImages)}</div>}
+    </div>
   )
 }
 

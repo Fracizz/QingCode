@@ -1,6 +1,6 @@
 import { isTerminalModelId } from '../../protocol/src/terminalChat'
 import { t } from '../../protocol/src/i18n'
-import { toolTarget } from '../../protocol/src/toolTarget'
+import { toolArguments, toolTarget } from '../../protocol/src/toolTarget'
 import { parseQuestionTranslation } from '../../protocol/src/translation'
 import type { UserInput } from './codex-types'
 import { isCompactionItem, reportedCompaction } from './compaction'
@@ -13,6 +13,7 @@ import { wholeFileDiff } from './fileDiff'
 import { planExitText } from './planMode'
 import { withStepTiming } from './stepTiming'
 import { describeSubagentItem } from './subagents'
+import { base64ImageUrl, resultImages } from './toolImages'
 import { splitUserText, visibleUserMessageText } from './userText'
 
 type FileChangeItem = Extract<ItemView, { kind: 'fileChange' }>
@@ -315,15 +316,22 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
       if (type === 'dynamicToolCall' || type === 'mcpToolCall') {
         const server = scalarText(item.server)
         const tool = scalarText(item.tool)
+        const content = arrayOf(item.contentItems ?? asRecord(item.result)?.content)
         const result = scalarText(asRecord(item.error)?.message) ||
-          arrayOf(item.contentItems ?? asRecord(item.result)?.content)
+          content
             .map((value) => scalarText(asRecord(value)?.text)).filter(Boolean).join('\n')
         const target = toolTarget(item.arguments)
+        const args = toolArguments(item.arguments)
         return {
           kind: 'other', id, type, summary: tool, status: item.success === false ? 'failed' : status,
           toolDetails: { name: server && tool ? `${server} · ${tool}` : tool || type, result: result.slice(0, 20_000) +
-            (result.length > 20_000 ? '\n…' : ''), ...(target ? { target } : {}) },
+            (result.length > 20_000 ? '\n…' : ''), ...(target ? { target } : {}), ...(args.length ? { args } : {}), ...resultImages(content) },
         }
+      }
+      const builtin = codexBuiltinDetails(type, item)
+      if (builtin) {
+        return { kind: 'other', id, type, summary: builtin.target ?? '', toolDetails: builtin,
+          status: type !== 'imageGeneration' ? status : item.failure ? 'failed' : streaming ? 'inProgress' : 'completed' }
       }
       const summary =
         scalarText(item.text) ||
@@ -335,6 +343,28 @@ function viewFromRaw(raw: unknown, index: number, streaming: boolean, timestamp?
         safeStringify(item)
       return { kind: 'other', id, type, summary }
     }
+  }
+}
+
+/** Codex 内置的网页搜索、看图和生成图片没有通用的工具字段，各自取操作对象和结果。 */
+function codexBuiltinDetails(type: string, item: Record<string, unknown>): Extract<ItemView, { kind: 'other' }>['toolDetails'] {
+  if (type === 'webSearch') {
+    const action = asRecord(item.action)
+    const queries = arrayOf(action?.queries).map(scalarText).filter(Boolean)
+    const target = scalarText(action?.url) || scalarText(item.query) || scalarText(action?.query) || queries[0]
+    const pattern = scalarText(action?.pattern)
+    return { name: type, result: queries.length > 1 ? queries.join('\n') : '', ...(target ? { target } : {}),
+      ...(pattern ? { args: [['pattern', pattern]] } : {}) }
+  }
+  if (type === 'imageView') {
+    const path = scalarText(item.path)
+    return { name: type, result: '', ...(path ? { target: path } : {}) }
+  }
+  if (type === 'imageGeneration') {
+    const saved = scalarText(item.savedPath)
+    const image = base64ImageUrl(scalarText(item.result))
+    return { name: type, result: scalarText(asRecord(item.failure)?.message) || scalarText(item.revisedPrompt),
+      ...(saved ? { target: saved } : {}), ...(image ? { images: [image] } : {}) }
   }
 }
 

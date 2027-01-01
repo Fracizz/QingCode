@@ -1,4 +1,5 @@
 import type { Gateway } from './client'
+import { SANDBOX_SCHEME } from '@qn/codex-client'
 import type { Connection } from './types'
 
 // 只在本次应用进程内复用，避免把用户的会话图片写进浏览器持久存储。
@@ -27,6 +28,7 @@ export function clearSandboxImages(): void {
   chars = 0
 }
 
+/** url 是沙箱地址，或 Agent 查看过的图片在目标机上的绝对路径。 */
 export function sandboxImageLoader(gateway: Pick<Gateway, 'rpc'>, conn: Connection, targetId: string) {
   return (url: string, thumbnail = false): Promise<string | null> => {
     const original = JSON.stringify([conn.id, conn.fp, targetId, url])
@@ -43,7 +45,7 @@ export function sandboxImageLoader(gateway: Pick<Gateway, 'rpc'>, conn: Connecti
       if (loading) return loading
     }
     const request = gateway.rpc<string | { thumbnail: string | null }>(conn, 'mobile.image.preview', {
-      targetId, url, ...(thumbnail ? { thumbnail: true } : {}),
+      targetId, ...(SANDBOX_SCHEME.test(url) ? { url } : { path: url }), ...(thumbnail ? { thumbnail: true } : {}),
     }).then((result) => {
       // 旧网关忽略 thumbnail，直接返回原图，点开时不必再取一次。
       const src = typeof result === 'string' ? result : result?.thumbnail

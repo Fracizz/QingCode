@@ -13,7 +13,10 @@ import { subscribeOpen } from '../features/workspace/openers'
 import { ChatTranscript } from './ChatTranscript'
 import { MessageItem, ToolGroup, TurnProgress, TurnStopped, WorkGroup } from './MessageItem'
 import { TurnStartContext } from './TurnElapsed'
+import { clearToolImageCache } from './ToolImages'
 import { useChatHistory } from './useChatHistory'
+import { MessageFileContext } from './useMessageFileContext'
+import { serverCall } from '../features/workspace/serverCall'
 
 const renderCodeBlock = vi.hoisted(() => vi.fn())
 
@@ -21,6 +24,7 @@ vi.mock('../features/files', () => ({
   createMarkdownLink: () => ({ children, href }: { children: ReactNode; href?: string }) => <a href={href}>{children}</a>,
   FileChangeActions: () => null, PathText: () => null, qnUrlTransform: (url: string) => url,
 }))
+vi.mock('../features/workspace/serverCall', () => ({ serverCall: vi.fn(), onServerEvt: vi.fn(() => () => {}) }))
 vi.mock('../lib/cn', () => ({ cn: (...classes: unknown[]) => classes.filter(Boolean).join(' ') }))
 vi.mock('../store/codex', () => ({ useCodex: () => null }))
 vi.mock('./CodeBlock', () => ({
@@ -1209,6 +1213,41 @@ it('shows a context compaction with its token counts and distinguishes progress 
     expect(await row('上下文已压缩', 'completed')).toEqual(['上下文已压缩(382K → 33.7K token)', true])
     expect(await row('正在压缩对话…', 'inProgress')).toEqual(['正在压缩对话…', false])
     expect(await row('对话压缩失败', 'failed')).toEqual(['对话压缩失败', false])
+  } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('工具组收起时列出查看过的图片，单个步骤的图片排在行下方，读取失败保留文件名', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  clearToolImageCache()
+  vi.mocked(serverCall).mockReset().mockImplementation(async (_target, _method, params) => {
+    if ((params as { path: string }).path.endsWith('gone.png')) throw new Error('not found')
+    return { encoding: 'base64', content: 'AA==', truncated: false } as never
+  })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const read = (id: string, target: string) => ({ kind: 'other', id, type: 'dynamicToolCall', summary: 'Read', status: 'completed',
+    toolDetails: { name: 'Read', result: '', target } }) as const
+  const shot: ItemView = { kind: 'other', id: 's', type: 'mcpToolCall', summary: 'shot', status: 'completed',
+    toolDetails: { name: 'browser · shot', result: '', args: [['fullPage', 'true']], images: ['data:image/png;base64,BB=='], omittedImages: 2 } }
+  const show = (node: ReactNode) => act(() => root.render(
+    <MessageFileContext.Provider value={{ targetId: 'local', cwd: '/repo' }}>{node}</MessageFileContext.Provider>))
+  try {
+    await show(<ToolGroup items={[read('a', '/repo/a.png'), read('a2', '/repo/a.png'), read('b', 'src/a.ts'), read('c', '/tmp/gone.png'), shot]} />)
+    const strip = host.querySelector('[data-tool-images]')!
+    expect([...strip.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual(['data:image/png;base64,AA==', 'data:image/png;base64,BB=='])
+    expect(strip.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('gone.png（图片加载失败）')
+    expect(serverCall).toHaveBeenCalledWith('local', 'fs.read', { path: '/repo/a.png', encoding: 'base64' })
+    expect(serverCall).toHaveBeenCalledTimes(2)
+
+    await show(<MessageItem item={shot} />)
+    expect(host.querySelectorAll('[data-tool-images] img')).toHaveLength(1)
+    await toggle(host.querySelector('summary')!)
+    expect(host.querySelector('dl')?.textContent).toBe('fullPagetrue')
+    expect(host.textContent).toContain('2 张图片超过大小或数量上限，未显示')
+    expect(host.querySelector('pre')).toBeNull()
   } finally {
     await act(() => root.unmount())
     vi.unstubAllGlobals()

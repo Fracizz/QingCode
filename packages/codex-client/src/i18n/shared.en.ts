@@ -1111,4 +1111,9 @@ export default {
   '委派了 {count} 个子代理': 'Delegated to {count} subagents',
   '1 个其他步骤': '1 other step',
   '{count} 个其他步骤': '{count} other steps',
+  '1 张图片超过大小或数量上限，未显示': '1 image exceeded the size or count limit and is not shown',
+  '{count} 张图片超过大小或数量上限，未显示': '{count} images exceeded the size or count limit and are not shown',
+  '搜索网页': 'Web search',
+  '另有 1 张图片': '1 more image',
+  '另有 {count} 张图片': '{count} more images',
 } satisfies Record<string, string>

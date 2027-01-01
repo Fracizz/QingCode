@@ -402,6 +402,7 @@ export default {
   '手机只能预览已添加项目中的文件': 'Mobile can only preview files in saved projects',
   '文件预览缺少目标或路径': 'File preview requires a target and path',
   '图片预览缺少目标或地址': 'Image preview requires a target and URL',
+  '仅支持预览图片文件': 'Only image files can be previewed',
   '仅支持沙箱目录中的图片预览': 'Only images in the sandbox directory can be previewed',
   '仅支持预览目标机临时目录中的图片': 'Only images in the target machine’s temporary folders can be previewed',
   '仅支持预览目标机临时目录中的 HTML 文件': 'Only HTML files in the target machine’s temporary folders can be previewed',

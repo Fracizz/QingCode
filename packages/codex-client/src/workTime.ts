@@ -26,6 +26,10 @@ function stepKind(item: ItemView): StepKind | undefined {
   return DELEGATE_TOOLS.has(item.summary) ? 'subagent' : 'tool'
 }
 
+/** 压缩、联网搜索、看图等条目不一定有计时，缺了也不影响判断。 */
+const mayLackTiming = (item: TimedItem): boolean =>
+  item.kind === 'other' && (!item.toolDetails || (item.type !== 'dynamicToolCall' && item.type !== 'mcpToolCall'))
+
 /** 重叠的区间只算一次。 */
 function coveredMs(spans: readonly Span[]): number {
   let total = 0
@@ -54,8 +58,7 @@ export function workTime(items: readonly ItemView[], totalMs: number | null, tur
     if (!kind || !isTimedItem(item)) continue
     const duration = itemDurationMs(item)
     if (duration === undefined) {
-      // 压缩、联网搜索等条目不一定有计时，缺了也不影响判断。
-      if (item.kind === 'other' && !item.toolDetails) continue
+      if (mayLackTiming(item)) continue
       return undefined
     }
     timed = true
@@ -96,7 +99,7 @@ export function workTimeline(items: readonly ItemView[], turn?: { startMs: numbe
     if (!kind || !isTimedItem(item)) continue
     const duration = itemDurationMs(item)
     if (duration === undefined) {
-      if (item.kind === 'other' && !item.toolDetails) continue
+      if (mayLackTiming(item)) continue
       return undefined
     }
     const end = item.completedAtMs ?? (item.startedAtMs === undefined ? undefined : item.startedAtMs + duration)

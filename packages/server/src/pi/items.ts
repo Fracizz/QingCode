@@ -27,6 +27,7 @@ import {
   type V2Notification,
 } from '../agentV2'
 import { unifiedDiff } from '../agentToolDiff'
+import { toolContentItems, withoutResultImages } from '../toolImages'
 import { piErrorText, piNoticeText } from './extensionUi'
 
 export type JsonRecord = Json
@@ -275,7 +276,7 @@ export function piToolResult(existing: V2Item, result: unknown, isError: boolean
       item.changes = [{ ...asRecord(item.changes[0]), diff: patch, authoritativeDiff: true }]
     }
   } else if (item.type === 'dynamicToolCall' || item.type === 'mcpToolCall') {
-    item.contentItems = [{ type: 'text', text: output }]
+    item.contentItems = toolContentItems(item, output, data?.content)
     item.success = !isError
   }
   return item
@@ -416,7 +417,7 @@ export function finishTurnNotifications(
   out.push(
     notification('turn/completed', {
       threadId: ctx.threadId,
-      turn: buildTurn(ctx.turnId, items, status, error),
+      turn: buildTurn(ctx.turnId, withoutResultImages(items), status, error),
     }),
   )
   if (state.totalUsage && state.totalUsage.totalTokens > 0) {

@@ -421,6 +421,18 @@ describe('markToolApproved', () => {
 })
 
 describe('result / rate_limit_event / turn 收尾', () => {
+  it('MCP 截图随工具结果下发，turn/completed 里不再重复', () => {
+    const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AA==' } }
+    const started = mapSdkMessage({ type: 'assistant', message: { id: 'm', content: [
+      { type: 'tool_use', id: 'a', name: 'mcp__browser__shot', input: {} }] } }, ctx, emptyMapState()).state
+    const done = mapSdkMessage({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a', content: [image] }] } }, ctx, started)
+    expect(done.notifications.at(-1)!.params.item).toMatchObject({
+      contentItems: [{ type: 'text', text: '' }, { type: 'inputImage', imageUrl: 'data:image/png;base64,AA==' }] })
+    const turn = notes({ type: 'result', subtype: 'success' }, done.state).find((note) => note.method === 'turn/completed')!.params.turn as Json
+    expect(JSON.stringify(turn)).toContain('mcp__browser__shot')
+    expect(JSON.stringify(turn)).not.toContain('base64')
+  })
+
   it('success → turn/completed completed + tokenUsage（含成本估算）', () => {
     const mapped = notes({
       type: 'result',

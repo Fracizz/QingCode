@@ -1,5 +1,5 @@
 import { CircleX } from 'lucide-react'
-import { formatStepDuration, itemDurationMs, subagentUsageLabel, t, toolTargetLabel, type WorkStep, type WorkTimeline } from '@qn/codex-client'
+import { formatStepDuration, itemDurationMs, subagentUsageLabel, t, toolStepName, toolTargetLabel, type WorkStep, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
 import { ToolPages, statusTone } from './MessageToolDetails'
 import { useMessageFileContext } from './useMessageFileContext'
@@ -10,7 +10,7 @@ const GRID = 'grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_3.5rem] items-center g
 function stepLabel({ item }: WorkStep, cwd: string | undefined): { name: string; target?: string } {
   if (item.kind === 'command') return { name: '', target: item.command.split('\n', 1)[0] || t('（命令）') }
   if (item.kind === 'subagent') return { name: item.name || item.role || item.title }
-  return { name: item.toolDetails?.name ?? item.type, target: toolTargetLabel(item.toolDetails?.target, cwd) }
+  return { name: toolStepName(item), target: toolTargetLabel(item.toolDetails?.target, cwd) }
 }
 
 function isFailed({ item }: WorkStep): boolean {

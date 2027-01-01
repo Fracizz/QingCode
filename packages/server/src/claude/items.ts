@@ -41,6 +41,7 @@ import {
 } from './sidechain'
 import { sdkTaskNotification, userTaskNotification, type TaskNotification } from './taskNotification'
 import { redact } from '../log'
+import { toolContentItems, withoutResultImages } from '../toolImages'
 
 interface PendingTaskNotification {
   item: V2Item
@@ -555,7 +556,7 @@ function mapUser(
       item.aggregatedOutput = output
       item.exitCode = errored ? 1 : 0
     } else if (item.type === 'dynamicToolCall' || item.type === 'mcpToolCall') {
-      item.contentItems = [{ type: 'text', text: output }]
+      item.contentItems = toolContentItems(item, output, block.content)
       item.success = !errored
     } else if (item.type === 'fileChange' && !errored && results === 1) {
       item.changes = resolvedChanges(item.changes, message.tool_use_result)
@@ -703,7 +704,7 @@ function mapMessage(
       }
       out.push(...finishPendingItems(ctx, state, status === 'failed' ? 'failed' : 'completed'))
       const items = state.order.map((id) => state.items[id]).filter(isRecord)
-      const turn = buildTurn(ctx.turnId, items, status, error)
+      const turn = buildTurn(ctx.turnId, withoutResultImages(items), status, error)
       const durationMs = finite(msg.duration_ms)
       if (durationMs !== null && durationMs >= 0) turn.durationMs = durationMs
       out.push(notification('turn/completed', { threadId: ctx.threadId, turn }))

@@ -49,3 +49,9 @@ it('清空缓存时已在途的结果不能写回', async () => {
   await load(url)
   expect(rpc).toHaveBeenCalledTimes(2)
 })
+
+it('目标机路径与沙箱地址分别传参', async () => {
+  const rpc = vi.fn().mockResolvedValue(full)
+  await sandboxImageLoader({ rpc }, conn, 'local')('/repo/a.png', true)
+  expect(rpc).toHaveBeenCalledExactlyOnceWith(conn, 'mobile.image.preview', { targetId: 'local', path: '/repo/a.png', thumbnail: true })
+})

@@ -14,12 +14,22 @@ const NAMED_TOOLS: ReadonlyMap<string, ToolStepKind> = new Map([
   ...['agent', 'task'].map((name) => [name, 'subagent'] as const),
 ])
 
-function otherStepKind(item: Extract<ItemView, { kind: 'other' }>): ToolStepKind {
+export function toolStepKind(item: Extract<ItemView, { kind: 'other' }>): ToolStepKind {
   if (item.type === 'webSearch') return 'web'
   if (item.type === 'imageView') return 'read'
   const name = (item.toolDetails?.name ?? item.summary).toLowerCase()
   if (item.type === 'mcpToolCall' || name.startsWith('mcp__')) return 'mcp'
   return NAMED_TOOLS.get(name) ?? 'other'
+}
+
+/** Codex 内置工具只有类型名，显示成可读的名称，其他工具沿用自己的名称。 */
+export function toolStepName(item: Extract<ItemView, { kind: 'other' }>): string {
+  switch (item.type) {
+    case 'webSearch': return t('搜索网页')
+    case 'imageView': return t('查看图片')
+    case 'imageGeneration': return t('生成图片')
+    default: return item.toolDetails?.name ?? item.type
+  }
 }
 
 /** 按种类统计步骤。同一文件分几次读取只算一个文件。 */
@@ -42,7 +52,7 @@ export function countToolSteps(items: readonly ItemView[]): ToolStepCounts {
       case 'reasoning': counts.reasoning++; break
       case 'subagent': counts.subagent++; break
       case 'other': {
-        const kind = otherStepKind(item)
+        const kind = toolStepKind(item)
         const target = item.toolDetails?.target
         if (kind === 'read' && target) files.add(projectPathKey(target) || target)
         else counts[kind]++
