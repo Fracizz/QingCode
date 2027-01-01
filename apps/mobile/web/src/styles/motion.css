@@ -56,17 +56,12 @@
 
 .qn-page[data-motion="forward"] { animation: qn-push-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
 .qn-page[data-motion="back"] { animation: qn-back-in var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
-.qn-page[data-motion="tab"] { animation: qn-tab-enter var(--qn-motion-page) var(--qn-ease-emphasized) backwards; }
+.qn-page[data-motion="tab"] { animation: qn-tab-enter var(--qn-motion-long) var(--qn-ease-soft) backwards; }
 
 @keyframes qn-push-in { from { opacity: 0; transform: translateX(32px); } }
 @keyframes qn-back-in { from { opacity: 0; transform: translateX(-24px); } }
-@keyframes qn-tab-enter { from { opacity: 0.65; transform: translateY(6px); } }
-
-/* 页面分区上浮 14px，逐段最多延迟 60ms。 */
-.qn-rise > * { animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
-.qn-rise > :nth-child(2) { animation-delay: 20ms; }
-.qn-rise > :nth-child(3) { animation-delay: 40ms; }
-.qn-rise > :nth-child(n + 4) { animation-delay: 60ms; }
+/* 底部导航切换是同级页面，只淡入不位移。 */
+@keyframes qn-tab-enter { from { opacity: 0.35; } }
 
 @keyframes qn-rise { from { opacity: 0; transform: translateY(14px); } }
 

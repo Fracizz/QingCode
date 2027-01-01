@@ -31,7 +31,7 @@
   letter-spacing: 0.02em;
   line-height: 1.2;
   -webkit-font-smoothing: antialiased;
-  transition: color var(--qn-motion-short) var(--qn-ease-out);
+  transition: color var(--qn-motion-long) var(--qn-ease-soft);
 }
 
 .qn-nav-button span {
@@ -49,8 +49,8 @@
   background: currentColor;
   content: "";
   opacity: 0;
-  transform: scaleX(0.3);
-  transition: opacity var(--qn-motion-short) var(--qn-ease-out), transform var(--qn-motion-medium) var(--qn-ease-emphasized);
+  transform: scaleX(0.6);
+  transition: opacity var(--qn-motion-long) var(--qn-ease-soft), transform var(--qn-motion-long) var(--qn-ease-soft);
 }
 
 /* 未选中用细线条图标显得轻，选中加粗一档，靠线宽与颜色共同表达状态。 */
@@ -58,9 +58,9 @@
   width: 22px;
   height: 22px;
   stroke-width: 1.6;
-  transition: stroke-width var(--qn-motion-short) var(--qn-ease-out), transform var(--qn-motion-medium) var(--qn-ease-spring);
+  transition: stroke-width var(--qn-motion-long) var(--qn-ease-soft), transform var(--qn-motion-long) var(--qn-ease-soft);
 }
-.qn-nav-button:active span svg { transform: scale(0.92); }
+.qn-nav-button:active span svg { transform: scale(0.96); }
 
 .qn-nav-button[aria-current="page"] {
   color: var(--color-qn-text);
