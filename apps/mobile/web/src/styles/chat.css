@@ -170,12 +170,12 @@
 }
 .qn-status-dock-item:only-child { min-height: 44px; gap: 0; }
 .qn-status-dock-item:active { background: color-mix(in srgb, var(--color-qn-text) 3%, transparent); }
-.qn-status-dock-item[data-tone="accent"] { color: var(--color-qn-accent); }
+.qn-status-dock-item[data-tone="accent"] { color: var(--color-qn-status-dock-accent); }
 .qn-status-dock-item[data-tone="warn"] { color: var(--color-qn-status-dock-warn); }
 .qn-status-dock-item[data-tone="danger"] { color: var(--color-qn-status-dock-danger); }
 
 /* ===== 对话 ===== */
-/* 用户消息：右侧青色调气泡，回复无边框。 */
+/* 用户消息：右侧蓝色调气泡，回复无边框。 */
 /* 长消息折叠开关：气泡内的强调色小字，命中区补到 32px。 */
 .qn-fold-toggle {
   display: block;

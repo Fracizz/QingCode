@@ -206,7 +206,7 @@
 
 .qn-search-scope > button:active > span { background: var(--qn-press); }
 .qn-search-scope > button[aria-pressed="true"] > span {
-  background: var(--color-qn-accent);
+  background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
 }
 
@@ -594,7 +594,7 @@
   place-items: center;
   padding-inline: 18px;
   border-radius: var(--radius-xl);
-  background: var(--color-qn-accent);
+  background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
   font-size: 14px;
   font-weight: 600;

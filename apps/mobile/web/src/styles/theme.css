@@ -15,59 +15,65 @@
   --text-3xs: 10px;
   --text-2xs: 11px;
   --text-compact: 13px;
-  /* 略带青绿的墨黑承载常规层级，品牌青用于当前导航和主要操作。 */
+  /* Neutral greys carry the surfaces, as on the desktop. Blue marks actions and links, teal only the brand. */
   --color-qn-bg: #0e1110;
-  --color-qn-panel: #181c1b;
-  --color-qn-card: #181c1b;
+  --color-qn-panel: #1b1b1b;
+  --color-qn-card: #1b1b1b;
   /* 列表、表单和设置等分组页的底色：深色与灰色同页面底，浅色用浅灰托起白卡片。 */
   --color-qn-grouped: var(--color-qn-bg);
-  --color-qn-raised: #262c2a;
-  --color-qn-control: #343b39;
+  --color-qn-raised: #2b2b2b;
+  --color-qn-control: #393939;
   --color-qn-control-active: color-mix(in srgb, var(--color-qn-bg) 20%, var(--color-qn-control));
   --color-qn-control-danger: #ffac9e;
   /* 输入框工具和字号步进的填充：浅色比普通按钮再浅一档。 */
   --color-qn-control-soft: var(--color-qn-control);
-  /* 底部导航选中胶囊：品牌青浅调，比中性灰更能和普通卡片区分。 */
+  /* A light tint of the accent separates the selected item from plain cards. */
   --color-qn-nav-selected: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
-  /* 微青的胶囊底色与聊天表面区分，告警色按胶囊上的对比度取值。 */
-  --color-qn-status-dock: #394341;
+  /* The capsule is lighter than the chat surface, so its status colours are picked for contrast on it. */
+  --color-qn-status-dock: #414141;
+  --color-qn-status-dock-accent: #a9c8ff;
   --color-qn-status-dock-warn: var(--color-qn-warn);
   --color-qn-status-dock-danger: #fabfb6;
   --color-qn-card-highlight: var(--color-qn-raised);
   --color-qn-field: #0e1110;
-  --color-qn-border: #303735;
-  --color-qn-border-strong: #434c49;
+  --color-qn-border: #353535;
+  --color-qn-border-strong: #4a4a4a;
   /* 分组列表行间细线，比外框更淡（rust 版 --divider）。 */
-  --color-qn-divider: #262c2a;
+  --color-qn-divider: #2b2b2b;
   /* 可输入控件外框与对话输入框底色：对比度要求见 docs/design/contrast.md（强光下要能看清输入框边界）。 */
-  --color-qn-outline: #6f7a77;
-  --color-qn-outline-hover: #8a9592;
-  /* 对话输入框：比页面底亮一档、同一青绿色调；扁平无投影，层级靠外框表达。 */
-  --color-qn-composer: #1c2120;
+  --color-qn-outline: #787878;
+  --color-qn-outline-hover: #939393;
+  /* 对话输入框：比页面底亮一档；扁平无投影，层级靠外框表达。 */
+  --color-qn-composer: #202020;
   --color-qn-composer-stop: color-mix(in srgb, var(--color-qn-accent) 32%, var(--color-qn-composer));
   --color-qn-composer-stop-pressed: color-mix(in srgb, var(--color-qn-text) 3%, var(--color-qn-composer-stop));
   /* 对话输入框只压在页面底色上，外框按页面底色取 3:1 下限即可（#5f6a67 为 3.36:1），比通用输入外框柔和一档。 */
-  --color-qn-composer-outline: #5f6a67;
-  --color-qn-composer-focus: #8a9592;
-  --color-qn-text: #f4f6f5;
-  --color-qn-muted: #a9b2af;
-  --color-qn-dim: #8b9592;
-  --color-qn-accent: #68dfc6;
-  --color-qn-accent-surface: #193a35;
-  /* 用户消息气泡：深青底与 Agent 回复区分，长对话里便于找到自己说过的话。 */
-  --color-qn-user-bubble: #123a35;
-  --color-qn-search: #262c2a;
-  --color-qn-choice: #262c2a;
-  --color-qn-segment-track: #1a1f1d;
-  --color-qn-segment-thumb: #353d3a;
-  --color-qn-segment-sheet-track: #212725;
-  --color-qn-segment-sheet-thumb: #3d4643;
+  --color-qn-composer-outline: #686868;
+  --color-qn-composer-focus: #939393;
+  --color-qn-text: #f6f6f6;
+  --color-qn-muted: #b0b0b0;
+  --color-qn-dim: #939393;
+  /* Logo, start screen and unsent drafts. Same values as the desktop. */
+  --color-qn-brand: #68dfc6;
+  /* Solid fill of primary buttons and switches, with white content. */
+  --color-qn-primary: #2f6fed;
+  /* Links, icons and other small accents. Lighter than the fill so that text reaches 4.5:1. */
+  --color-qn-accent: #7aa8ff;
+  --color-qn-accent-surface: #1e3459;
+  /* 用户消息气泡：深蓝底与 Agent 回复区分，长对话里便于找到自己说过的话。 */
+  --color-qn-user-bubble: #1d3458;
+  --color-qn-search: #2b2b2b;
+  --color-qn-choice: #2b2b2b;
+  --color-qn-segment-track: #1e1e1e;
+  --color-qn-segment-thumb: #3b3b3b;
+  --color-qn-segment-sheet-track: #262626;
+  --color-qn-segment-sheet-thumb: #444444;
   --color-qn-segment-text: var(--color-qn-text);
-  /* 连接页青墨晕的四种色调，按顺序轮换：玉青、浅青、玉绿、湖蓝。都留在品牌色附近，暖色在墨黑底上淡开后会发棕。 */
-  --color-qn-ink-1: #19b8a2;
-  --color-qn-ink-2: #4fc4ae;
-  --color-qn-ink-3: #5cc08f;
-  --color-qn-ink-4: #3fb6c4;
+  /* Four tones of the ink wash on the connections page, shown in turn. All stay near the accent blue. */
+  --color-qn-ink-1: #3f78d8;
+  --color-qn-ink-2: #4a9ad6;
+  --color-qn-ink-3: #6d85e0;
+  --color-qn-ink-4: #3aa0c8;
   /* 翡翠折带的渐变色与墨黑母版保持一致。 */
   --color-qn-splash-face-0: #2c3234;
   --color-qn-splash-face-1: #161a1e;
@@ -100,7 +106,7 @@
   --color-qn-status-dot-ok: #22c55e;
   --color-qn-status-dot-running: #4f8cff;
   --color-qn-warn: #edcb8d;
-  --color-qn-primary-text: #0c2923;
+  --color-qn-primary-text: #ffffff;
   /* 项目来源按种类分色（rust 版）：本机辅助灰、SSH 豆沙绿。 */
   --color-qn-source-ssh: #88af8e;
   --color-qn-diff-add: #9adbb2;

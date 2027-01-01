@@ -389,7 +389,7 @@
 }
 
 .qn-terminal-program-scroll .qn-button:active {
-  background: var(--color-qn-accent);
+  background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
 }
 
@@ -409,7 +409,7 @@
 
 /* 中间留空，拖动时整颗胶囊跟手，松开后再回到原位。 */
 .qn-terminal-program-scroll[data-dragging] {
-  background: var(--color-qn-accent);
+  background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
   transition-property: background-color, color;
 }

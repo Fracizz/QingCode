@@ -16,7 +16,7 @@
   background: var(--color-qn-card);
 }
 
-/* 当前电脑点亮图标底，左上角加一处淡青，其余卡片保持安静。 */
+/* 当前电脑点亮图标底，左上角加一处淡蓝，其余卡片保持安静。 */
 .qn-connection-card[data-current="true"] {
   background:
     radial-gradient(115% 150% at 0 0, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-glow-ink), transparent), transparent 62%),
@@ -357,7 +357,7 @@
 
 .qn-hub-revoke[aria-expanded="true"] { color: var(--color-qn-danger); }
 
-/* 每行都有的操作用浅青底，不与页面唯一的主按钮抢眼。 */
+/* 每行都有的操作用浅蓝底，不与页面唯一的主按钮抢眼。 */
 .qn-pill-action[data-accent] {
   background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-card));
   color: var(--color-qn-accent);
@@ -399,8 +399,8 @@
 }
 
 /*
- * 连接页背景「青墨晕」：右上角像一滴青墨落进水里慢慢化开。
- * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（玉青、浅青、玉绿、湖蓝）
+ * 连接页背景「墨晕」：右上角像一滴蓝墨落进水里慢慢化开。
+ * 墨形是一张噪声位移后的 SVG，作为遮罩只算一次；遮罩下面四层色调（同属蓝色系）
  * 轮流淡入，每层停留约 4 秒，每层内部再从本色渐变到下一种颜色，换色时像墨色在水里流转。
  * 整块墨形还在缓慢漂移、胀缩。动画只改 opacity 和 transform，不触发重绘。
  *
@@ -443,7 +443,7 @@
   animation: qn-ink-tone var(--qn-ink-cycle) ease-in-out infinite;
 }
 
-/* 第一层默认可见：减少动效时动画全停，墨晕停在品牌青上。 */
+/* 第一层默认可见：减少动效时动画全停，墨晕停在第一种色调上。 */
 .qn-ink-tone:nth-child(1) {
   opacity: 1;
   background: radial-gradient(120% 90% at 92% 0%, var(--color-qn-ink-1) 20%, var(--color-qn-ink-2));

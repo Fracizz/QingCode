@@ -436,21 +436,6 @@
   font-size: 12px;
 }
 
-/* 手机以品牌青为主色，分类色与同一张卡片里的用量日历协调。 */
-:root .qn-app .qn-usage-visual {
-  --qn-usage-input: #0a8f78;
-  --qn-usage-output: #4f86f0;
-  --qn-usage-cache-read: #38b39d;
-  --qn-usage-cache-write: #8b63f0;
-}
-
-:root[data-theme="light"] .qn-app .qn-usage-visual {
-  --qn-usage-input: #00856e;
-  --qn-usage-output: #2f6fe4;
-  --qn-usage-cache-read: #2fae98;
-  --qn-usage-cache-write: #8b5cf6;
-}
-
 /* 单系列柱状图：细柱、顶部 4px 圆角贴基线，柱间留缝；点按的柱子保持实色，其余变淡。 */
 .qn-usage-bars {
   display: grid;
@@ -592,7 +577,7 @@
 
 .qn-ctx-footer .qn-ctx-note { text-align: start; }
 
-/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变青。 */
+/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变蓝。 */
 .qn-ctx-footer .qn-textarea {
   flex: 1;
   min-width: 0;
@@ -605,7 +590,7 @@
 .qn-ctx-footer .qn-textarea:focus { background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-choice)); }
 .qn-ctx-footer .qn-textarea::placeholder { color: var(--color-qn-muted); }
 
-/* 输入框也是填充色块，按钮用浅青底区分。 */
+/* 输入框也是填充色块，按钮用浅蓝底区分。 */
 .qn-ctx-footer .qn-button {
   min-height: 44px;
   background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));
