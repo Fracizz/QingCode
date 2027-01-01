@@ -270,6 +270,9 @@ public final class PureLogicTest {
     check(!NativeFileRules.isHeif(mp4, null), "minor version is not a brand");
     check(NativeFileRules.isHeif(null, "image/HEIC"), "HEIC declared mime");
     check(!NativeFileRules.isHeif(new byte[] { (byte) 0xff, (byte) 0xd8, (byte) 0xff }, "image/jpeg"), "JPEG is not HEIF");
+    check(NativeFileRules.isPickerId("1000012345.jpg") && NativeFileRules.isPickerId("42"), "photo picker id");
+    check(!NativeFileRules.isPickerId("Screenshot_2027.png") && !NativeFileRules.isPickerId("2027-01-01.png")
+      && !NativeFileRules.isPickerId(null), "real file name is kept");
     check(NativeFileRules.imagePreset("medium").maxEdge == 1600, "medium preset");
     check(NativeFileRules.imagePreset(null).maxEdge == 1600, "default preset is medium");
     check(NativeFileRules.imagePreset("high").maxEdge < NativeFileRules.imagePreset("medium").maxEdge, "high compresses more");

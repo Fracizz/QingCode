@@ -176,6 +176,11 @@ final class NativeFileRules {
     }
   }
 
+  /** The system photo picker hides the real file name and reports the media id, such as 1000012345.jpg. */
+  static boolean isPickerId(String name) {
+    return name != null && name.matches("\\d+(\\.[A-Za-z0-9]+)?");
+  }
+
   /** 识别 HEIF/HEIC：ISO BMFF 的 ftyp 盒，主品牌或兼容品牌属于 HEIF 系列。 */
   static boolean isHeif(byte[] bytes, String declaredMime) {
     if (declaredMime != null) {

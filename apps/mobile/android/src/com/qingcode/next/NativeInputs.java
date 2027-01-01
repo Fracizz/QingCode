@@ -15,6 +15,7 @@ import android.graphics.Paint;
 import android.graphics.Rect;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ext.SdkExtensions;
 import android.provider.MediaStore;
 
 import org.json.JSONArray;
@@ -27,13 +28,20 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 final class NativeInputs {
   private static final int MAX_BITMAP_PIXELS = 120_000_000;
   /** 档位的最长边放不下预算时，依次退到这些边长。 */
   private static final int[] FALLBACK_EDGES = { 1080, 720, 480 };
+  /** Enough to hide the decoding time of several photos without holding many bitmaps at once. */
+  private static final int PHOTO_THREADS = 3;
   private final ContentResolver resolver;
   private final ActivityRequests requests;
 
@@ -44,7 +52,7 @@ final class NativeInputs {
 
   JSONObject pickImages(JSONObject params) throws Exception {
     int count = cap(params.optInt("maxCount", NativeFileRules.MAX_IMAGE_COUNT), NativeFileRules.MAX_IMAGE_COUNT);
-    int remaining = cap(params.optInt("maxBytes", NativeFileRules.MAX_IMAGE_BYTES), NativeFileRules.MAX_IMAGE_BYTES);
+    int maxBytes = cap(params.optInt("maxBytes", NativeFileRules.MAX_IMAGE_BYTES), NativeFileRules.MAX_IMAGE_BYTES);
     NativeFileRules.ImagePreset preset = NativeFileRules.imagePreset(params.optString("compression", "medium"));
     Intent result = showImagePicker(count);
     JSONArray entries = new JSONArray();
@@ -63,30 +71,29 @@ final class NativeInputs {
       selected.add(result.getData());
     }
 
-    ArrayList<Uri> uris = new ArrayList<>(selected);
     int heifUnsupported = 0;
-    for (int index = 0; index < uris.size(); index++) {
-      Uri uri = uris.get(index);
-      if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) continue;
-      int budget = remaining / (uris.size() - index);
+    if (!selected.isEmpty()) {
+      // Every photo gets the same share, so the photos do not wait for each other's size.
+      int budget = maxBytes / selected.size();
+      ExecutorService workers = Executors.newFixedThreadPool(Math.min(PHOTO_THREADS, selected.size()));
       try {
-        // Android 9 起系统才能解码 HEIF；更低版本单独计数，提示原因而不是笼统地说图片太大。
-        if (Build.VERSION.SDK_INT < 28 && NativeFileRules.isHeif(readHeader(uri), resolver.getType(uri))) {
-          heifUnsupported++;
-          continue;
+        List<Future<PickedPhoto>> photos = new ArrayList<>();
+        for (Uri uri : selected) {
+          int index = photos.size();
+          photos.add(workers.submit(() -> readPicked(uri, index, budget, preset)));
         }
-        Photo photo = readPhoto(uri, budget, preset);
-        if (photo == null) continue;
-        String name = ProjectDownloads.displayName(resolver, uri, fallbackName(index, photo.mime));
-        if (photo.converted && !name.toLowerCase(Locale.ROOT).endsWith(".jpg")) {
-          int dot = name.lastIndexOf('.');
-          name = (dot > 0 ? name.substring(0, dot) : name) + ".jpg";
+        // Reading the results in order keeps the order of the selection.
+        for (Future<PickedPhoto> photo : photos) {
+          try {
+            PickedPhoto read = photo.get();
+            if (read == PickedPhoto.HEIF_UNSUPPORTED) heifUnsupported++;
+            else if (read != null) entries.put(read.entry);
+          } catch (ExecutionException ignored) {
+            // 单张照片无效或授权失效时，保留本次成功读入的其他照片。
+          }
         }
-        String dataUrl = "data:" + photo.mime + ";base64," + Base64.getEncoder().encodeToString(photo.bytes);
-        entries.put(new JSONObject().put("name", name).put("mime", photo.mime).put("dataUrl", dataUrl));
-        remaining -= photo.bytes.length;
-      } catch (IOException | RuntimeException ignored) {
-        // 单张照片无效或授权失效时，保留本次成功读入的其他照片。
+      } finally {
+        workers.shutdownNow();
       }
     }
     // 超出张数的单独返回，让界面提示「最多 N 张」，而不是误报为图片太大。
@@ -96,18 +103,49 @@ final class NativeInputs {
       .put("overLimit", overLimit).put("heifUnsupported", heifUnsupported);
   }
 
+  private PickedPhoto readPicked(Uri uri, int index, int budget, NativeFileRules.ImagePreset preset) throws Exception {
+    if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) return null;
+    // Android 9 起系统才能解码 HEIF；更低版本单独计数，提示原因而不是笼统地说图片太大。
+    if (Build.VERSION.SDK_INT < 28 && NativeFileRules.isHeif(readHeader(uri), resolver.getType(uri))) {
+      return PickedPhoto.HEIF_UNSUPPORTED;
+    }
+    Photo photo = readPhoto(uri, budget, preset);
+    if (photo == null) return null;
+    String name = ProjectDownloads.displayName(resolver, uri, fallbackName(index, photo.mime));
+    if (NativeFileRules.isPickerId(name)) name = fallbackName(index, photo.mime);
+    if (photo.converted && !name.toLowerCase(Locale.ROOT).endsWith(".jpg")) {
+      int dot = name.lastIndexOf('.');
+      name = (dot > 0 ? name.substring(0, dot) : name) + ".jpg";
+    }
+    String dataUrl = "data:" + photo.mime + ";base64," + Base64.getEncoder().encodeToString(photo.bytes);
+    return new PickedPhoto(new JSONObject().put("name", name).put("mime", photo.mime).put("dataUrl", dataUrl));
+  }
+
+  /**
+   * Opens the system photo picker, where a tap selects each photo and the grid loads from ready thumbnails.
+   * The documents screen needs a long press to select several, so it only serves systems without the picker.
+   */
   private Intent showImagePicker(int count) throws Exception {
-    // 沿用旧版的文件入口，让用户从「最近」或截图目录找到刚保存的图片。
+    if (hasPhotoPicker()) {
+      Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+      // The picker rejects a limit of 1 and a limit above its own maximum.
+      int limit = Math.min(count, MediaStore.getPickImagesMaxLimit());
+      if (limit > 1) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, limit);
+      try {
+        return requests.choose(photos, "photo_picker_unavailable", "当前设备无法打开系统图片选择界面");
+      } catch (BridgeException error) {
+        if (!"photo_picker_unavailable".equals(error.code)) throw error;
+      }
+    }
     Intent documents = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
       .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, count > 1);
-    try {
-      return requests.choose(documents, "photo_picker_unavailable", "当前设备无法打开系统文件选择界面");
-    } catch (BridgeException error) {
-      if (Build.VERSION.SDK_INT < 33 || !"photo_picker_unavailable".equals(error.code)) throw error;
-    }
-    Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
-    if (count > 1) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, count);
-    return requests.choose(photos, "photo_picker_unavailable", "当前设备无法打开系统图片选择界面");
+    return requests.choose(documents, "photo_picker_unavailable", "当前设备无法打开系统文件选择界面");
+  }
+
+  /** Built in since Android 13. Android 11 and 12 get it through a system module update. */
+  private static boolean hasPhotoPicker() {
+    return Build.VERSION.SDK_INT >= 33
+      || Build.VERSION.SDK_INT >= 30 && SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R) >= 2;
   }
 
   private Photo readPhoto(Uri uri, int limit, NativeFileRules.ImagePreset preset) throws IOException {
@@ -273,6 +311,15 @@ final class NativeInputs {
   private static String fallbackName(int index, String mime) {
     String extension = "image/jpeg".equals(mime) ? "jpg" : mime.substring("image/".length());
     return "image-" + (index + 1) + "." + extension;
+  }
+
+  private static final class PickedPhoto {
+    static final PickedPhoto HEIF_UNSUPPORTED = new PickedPhoto(null);
+    final JSONObject entry;
+
+    PickedPhoto(JSONObject entry) {
+      this.entry = entry;
+    }
   }
 
   private static final class Photo {
