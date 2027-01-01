@@ -73,10 +73,10 @@ export type { AgentCapabilities, PiExtensionUi } from './agents'
 export { AGENT_CONVERSATION_MODES, DEFAULT_AGENT_CONVERSATION_MODES, agentConversationMode, agentTerminalArgs, agentTerminalPresetsSessionId, isAgentConversationMode, isAgentSessionId, isTerminalForkPoint, normalizeTerminalForkName, TERMINAL_EFFORT_LEVELS } from './agentTerminal'
 export type { AgentConversationMode, TermAgentInfo, TermAgentLaunch } from './agentTerminal'
 export {
-  AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
-  agentInstallArgs, agentInstallCommandText, isAgentInstallSource,
+  AGENT_INSTALL_PACKAGES, AGENT_INSTALL_REGISTRIES, AGENT_INSTALL_SCRIPT_AVAILABLE, AGENT_INSTALL_SOURCES, AGENT_INSTALL_TIMEOUT_MS,
+  CODEX_WINDOWS_SCRIPT_ARGS, agentInstallArgs, agentInstallCommandText, codexWindowsScriptCommandText, isAgentInstallSource,
 } from './agentInstall'
-export type { AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
+export type { AgentInstallMethod, AgentInstallParams, AgentInstallResult, AgentInstallSource } from './agentInstall'
 export { AGENT_UPDATES_CACHE_MS, AGENT_UPDATES_FAILURE_CACHE_MS, AGENT_UPDATE_TIMEOUT_MS } from './agentUpdates'
 export type { AgentUpdateInfo, AgentUpdateMethod, AgentUpdateParams, AgentUpdateResult, AgentUpdatesParams, AgentUpdatesResult } from './agentUpdates'
 export type { ProcessAgentEntry, ProcessTerminalEntry, ProcessUsage, SystemProcessesResult } from './systemProcesses'

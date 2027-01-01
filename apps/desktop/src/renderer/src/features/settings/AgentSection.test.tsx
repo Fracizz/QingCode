@@ -3,8 +3,10 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useTargets } from '../../store/targets'
+import { BackendCallError } from '../../lib/backend'
+import { AgentInstallDialog } from './AgentInstallDialog'
 import { AgentSection } from './AgentSection'
-import { defaultAppSettings } from './settingsModel'
+import { SETTINGS_AGENT_INFO, defaultAppSettings } from './settingsModel'
 import { useSettings } from './settingsStore'
 
 const call = vi.hoisted(() => vi.fn(async (_method: string, _args?: unknown): Promise<unknown> => ({})))
@@ -278,6 +280,42 @@ it('按目标机保存 Claude 对话模式，未设置时选中 SDK', async () =
     host.remove()
     useTargets.setState(previousTargets, true)
     useSettings.setState(previousSettings, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('Windows 目标没有 npm 时展示官方脚本命令，再次确认后才执行', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const onInstalled = vi.fn()
+  const result = { path: 'C:\\codex.exe', version: '0.172.0', autoResolved: true }
+  call.mockImplementation(async (_method, args) => {
+    if ((args as { params: { method?: string } }).params.method === 'script') return result
+    throw new BackendCallError('npm_missing_script_available', '目标机未找到 npm，请先安装 Node.js')
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const dialog = () => document.querySelector('[role="dialog"]')!
+  const button = (label: string) => Array.from(dialog().querySelectorAll('button')).find((item) => item.textContent?.trim() === label)
+  try {
+    await act(() => root.render(<AgentInstallDialog targetId="local" targetName="本机" info={SETTINGS_AGENT_INFO[0]!}
+      source="official" onSourceChange={vi.fn()} onInstalled={onInstalled} onClose={vi.fn()} returnFocus={{ current: null }} />))
+    await act(() => button('安装')!.click())
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(dialog().querySelector('[role="status"]')?.textContent).toContain('目标机没有 npm')
+    expect(dialog().querySelector('code')?.textContent).toContain('irm https://chatgpt.com/codex/install.ps1 | iex')
+    expect(dialog().textContent).not.toContain('npm install')
+
+    const confirm = button('用官方脚本安装')!
+    await act(() => { confirm.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })) })
+    expect(call).toHaveBeenCalledTimes(1)
+    await act(() => confirm.click())
+    expect(call).toHaveBeenLastCalledWith('server.req', {
+      targetId: 'local', method: 'agent.install', params: { agent: 'codex', source: 'official', method: 'script' },
+    })
+    expect(onInstalled).toHaveBeenCalledExactlyOnceWith(result)
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
     vi.unstubAllGlobals()
   }
 })

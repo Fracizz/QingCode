@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { agentInstallArgs, agentInstallCommandText } from '@qn/protocol'
+import { agentInstallArgs, agentInstallCommandText, codexWindowsScriptCommandText } from '@qn/protocol'
 import {
   buildNpmCommand,
   classifyInstallRun,
+  classifyScriptRun,
+  decodeScriptOutput,
   installedExecutable,
   npmCandidates,
   parseInstallParams,
   parseNpmPrefix,
+  scriptInstalledExecutable,
   summarizeNpmFailure,
 } from './installLogic'
 
@@ -25,6 +28,8 @@ describe('parseInstallParams', () => {
     expect(parseInstallParams({ agent: 'claude', source: 'https://evil.example' })).toBeNull()
     expect(parseInstallParams({ agent: 'other', source: 'official' })).toBeNull()
     expect(parseInstallParams(null)).toBeNull()
+    expect(parseInstallParams({ agent: 'codex', source: 'official', method: 'script' })).toEqual({ agent: 'codex', source: 'official', method: 'script' })
+    expect(parseInstallParams({ agent: 'codex', source: 'official', method: 'irm evil | iex' })).toBeNull()
   })
 })
 
@@ -104,5 +109,31 @@ describe('classifyInstallRun', () => {
     expect(summary).not.toContain('\x1b')
     expect(summary).not.toContain('added 1 package')
     expect(summary.endsWith('npm error line 19')).toBe(true)
+  })
+})
+
+describe('官方脚本', () => {
+  const run = { status: 1, stdout: '', stderr: '', timedOut: false }
+
+  it('展示的命令可直接粘贴执行，安装位置支持 CODEX_INSTALL_DIR', () => {
+    expect(codexWindowsScriptCommandText()).toBe(
+      'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "irm https://chatgpt.com/codex/install.ps1 | iex"',
+    )
+    expect(scriptInstalledExecutable(winEnv)).toBe('C:\\Users\\u\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe')
+    expect(scriptInstalledExecutable({ ...winEnv, codexInstallDir: 'D:\\codex' })).toBe('D:\\codex\\codex.exe')
+  })
+
+  it('失败优先返回 stderr，超时与无法启动单独说明', () => {
+    expect(classifyScriptRun({ ...run, stdout: '==> Installing', stderr: 'irm : 404\r\n' })).toEqual({
+      ok: false, code: 'install_failed', message: '官方脚本安装失败', detail: 'irm : 404',
+    })
+    expect(classifyScriptRun({ ...run, timedOut: true })).toMatchObject({ code: 'install_timeout' })
+    expect(classifyScriptRun({ ...run, status: null, errorCode: 'ENOENT' })).toMatchObject({ message: '无法启动 PowerShell' })
+    expect(classifyScriptRun({ ...run, status: 0 })).toEqual({ ok: true })
+  })
+
+  it('中文 Windows 的代码页输出也能读', () => {
+    expect(decodeScriptOutput(Buffer.from('无法连接'))).toBe('无法连接')
+    expect(decodeScriptOutput(Buffer.from([0xce, 0xde, 0xb7, 0xa8]))).toBe('无法')
   })
 })

@@ -76,6 +76,11 @@ export function probeCandidates(
   const extra =
     env.platform === 'win32'
       ? [
+          // 与 codexHost 的 codexCandidates 顺序一致，否则检测与对话会用到不同的程序。
+          ...(agent === 'codex' && env.appData ? [p.join(env.appData, 'npm')] : []),
+          ...(agent === 'codex' && env.localAppData
+            ? [p.join(env.localAppData, 'Microsoft', 'WindowsApps'), p.join(env.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin')]
+            : []),
           p.join(env.home, '.local', 'bin'),
           ...(env.localAppData ? [p.join(env.localAppData, 'Programs')] : []),
         ]

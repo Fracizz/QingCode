@@ -40,6 +40,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 新建、恢复、列表、历史分页 | ◐ | ✓ | ✓ | Claude 可在终端续接，终端聊天和 SDK 对话都可分页翻阅历史。 |
 | Desktop history preview (`historyPreview`) | ◐ | ✓ | ✓ | Requires target support. Codex uses `turnSummary` for unloaded threads. Claude SDK and pi use `savedReply` from the last 128 KiB of a known session file. The preview request never starts a pi process or a Claude query. Uncertain or oversized previews fall back to normal history. |
 | 查询认证状态 | ✓ | ✓ | ✓ | 只读查询官方状态，pi 按提供方检测。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
+| 用户确认后安装官方 CLI | ◐ | ✓ | ◐ | `agent.install` 用 npm 安装官方包。Windows 目标没有 npm 时，Codex 可在用户再次确认后改用 OpenAI 官方脚本，Claude 和 pi 仍需先装 Node.js。仅限本机与 SSH 目标。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 用户确认后升级官方 CLI | ◐ | ◐ | ◐ | `agent.update` 只执行白名单命令：npm 安装用 `npm install --global <官方包>@latest`，Claude 官方安装器用 `claude update`，Codex 0.126.0 及以上的官方独立安装（真实路径在 `CODEX_HOME/packages/standalone` 下）用 `codex update`，手工解压到其他目录的改走 `agent.install`，用 npm 另装官方版并保留原程序。pi 只支持 npm 安装方式；Homebrew 等其他方式只显示命令。确认框展示完整命令，以升级后的版本判定成败，输出不进日志。见 [适配规范 §7](agent-adapters.md#7-进程安装与探测) |
 | 认证 | 官方 CLI | 官方 CLI | 官方 CLI | 用户在目标机的官方程序中登录或完成提供方配置 |
 | 复制对话存储路径 | ◐ | ✓ | ✓ | Claude 通过只读 SDK 会话信息和官方目录布局确认唯一文件。 |

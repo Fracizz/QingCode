@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { codexCandidates } from '../../codexHost'
 import {
   agentExecutableNames,
   buildVersionCommand,
@@ -70,6 +71,13 @@ describe('probeCandidates', () => {
     expect(candidates).toContain(npmExe)
     expect(candidates.indexOf(npmExe)).toBeLessThan(candidates.indexOf('claude.exe'))
     expect(probeCandidates('codex', undefined, { ...winEnv, appData: 'C:\\x' }).some((item) => item.includes('claude-code'))).toBe(false)
+  })
+
+  it('Windows 下 Codex 的候选顺序与对话启动一致，包含官方脚本的安装目录', () => {
+    const env = { ...winEnv, appData: 'C:\\Users\\me\\AppData\\Roaming' }
+    const launch = codexCandidates(undefined, env)
+    expect(launch).toContain('C:\\Users\\me\\AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex.exe')
+    expect(probeCandidates('codex', undefined, env).slice(0, launch.length)).toEqual(launch)
   })
 
   it('POSIX 依次覆盖 PATH、常见安装目录与裸名字，且不重复', () => {

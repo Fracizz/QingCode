@@ -133,6 +133,15 @@
 合规：`docs/agent-adapters.md` §7 / R1 / R5 / R7 —— 只做路径解析与 `--version`，
 不下载/安装/升级 Agent、不碰凭据、不改 `clientInfo`、不自动应答审批、不注入环境变量。
 
+### 官方脚本安装 Codex（待验收）
+
+在没有 Node.js/npm、也没有 Codex CLI 的 Windows 账户上执行，可以已装 Codex 桌面版：
+
+- [ ] 「设置 → 智能体」检测 Codex 显示未安装。点「安装」并确认后，窗口提示没有 npm，改为显示官方脚本命令，此时尚未安装任何内容。
+- [ ] 点「用官方脚本安装」后安装成功，显示版本和 `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`，没有弹出 PowerShell 窗口或启动 Codex。
+- [ ] 不重启 QingCode，重新检测仍能找到 Codex，登录后可以新建对话。
+- [ ] 断网重试时显示 PowerShell 的错误，中文系统上没有乱码。
+
 ## 7. 直连连接（待验收，由总管在 10.87 实测）
 
 T24 范围不含 `direct/**`、`sshTarget.ts`、`remoteCommands.ts`、`daemon.ts`，以下仅列待验收项：

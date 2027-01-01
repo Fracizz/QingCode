@@ -269,7 +269,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const quota = new QuotaActivity()
   const replay = { codex: new ReplayBuffer(), claude: new ReplayBuffer(), pi: new ReplayBuffer() }
   const restarting = new Set<AgentKind>()
-  // 同一 Agent 同时只跑一次 npm 安装或官方升级（agent.install 与 agent.update 共用），避免并发写同一全局目录。
+  // 同一 Agent 同时只跑一次安装或官方升级（agent.install 与 agent.update 共用），避免并发写同一全局目录。
   const installing = new Set<AgentKind>()
   // agent.updates 的最新版本缓存落盘在状态目录，同一 daemon 内共用并合并并发查询。
   // system.processes 的采样器：并发请求共用在途扫描，上一次快照作为 CPU 基线。
@@ -750,12 +750,12 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (!params) return sendErr(session, id, 'params', 'agent.install 需要有效的 agent 与安装源')
           if (installing.has(params.agent)) return sendErr(session, id, 'install_busy', '该 Agent 正在安装，请稍候')
           installing.add(params.agent)
-          logger.info(`用户发起安装 ${params.agent}（${params.source}）`) // i18n-ignore: 仅进日志
+          logger.info(`用户发起安装 ${params.agent}（${params.method ?? params.source}）`) // i18n-ignore: 仅进日志
           try {
             return sendOk(session, id, await installAgent(params))
           } catch (error) {
             if (!(error instanceof AgentInstallError)) throw error
-            logger.warn(`安装 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含 npm 原始输出
+            logger.warn(`安装 ${params.agent} 失败: ${error.code}`) // i18n-ignore: 仅进日志，不含安装程序原始输出
             return sendErr(session, id, error.code, error.message)
           } finally {
             installing.delete(params.agent)
