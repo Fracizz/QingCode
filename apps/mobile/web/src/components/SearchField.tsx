@@ -1,6 +1,6 @@
 import { t } from '@qn/codex-client'
 import { Search, X } from 'lucide-react'
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
 export function SearchField({ label, placeholder = label, query, onChange, className = '', scope }: {
   label: string
@@ -11,6 +11,24 @@ export function SearchField({ label, placeholder = label, query, onChange, class
   scope?: { content: boolean; onChange: (content: boolean) => void }
 }) {
   const input = useRef<HTMLInputElement>(null)
+  const selected = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const button = selected.current
+    const group = button?.parentElement
+    if (!button || !group) return
+
+    // 两个译名宽度可能不同，侧栏变窄时按钮内边距也会变化。
+    const align = () => {
+      group.style.setProperty('--qn-scope-x', `${button.offsetLeft}px`)
+      group.style.setProperty('--qn-scope-width', `${button.offsetWidth}px`)
+    }
+    align()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(align)
+    for (const item of group.children) observer.observe(item)
+    return () => observer.disconnect()
+  }, [scope?.content])
+
   return (
     <div className={`qn-search ${className}`}>
       <label>
@@ -33,7 +51,8 @@ export function SearchField({ label, placeholder = label, query, onChange, class
       {scope && (
         <div className="qn-segment qn-search-scope" role="group" aria-label={t('搜索范围')}>
           {([false, true] as const).map((content) => (
-            <button type="button" key={String(content)} aria-pressed={scope.content === content}
+            <button type="button" key={String(content)} ref={scope.content === content ? selected : null}
+              aria-pressed={scope.content === content}
               onMouseDown={(event) => event.preventDefault()}
               onClick={(event) => {
                 scope.onChange(content)

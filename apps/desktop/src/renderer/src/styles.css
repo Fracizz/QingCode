@@ -1108,6 +1108,10 @@ button:disabled {
   background: transparent;
 }
 
+.qn-user-bubble[data-send-error] {
+  background: color-mix(in srgb, var(--color-qn-danger) 12%, var(--color-qn-card));
+}
+
 /* 窄侧聊让长气泡占整列，列宽增加后逐步留出左侧空间。 */
 .qn-side-chat .qn-user-bubble {
   max-width: max(80%, min(100%, 24rem));

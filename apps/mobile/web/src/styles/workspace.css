@@ -183,10 +183,25 @@
 
 .qn-search > .qn-search-scope {
   --qn-segment-thumb: transparent;
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex: none;
   padding: 0 6px 0 0;
   background: transparent;
+}
+
+.qn-search-scope::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 7px auto 7px 0;
+  width: var(--qn-scope-width, 0px);
+  transform: translateX(var(--qn-scope-x, 0px));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-qn-primary) 16%, var(--color-qn-search));
+  transition: transform var(--qn-motion-short) var(--qn-ease-out), width var(--qn-motion-short) var(--qn-ease-out);
 }
 
 .qn-search > .qn-search-scope > button {

@@ -490,16 +490,21 @@ it('发送失败的气泡可点「重新发送」，未确认送达不提供', a
     <TooltipProvider><MessageItem item={{ ...item, sendError }}
       retryAction={sendError === 'failed' ? { disabled: false, onClick: retry } : undefined} /></TooltipProvider>,
   ))
+  const bubble = () => host.querySelector<HTMLElement>('.qn-user-bubble')!
   try {
     await render()
+    expect(bubble().hasAttribute('data-send-error')).toBe(false)
     expect(host.querySelector('[role="status"]')?.textContent).toBe('正在发送…')
     await render('failed')
+    expect(bubble().dataset.sendError).toBe('failed')
     expect(host.textContent).not.toContain('正在发送…')
     const button = Array.from(host.querySelectorAll('button')).find((node) => node.textContent === '重新发送')
     await act(() => button!.click())
     expect(retry).toHaveBeenCalledOnce()
     expect(host.querySelector('[role="status"]')?.textContent).toBe('发送失败')
     await render('unconfirmed')
+    expect(bubble().dataset.sendError).toBe('unconfirmed')
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('消息送达未确认')
     expect(host.textContent).not.toContain('正在发送…')
     expect(Array.from(host.querySelectorAll('button')).some((node) => node.textContent === '重新发送')).toBe(false)
   } finally {

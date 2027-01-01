@@ -5,10 +5,9 @@
     align-items: center;
     gap: 4px;
     height: 20px;
-    padding: 0 7px;
-    border: 1px solid color-mix(in srgb, var(--mode-tone) 28%, transparent);
+    padding: 0 8px;
     border-radius: 999px;
-    background: color-mix(in srgb, var(--mode-tone) 10%, transparent);
+    background: color-mix(in srgb, var(--mode-tone) 14%, transparent);
     color: color-mix(in srgb, var(--mode-tone) 75%, var(--color-qn-text));
     font-size: 12px;
     line-height: 1;

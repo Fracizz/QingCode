@@ -1,7 +1,6 @@
 .qn-command-panel {
   margin-block: 6px;
-  padding: 8px 12px 12px;
-  border: 1px solid var(--color-qn-border);
+  padding: 9px 13px 13px;
   border-radius: 12px;
   background: var(--color-qn-card);
   color: var(--color-qn-text);
@@ -38,13 +37,29 @@
   flex: 1;
   background: var(--color-qn-bg);
 }
-.qn-command-panel button:enabled:hover { background: var(--color-qn-hover); }
+.qn-command-heading button:enabled:hover,
+.qn-command-levels button[aria-pressed="false"]:enabled:hover { background: var(--color-qn-hover); }
 .qn-command-panel button:focus-visible { outline: 2px solid var(--color-qn-outline-hover); }
 .qn-command-panel button:disabled { opacity: .55; }
-.qn-command-panel button[aria-pressed="true"], .qn-command-confirm button {
-  box-shadow: inset 0 0 0 1px var(--color-qn-accent);
-  background: color-mix(in srgb, var(--color-qn-accent) 14%, var(--color-qn-bg));
+
+.qn-command-levels button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-qn-accent) 18%, var(--color-qn-bg));
+  font-weight: 600;
 }
+
+/* Match the solid send action on each client. */
+.qn-command-confirm button {
+  background: var(--color-qn-primary, var(--color-qn-text));
+  color: var(--color-qn-primary-text, var(--color-qn-bg));
+  font-weight: 600;
+}
+.qn-command-confirm button:enabled:hover { opacity: .9; }
+
+@media (forced-colors: active) {
+  .qn-command-panel, .qn-command-confirm button { border: 1px solid ButtonText; }
+  .qn-command-levels button[aria-pressed="true"]:not(:focus-visible) { outline: 1px solid Highlight; }
+}
+
 @media (pointer: coarse) {
   .qn-command-panel button { min-height: 40px; }
 }
