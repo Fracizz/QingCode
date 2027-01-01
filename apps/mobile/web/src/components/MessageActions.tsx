@@ -92,10 +92,6 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
     else onQuote?.(value)
   }
 
-  const selectText = hasText && holdRef && <SheetAction icon={TextCursor} onClick={() => {
-    setSelection(code || plainText())
-    close()
-  }}>{t('选择')}</SheetAction>
   const canQuotePassage = Boolean(hasText && getPlainText && holdRef && onQuote)
   const copyMarkdown = hasText && getPlainText && <SheetAction icon={FileCode} onClick={() => copy(text)}>{t('复制 Markdown 源文')}</SheetAction>
   const fork = onFork && <SheetAction icon={Split} onClick={() => { close(); onFork() }}>{t('新建对话继续')}</SheetAction>
@@ -111,14 +107,16 @@ export function MessageActions({ text, model, onQuote, getPlainText, onEdit, onF
           <div className="qn-sheet-actions">
             <SheetAction icon={Copy} onClick={() => copy(selected ?? code)}>{t('复制代码')}</SheetAction>
             {onQuote && <SheetAction icon={Quote} onClick={() => quote(selected ?? code)}>{t('引用代码')}</SheetAction>}
-            {selectText}
           </div>
         ) : <>
           {!compact && model && <p className="qn-popup-caption" dir="ltr">{t('回复模型：{model}', { model: claudeModelName(model) })}</p>}
           <MessageActionRow more={more}>
             {hasText && <SheetAction icon={Copy} onClick={() => copy(selected ?? plainText())}>{copyLabel}</SheetAction>}
             {!compact && copyMarkdown}
-            {selectText}
+            {!compact && hasText && holdRef && <SheetAction icon={TextCursor} onClick={() => {
+              setSelection(plainText())
+              close()
+            }}>{t('选择')}</SheetAction>}
             {canQuotePassage && <SheetAction icon={Quote} onClick={() => selected ? quote(selected) : choosePassage()}>{t('引用')}</SheetAction>}
             {hasText && onQuote && !getPlainText && <SheetAction icon={Quote} onClick={() => quote(selected ?? text)}>{t('引用到对话')}</SheetAction>}
             {!compact && fork}
