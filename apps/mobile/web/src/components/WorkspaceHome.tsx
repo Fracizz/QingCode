@@ -1,5 +1,5 @@
 import { HubPortalMenu } from './HubPortalMenu'
-import { useDisplayTargets } from '../devices'
+import { useDisplayTargets, useManyDevices } from '../devices'
 import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -119,9 +119,10 @@ function ProjectOrigin({ target }: { target?: Target }) {
 
 /** 会话分组标题里的来源小标签（rust 版样式）：远端与直连带上主机地址，同名项目也能分清在哪台机器。远端靠颜色区分，只显示地址。 */
 export function ProjectSourceTag({ target }: { target?: Target }) {
+  const manyDevices = useManyDevices()
   if (!target) return <span className="qn-source-tag">{t('离线主机')}</span>
   const label = target.kind === 'ssh' ? target.host
-    : target.kind === 'direct' ? t('直连 · {host}', { host: target.host }) : t('本机')
+    : target.kind === 'direct' ? t('直连 · {host}', { host: target.host }) : manyDevices ? target.name : t('本机')
   // 外层样式用 rtl 让省略号落在开头、保住地址末尾；bdi 保证文字本身仍按从左到右排。
   return <span className="qn-source-tag" data-kind={target.kind} title={target.kind === 'local' ? undefined : `${target.name} · ${target.host}:${target.port}`}><bdi dir="ltr">{label}</bdi></span>
 }

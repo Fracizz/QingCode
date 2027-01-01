@@ -1713,7 +1713,7 @@ it('重新编辑带图排队消息时显示短标签和缩略图，读不到的�
     return { path, content: 'YQ==', encoding: 'base64', size: 1, offset: 0, length: 1, truncated: false } as never
   })
   try {
-    useApp.setState({ connections: [{ id: 'desktop' }] as never })
+    useApp.setState({ connections: [{ id: 'desktop', name: '电脑' }] as never })
     await mount('chat')
     flushXterm()
     await act(() => host.querySelector<HTMLButtonElement>('[aria-label="发送队列"] [aria-label="更多操作"]')!.click())

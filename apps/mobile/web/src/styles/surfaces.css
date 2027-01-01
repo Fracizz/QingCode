@@ -40,6 +40,7 @@
 }
 
 .qn-connection-card .qn-row-trigger::after { border-radius: inherit; }
+.qn-connection-card .qn-row-trigger:disabled > * { opacity: 0.55; }
 
 .qn-connection-icon {
   display: grid;
@@ -189,6 +190,7 @@
 /* 机器切换栏：所有设备在同一条轨道里。它只是辅助信息，轨道和当前项都用半透明底，不抢下方列表的注意力。整条高 44px，与触控高度一致。 */
 .qn-machine-switcher {
   display: flex;
+  flex-shrink: 0;
   max-width: 560px;
   height: 44px;
   margin-bottom: 4px;
@@ -270,6 +272,34 @@
 
 .qn-machine-tab[data-tone="danger"] small { color: var(--color-qn-danger); }
 .qn-machine-tab .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+
+/* Switching computers through the Hub reloads the page, so the web track names only the open one and lists the rest in a sheet. */
+.qn-machine-current {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 14px 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-qn-text);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.qn-machine-current small {
+  flex-shrink: 0;
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.qn-machine-current .qn-dot[data-tone="ok"] { background: var(--color-qn-status-dot-ok); }
+.qn-machine-current:is(:active, [aria-expanded="true"]) { background: var(--qn-press); }
+.qn-machine-current:focus-visible { outline-color: var(--color-qn-muted); outline-offset: -2px; }
 
 .qn-machine-all {
   display: grid;
@@ -380,6 +410,17 @@
 
 /* Hub 和添加连接合成一组，紧接在电脑卡片下面。 */
 .qn-connection-actions { margin-top: 12px; }
+.qn-hub-layout {
+  --qn-segment-track: var(--color-qn-segment-sheet-track);
+  --qn-segment-thumb: var(--color-qn-segment-sheet-thumb);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+}
+.qn-hub-layout > .qn-segment { flex: 1 1 220px; max-width: 320px; }
 .qn-connection-actions > .qn-row-trigger {
   width: 100%;
   min-height: 60px;

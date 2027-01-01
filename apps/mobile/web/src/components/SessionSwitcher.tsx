@@ -17,6 +17,7 @@ import {
 } from '../workspace'
 import { ThreadContentResults, ThreadFilterButton, threadFilterEmpty, threadFilterLabel, useSearchTargets } from './ThreadSearch'
 import { SearchField } from './SearchField'
+import { MachineSwitcher } from './AccountMachines'
 import { ProjectSourceTag } from './WorkspaceHome'
 import { ProjectThreadCount, useProjectRunning, WorkspaceThreadList } from './WorkspaceThreadList'
 import { NewSessionButton } from './NewSessionButton'
@@ -185,6 +186,7 @@ export function SessionSwitcher({ sidebar, onClose }: { sidebar: boolean; onClos
         useWorkspace.getState().setTab('sessions')
         useApp.setState({ page: 'workspace' })
       }}>{t('返回工作台')}</Button>
+      <MachineSwitcher notice={false} />
       <HubPortalMenu />
     </>
   )

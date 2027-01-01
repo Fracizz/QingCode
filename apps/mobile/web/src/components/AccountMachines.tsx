@@ -407,8 +407,8 @@ function MachineTabs({ items, activeKey }: { items: NamedDevice[]; activeKey: st
   )
 }
 
-/** 会话和项目页顶部的机器切换栏，只有一台时不显示。 */
-export function MachineSwitcher() {
+/** 会话和项目页顶部、对话列表底部的机器切换栏，只有一台时不显示。 */
+export function MachineSwitcher({ notice = true }: { notice?: boolean }) {
   const connections = useApp((s) => s.connections)
   const activeId = useApp((s) => s.activeId)
   const connected = useApp(gatewayAvailable)
@@ -422,7 +422,7 @@ export function MachineSwitcher() {
   if (devices.length < 2) return null
   return (<>
     <MachineTabs items={items} activeKey={devices.find((device) => device.routes.some((conn) => conn.id === activeId))?.id} />
-    {current && !connected && !connecting && <p className="qn-machine-notice" role="status">
+    {notice && current && !connected && !connecting && <p className="qn-machine-notice" role="status">
       {t('{name} 未连接，下面是上次的内容。', { name: connectionName(current.name) })}
     </p>}
   </>

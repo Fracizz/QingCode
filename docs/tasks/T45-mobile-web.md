@@ -4,7 +4,7 @@ Safari and Android share the mobile interface. Direct browser connections use th
 
 ## Shared Hub entry
 
-The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. The portal reopens the last online computer or selects the first online computer by name. The desktop and mobile workspaces expose a computer menu with automatic and manual layouts. The connection page can still open the chooser directly. Pairing instructions below apply to direct connections.
+The shared [Hub portal](../../apps/hub/README.md#网页版访问) authenticates before routing to a computer. Each selection uses a grant for a computer belonging to the signed-in account. The portal reopens the last online computer or selects the first online computer by name. The desktop and mobile workspaces expose a computer menu. Automatic and manual layouts are in that menu on desktop and on the connection page on mobile. Automatic layout keeps touch tablets on the mobile workspace at any width. The mobile connection page lists the account's computers and switches between them. Pairing instructions below apply to direct connections.
 
 ## 局域网直连
 

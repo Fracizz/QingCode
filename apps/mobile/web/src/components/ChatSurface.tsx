@@ -2,9 +2,11 @@ import { t } from '@qn/codex-client'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import { Button, Header } from './ui'
 
-export function ChatHeader({ title, project, agent, status, statusTone, switchSession, viewSwitch, actions }: {
+export function ChatHeader({ title, project, host, agent, status, statusTone, switchSession, viewSwitch, actions }: {
   title: string
   project?: string
+  /** Computer or remote host, shown when the user has more than one. */
+  host?: string
   agent: string
   status?: string | null
   /** 运行中、需要处理和失败用颜色标出，其余状态沿用副标题的次要色。 */
@@ -24,7 +26,9 @@ export function ChatHeader({ title, project, agent, status, statusTone, switchSe
     subtitle={<span className="flex min-w-0 items-center gap-1">
       {status && <span className="shrink-0"><span className="qn-chat-status" data-tone={statusTone}>{status}</span> ·</span>}
       {project && <span className="min-w-0 truncate">{project}</span>}
-      <span className="shrink-0">{project ? '· ' : ''}{agent}</span>
+      {/* The project gives way first. A clipped computer name would not tell two computers apart. */}
+      {host && <span className="max-w-[9em] shrink-0 truncate">{project ? '· ' : ''}{host}</span>}
+      <span className="shrink-0">{project || host ? '· ' : ''}{agent}</span>
     </span>}
     right={<>{viewSwitch}{actions && <div className="qn-header-island">{actions}</div>}</>} />
 }

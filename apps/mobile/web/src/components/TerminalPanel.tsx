@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { publishProjectTerminals, terminalListParams, useMarkTerminalSeen, useSeenTerminals } from '../agentTerminals'
 import { agentLabel, enabledAgents, isAgentKind, mobileTerminalView, type TerminalView } from '../agents'
 import { useConnectionWarning } from '../calmWarning'
+import { useHostLabel } from '../devices'
 import { basename } from '../fileLinks'
 import { projectRpc } from '../projectApi'
 import { errorCode, friendlyError } from '../state'
@@ -88,6 +89,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   const panel = useRef<HTMLElement>(null)
   const narrow = useNarrowTerminal()
   const desktopId = useApp((s) => s.activeId)
+  const hostLabel = useHostLabel(project.targetId)
   const connected = useApp((s) => s.eventsConnected)
   const connectionWarning = useConnectionWarning()
   const targetState = useApp((s) => s.targetStates[project.targetId]?.state)
@@ -468,7 +470,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
       </Button>
     </div>
     : undefined
-  const chatHeader = showChat && selected && <ChatHeader title={label(selected, selectedIndex)} project={project.name}
+  const chatHeader = showChat && selected && <ChatHeader title={label(selected, selectedIndex)} project={project.name} host={hostLabel}
     agent={agentLabel('claude')} status={termStatusText(selected)}
     switchSession={{ label: t('切换终端'), open: sheet === 'switch', disabled: busy, onClick: openSwitch }}
     viewSwitch={viewSwitch}

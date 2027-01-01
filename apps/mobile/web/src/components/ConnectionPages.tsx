@@ -17,6 +17,7 @@ import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
 import { HubConnections } from './HubConnections'
+import { accountLabel, HubAccount, useHubMenu } from './HubPortalMenu'
 import { HoldMenuButton } from './HoldMenu'
 import { MobileSettings } from './MobileSettings'
 import { usePairScan } from './PairScanner'
@@ -69,6 +70,10 @@ export function ConnectionsPage() {
   const [viaHub, setViaHub] = useState(false)
   const nativeHub = !browserBuild && Boolean(getWindowNativePort())
   const webRepair = browserBuild && activeId !== null && Boolean(needsRepair[activeId])
+  // A shared Hub session holds one connection, but its account can have more computers.
+  const hubConn = browserBuild && !webRepair ? connections.find((conn) => conn.hubDeviceId) : undefined
+  const hub = useHubMenu(Boolean(hubConn))
+  const refresh = async () => { await Promise.all([refreshStatuses(), hubConn && hub.reload()]) }
   useEffect(() => {
     if (!booting && connections.length) void refreshStatuses('reuse')
   }, [booting, connections, refreshStatuses])
@@ -113,20 +118,20 @@ export function ConnectionsPage() {
     <>
       {scanner}
       <PullToRefresh className="qn-body qn-scroll qn-workspace"
-        label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refreshStatuses}>
+        label={pageName('connections')} disabled={booting || connections.length === 0 || webRepair} connection="reuse" onRefresh={refresh}>
         <header className="qn-workspace-title">
           <div className="qn-workspace-context">
             {hasAccount ? <h1 className="qn-hero-title text-qn-text">QingCode</h1> : (
-              <span className="text-[13px]">{[webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
+              <span className="text-[13px]">{[hubConn ? hub.data ? accountLabel(hub.data) : 'Hub' : webRepair || paired.length === 0 ? t('尚未配对电脑') : paired.length === 1 ? t('已配对 1 台电脑')
                 : t('已配对 {count} 台电脑', { count: paired.length }), mock && t('浏览器预览')].filter(Boolean).join(' · ')}</span>
             )}
             <div className="flex">
-              {browserBuild && new URLSearchParams(location.search).has('open') && (
+              {browserBuild && !hubConn && new URLSearchParams(location.search).has('open') && (
                 <Button variant="ghost" onClick={() => location.assign('/web/hub/')}>{t('切换电脑或账号')}</Button>
               )}
               {!hasAccount && !browserBuild && !booting && <DeviceSort devices={devices} />}
               {connections.length > 0 && !webRepair && (
-                <Button variant="ghost" className="qn-list-action" onClick={() => void refreshStatuses()} aria-label={t('刷新连接')}>
+                <Button variant="ghost" className="qn-list-action" onClick={() => void refresh()} aria-label={t('刷新连接')}>
                   <WorkspaceIcon name="refresh" />
                 </Button>
               )}
@@ -170,7 +175,7 @@ export function ConnectionsPage() {
               .split(/(?<=[，。])/).map((part) => <span key={part}>{part}</span>)}</p>
             {!browserBuild && <p className="qn-onboard-hint">{t('已在电脑上创建账户时，在「我的设备」点「添加手机」，扫码后自动加入账户。')}</p>}
           </div>
-        ) : (
+        ) : hubConn ? <HubAccount conn={hubConn} hub={hub} /> : (
           <>
             {!browserBuild && <AccountMachines onMenu={setMenu} />}
             {hasAccount && paired.length > 0 && <h2 className="qn-machines-title">{t('单独配对的电脑')}</h2>}
@@ -233,8 +238,8 @@ export function ConnectionsPage() {
             </button>
           )}
         </div>}
-        {browserBuild && !connections[0]?.hubDeviceId && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
-        {browserBuild && !booting && <BrowserDesktops />}
+        {browserBuild && !hubConn && !booting && !webRepair && <WorkbenchEntry access={connections[0]?.workbench} />}
+        {browserBuild && !hubConn && !booting && <BrowserDesktops />}
       </PullToRefresh>
       {nativeHub && showHub && <HubConnections onClose={() => setShowHub(false)} />}
       {settings && <MobileSettings onClose={() => setSettings(false)} />}

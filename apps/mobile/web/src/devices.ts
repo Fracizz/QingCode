@@ -76,6 +76,19 @@ export function pickRoute(state: RouteState, device: Device): Connection {
   return device.routes.find(usable) ?? device.routes[0]!
 }
 
+/** With several computers, "this computer" is ambiguous, so local projects show their computer's name. */
+export function useManyDevices(): boolean {
+  const connections = useApp((s) => s.connections)
+  return useMemo(() => connections.some((conn) => conn.hubDeviceId) || groupDevices(connections).length > 1, [connections])
+}
+
+/** The host a chat runs on, named only when there is more than one computer to confuse it with. */
+export function useHostLabel(targetId: string | null): string | undefined {
+  const many = useManyDevices()
+  const targets = useDisplayTargets('available')
+  return many ? targets.find((target) => target.id === targetId)?.name : undefined
+}
+
 /** 节点启动后可能已在账户中改名。只替换该连接自己的本机名，保留其下各远端的独立名称。 */
 export function useDisplayTargets(source: 'live' | 'cached' | 'available' = 'live'): Target[] {
   const targets = useApp((s) => source === 'cached' || (source === 'available' && !s.targets.length)

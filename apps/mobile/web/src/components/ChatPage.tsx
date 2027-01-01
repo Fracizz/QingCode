@@ -56,6 +56,7 @@ import { usePullToRefresh } from './PullToRefresh'
 import { QueuedMessages } from './QueuedMessages'
 import { AgentQuota } from './RateLimitView'
 import { LimitContinuation } from './LimitContinuation'
+import { useHostLabel } from '../devices'
 import { SessionSwitcher } from './SessionSwitcher'
 import { OpeningConversation } from './OpeningConversation'
 import { skillsKey, useSkills } from '../skills'
@@ -144,6 +145,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const projects = useApp((s) => s.projects)
   const selectedProjectId = useApp((s) => s.selectedProjectId)
   const selectedTargetId = useApp((s) => s.selectedTargetId)
+  const hostLabel = useHostLabel(selectedTargetId)
   const selectedThreadId = useApp((s) => s.selectedThreadId)
   const selectedAgent = useApp((s) => s.selectedAgent)
   const localDraft = useApp((s) => s.selectedLocalDraftId ? s.localDrafts[s.selectedLocalDraftId] : undefined)
@@ -711,7 +713,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           }} />
         )
       )}
-      <ChatHeader title={threadTitle || project?.name || t('对话')} project={subtitleProject || undefined}
+      <ChatHeader title={threadTitle || project?.name || t('对话')} project={subtitleProject || undefined} host={hostLabel}
         agent={agentLabel(selectedAgent)} status={statusLabel} statusTone={statusTone}
         switchSession={!wide ? { onClick: switchSession, open: drawerOpen } : undefined}
         actions={(!wide || project || conversationActions.length > 0) && (
