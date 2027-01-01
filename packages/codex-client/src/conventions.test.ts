@@ -4,6 +4,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { PROJECT_AVATAR_COLORS } from './projectAvatar'
 
 const root = resolve(import.meta.dirname, '../../..')
 const desktopUi = 'apps/desktop/src/renderer/src'
@@ -329,5 +330,14 @@ describe('主题 token 对比度（docs/design/contrast.md §1）', () => {
         return ratio >= (minimum as number) ? [] : [`${color} / ${surface}: ${ratio.toFixed(2)} < ${minimum}`]
       }))
     expect(low).toEqual([])
+  })
+
+  it('项目头像两端同色，白字对比度不低于 4.5:1', () => {
+    const project = (theme: Record<string, string> | undefined) =>
+      Object.entries(theme!).filter(([name]) => name.startsWith('project-'))
+    const palette = project(base)
+    expect(palette.map(([name]) => name)).toEqual(Array.from({ length: PROJECT_AVATAR_COLORS }, (_, i) => `project-${i + 1}`))
+    expect(project(block(mobile, '@theme'))).toEqual(palette)
+    expect(palette.filter(([, color]) => contrast(color, '#ffffff') < 4.5)).toEqual([])
   })
 })

@@ -1,5 +1,5 @@
 import { useDisplayTargets, useManyDevices } from '../devices'
-import { isTargetDisabled, projectAvatarSlot, sortProjectsByRecency, t } from '@qn/codex-client'
+import { isTargetDisabled, projectAvatarSlot, projectInitials, sortProjectsByRecency, t } from '@qn/codex-client'
 import { ArrowUpDown, ChartColumn, Check, ChevronDown, ChevronRight, Clock, Cloud, Ellipsis, Folder, FolderPlus, Layers, PlugZap, MessageCircleMore, Monitor, Pin, RotateCw, Server } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useVisibleWorkspaceThreads } from '../agentTerminals'
@@ -186,24 +186,25 @@ function ProjectHostFilterDialog({ targets, selectedId, onSelect, onClose }: {
   )
 }
 
-// 首字母头像与电脑版项目树一致：同样的取色算法和尺寸，同一项目在两端颜色相同。
-const INITIAL_COLORS = [
-  'bg-qn-avatar-1', 'bg-qn-avatar-2', 'bg-qn-avatar-3', 'bg-qn-avatar-4', 'bg-qn-avatar-5', 'bg-qn-avatar-6',
-  'bg-qn-avatar-7', 'bg-qn-avatar-8', 'bg-qn-avatar-9', 'bg-qn-avatar-10', 'bg-qn-avatar-11', 'bg-qn-avatar-12',
+// Same letters and colours as the desktop project tree.
+const PROJECT_COLORS = [
+  'bg-qn-project-1', 'bg-qn-project-2', 'bg-qn-project-3', 'bg-qn-project-4', 'bg-qn-project-5',
+  'bg-qn-project-6', 'bg-qn-project-7', 'bg-qn-project-8', 'bg-qn-project-9',
 ]
 
 function ProjectInitial({ name }: { name: string }) {
-  const ch = (Array.from(name.replace(/^[^\p{L}\p{N}]+/u, ''))[0] ?? Array.from(name)[0] ?? '?').toUpperCase()
-  const color = INITIAL_COLORS[projectAvatarSlot(name) - 1]
-  // 用 SVG 按字形几何居中：CSS 行盒按 ascent/descent 居中，大写字母会偏上。
-  // 拉丁字母/数字以基线 + 约 0.36em 让大写字高居中；中日韩字符用 central 基线。
-  const latin = /^[\p{Script=Latin}\p{N}]$/u.test(ch)
+  const text = projectInitials(name)
+  const color = PROJECT_COLORS[projectAvatarSlot(name) - 1]
+  // SVG centres by glyph geometry; a CSS line box would leave capitals too high.
+  // Letters and digits sit on the baseline, 0.36em below the middle. Chinese, Japanese and Korean use the central baseline.
+  const latin = /^[\p{Script=Latin}\p{N}]+$/u.test(text)
+  const pair = Array.from(text).length > 1
   return (
     <span aria-hidden className={`inline-flex size-(--qn-session-icon-size) shrink-0 rounded-lg text-white ${color}`}>
       <svg viewBox="0 0 18 18" className="block size-full">
-        <text x="9" y={latin ? 13 : 9} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
-          fontSize="11" fontWeight="600" fill="currentColor">
-          {ch}
+        <text x="9" y={!latin ? 9 : pair ? 12.25 : 13} textAnchor="middle" dominantBaseline={latin ? 'alphabetic' : 'central'}
+          fontSize={pair ? 9 : 11} fontWeight="600" fill="currentColor">
+          {text}
         </text>
       </svg>
     </span>

@@ -1116,7 +1116,7 @@ it('点击项目图标、名称或行尾箭头切换列表时保留当前会话�
 
     expect(list(project.name)).toBeTruthy()
     const icon = header.querySelector('svg text')!
-    expect(icon.textContent).toBe('Q')
+    expect(icon.textContent).toBe('QC')
     expect(header.parentElement?.querySelectorAll('button[aria-controls][aria-expanded]')).toHaveLength(1)
     expect(header.firstElementChild?.contains(icon)).toBe(true)
     expect(header.lastElementChild?.querySelector('.lucide-chevron-down')).toBeTruthy()

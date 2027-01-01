@@ -124,7 +124,17 @@
   --color-qn-usage-output: #e58a45;
   --color-qn-usage-cache-read: #8fdccb;
   --color-qn-usage-cache-write: #d66a8d;
-  /* 子代理与项目首字母头像配色：实色底配白色图标或字母。4、8、11 号在电脑版是紫色，手机版换成棕、橄榄和砖红，其余与电脑版同值。 */
+  /* Project icons: saturated fills for white letters, at least 4.5:1, shared by all themes. Keep desktop and mobile identical. */
+  --color-qn-project-1: #dc2626;
+  --color-qn-project-2: #c94a00;
+  --color-qn-project-3: #a36100;
+  --color-qn-project-4: #4a8000;
+  --color-qn-project-5: #128040;
+  --color-qn-project-6: #0a7f78;
+  --color-qn-project-7: #0078a8;
+  --color-qn-project-8: #2563eb;
+  --color-qn-project-9: #d6247f;
+  /* Subagent avatars and chart categories. 4, 8 and 11 are violet on desktop; mobile uses brown, olive and brick. The rest match desktop. */
   --color-qn-avatar-1: #3f72af;
   --color-qn-avatar-2: #2f8466;
   --color-qn-avatar-3: #a8622f;
