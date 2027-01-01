@@ -237,7 +237,10 @@
   white-space: nowrap;
 }
 
+/* Takes the space left in the row, so the button inside can drop parts by that width instead of overflowing. */
 .qn-composer-tools > .qn-composer-model {
+  container: qn-composer-model / inline-size;
+  flex: 1 1 0;
   min-width: 0;
   max-width: 14rem;
 }
@@ -269,7 +272,8 @@
 }
 
 .qn-composer-model > .qn-button {
-  width: 100%;
+  width: fit-content;
+  max-width: 100%;
   min-width: 0;
   justify-content: flex-start;
   gap: 4px;
@@ -280,6 +284,9 @@
 
 /* 最窄的屏幕把留白让给模型名。 */
 @media (max-width: 359px) {
+  .qn-composer-toolbar { gap: 2px; padding-inline: 8px 4px; }
+  .qn-composer-tools { gap: 3px; }
+  .qn-composer-toolbar > .qn-composer-actions { gap: 0; }
   .qn-composer-model > .qn-button { gap: 3px; padding-inline: 9px 7px; }
 }
 
@@ -289,6 +296,24 @@
   border-inline-start: 1px solid color-mix(in srgb, var(--color-qn-text) 25%, transparent);
   padding-inline-start: 5px;
   color: var(--color-qn-text);
+}
+
+/* Too narrow for a readable model name: keep the effort, then drop the arrow as well. The label still names the model. */
+@container qn-composer-model (max-width: 95px) {
+  .qn-composer-model > .qn-button > .truncate:has(+ .qn-composer-effort) { display: none; }
+  .qn-composer-model > .qn-button > .qn-composer-effort {
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    border: 0;
+    padding: 0;
+    text-overflow: ellipsis;
+  }
+}
+
+@container qn-composer-model (max-width: 55px) {
+  .qn-composer-model > .qn-button { padding-inline: 8px; }
+  .qn-composer-model > .qn-button:has(> .qn-composer-effort) > svg:last-child { display: none; }
 }
 
 .qn-composer-model > .qn-button:disabled {

@@ -869,7 +869,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           toolbar={
             <>
               {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
-                <TranslationButton mobile key={chatKey} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
+                <TranslationButton mobile key={`translation:${chatKey}`} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
                   draft={localDraft && !localDraft.pending ? { skip: localDraft.skipTranslation === true,
                     onSkip: skip => useApp.getState().setDraftSkipTranslation(skip) } : undefined}
                   request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
@@ -879,7 +879,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
                   dialog={(body, close) => <Dialog title={t('消息翻译')} onClose={close}>{body}</Dialog>} />}
               {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && (selectedThreadId || localDraft) && selectedAgent !== 'pi' && (
-                <AccessModePicker key={chatKey} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}
+                <AccessModePicker key={`access:${chatKey}`} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}
                   effectiveMode={localDraft ? (accessSelection === 'inherit' ? inheritedAccessMode ?? 'default' : accessSelection) : nextAccessMode}
                   inheritedMode={inheritedAccessMode}
                   supported={session?.accessSupported === true}

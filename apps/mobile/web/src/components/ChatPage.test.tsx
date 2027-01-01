@@ -111,6 +111,50 @@ it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显�
   }
 })
 
+it.each(['codex', 'claude', 'pi'] as const)('keeps one %s translation button in the composer after reconnecting', async (agent) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const request = vi.spyOn(client, 'serverRpc').mockImplementation(async (_connection, { method }) => {
+    if (method !== 'translation.read') return undefined
+    return { configured: true, enabled: true, active: true, agents: [agent], language: 'English', model: 'test',
+      override: null, skipNext: false, pending: false, requests: 0, tokens: 0 }
+  })
+  const initial = useApp.getState()
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const conn = { id: 'desktop', fp: 'fingerprint', name: 'PC', desktopName: 'PC', host: 'local', port: 38500, createdAt: 0 }
+  const transport = new MobileCodexTransport('local', async () => undefined)
+  const rpc = new CodexRpc(transport)
+  const key = `${agent}:local`
+  const thread: ThreadView = { id: 'chat', status: 'idle', activity: 'completed', activeTurnId: null, pendingApprovals: [], items: [] }
+  const session: AgentSession = {
+    key, agent, targetId: 'local', rpc, transport, opened: true, opening: false, openError: null, lastSeq: null,
+    resumedCodexThreads: new Set(), loadedThreads: new Set(), queueHistoryPending: new Set(), state: { threads: { chat: thread } },
+  }
+  const buttons = () => host.querySelectorAll('.qn-composer-tools > .qn-icon-button').length
+  try {
+    await act(() => {
+      useApp.setState({ connections: [conn], activeId: conn.id, selectedTargetId: 'local', selectedThreadId: thread.id, selectedAgent: agent,
+        targetStates: { local: { id: 'local', state: 'ready' } }, eventsConnected: true, sessions: { [key]: session }, refreshBackgroundTasks: vi.fn() })
+      root.render(<ChatPage />)
+    })
+    expect(buttons()).toBe(1)
+    for (let i = 0; i < 2; i++) {
+      await act(() => useApp.setState({ eventsConnected: false }))
+      expect(buttons()).toBe(0)
+      await act(() => useApp.setState({ eventsConnected: true }))
+      expect(buttons()).toBe(1)
+    }
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useApp.setState(initial, true)
+    rpc.dispose()
+    request.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
+
 it.each(['codex', 'claude', 'pi'] as const)('手机 %s 首发气泡在提交与回显之间持续可见', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
