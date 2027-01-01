@@ -30,7 +30,7 @@
 .qn-approval-dock > .qn-approval > :is(pre, .qn-surface) { min-height: 40px; flex-shrink: 1; }
 .qn-approval-dock > .qn-approval .qn-button { min-height: 44px; }
 .qn-approval-dock > .qn-approval .qn-button-primary:enabled {
-  box-shadow: 0 8px 20px color-mix(in srgb, var(--color-qn-primary) 22%, transparent);
+  box-shadow: var(--qn-primary-ring), 0 8px 20px color-mix(in srgb, var(--color-qn-primary) 22%, transparent);
 }
 .qn-approval-dock[data-collapsed] > .qn-approval { padding-block: 4px; }
 /* 按钮行自带 grid 工具类，层级高于这里，需要强制隐藏：看不到命令时不能留下可点的允许按钮。 */

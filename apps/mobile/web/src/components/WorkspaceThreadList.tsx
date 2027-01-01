@@ -25,7 +25,7 @@ export function useProjectRunning(targetId: string, threads: WorkspaceThread[]):
 }
 
 export function ProjectRunningDot({ id }: { id?: string }) {
-  return <span id={id} className="size-1.5 shrink-0 rounded-full bg-qn-status-dot-running"
+  return <span id={id} className="size-1.5 shrink-0 rounded-full bg-qn-status-dot-running ring-3 ring-qn-status-dot-running/25"
     role="img" aria-label={t('有运行中的对话')} />
 }
 

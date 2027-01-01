@@ -147,10 +147,10 @@
   transform: translateX(20px);
 }
 
-/* 浅色的滑块固定为白色，关闭轨道取中灰。 */
+/* 浅色的滑块固定为白色，关闭轨道取中灰，开启轨道用深一档的青，滑块才看得清。 */
 :root[data-theme="light"] .qn-switch { background: #87878a; }
 :root[data-theme="light"] .qn-switch::after { background: #ffffff; }
-:root[data-theme="light"] [aria-checked="true"] > .qn-switch { background: var(--color-qn-primary); }
+:root[data-theme="light"] [aria-checked="true"] > .qn-switch { background: var(--color-qn-primary-edge); }
 
 @media (forced-colors: active) {
   .qn-switch { border: 1px solid ButtonText; }

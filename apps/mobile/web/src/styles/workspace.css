@@ -208,6 +208,7 @@
 .qn-search-scope > button[aria-pressed="true"] > span {
   background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
+  box-shadow: var(--qn-primary-ring);
 }
 
 .qn-project-filter {
@@ -595,6 +596,7 @@
   padding-inline: 18px;
   border-radius: var(--radius-xl);
   background: var(--color-qn-primary);
+  box-shadow: var(--qn-primary-ring);
   color: var(--color-qn-primary-text);
   font-size: 14px;
   font-weight: 600;

@@ -367,7 +367,7 @@ it.each([['工作台', WorkspaceHome], ['项目对话页', ThreadsPage]] as cons
   }
 })
 
-it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收起项目的蓝点', async (agent) => {
+it.each(['codex', 'claude', 'pi'] as const)('%s 运行状态实时更新已收起项目的运行点', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const app = useApp.getState()
   const workspace = useWorkspace.getState()

@@ -577,7 +577,7 @@
 
 .qn-ctx-footer .qn-ctx-note { text-align: start; }
 
-/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变蓝。 */
+/* 默认一行，随输入增高。不画外框，靠填充底色标出输入区域，聚焦时底色变青。 */
 .qn-ctx-footer .qn-textarea {
   flex: 1;
   min-width: 0;
@@ -590,7 +590,7 @@
 .qn-ctx-footer .qn-textarea:focus { background: color-mix(in srgb, var(--color-qn-accent) 6%, var(--color-qn-choice)); }
 .qn-ctx-footer .qn-textarea::placeholder { color: var(--color-qn-muted); }
 
-/* 输入框也是填充色块，按钮用浅蓝底区分。 */
+/* 输入框也是填充色块，按钮用浅青底区分。 */
 .qn-ctx-footer .qn-button {
   min-height: 44px;
   background: color-mix(in srgb, var(--color-qn-accent) 16%, var(--color-qn-panel));

@@ -5,7 +5,7 @@
  */
 export const PROJECT_AVATAR_SLOTS = [1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12] as const
 
-/** 按项目名取色：忽略大小写，同名项目（如不同主机上的同一项目）在电脑和手机上颜色一致。 */
+/** 按项目名取色：忽略大小写，同名项目（如不同主机上的同一项目）在电脑和手机上槽位一致。手机版的 4、8、11 号另有色值。 */
 export function projectAvatarSlot(name: string): number {
   let hash = 0
   for (const c of name.toLowerCase()) hash = (hash * 31 + c.codePointAt(0)!) | 0
