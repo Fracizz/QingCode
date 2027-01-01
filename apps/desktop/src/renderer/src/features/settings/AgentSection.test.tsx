@@ -172,6 +172,10 @@ it('未安装时可选安装源并一键安装，自动解析不到时保存安�
     await act(() => summary.click())
     expect(row).toHaveProperty('open', true)
     expect(button(summary, '安装')).toBeUndefined()
+    // 只有 Codex 说明桌面版之外还需要 CLI。
+    const codex = Array.from(host.querySelectorAll('summary')).find((item) => item.textContent?.startsWith('Codex'))!.parentElement!
+    expect(codex.textContent).toContain('只装了 Codex 桌面版时')
+    expect(row.textContent).not.toContain('桌面版')
 
     await act(() => button(row, '安装').click())
     const dialog = document.querySelector('[role="dialog"]')!

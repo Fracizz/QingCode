@@ -45,7 +45,7 @@ export function describeCodexOpenError(err: unknown, targetId: string): string {
     /ENOENT|not found|未找到|找不到|spawn|login|未安装|未登录|exited/i.test(raw)
   if (codexMissing || /ENOENT|not found/i.test(raw)) {
     return targetId === 'local'
-      ? t('本机未找到 codex，请先安装并 `codex login`')
+      ? t('本机未找到 codex，请在「设置 → 智能体」安装 Codex CLI，再运行 `codex login`。只装 Codex 桌面版通常不够')
       : t('远端未找到 codex，请确认已安装 codex-cli 并完成登录')
   }
   return friendlyError(err, t('打开 Codex 失败'))

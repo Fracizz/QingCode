@@ -174,6 +174,9 @@ export function FirstRunAgentsPane({ targetId, onDone }: {
                   </ol>
                 </div>
               )}
+              {check?.found === false && info?.missingHint && !agentPrefs(settings, targetId, agent).path?.trim() && (
+                <p className={note}>{info.missingHint}</p>
+              )}
               {firstRunAgentAuthUnknown(agent, check) && (
                 <p className={note}>{t('没能确认是否已登录。如果你平时能正常使用它，可以点「先进去看看」直接开始。')}</p>
               )}

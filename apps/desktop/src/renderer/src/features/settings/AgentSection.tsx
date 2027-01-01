@@ -398,6 +398,9 @@ function AgentRow({
               {t('未找到：{reason}', { reason: probe.result.error != null ? translateMessage(probe.result.error) : t('未安装或路径不正确') })}
             </span>
           )}
+          {notInstalled && info.missingHint && !pathDraft.trim() && (
+            <span className="mt-1 block text-ui-sm text-qn-muted">{info.missingHint}</span>
+          )}
           {!connected && (
             <span className="text-ui-sm text-qn-muted">{t('连接目标后可检测或重启 Agent')}</span>
           )}

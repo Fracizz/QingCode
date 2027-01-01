@@ -670,6 +670,8 @@ export default {
   '未返回版本号': 'no version reported',
   '未找到：{reason}': 'Not found: {reason}',
   '未安装或路径不正确': 'Not installed or wrong path',
+  'QingCode 通过 Codex CLI 对话。只装了 Codex 桌面版时，通常还要单独安装 CLI，两者可以共存。':
+    'QingCode chats through the Codex CLI. If you only have the Codex desktop app, you usually need to install the CLI separately. The two can coexist.',
   '连接后检测': 'Connect to check',
   'Pi 不经审批直接执行工具。': 'Pi runs tools without approval.',
   '只保存 {name} 路径字符串，不读取其中内容，也不提供自动切换 / 轮换。': 'Only the {name} path string is saved. Its contents are not read, and there is no automatic switching or rotation.',

@@ -76,6 +76,8 @@ QingCode 把本机和远程服务器上的项目放在同一个窗口里。代�
 
 在项目所在的机器上至少安装一个 Agent，并用它自己的程序登录。通过 npm 安装时，优先选择适合目标机网络的可信源。如果 npmmirror 适合目标机，可在「设置 → 智能体 → Agent 安装源」选择「npm 镜像」。QingCode 初始使用 npm 官方源，确认框会显示实际使用的源。
 
+QingCode 通过 Codex CLI 对话。只装了 Codex 桌面版时，通常还要单独安装 CLI，两者可以共存。
+
 | Agent | 登录方式 |
 |---|---|
 | [Codex](https://github.com/openai/codex) | 运行 `codex login` |

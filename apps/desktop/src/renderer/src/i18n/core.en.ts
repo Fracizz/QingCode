@@ -176,7 +176,8 @@ export default {
   '{fallback}：认证失败，请检查用户名或凭据': '{fallback}: authentication failed. Check the username or credentials',
   '{fallback}：通信通道已重建，请重试': '{fallback}: the communication channel was rebuilt. Try again',
   '{fallback}：协议版本不匹配，请更新两端程序': '{fallback}: protocol version mismatch. Update both ends',
-  '本机未找到 codex，请先安装并 `codex login`': 'codex was not found on this computer. Install it and run `codex login` first',
+  '本机未找到 codex，请在「设置 → 智能体」安装 Codex CLI，再运行 `codex login`。只装 Codex 桌面版通常不够':
+    'codex was not found on this computer. Install the Codex CLI in Settings → Agents, then run `codex login`. The Codex desktop app alone is usually not enough',
   '远端未找到 codex，请确认已安装 codex-cli 并完成登录': 'codex was not found on the remote host. Make sure codex-cli is installed and signed in',
   '打开 Codex 失败': 'Failed to open Codex',
   '模型用量额度已用尽': 'Model usage quota exhausted',

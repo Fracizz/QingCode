@@ -301,6 +301,8 @@ export type SettingsAgentInfo = {
   loginPrefix: string
   loginCommand: string
   loginSuffix: string
+  /** 自动解析不到时的补充说明；填了自定义路径时不显示 */
+  missingHint?: string
   notes: readonly string[]
 }
 
@@ -313,6 +315,7 @@ export const SETTINGS_AGENT_INFO: readonly SettingsAgentInfo[] = [
     loginPrefix: t('在终端运行'),
     loginCommand: 'codex login',
     loginSuffix: t('完成登录。'),
+    missingHint: t('QingCode 通过 Codex CLI 对话。只装了 Codex 桌面版时，通常还要单独安装 CLI，两者可以共存。'),
     notes: [t('认证由用户本人在官方程序里完成，QingCode 不保存任何凭据。')],
   },
   {

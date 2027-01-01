@@ -19,7 +19,7 @@ describe('错误提示', () => {
   })
 
   it('codex 缺失时按本机/远端给出明确指引', () => {
-    expect(describeCodexOpenError(new Error('spawn codex ENOENT'), 'local')).toContain('本机未找到 codex')
+    expect(describeCodexOpenError(new Error('spawn codex ENOENT'), 'local')).toContain('只装 Codex 桌面版通常不够')
     expect(describeCodexOpenError(new Error('codex not found'), 'ssh-1')).toContain('远端未找到 codex')
     expect(describeCodexOpenError(new BackendCallError('not_implemented', 'x'), 'local')).toContain(
       '后端功能尚未接入',

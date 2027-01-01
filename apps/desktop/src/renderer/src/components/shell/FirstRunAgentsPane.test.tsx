@@ -13,6 +13,33 @@ import { FirstRunAgentsPane } from './FirstRunAgentsPane'
 vi.mock('../../lib/backend', async (load) => ({ ...await load<typeof import('../../lib/backend')>(), call: vi.fn() }))
 vi.mock('../../lib/clipboard', () => ({ copyText: vi.fn(async () => true) }))
 
+it('找不到 Codex 时说明桌面版之外还需要 CLI，填了自定义路径则不显示', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const targets = useTargets.getState()
+  const settings = useSettings.getState()
+  vi.mocked(call).mockImplementation((async () => ({ found: false, path: '' })) as typeof call)
+  useTargets.setState({ targets: [LOCAL_TARGET], states: { local: { id: 'local', state: 'ready' } } })
+  useSettings.setState({ loaded: true })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<TooltipProvider><FirstRunAgentsPane targetId="local" onDone={vi.fn()} /></TooltipProvider>))
+    const rows = () => [...host.querySelectorAll('ul[aria-label="AI 助手检查结果"] > li')]
+    await vi.waitFor(() => expect(rows()[0]!.textContent).toContain('只装了 Codex 桌面版时'))
+    expect(rows().slice(1).some((row) => row.textContent?.includes('桌面版'))).toBe(false)
+    await act(() => useSettings.setState({
+      settings: { ...settings.settings, agents: { local: { codex: { enabled: true, path: 'C:\\codex.exe' } } } },
+    }))
+    expect(rows()[0]!.textContent).not.toContain('桌面版')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useTargets.setState(targets, true)
+    useSettings.setState(settings, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('未登录时逐步说明怎么登录，登录状态不明时提示仍可直接开始', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const targets = useTargets.getState()

@@ -76,6 +76,8 @@ Choose the standard downloads above for most setups. If your computer is offline
 
 Install at least one agent on the machine where your project lives, and sign in with its own program. For npm installs, prefer a trusted registry that serves that machine's network. In **Settings → Agents → Agent install source**, select **npm mirror** if npmmirror suits the target. New QingCode configurations start with the public npm registry, and the confirmation dialog shows the registry in use.
 
+QingCode chats through the Codex CLI. If you only have the Codex desktop app, you usually need to install the CLI separately. The two can coexist.
+
 | Agent | Sign in |
 |---|---|
 | [Codex](https://github.com/openai/codex) | Run `codex login` |
