@@ -14,6 +14,7 @@ import { gatewayAvailable } from '../targetConnection'
 import type { Connection } from '../types'
 import { useWorkspace } from '../workspace'
 import { reorder } from '../sortable'
+import { HoldMenuButton } from './HoldMenu'
 import { SortableList } from './SortableList'
 import { ComputerIcon, PhoneIcon, ServerIcon } from './deviceIcons'
 import { Badge, Button, Dialog, Note, StatusDot } from './ui'
@@ -167,8 +168,8 @@ function MachineCard({ device, index, focus, toggle, expanded, onMenu }: {
             </span>
           </span>
         </button>
-        {paired && <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
-          onClick={() => onMenu(paired.id)} aria-label={t('{name} 的设备操作', { name: device.name })}><Ellipsis size={20} aria-hidden /></Button>}
+        {paired && <HoldMenuButton row=".qn-device-card" variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
+          onClick={() => onMenu(paired.id)} aria-label={t('{name} 的设备操作', { name: device.name })}><Ellipsis size={20} aria-hidden /></HoldMenuButton>}
       </div>
     </section>
   )

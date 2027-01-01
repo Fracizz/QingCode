@@ -127,3 +127,71 @@ it('行内弹窗不随行换位移动，避免被浏览器移出顶层', async (
     Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
   }
 })
+
+async function renderMenus(props: { disabled?: boolean; count?: number }) {
+  const onMove = vi.fn()
+  const onMenu = vi.fn()
+  const onOpen = vi.fn()
+  const items = ['甲', '乙', '丙'].slice(0, props.count ?? 3)
+  await act(() => root.render(<SortableList items={items} itemKey={(item) => item} label="对话" onMove={onMove} disabled={props.disabled} collapse>
+    {(item) => <><button className="row" onClick={() => onOpen(item)}>{item}</button><button data-hold-menu="" onClick={() => onMenu(item)}>⋯</button></>}
+  </SortableList>))
+  const list = host.querySelector<HTMLElement>('.qn-sortable')!
+  const rows = [...list.querySelectorAll<HTMLElement>('[data-sort-index]')]
+  rows.forEach((row, index) => { row.getBoundingClientRect = () => new DOMRect(0, index * 40, 320, 40) })
+  return { list, button: rows[0]!.querySelector('.row')!, onMove, onMenu, onOpen }
+}
+
+const hold = (target: Element) => act(() => { touch(target, 'touchstart', 20); vi.advanceTimersByTime(LONG_PRESS_MS) })
+const release = async (target: Element, y = 20) => {
+  let event!: Event
+  await act(() => { event = touch(target, 'touchend', y) })
+  return event
+}
+
+it('长按后不移动就松手打开该行菜单，列表不收起', async () => {
+  const { list, button, onMove, onMenu } = await renderMenus({})
+  await hold(button)
+  expect(list.dataset.sorting).toBe('true')
+  // Finger jitter within the slop still counts as holding still.
+  await act(() => { touch(button, 'touchmove', 25) })
+  expect(list.dataset.collapsed).toBeUndefined()
+  expect(onMenu).not.toHaveBeenCalled()
+  expect((await release(button, 25)).defaultPrevented).toBe(true)
+  expect(onMenu).toHaveBeenCalledExactlyOnceWith('甲')
+  expect(onMove).not.toHaveBeenCalled()
+  expect(list.dataset.sorting).toBe('false')
+})
+
+it('长按后移动只排序，移回原处松手也不打开菜单', async () => {
+  const { list, button, onMove, onMenu } = await renderMenus({})
+  await hold(button)
+  await act(() => { touch(button, 'touchmove', 70) })
+  expect(list.dataset.collapsed).toBe('true')
+  await release(button, 70)
+  expect(onMove).toHaveBeenCalledExactlyOnceWith(0, 1)
+  await hold(button)
+  await act(() => { touch(button, 'touchmove', 70); touch(button, 'touchmove', 20) })
+  await release(button)
+  expect(onMove).toHaveBeenCalledTimes(1)
+  expect(onMenu).not.toHaveBeenCalled()
+})
+
+it.each([{ disabled: true }, { count: 1 }])('不能排序时长按立即打开菜单 %o', async (props) => {
+  const { list, button, onMove, onMenu, onOpen } = await renderMenus(props)
+  await hold(button)
+  expect(onMenu).toHaveBeenCalledExactlyOnceWith('甲')
+  expect(list.dataset.sorting).toBe('false')
+  expect(list.querySelector('[data-held]')).not.toBeNull()
+  await act(() => { expect(touch(button, 'touchmove', 90).defaultPrevented).toBe(true) })
+  expect((await release(button, 90)).defaultPrevented).toBe(true)
+  expect(list.querySelector('[data-held]')).toBeNull()
+  expect(onMenu).toHaveBeenCalledTimes(1)
+  expect(onMove).not.toHaveBeenCalled()
+
+  // A tap or a scroll never opens the menu.
+  await act(() => { touch(button, 'touchstart', 20); touch(button, 'touchend', 20); button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith('甲')
+  await act(() => { touch(button, 'touchstart', 20); touch(button, 'touchmove', 40); vi.advanceTimersByTime(LONG_PRESS_MS) })
+  expect(onMenu).toHaveBeenCalledTimes(1)
+})

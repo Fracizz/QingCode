@@ -141,6 +141,7 @@
   border-top: 1px solid var(--color-qn-divider);
   font-size: 14px;
 }
+.qn-queue-list .qn-queue-item:has([aria-haspopup="dialog"]) { -webkit-touch-callout: none; user-select: none; }
 .qn-queue-list .qn-icon-button { min-width: 36px; min-height: 40px; color: var(--color-qn-muted); }
 /* 拖柄独占触摸手势，其余区域仍可滚动列表。负外边距让图标与标题图标左缘对齐。 */
 .qn-queue-grip {

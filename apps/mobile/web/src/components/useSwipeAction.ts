@@ -48,8 +48,8 @@ export function useSwipeAction(scope: string | null, onOpen: () => void, onActio
     gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, axis: null }
   }
 
-  /** 长按进入拖动排序后，本次触摸只用于排序，不再左滑或打开该行。 */
-  const sorting = () => row.current?.closest('[data-sorting="true"]') != null
+  /** 长按进入拖动排序或打开菜单后，本次触摸不再左滑或打开该行。 */
+  const sorting = () => row.current?.closest('[data-sorting="true"], [data-held]') != null
 
   function moveSwipe(event: PointerEvent<HTMLButtonElement>) {
     const start = gesture.current

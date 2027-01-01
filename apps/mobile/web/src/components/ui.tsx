@@ -1,6 +1,6 @@
 import { t, translateMessage } from '@qn/codex-client'
 import { ChevronLeft, LoaderCircle, X, type LucideIcon, type LucideProps } from 'lucide-react'
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type MouseEventHandler, type ReactNode, type TouchEvent } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type MouseEventHandler, type ReactNode, type TouchEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { agentLabel } from '../agents'
 import type { AgentKind } from '../types'
@@ -31,7 +31,7 @@ export function Button({
   className = '',
   children,
   ...rest
-}: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: 'default' | 'primary' | 'danger' | 'ghost' }) {
+}: ComponentPropsWithRef<'button'> & { variant?: 'default' | 'primary' | 'danger' | 'ghost' }) {
   const variantClass =
     variant === 'primary'
       ? 'qn-button-primary'

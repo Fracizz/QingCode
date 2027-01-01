@@ -343,7 +343,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
             {archiving ? t('归档中…') : t('归档')}
           </button>
         </div>
-        {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" aria-label={t('{title} 的对话操作', { title: thread.title })}
+        {desktopId && !thread.terminalOnlyId && <Button variant="ghost" className="qn-list-action" data-hold-menu="" aria-label={t('{title} 的对话操作', { title: thread.title })}
           aria-haspopup="dialog" onClick={() => { copyRetry.current = null; setRenameError(null); git.refresh(); setMenu('actions') }}><Ellipsis size={18} aria-hidden /></Button>}
       </div>
       {archiveError && <p className="qn-thread-archive-error" role="alert">{archiveError}</p>}

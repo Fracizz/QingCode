@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { dropIndex, edgeScrollDelta, LONG_PRESS_MS, LONG_PRESS_SLOP, shiftFor } from '../sortable'
+import { HOLD_MENU } from './HoldMenu'
 import { DetachedDialogs } from './ui'
 
 type Drag = { from: number; to: number; offset: number; height: number }
 
 /**
  * 长按某一行后上下拖动排序（手机端没有悬停与拖拽手柄，长按是最自然的入口）。
+ * Releasing a held row without moving it opens the row's `data-hold-menu` button menu. When the list
+ * cannot be sorted there is no lift to show, so the menu opens as soon as the hold is recognized.
  * 触摸事件用原生非 passive 监听：拖动中要阻止页面滚动，React 的 touchmove 是 passive 的。
  */
 export function SortableList<T>({ items, itemKey, onMove, disabled = false, label, className = 'qn-list-group', handle, collapse = false, clamp, children }: {
@@ -26,27 +29,31 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
 }) {
   const list = useRef<HTMLDivElement>(null)
   const [drag, setDrag] = useState<Drag | null>(null)
-  const options = { onMove, count: items.length, handle, collapse, clamp }
+  const options = { onMove, sortable: !disabled && items.length > 1, handle, collapse, clamp }
   const latest = useRef(options)
   latest.current = options
 
   useEffect(() => {
     const root = list.current
-    if (!root || disabled) return
+    if (!root) return
     const scroller = root.closest<HTMLElement>('.qn-scroll')
     let timer: number | undefined
     let frame: number | undefined
-    let start: { x: number; y: number; index: number } | null = null
+    let start: { x: number; y: number; index: number; row: HTMLElement } | null = null
     let x = 0
     let y = 0
     let startScroll = 0
     let maxScroll = 0
     let slots: [number, number][] = []
     let active: Drag | null = null
+    let moved = false
+    /** The row whose menu opened while the finger is still down. */
+    let held: HTMLElement | null = null
     let suppressClick = false
 
     const point = (event: TouchEvent | PointerEvent) =>
       'touches' in event ? event.touches[0] ?? event.changedTouches[0] : event
+    const menuOf = (row: HTMLElement) => row.querySelector<HTMLButtonElement>(HOLD_MENU)
     const expand = () => {
       delete root.dataset.collapsed
       root.style.minHeight = ''
@@ -57,9 +64,29 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
       if (frame !== undefined) window.cancelAnimationFrame(frame)
       frame = undefined
       expand()
+      if (held) delete held.dataset.held
+      held = null
       start = null
       active = null
+      moved = false
       setDrag(null)
+    }
+    // Measure and collapse only once the row really moves, so opening a menu does not fold the list.
+    const pickUp = (index: number, row: HTMLElement) => {
+      moved = true
+      if (latest.current.collapse) {
+        // 先锁住总高度再收起，滚动位置不会被浏览器挪动；用上内边距让被按住的行留在手指下。
+        const top = row.getBoundingClientRect().top
+        root.style.minHeight = `${root.offsetHeight}px`
+        root.dataset.collapsed = 'true'
+        root.style.paddingTop = `${Math.max(0, top - row.getBoundingClientRect().top)}px`
+      }
+      slots = [...root.querySelectorAll<HTMLElement>(':scope > [data-sort-index]')]
+        .map((el) => { const rect = el.getBoundingClientRect(); return [rect.top, rect.height] })
+      startScroll = scroller?.scrollTop ?? 0
+      // 浮起的行可能撑大滚动区域，只滚动到拖动开始时的列表末尾。
+      maxScroll = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
+      active = { from: index, to: index, offset: 0, height: slots[index]?.[1] ?? 0 }
     }
     const updateDrag = () => {
       if (!start || !active) return
@@ -90,50 +117,56 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
     const begin = (event: TouchEvent | PointerEvent) => {
       // 长按松手后不一定合成 click，新的一次按下不能再被吞掉。
       suppressClick = false
-      const { count, handle } = latest.current
-      if (count < 2) return
+      if (start) reset()
+      const { handle } = latest.current
       const target = event.target as Element | null
       if (handle && !target?.closest(handle)) return
       const row = target?.closest<HTMLElement>('[data-sort-index]')
       const p = point(event)
       if (!row || !p || !root.contains(row)) return
-      start = { x: p.clientX, y: p.clientY, index: Number(row.dataset.sortIndex) }
+      if (!latest.current.sortable && !menuOf(row)) return
+      start = { x: p.clientX, y: p.clientY, index: Number(row.dataset.sortIndex), row }
       timer = window.setTimeout(() => {
         if (!start) return
-        if (latest.current.collapse) {
-          // 先锁住总高度再收起，滚动位置不会被浏览器挪动；用上内边距让被按住的行留在手指下。
-          const top = row.getBoundingClientRect().top
-          root.style.minHeight = `${root.offsetHeight}px`
-          root.dataset.collapsed = 'true'
-          root.style.paddingTop = `${Math.max(0, top - row.getBoundingClientRect().top)}px`
-        }
-        slots = [...root.querySelectorAll<HTMLElement>(':scope > [data-sort-index]')]
-          .map((el) => { const rect = el.getBoundingClientRect(); return [rect.top, rect.height] })
-        startScroll = scroller?.scrollTop ?? 0
-        // 浮起的行可能撑大滚动区域，只滚动到拖动开始时的列表末尾。
-        maxScroll = scroller ? scroller.scrollHeight - scroller.clientHeight : 0
-        const height = slots[start.index]?.[1] ?? 0
-        active = { from: start.index, to: start.index, offset: 0, height }
-        setDrag(active)
         navigator.vibrate?.(12)
+        if (latest.current.sortable) {
+          active = { from: start.index, to: start.index, offset: 0, height: 0 }
+          setDrag(active)
+        } else {
+          held = row
+          row.dataset.held = ''
+          menuOf(row)?.click()
+        }
       }, LONG_PRESS_MS)
     }
     const move = (event: TouchEvent | PointerEvent) => {
       const p = point(event)
       if (!start || !p) return
-      if (!active) {
+      const beyondSlop = Math.hypot(p.clientX - start.x, p.clientY - start.y) > LONG_PRESS_SLOP
+      if (!active && !held) {
         // 长按判定前就移动了：交给浏览器滚动。
-        if (Math.hypot(p.clientX - start.x, p.clientY - start.y) > LONG_PRESS_SLOP) reset()
+        if (beyondSlop) reset()
         return
       }
       if (event.cancelable) event.preventDefault()
+      if (held || (!moved && !beyondSlop)) return
+      if (!moved) pickUp(start.index, start.row)
       x = p.clientX
       y = p.clientY
       updateDrag()
       if (scroller && frame === undefined) frame = window.requestAnimationFrame(scrollAtEdge)
     }
-    const end = () => {
+    const end = (event: TouchEvent | PointerEvent) => {
+      // A touch that opened a menu must not also produce a click on whatever now lies under the finger.
+      if ((held || (active && !moved)) && event.type === 'touchend' && event.cancelable) event.preventDefault()
       if (!active) return reset()
+      if (!moved) {
+        const row = start?.row
+        flushSync(reset)
+        if (row) menuOf(row)?.click()
+        suppressClick = true
+        return
+      }
       const { from, to } = active
       suppressClick = true
       const row = root.dataset.collapsed ? root.querySelector<HTMLElement>(`:scope > [data-sort-index="${from}"]`) : null
@@ -159,7 +192,7 @@ export function SortableList<T>({ items, itemKey, onMove, disabled = false, labe
     const contextMenu = (event: Event) => { if (start) event.preventDefault() }
     const pointerDown = (event: PointerEvent) => { if (event.pointerType === 'mouse' && event.button === 0) begin(event) }
     const pointerMove = (event: PointerEvent) => { if (event.pointerType === 'mouse') move(event) }
-    const pointerUp = (event: PointerEvent) => { if (event.pointerType === 'mouse') end() }
+    const pointerUp = (event: PointerEvent) => { if (event.pointerType === 'mouse') end(event) }
 
     root.addEventListener('touchstart', begin, { passive: true })
     root.addEventListener('touchmove', move, { passive: false })

@@ -95,8 +95,11 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
       {!!later.length && <>
         <button type="button" className="qn-session-more qn-pressable" aria-expanded={showLater}
           onClick={() => setShowLater(!showLater)}>{t('稍后')} · {later.length}<ChevronDown size={16} /></button>
-        {showLater && later.map((thread) => <WorkspaceThreadRow key={workspaceThreadKey(thread)}
-          thread={thread} project={project} onOpen={() => onOpen(thread)} selected={workspaceThreadKey(thread) === selectedKey} />)}
+        {showLater && <SortableList items={later} itemKey={workspaceThreadKey} handle=".qn-thread-content" disabled className=""
+          label={t('稍后')} onMove={() => {}}>
+          {(thread) => <WorkspaceThreadRow thread={thread} project={project} onOpen={() => onOpen(thread)}
+            selected={workspaceThreadKey(thread) === selectedKey} />}
+        </SortableList>}
       </>}
       {(remaining > 0 || canCollapse) && (
         <div className="flex">

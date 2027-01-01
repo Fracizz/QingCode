@@ -63,7 +63,7 @@ export function ProjectTools({ project, compact = false, sortable = false, manag
         aria-label={t('打开项目终端')} aria-haspopup="dialog" title={t('项目终端')}>
         <Terminal size={19} strokeWidth={1.75} aria-hidden />
       </Button>}
-      <Button variant="ghost" className={className} onClick={() => setTool('menu')}
+      <Button variant="ghost" className={className} data-hold-menu="" onClick={() => setTool('menu')}
         aria-label={t('{name} 的项目工具', { name: project.name })} aria-haspopup="dialog" title={t('项目工具')}>
         <Ellipsis size={19} strokeWidth={1.75} aria-hidden />
       </Button>

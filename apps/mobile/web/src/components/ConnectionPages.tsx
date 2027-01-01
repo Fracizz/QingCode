@@ -17,6 +17,7 @@ import { BrowserDesktops } from './BrowserDesktops'
 import { BrowserLoginForm } from './BrowserLoginForm'
 import { WorkbenchEntry } from './WorkbenchEntry'
 import { HubConnections } from './HubConnections'
+import { HoldMenuButton } from './HoldMenu'
 import { MobileSettings } from './MobileSettings'
 import { usePairScan } from './PairScanner'
 import { PullToRefresh } from './PullToRefresh'
@@ -200,10 +201,10 @@ export function ConnectionsPage() {
                         </span>
                       </span>
                     </button>
-                    <Button variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
+                    <HoldMenuButton row=".qn-connection-card" variant="ghost" className="qn-list-action qn-connection-menu" aria-haspopup="dialog"
                       onClick={() => setMenu(conn.id)} aria-label={t('{name} 的连接操作', { name: connectionName(conn.name) })}>
                       <WorkspaceIcon name="more" />
-                    </Button>
+                    </HoldMenuButton>
                     <StatusDot tone={tone} label={label} />
                   </div>
                 )

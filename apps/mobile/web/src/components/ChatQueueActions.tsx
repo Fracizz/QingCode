@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ComponentP
 import type { TerminalQueueControls } from '../../../../desktop/src/renderer/src/features/terminal/TerminalQueue'
 import { queuedTerminalImages, type TerminalChatDraft } from '../terminalChatDraft'
 import { Composer } from './Composer'
+import { HoldMenuButton } from './HoldMenu'
 import { Button, Dialog, Note, SheetAction } from './ui'
 
 const noop = () => {}
@@ -25,8 +26,8 @@ export const QueueAttachments = createContext<{
 } | null>(null)
 
 export function ChatQueueMore({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
-  return <Button variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
-    onClick={onClick} disabled={disabled}><MoreHorizontal size={17} aria-hidden /></Button>
+  return <HoldMenuButton row=".qn-queue-item" variant="ghost" className="qn-icon-button" aria-label={t('更多操作')} aria-haspopup="dialog"
+    onClick={onClick} disabled={disabled}><MoreHorizontal size={17} aria-hidden /></HoldMenuButton>
 }
 
 export function ChatQueueActionSheet({ preview, onClose, children }: {
