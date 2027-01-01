@@ -4,7 +4,7 @@ import { Check, ChevronsUpDown, KeyRound, LogOut, Monitor, Shield } from 'lucide
 import { useEffect, useState } from 'react'
 import { browserBuild } from '../browserGateway'
 import { useApp } from '../store'
-import { Button, Dialog, SheetAction } from './ui'
+import { Button, Dialog, Loading, Note, SheetAction } from './ui'
 
 export function HubPortalMenu() {
   const current = useApp(s => s.connections.find(c => c.id === s.activeId))
@@ -37,12 +37,21 @@ function HubSheet({ id, close }: { id: string; close: () => void }) {
   const mode = hubView()
   return (
     <Dialog title={t('切换电脑')} onClose={close} subtitle={data && (data.account ? data.account + data.suffix : t('管理员'))}>
-      {error ? <Button onClick={() => location.assign(hubChooser)}>{t('返回 Hub 选择电脑')}</Button>
-        : !data ? <p role="status">{t('正在连接…')}</p> : <>
+      {error ? <>
+        <Note tone="error" message={t('连接 Hub 失败，请稍后重试。')} />
+        <Button className="w-full" onClick={() => location.assign(hubChooser)}>{t('返回 Hub 选择电脑')}</Button>
+      </>
+        : !data ? <Loading text={t('正在连接…')} /> : <>
           {data.devices.map(device => (
-            <SheetAction icon={device.id === id ? Check : Monitor} key={device.id} disabled={!device.online}
+            <SheetAction icon={Monitor} key={device.id} disabled={!device.online} className="[&>.qn-sheet-action-label]:flex-1"
               onClick={() => device.id === id ? close() : openHubDevice(device.id)}>
-              {device.name} <span className="ml-1 text-xs text-qn-muted">{device.online ? t('在线') : t('离线')}</span>
+              <span className="flex items-center justify-between gap-3">
+                <span className="min-w-0">{device.name}</span>
+                <span className="flex shrink-0 items-center gap-1.5 text-xs text-qn-muted">
+                  {device.online ? t('在线') : t('离线')}
+                  {device.id === id && <Check size={16} className="text-qn-accent" aria-hidden />}
+                </span>
+              </span>
             </SheetAction>
           ))}
           <h3 className="mb-2 mt-3 text-sm text-qn-muted">{t('界面模式')}</h3>

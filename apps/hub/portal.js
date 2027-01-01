@@ -5,6 +5,7 @@ const password = byId('password')
 const remember = byId('remember')
 const message = byId('message')
 const changeForm = byId('changeForm')
+const opening = '正在打开工作台…'
 
 function closeChange() {
   changeForm.reset()
@@ -64,18 +65,31 @@ async function api(action, body) {
   return result.json()
 }
 
-async function run(task) {
+function show(text, kind) {
+  message.dataset.kind = kind
+  message.textContent = text
+}
+
+// The button that started the task shows the progress.
+async function run(task, trigger) {
   if (busy) return
   busy = true
-  message.textContent = '正在连接…'
+  document.body.setAttribute('aria-busy', 'true')
+  document.querySelector('button[aria-busy]')?.removeAttribute('aria-busy')
+  trigger?.setAttribute('aria-busy', 'true')
+  show('正在连接…', 'busy')
   try {
     const result = await task()
-    message.textContent = typeof result === 'string' ? result : ''
+    show(typeof result === 'string' ? result : '', result === opening ? 'busy' : 'ok')
   } catch (error) {
-    message.textContent = error instanceof TypeError ? '连接失败，请检查网络后重试。' : error.message
     if (byId('chooser').hidden && changeForm.hidden) showLogin()
+    show(error instanceof TypeError ? '连接失败，请检查网络后重试。' : error.message, 'error')
+    message.scrollIntoView?.({ block: 'nearest' })
   } finally {
     busy = false
+    document.body.removeAttribute('aria-busy')
+    // Keep the spinner while the browser leaves for the workspace.
+    if (message.textContent !== opening) trigger?.removeAttribute('aria-busy')
   }
 }
 
@@ -84,7 +98,7 @@ async function openDevice(id, key) {
   await api('select', { id, desktop })
   rememberPreference(key, id)
   location.replace(desktop ? '/web/workbench/' : '/web/?open=' + encodeURIComponent(id))
-  return '正在打开工作台…'
+  return opening
 }
 
 async function refresh(enter = false) {
@@ -102,18 +116,13 @@ async function refresh(enter = false) {
   data.devices.sort((a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id))
   const key = 'qn-hub-device:' + data.account
   for (const device of data.devices) {
-    const row = document.createElement('div')
-    row.className = 'row'
-    const name = document.createElement('strong')
-    name.textContent = device.name
-    const status = document.createElement('small')
+    const row = byId('device').content.firstElementChild.cloneNode(true)
+    row.querySelector('strong').textContent = device.name
+    const status = row.querySelector('small')
     status.textContent = device.online ? '在线' : '离线'
-    if (device.online) status.className = 'online'
-    const button = document.createElement('button')
-    button.textContent = '打开'
-    button.disabled = !device.online
-    button.onclick = () => run(() => openDevice(device.id, key))
-    row.append(name, status, button)
+    status.className = device.online ? 'online' : ''
+    row.disabled = !device.online
+    row.onclick = () => run(() => openDevice(device.id, key), row)
     list.append(row)
   }
   // A deliberate switch must never silently open another computer.
@@ -131,10 +140,11 @@ async function refresh(enter = false) {
     }
   }
   byId('chooser').hidden = false
-  if (enter && requested) return '这台电脑已离线或不可用，请选择其他电脑。'
+  if (enter && requested) throw new Error('这台电脑已离线或不可用，请选择其他电脑。')
 }
 
 function showChange() {
+  show('', 'ok')
   byId('chooser').hidden = true
   changeForm.hidden = false
   byId('current').focus()
@@ -143,7 +153,7 @@ byId('change').onclick = showChange
 byId('cancel').onclick = () => {
   if (busy) return
   closeChange()
-  message.textContent = ''
+  show('', 'ok')
   byId('chooser').hidden = false
 }
 changeForm.onsubmit = event => {
@@ -157,7 +167,7 @@ changeForm.onsubmit = event => {
     showLogin()
     password.focus()
     return '密码已更新，请使用新密码登录。'
-  })
+  }, changeForm.querySelector('.primary'))
 }
 
 for (const mode of views) {
@@ -167,11 +177,12 @@ for (const mode of views) {
   }
 }
 byId('admin').onclick = () => location.assign('/admin/')
-byId('refresh').onclick = () => run(refresh)
+byId('refresh').onclick = () => run(() => refresh(), byId('refresh'))
 byId('logout').onclick = () => run(async () => {
   await api('logout', {})
   showLogin()
-})
+  return '已退出登录。'
+}, byId('logout'))
 // Check the destination locally before posting a password. A switch is
 // always explicit and never includes form data, cookies or URL credentials.
 const switchHub = byId('switchHub')
@@ -231,7 +242,7 @@ byId('login').onsubmit = event => {
     account.oninput()
     params.delete('device')
     return refresh(true)
-  })
+  }, byId('login').querySelector('.primary'))
 }
 setView(view)
 window.addEventListener('pageshow', event => run(async () => {

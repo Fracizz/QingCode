@@ -21,6 +21,7 @@ async function visit(path: string, width: number, list = devices, status = 200) 
   const select = vi.fn()
   const fetch = async (url: string, options: RequestInit) => {
     if (url === '/web/hub/devices') return Response.json({ account: 'user', suffix: '', devices: list })
+    if (url === '/web/hub/logout') return Response.json({})
     if (url === '/web/hub/select') {
       select(JSON.parse(String(options.body)))
       return Response.json(status === 200, { status })
@@ -66,7 +67,20 @@ it('leaves management, offline and failed selections actionable without a redire
   const failed = await visit('/web/?device=b', 1920, devices, 410)
   expect(failed.replace).not.toHaveBeenCalled()
   expect(failed.chooser.hidden).toBe(false)
+  expect(document.getElementById('message')!.dataset.kind).toBe('error')
   expect(localStorage.getItem('qn-hub-device:user')).toBeNull()
   await visit('/web/hub/?change=1', 390)
   expect(document.getElementById('changeForm')!.hidden).toBe(false)
+})
+
+it('returns to the sign-in form after signing out and clears the progress state', async () => {
+  const { chooser } = await visit('/web/hub/', 1024)
+  const message = document.getElementById('message')!
+  document.getElementById('logout')!.click()
+  expect(document.getElementById('logout')!.getAttribute('aria-busy')).toBe('true')
+  await vi.waitFor(() => expect(message.textContent).toBe('已退出登录。'))
+  expect(message.dataset.kind).toBe('ok')
+  expect(chooser.hidden).toBe(true)
+  expect(document.getElementById('login')!.hidden).toBe(false)
+  expect(document.querySelector('[aria-busy]')).toBeNull()
 })

@@ -51,13 +51,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 -->
   <svg class="sprite" aria-hidden="true">
-    <symbol id="laptop" viewBox="0 0 24 24"><path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z"></path><path d="M20.054 15.987H3.946"></path></symbol>
-    <symbol id="phone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2" ry="2"></rect><path d="M12 18h.01"></path></symbol>
     <symbol id="server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"></rect><rect width="20" height="8" x="2" y="14" rx="2" ry="2"></rect><line x1="6" x2="6.01" y1="6" y2="6"></line><line x1="6" x2="6.01" y1="18" y2="18"></line></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></symbol>
     <symbol id="members" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path><path d="M16 3.128a4 4 0 0 1 0 7.744"></path><path d="M22 21v-2a4 4 0 0 0-3-3.87"></path><circle cx="9" cy="7" r="4"></circle></symbol>
     <symbol id="monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"></rect><line x1="8" x2="16" y1="21" y2="21"></line><line x1="12" x2="12" y1="17" y2="21"></line></symbol>
     <symbol id="shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"></path><path d="m9 12 2 2 4-4"></path></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5"></circle></symbol>
     <symbol id="exit" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5"></path><path d="M21 12H9"></path><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path></symbol>
     <symbol id="reload" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></symbol>
     <symbol id="activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"></path></symbol>
@@ -68,30 +67,15 @@ SOFTWARE.
     <symbol id="right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></symbol>
   </svg>
   <main id="welcome">
-    <div class="intro">
-      <div class="brand"><img src="/admin/icon.svg" alt="">QingCode Hub</div>
-      <h1>自托管管理中心</h1>
-      <p>管理成员账号、设备授权与中继连接。</p>
-      <div class="network" aria-hidden="true">
-        <svg viewBox="0 0 440 120" preserveAspectRatio="none">
-          <path d="M30 60H110C152 60 132 24 170 24H230C266 24 250 60 290 60H410"/>
-          <path d="M30 60H110C152 60 132 96 170 96H230C266 96 250 60 290 60H410"/>
-          <path d="M30 60H410" stroke-dasharray="4 6"/>
-        </svg>
-        <span><svg><use href="#laptop"/></svg></span>
-        <img src="/admin/icon.svg" alt="">
-        <span><svg><use href="#phone"/></svg></span>
-      </div>
-    </div>
     <form id="login" method="post" autocomplete="on">
-      <h2>管理员登录</h2>
-      <p class="host"><svg><use href="#server"/></svg><span></span></p>
+      <h1 class="brand"><img src="/admin/icon.svg" alt="">QingCode Hub</h1>
+      <p class="host">管理后台 · <span></span></p>
+      <p id="loginError" role="alert"></p>
       <input id="adminUsername" type="text" name="username" autocomplete="username" value="QingCode Hub 管理员" readonly hidden>
       <label for="code">管理员密码或登录码</label>
       <input id="code" name="password" type="password" autocomplete="current-password" required placeholder="首次登录请粘贴管理员登录码" autofocus>
-      <p id="loginError" role="alert"></p>
-      <button class="primary">登录管理后台<svg><use href="#arrow"/></svg></button>
-      <a href="/web/">前往用户门户</a>
+      <button class="primary">登录<svg><use href="#arrow"/></svg></button>
+      <a href="/web/">前往用户登录页</a>
     </form>
   </main>
   <div id="console" hidden>
@@ -102,8 +86,8 @@ SOFTWARE.
         <button id="devices"><svg><use href="#monitor"/></svg>设备管理</button>
       </nav>
       <span class="role"><svg><use href="#shield"/></svg>管理员</span>
-      <button id="ownerPassword">修改密码</button>
-      <button id="logout"><svg><use href="#exit"/></svg>退出</button>
+      <button id="ownerPassword"><svg><use href="#key"/></svg>修改密码</button>
+      <button id="logout"><svg><use href="#exit"/></svg>退出登录</button>
     </header>
     <main id="dashboard">
       <section class="summary">
@@ -123,18 +107,17 @@ SOFTWARE.
       <section class="panel">
         <div class="row">
           <h2 id="listTitle"></h2>
+          <button id="reset" hidden>显示全部设备</button>
+          <form id="query">
+            <div class="search"><svg><use href="#search"/></svg><input id="keyword" aria-label="关键词" autocomplete="off"></div>
+            <div id="filters" role="group" aria-label="按设备状态筛选">
+              <button type="button" data-status="all">全部</button>
+              <button type="button" data-status="online">在线</button>
+              <button type="button" data-status="offline">离线</button>
+            </div>
+          </form>
           <button class="primary" id="add"><svg><use href="#plus"/></svg>新增用户</button>
         </div>
-        <form id="query" class="row">
-          <div class="search"><svg><use href="#search"/></svg><input id="keyword" aria-label="关键词"></div>
-          <button class="primary">查询</button>
-          <button type="button" id="reset">重置</button>
-          <div id="filters" aria-label="按设备状态筛选">
-            <button type="button" data-status="all">全部</button>
-            <button type="button" data-status="online">在线</button>
-            <button type="button" data-status="offline">离线</button>
-          </div>
-        </form>
         <div id="notice" role="status"></div>
         <div class="grid">
           <table><thead><tr id="columns"></tr></thead><tbody id="rows"></tbody></table>

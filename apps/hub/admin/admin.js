@@ -6,7 +6,7 @@ const adminUsername = el('adminUsername')
 const modal = el('modal')
 const pageSize = 10
 const columns = {
-  users: ['账号', '显示名', '设备数', '在线设备', '备注', '操作'],
+  users: ['账号', '显示名', '设备', '备注', '操作'],
   devices: ['设备名称', '所属账号', '状态', '最近在线', '中继流量', '操作'],
 }
 let session = ''
@@ -45,7 +45,7 @@ function signedOut() {
   loginCode.value = ''
   if (!loginForm.isConnected) el('welcome').append(loginForm)
   el('welcome').hidden = false
-  loginError.textContent = ''
+  loginError.className = loginError.textContent = ''
   loginCode.focus()
 }
 
@@ -69,11 +69,13 @@ async function api(path, body = {}) {
   return response.json()
 }
 
-async function run(task) {
+// The button that started the task shows the progress.
+async function run(task, trigger) {
   if (busy) return
   busy = true
+  trigger?.setAttribute('aria-busy', 'true')
   el('modalError').textContent = el('notice').textContent = loginError.textContent = ''
-  el('notice').className = ''
+  el('notice').className = loginError.className = ''
   document.body.setAttribute('aria-busy', 'true')
   try {
     await task()
@@ -83,6 +85,7 @@ async function run(task) {
     output.textContent = error instanceof TypeError ? '网络异常，请核对操作结果后重试。' : error.message
   } finally {
     busy = false
+    trigger?.removeAttribute('aria-busy')
     document.body.removeAttribute('aria-busy')
   }
 }
@@ -125,9 +128,17 @@ function account(user) {
   return user ? user + data.suffix : '管理员'
 }
 
+// The suffix is the same for every member, so keep it quiet.
+function accountNode(user, tag = 'span') {
+  const wrap = node('span', '')
+  wrap.append(node(tag, user || '管理员'), node('span', user ? data.suffix : '', 'suffix'))
+  return wrap
+}
+
 function userCells(m) {
+  const devices = m.total ? node('span', m.total + ' 台 · ' + m.online + ' 在线', m.online ? 'badge online' : 'badge') : '—'
   return [
-    node('b', account(m.user)), m.displayName || '—', m.total, m.online, m.note || '—',
+    accountNode(m.user, 'b'), m.displayName || '—', devices, m.note || '—',
     [action('编辑', () => editUser(m)), action('修改密码', () => changePassword(m)), action('设备', () => switchView('devices', m.user)),
       action('删除', () => remove(m), true)],
   ]
@@ -135,7 +146,7 @@ function userCells(m) {
 
 function deviceCells(d) {
   return [
-    node('b', d.name), account(d.user), node('span', d.online ? '在线' : '离线', d.online ? 'badge online' : 'badge'),
+    node('b', d.name), accountNode(d.user), node('span', d.online ? '在线' : '离线', d.online ? 'badge online' : 'badge'),
     updatedAt(d.lastSeenAt), traffic(d.bytes),
     [action('详情', () => details(d)), action('重命名', () => rename(d)), action('撤销', () => remove(d), true)],
   ]
@@ -152,6 +163,7 @@ function render() {
   const pages = Math.max(1, Math.ceil(items.length / pageSize))
   page = Math.max(1, Math.min(page, pages))
   el('page').textContent = page + ' / ' + pages
+  for (const id of ['prev', 'page', 'next']) el(id).hidden = pages === 1
   el('prev').disabled = page === 1
   el('next').disabled = page === pages
   el('count').textContent = '共 ' + items.length + ' 条'
@@ -166,6 +178,7 @@ function render() {
     cells.forEach((content, index) => {
       const cell = row.insertCell()
       cell.dataset.label = columns[view][index]
+      if (content === '—') cell.className = 'blank'
       if (Array.isArray(content)) cell.append(...content)
       else cell.append(content)
     })
@@ -180,8 +193,10 @@ function switchView(next, user = '') {
   query = el('keyword').value = ''
   status = 'all'
   el('notice').textContent = ''
+  el('columns').closest('table').dataset.view = view
   el('add').hidden = view !== 'users'
   el('filters').hidden = view === 'users'
+  el('reset').hidden = !user
   for (const id of Object.keys(columns)) el(id).setAttribute('aria-pressed', id === view)
   el('keyword').placeholder = view === 'users' ? '账号、显示名或备注' : '设备名称、所属账号或设备 ID'
   el('columns').replaceChildren(...columns[view].map(name => node('th', name)))
@@ -197,7 +212,7 @@ function dialog(title, children, submit, handler, danger = false) {
   el('cancel').hidden = !handler
   el('editor').onsubmit = event => {
     event.preventDefault()
-    if (handler) run(handler)
+    if (handler) run(handler, el('submit'))
     else modal.close()
   }
   if (!modal.open) modal.showModal()
@@ -247,7 +262,9 @@ function showCredentials(name, code, custom) {
   login.readOnly = true
   login.setAttribute('aria-label', '账号和密码')
   login.rows = 3
-  const copy = action('复制账号和密码', async () => {
+  const copy = node('button', '复制账号和密码', 'copy')
+  copy.type = 'button'
+  copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(pair)
       copy.textContent = '已复制'
@@ -255,7 +272,7 @@ function showCredentials(name, code, custom) {
       login.select()
       copy.textContent = '已选中，请手动复制'
     }
-  })
+  }
   const more = document.createElement('details')
   const full = node('textarea', code)
   full.readOnly = true
@@ -300,7 +317,7 @@ function changePassword(member) {
     ? '旧密码和登录码将失效，所有已注册设备会被移除。请使用新版客户端重新登录并开启共享。'
     : '首次设置请用管理员登录码验证。保存后所有后台会话退出，管理员登录码仍可用于恢复。'
   dialog(title, [username, member ? node('b', username.value) : current, next, confirm,
-    node('p', warning)], member ? '确认修改' : '保存并退出', async () => {
+    node('p', warning, 'caution')], member ? '确认修改' : '保存并退出', async () => {
     const password = next.lastChild.value
     if (!password.trim() || (!member && password.trim().startsWith('qnhub://'))) throw new Error('请输入有效的新密码。')
     if (password !== confirm.lastChild.value) throw new Error('两次输入的新密码不一致。')
@@ -323,6 +340,7 @@ function details(d) {
     ['中继地址', d.host + ':' + d.port], ['最近在线', updatedAt(d.lastSeenAt)], ['中继流量', traffic(d.bytes)],
   ]) list.append(node('dt', label), node('dd', value))
   dialog('设备详情', [list], '关闭')
+  el('submit').className = ''
 }
 
 function rename(d) {
@@ -340,7 +358,7 @@ function remove(item) {
     ? '将断开设备的中继连接。持有有效登录码的用户可以重新登记。'
     : '将注销该用户的登录码和网页会话，并撤销全部设备（当前 ' + item.total + ' 台）。同名重建无法恢复授权。'
   const target = device ? item.name + ' · ' + (account(item.user)) + ' · ' + item.id : account(item.user)
-  dialog(title, [node('strong', target), node('p', description)], '确认' + title, async () => {
+  dialog(title, [node('strong', target, 'target'), node('p', description, 'caution danger')], '确认' + title, async () => {
     if (device) await api('devices/revoke', { id: item.id })
     else await api('users/delete', { user: item.user, version: item.version })
     await saved(device ? '设备已撤销' : '用户已删除')
@@ -366,12 +384,13 @@ loginForm.onsubmit = event => {
     loginCode.value = ''
     el('welcome').hidden = true
     el('console').hidden = false
-  })
+  }, loginForm.querySelector('.primary'))
 }
 el('logout').onclick = () => run(async () => {
   try { await api('logout') } finally { signedOut() }
-})
-el('refresh').onclick = () => run(refresh)
+  loginError.textContent = '已退出登录。'
+}, el('logout'))
+el('refresh').onclick = () => run(refresh, el('refresh'))
 el('users').onclick = () => switchView('users')
 el('devices').onclick = () => switchView('devices')
 el('ownerPassword').onclick = () => changePassword()
@@ -383,8 +402,8 @@ modal.onclose = () => {
   el('fields').replaceChildren()
   el('editor').onsubmit = null
 }
-el('query').onsubmit = event => {
-  event.preventDefault()
+el('query').onsubmit = event => event.preventDefault()
+el('keyword').oninput = () => {
   page = 1
   query = el('keyword').value.trim().toLowerCase()
   render()

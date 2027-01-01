@@ -29,13 +29,16 @@ export function HubMenu({ id, name }: { id: string; name: string }) {
         </SidebarNavItem>
       </MenuTrigger>
       <MenuContent side="top" className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-64 overflow-y-auto">
-        {error ? <MenuItem onSelect={() => location.assign(hubChooser)}>{t('返回 Hub 选择电脑')}</MenuItem>
+        {error ? <>
+          <MenuLabel>{t('连接 Hub 失败，请稍后重试。')}</MenuLabel>
+          <MenuItem icon={<Monitor size={14} aria-hidden />} onSelect={() => location.assign(hubChooser)}>{t('返回 Hub 选择电脑')}</MenuItem>
+        </>
           : !data ? <MenuLabel>{t('正在连接…')}</MenuLabel> : <>
             <MenuLabel className="truncate">{data.account ? data.account + data.suffix : t('管理员')}</MenuLabel>
             {data.devices.map(device => (
-              <MenuItem key={device.id} disabled={!device.online}
-                icon={device.id === id ? <Check size={14} aria-hidden /> : <Monitor size={14} aria-hidden />}
-                hint={device.online ? t('在线') : t('离线')}
+              <MenuItem key={device.id} disabled={!device.online} aria-current={device.id === id || undefined}
+                icon={<Monitor size={14} aria-hidden />}
+                hint={device.id === id ? <Check size={14} className="text-qn-text" aria-hidden /> : device.online ? t('在线') : t('离线')}
                 onSelect={() => { if (device.id !== id) openHubDevice(device.id) }}>{device.name}</MenuItem>
             ))}
             <MenuSeparator />
