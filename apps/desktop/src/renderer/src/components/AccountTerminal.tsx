@@ -1,9 +1,10 @@
 import '@xterm/xterm/css/xterm.css'
 import { Terminal } from '@xterm/xterm'
-import { ArrowDown, ArrowUp } from 'lucide-react'
+import { ArrowDown, ArrowUp, CircleAlert, LoaderCircle } from 'lucide-react'
 import { FitAddon } from '@xterm/addon-fit'
 import { useEffect, useRef, useState } from 'react'
 import { t, type AgentKind } from '@qn/codex-client'
+import { useWindowScrim } from '../lib/theme'
 import type { TermAttachResult, TermOpenResult, TermOutputChunk } from '@qn/protocol'
 
 export interface AccountConsole {
@@ -22,17 +23,18 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const container = useRef<HTMLDivElement>(null)
-  const [message, setMessage] = useState('')
+  const [phase, setPhase] = useState<'opening' | 'ready' | 'ended' | 'failed'>('opening')
   const opened = useRef(false)
   const [command, setCommand] = useState('')
   const input = useRef<(data: string) => void>(undefined)
+  useWindowScrim(true, 0.6)
   useEffect(() => {
     const modal = dialog.current!
     const host = container.current!
     modal.showModal()
     const style = getComputedStyle(host)
     const terminal = new Terminal({
-      fontSize: 14, scrollback: 500, allowProposedApi: false,
+      fontSize: 14, fontFamily: style.fontFamily, scrollback: 500, allowProposedApi: false,
       theme: { background: style.backgroundColor, foreground: style.color, cursor: style.color },
     })
     const fit = new FitAddon()
@@ -46,7 +48,8 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
       if (disposed) return
       input.current = undefined
       terminal.options.disableStdin = true
-      if (!disposed) setMessage(t('无法使用此终端，请在目标机的官方程序中操作。'))
+      // A late resize error must not replace the normal end of the program.
+      setPhase((now) => now === 'ended' ? now : 'failed')
     }
     const observer = new ResizeObserver(() => fit.fit())
     observer.observe(host)
@@ -79,7 +82,7 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
         ended = true
         input.current = undefined
         terminal.options.disableStdin = true
-        setMessage(t('终端已退出'))
+        setPhase('ended')
       }
       async function replay() {
         const result = await session.attach(last)
@@ -104,6 +107,7 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
       await replay()
       if (disposed || ended) return
       setCommand((accountCommand === '/' ? '/' : accountCommand + ' ') + (logout ? 'logout' : 'login'))
+      setPhase((now) => now === 'opening' ? 'ready' : now)
       let writes = Promise.resolve()
       input.current = (text) => {
         const bytes = new TextEncoder().encode(text)
@@ -129,26 +133,44 @@ export default function AccountTerminal({ title, agent, logout, open, done }: {
     }
   }, [open, logout])
 
+  // The user always types the command; the dialog only shows it.
+  const failed = phase === 'failed'
+  const shown = failed ? (agent === 'codex' ? 'codex ' : agent + ' → /') + (logout ? 'logout' : 'login') : command
+  const [before, after] = t('请在下方手动输入 {command}，按官方提示完成操作。', { command: '\n' }).split('\n')
+  const chip = <code className="mx-1 select-text whitespace-nowrap rounded-md bg-qn-accent/12 px-1.5 py-0.5 font-mono font-medium text-qn-accent">{shown}</code>
+
   return (
-    <dialog ref={dialog} aria-label={title} className="m-auto w-[min(94vw,900px)] rounded-xl bg-qn-bg p-3 shadow-[var(--qn-shadow-dialog)] forced-colors:border text-sm text-qn-text backdrop:bg-qn-bg/70"
+    <dialog ref={dialog} aria-label={title} className="qn-account-terminal m-auto w-[min(94vw,820px)] rounded-xl bg-qn-panel p-4 shadow-[var(--qn-shadow-dialog)] forced-colors:border text-sm text-qn-text backdrop:bg-qn-image-scrim"
       onCancel={(event) => { event.preventDefault(); done(opened.current) }}>
       <div className="flex items-center justify-between gap-3">
-        <strong className="min-w-0 truncate">{title}</strong>
-        <button className="qn-button-subtle shrink-0" onClick={() => done(opened.current)}>{t('关闭并刷新')}</button>
+        <div className="min-w-0">
+          <strong className="block text-base font-semibold">{logout ? t('在官方程序中登出') : t('在官方程序中登录')}</strong>
+          <span className="block truncate text-qn-muted">{title}</span>
+        </div>
+        <button type="button" className={`${phase === 'ended' ? 'qn-button qn-button-primary' : 'qn-button-subtle'} shrink-0`}
+          onClick={() => done(opened.current)}>{t('关闭并刷新')}</button>
       </div>
-      <p role="status" className="my-2 select-text break-all text-qn-muted">{message || (command
-        ? t('请在下方手动输入 {command}，按官方提示完成操作。', { command }) : t('正在打开终端…'))}</p>
-      {message && !opened.current && <code className="select-text">
-        {(agent === 'codex' ? 'codex ' : agent + ' → /') + (logout ? 'logout' : 'login')}
-      </code>}
-      <div ref={container} className="h-[min(55dvh,480px)] bg-qn-bg text-qn-text" />
-      <div className="mt-2 flex flex-wrap gap-2">
+      <p role="status" className={`mt-3 flex items-start gap-2 rounded-lg px-3 py-2 leading-6 ${failed ? 'bg-qn-danger/10' : 'bg-qn-text/5'}`}>
+        {phase === 'opening' && <LoaderCircle size={14} aria-hidden className="mt-[5px] shrink-0 animate-spin text-qn-muted" />}
+        {failed && <CircleAlert size={14} aria-hidden className="mt-[5px] shrink-0 text-qn-danger" />}
+        <span className="min-w-0 wrap-anywhere">
+          {phase === 'opening' ? t('正在打开终端…') : phase === 'ended' ? t('终端已退出')
+            : failed ? <>{t('无法使用此终端，请在目标机的官方程序中操作。')}{!opened.current && chip}</>
+              : <>{before}{chip}{after}</>}
+        </span>
+      </p>
+      <div hidden={failed && !opened.current} className="mt-3 rounded-lg bg-qn-bg p-3">
+        <div ref={container} className="h-[min(50dvh,440px)] bg-qn-bg font-mono text-qn-text" />
+      </div>
+      {(phase === 'opening' || phase === 'ready') && <div className="qn-account-keys mt-3 flex flex-wrap gap-2">
         {(['Esc', 'ArrowUp', 'ArrowDown', 'Enter', 'Ctrl+C'] as const).map((key, index) =>
-          <button key={key} type="button" className="qn-button-subtle min-w-11"
-            disabled={!command || !!message} onClick={() => input.current?.(['\x1b', '\x1b[A', '\x1b[B', '\r', '\x03'][index]!)}>
+          <button key={key} type="button" className="qn-button-subtle inline-flex min-w-11 items-center justify-center"
+            // Keep the focus, and the phone keyboard, in the terminal.
+            onMouseDown={(event) => event.preventDefault()}
+            disabled={phase !== 'ready'} onClick={() => input.current?.(['\x1b', '\x1b[A', '\x1b[B', '\r', '\x03'][index]!)}>
             {key === 'ArrowUp' ? <ArrowUp size={16} aria-label={key} /> : key === 'ArrowDown' ? <ArrowDown size={16} aria-label={key} /> : key}
           </button>)}
-      </div>
+      </div>}
     </dialog>
   )
 }

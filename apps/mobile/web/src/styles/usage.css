@@ -11,6 +11,36 @@
   background: var(--color-qn-card);
 }
 
+/* The account card is shared with the desktop source. Use the phone surface and touch sizes here. */
+.qn-account-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--qn-usage-surface, var(--color-qn-field));
+}
+
+.qn-usage-card > .qn-account-card {
+  border-radius: var(--qn-card-radius);
+  background: var(--color-qn-card);
+}
+
+.qn-account-card .qn-button-quiet:not(:active) { background: transparent; }
+.qn-account-actions > button { flex: 1; }
+
+.qn-account-terminal {
+  padding: 16px;
+  border-radius: var(--radius-dock);
+}
+
+.qn-account-terminal::backdrop { background: rgb(0 0 0 / 63%); }
+
+.qn-account-keys { gap: 6px; }
+
+.qn-account-keys > button {
+  flex: 1;
+  padding-inline: 4px;
+  font-size: 13px;
+}
+
 .qn-usage-host {
   position: relative;
   isolation: isolate;
