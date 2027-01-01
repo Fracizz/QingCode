@@ -46,6 +46,8 @@
   --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
   /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
   --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  /* 底部导航切换专用：缓起缓停、不过冲，淡入不会在头几帧就跳到位。 */
+  --qn-ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
   --qn-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 15.5%, 0.938 20.7%, 1.017 25.1%, 1.043 28.6%, 1.04 32.4%, 1.017 39.5%, 0.999 46.7%, 0.996 55.6%, 1);
   color-scheme: dark;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;

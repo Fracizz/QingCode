@@ -355,7 +355,7 @@ function AgentUsage({ target, agent }: { target: Target; agent?: AgentKind }) {
   const installHint = (agent: 'claude' | 'pi') => available ? hintFor(agent, reports?.ccusageMissing) : undefined
 
   return (
-    <PullToRefresh className="qn-body qn-scroll qn-usage-detail qn-rise" label={pageName('usage')}
+    <PullToRefresh className="qn-body qn-scroll qn-usage-detail" label={pageName('usage')}
       disabled={!agent || (!reportConnection && (!available || agent === 'pi'))} onRefresh={refresh}>
       {!available && <div>
         <Note message={disabled ? t('目标已禁用，请在电脑的连接设置中启用。') : progress ?? error ?? t('主机未连接，显示的是上次读取的数据。')}
