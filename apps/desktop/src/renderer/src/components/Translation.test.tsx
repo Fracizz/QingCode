@@ -119,7 +119,7 @@ it.each([false, true])('offers the original for the first message of a new chat 
   } finally { act(() => root.unmount()) }
 })
 
-it.each([undefined, 'sample'])('keeps the phone entry so a disabled node can be turned back on (thread = %s)', async threadId => {
+it.each([undefined, 'sample'])('keeps the web workbench entry so a disabled node can be turned back on (thread = %s)', async threadId => {
   const host = document.createElement('div')
   const root = createRoot(host)
   let enabled = false
@@ -128,7 +128,7 @@ it.each([undefined, 'sample'])('keeps the phone entry so a disabled node can be 
     return { ...settings, enabled, active: enabled, override: null }
   })
   try {
-    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId }} mobile
+    await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId }}
       request={request} subscribe={() => () => {}} dialog={body => <div>{body}</div>} />))
     const trigger = host.querySelector('button')!
     expect(trigger.getAttribute('aria-pressed')).toBe('false')
@@ -147,12 +147,10 @@ it.each([false, true])('hides the composer control and closes its dialog when it
   const host = document.createElement('div')
   const root = createRoot(host)
   let reload!: () => void
-  // The phone keeps its entry when the node is off, so only the agent selection hides it there.
-  let enabled = mobile
+  let enabled = false
   let enabledAgents = ['codex', 'pi']
   const request = async () => ({ ...settings, enabled, enabledAgents, active: true, override: true })
   try {
-    if (mobile) enabledAgents = ['pi']
     await act(async () => root.render(<TranslationButton scope={{ agent: 'codex', threadId: 'sample' }} mobile={mobile} onConfigure={mobile ? undefined : () => {}}
       request={request} subscribe={load => { reload = load; return () => {} }} dialog={body => <div>{body}</div>} />))
     expect(host.childElementCount).toBe(0)
@@ -168,8 +166,7 @@ it.each([false, true])('hides the composer control and closes its dialog when it
     await act(async () => reload())
     expect(host.querySelector('.qn-translation')).toBeNull()
     await act(async () => host.querySelector('button')!.click())
-    if (mobile) enabledAgents = ['pi']
-    else enabled = false
+    enabled = false
     await act(async () => reload())
     expect(host.childElementCount).toBe(0)
     enabled = true

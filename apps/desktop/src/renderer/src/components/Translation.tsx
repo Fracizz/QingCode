@@ -26,9 +26,9 @@ export function translationLanguageLabel(language: string) {
   return language
 }
 
-// Without access to settings, this control is the only way to turn a disabled node back on.
-function controlVisible(settings: TranslationSettings, agent: string, hasSettings: boolean) {
-  return translationEnabledFor(hasSettings ? settings : { ...settings, enabled: true }, agent)
+// Only the desktop web workbench keeps a shortcut to re-enable a disabled node.
+function controlVisible(settings: TranslationSettings, agent: string, allowEnableNode: boolean) {
+  return translationEnabledFor(allowEnableNode ? { ...settings, enabled: true } : settings, agent)
 }
 
 export function TranslationButton({ scope, request, subscribe, dialog, mobile, onConfigure, draft }: Props) {
@@ -37,8 +37,9 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
   const [error, report] = useState('')
   const [busy, wait] = useState<TranslationMethod | 'reset'>()
   const revision = useRef(0)
-  const latest = useRef({ request, scope, onConfigure })
-  latest.current = { request, scope, onConfigure }
+  const allowEnableNode = !mobile && !onConfigure
+  const latest = useRef({ request, scope, allowEnableNode })
+  latest.current = { request, scope, allowEnableNode }
   const translateReply = useCallback(async (params: Omit<TranslationRequest['translation.reply']['params'], 'agent'>) =>
     await latest.current.request('translation.reply', { ...params, agent: latest.current.scope.agent }) as TranslationRequest['translation.reply']['result'], [])
   useRegisterManualReply(settings?.active && settings.translateReplies && settings.replyMode === 'manual'
@@ -50,7 +51,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
       try {
         const result = await latest.current.request('translation.read', latest.current.scope) as TranslationSettings
         if (version !== revision.current || typeof result?.active !== 'boolean') return
-        if (!controlVisible(result, latest.current.scope.agent, !!latest.current.onConfigure)) {
+        if (!controlVisible(result, latest.current.scope.agent, latest.current.allowEnableNode)) {
           show(false)
           report('')
         }
@@ -62,7 +63,7 @@ export function TranslationButton({ scope, request, subscribe, dialog, mobile, o
     return () => { ++revision.current; off() }
   }, [])
 
-  if (!settings?.configured || !controlVisible(settings, scope.agent, !!onConfigure)) return null
+  if (!settings?.configured || !controlVisible(settings, scope.agent, allowEnableNode)) return null
   const active = settings.enabled && settings.active
   const close = () => {
     show(false)

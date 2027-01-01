@@ -181,7 +181,6 @@
   outline-offset: -2px;
 }
 
-/* 选中底留出内边距，实际触控区覆盖搜索框整高。 */
 .qn-search > .qn-search-scope {
   --qn-segment-thumb: transparent;
   display: flex;
@@ -201,14 +200,10 @@
 .qn-search-scope > button > span {
   width: 100%;
   padding: 7px 8px;
-  border-radius: 999px;
 }
 
-.qn-search-scope > button:active > span { background: var(--qn-press); }
-.qn-search-scope > button[aria-pressed="true"] > span {
-  background: var(--color-qn-primary);
-  color: var(--color-qn-primary-text);
-  box-shadow: var(--qn-primary-ring);
+.qn-search-scope > button:is(:active, [aria-pressed="true"]) > span {
+  color: var(--color-qn-accent);
 }
 
 .qn-project-filter {
@@ -596,7 +591,6 @@
   padding-inline: 18px;
   border-radius: var(--radius-xl);
   background: var(--color-qn-primary);
-  box-shadow: var(--qn-primary-ring);
   color: var(--color-qn-primary-text);
   font-size: 14px;
   font-weight: 600;

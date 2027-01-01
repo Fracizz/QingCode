@@ -116,7 +116,7 @@ it.each(['codex', 'claude', 'pi'] as const)('keeps one %s translation button in 
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const request = vi.spyOn(client, 'serverRpc').mockImplementation(async (_connection, { method }) => {
     if (method !== 'translation.read') return undefined
-    return { configured: true, enabled: true, active: true, agents: [agent], language: 'English', model: 'test',
+    return { configured: true, enabled: true, active: true, enabledAgents: [agent], language: 'English', model: 'test',
       override: null, skipNext: false, pending: false, requests: 0, tokens: 0 }
   })
   const initial = useApp.getState()
@@ -139,6 +139,7 @@ it.each(['codex', 'claude', 'pi'] as const)('keeps one %s translation button in 
       root.render(<ChatPage />)
     })
     expect(buttons()).toBe(1)
+    expect(host.querySelector('.qn-composer-model + .qn-icon-button .lucide-languages')).toBeTruthy()
     for (let i = 0; i < 2; i++) {
       await act(() => useApp.setState({ eventsConnected: false }))
       expect(buttons()).toBe(0)

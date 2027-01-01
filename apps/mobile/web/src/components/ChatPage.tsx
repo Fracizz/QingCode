@@ -868,15 +868,6 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
           } : undefined}
           toolbar={
             <>
-              {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
-                <TranslationButton mobile key={`translation:${chatKey}`} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
-                  draft={localDraft && !localDraft.pending ? { skip: localDraft.skipTranslation === true,
-                    onSkip: skip => useApp.getState().setDraftSkipTranslation(skip) } : undefined}
-                  request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
-                  subscribe={load => onServerEvt((desktop, id, name) => {
-                    if (desktop === connection.id && id === selectedTargetId && name === 'translation.changed') load()
-                  })}
-                  dialog={(body, close) => <Dialog title={t('消息翻译')} onClose={close}>{body}</Dialog>} />}
               {selectedAgent === 'pi' && <NoApprovalNotice />}
               {selectedTargetId && (selectedThreadId || localDraft) && selectedAgent !== 'pi' && (
                 <AccessModePicker key={`access:${chatKey}`} agent={selectedAgent} mode={untrusted ? 'default' : accessSelection}
@@ -893,6 +884,15 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               )}
               {selectedTargetId && <ModelPicker targetId={selectedTargetId} agent={selectedAgent}
                 open={activeCommand === 'model'} onOpenChange={(open) => setCommandDialog(open ? { key: chatKey, id: 'model' } : null)} />}
+              {connection && selectedTargetId && eventsConnected && targetReady && !terminalLink && !terminalHibernated &&
+                <TranslationButton mobile key={`translation:${chatKey}`} scope={{ agent: selectedAgent, threadId: selectedThreadId ?? undefined }}
+                  draft={localDraft && !localDraft.pending ? { skip: localDraft.skipTranslation === true,
+                    onSkip: skip => useApp.getState().setDraftSkipTranslation(skip) } : undefined}
+                  request={(method, params) => serverRpc(connection, { targetId: selectedTargetId, method, params } as MobileServerRequest)}
+                  subscribe={load => onServerEvt((desktop, id, name) => {
+                    if (desktop === connection.id && id === selectedTargetId && name === 'translation.changed') load()
+                  })}
+                  dialog={(body, close) => <Dialog title={t('消息翻译')} onClose={close}>{body}</Dialog>} />}
             </>
           }
           trailing={

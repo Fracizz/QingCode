@@ -59,7 +59,7 @@
   --color-qn-brand: #68dfc6;
   /* Solid fill of primary buttons and switches. It is light, so its content is dark. */
   --color-qn-primary: #4fd1b5;
-  /* Outline of that fill. Only the light theme needs it, where the fill alone is too close to white. */
+  /* The light theme uses a darker fill for the active switch track. */
   --color-qn-primary-edge: transparent;
   /* Links, icons and other small accents, picked so that text reaches 4.5:1. */
   --color-qn-accent: #6fd9c2;

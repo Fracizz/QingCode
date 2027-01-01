@@ -125,7 +125,7 @@
   padding: 6px;
   border-radius: var(--radius-card);
   background: var(--color-qn-popup);
-  box-shadow: 0 0 0 1px var(--qn-edge), var(--qn-float-shadow);
+  box-shadow: var(--qn-float-shadow);
 }
 
 .qn-dialog[data-placement="popup"] .qn-sheet-action { min-height: 44px; gap: 12px; padding: 6px 10px; border-radius: var(--radius-lg); }

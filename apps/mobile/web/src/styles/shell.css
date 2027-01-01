@@ -18,7 +18,6 @@
   --qn-card-radius: var(--radius-card);
   --qn-surface-radius: var(--radius-card);
   --qn-accent-surface: var(--color-qn-accent-surface);
-  --qn-primary-ring: inset 0 0 0 1px var(--color-qn-primary-edge);
   --qn-mist: radial-gradient(130% 300px at 12% -60px, color-mix(in srgb, var(--color-qn-ink-1) var(--qn-mist-tint), transparent), transparent 72%);
   /* 卡片角上的淡色占比，石墨灰底色较亮，取低一档以保证次要文字对比度。 */
   --qn-mist-tint: 28%;
@@ -174,7 +173,7 @@
   --qn-mist: linear-gradient(color-mix(in srgb, var(--color-qn-ink-1) 24%, transparent), transparent 290px);
   --qn-press: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
   --qn-edge: color-mix(in srgb, var(--color-qn-text) 14%, transparent);
-  /* 白色浮层叠在白底上：只靠大半径淡投影会糊成一片，补一圈发丝描边和贴边阴影勾出轮廓。 */
+  /* 白色浮层用近、远两层投影与白底区分。 */
   --qn-float-shadow: 0 1px 3px rgb(0 0 0 / 7%), 0 6px 20px rgb(0 0 0 / 11%);
   --qn-composer-shadow: rgb(0 0 0 / 10%);
   --qn-composer-shadow-focus: rgb(0 0 0 / 16%);
@@ -606,12 +605,11 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   background: var(--color-qn-primary);
   color: var(--color-qn-primary-text);
   font-weight: 600;
-  box-shadow: var(--qn-primary-ring);
 }
 
 /* 配对、登录页唯一的主操作用淡青投影突出；对话里的发送等常用按钮不加。 */
 .qn-button-cta:enabled {
-  box-shadow: var(--qn-primary-ring), 0 8px 22px color-mix(in srgb, var(--color-qn-primary) 25%, transparent);
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--color-qn-primary) 25%, transparent);
 }
 
 .qn-button-danger {

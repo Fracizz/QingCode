@@ -125,7 +125,7 @@
 
 Both clients use neutral greys for surfaces. The desktop uses blue for actions and links and keeps teal for the brand. Mobile uses mint, in the hue of the logo, and has no blue or violet interface colours. The mobile dark theme keeps its near-black page `#0e1110`.
 
-On mobile the mint is split in two, because small text needs more contrast than a filled button. `qn-primary` is the solid fill of primary buttons, switches and the selected search scope, always with dark `qn-primary-text` (`#06372e`). `qn-accent` is for links, icons and light tints. The fill is too close to white in the light theme, so `qn-primary-edge` outlines it there and also fills the track of a switch that is on, and it is transparent in the other two. The standalone Hub pages (`apps/hub/portal.html`, `apps/hub/admin/admin.css`) keep the blue pair.
+Mobile primary buttons use a borderless `qn-primary` fill with dark `qn-primary-text` labels and icons. The send button keeps a 36px circle inside a 44px touch target. Selected search scopes use semibold `qn-accent` text on the search surface. The light theme uses `qn-primary-edge` only for the active switch track. The standalone Hub pages (`apps/hub/portal.html`, `apps/hub/admin/admin.css`) keep the blue pair.
 
 | Mobile mint | Dark | Graphite | Light |
 |---|---:|---:|---:|
@@ -263,8 +263,7 @@ On mobile the mint is split in two, because small text needs more contrast than 
 |---|---:|---:|---:|
 | 普通按钮填充 / 弹层内卡片底 | 1.32 | 1.32 | 1.12 |
 | 普通按钮文字 / 按钮填充 | 10.57 | 7.37 | 13.53 |
-| 对话搜索范围选中文字 / 主色填充 | 6.98 | 6.98 | 6.98 |
-| 对话搜索范围选中填充（浅色取描边）/ 搜索框底色 | 7.50 | 5.24 | 3.35 |
+| 对话搜索范围选中文字 / 分组页搜索框底色 | 8.35 | 6.36 | 6.42 |
 | 对话搜索范围未选文字 / 搜索框底色 | 6.55 | 4.79 | 7.25 |
 | 选中的状态筛选图标 / 高亮填充 | 7.12 | 5.78 | 4.58 |
 | 代码块语言名和复制图标 / 代码块底色 | 7.67 | 5.96 | 6.43 |
@@ -343,7 +342,7 @@ On mobile the mint is split in two, because small text needs more contrast than 
 | 带说明的列表选项（模型） | 整行卡片 `qn-row` + `rounded-lg` | 说明文字可换行（`whitespace-normal` + `overflow-wrap:anywhere`），不得溢出到右侧勾选图标 |
 
 - **手机版分段控件共用 `.qn-segment`**。按钮高 40px，窄屏标签可换行，内圆角为按钮高度的一半，外圆角再加 4px。
-- 手机版对话搜索框内的「标题 / 正文」和下方工具栏均保留 44px 高的触控区。选中的搜索范围用 `qn-primary` 填充和 `qn-primary-text` 文字，正文的项目或主机范围用短下划线标出当前项。工具栏用图标和文字显示排序，强调色表示「最近更新」已启用，提示点表示有待应用的新顺序。选中状态筛选后，左侧显示状态名，右侧筛选图标用 `qn-nav-selected` 底色和强调色。
+- 手机版对话搜索框内的「标题 / 正文」和下方工具栏均保留 44px 高的触控区。选中的搜索范围用半粗体 `qn-accent` 文字，背景透明，正文的项目或主机范围用短下划线标出当前项。工具栏用图标和文字显示排序，强调色表示「最近更新」已启用，提示点表示有待应用的新顺序。选中状态筛选后，左侧显示状态名，右侧筛选图标用 `qn-nav-selected` 底色和强调色。
 - 当前选项的说明放在分段控件下方一行 `.qn-hint`（手机）或 `Tip`（电脑），不塞进按钮里。
 
 ## 5. 文案

@@ -402,15 +402,7 @@
   background-clip: content-box;
 }
 
-/* 可见圆是内容区，描边也要画在内容区的边缘，不能落在 44px 触控区上。 */
-.qn-send-button.qn-button-primary {
-  box-shadow: none;
-  background-image: radial-gradient(closest-side, transparent calc(100% - 1.5px), var(--color-qn-primary-edge) calc(100% - 1px));
-  background-origin: content-box;
-}
-
 .qn-send-button.qn-button-primary:disabled {
-  border-color: transparent;
   /* 没有内容时是浅灰底、灰箭头，一输入就换成品牌色。 */
   background: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
   background-clip: content-box;
