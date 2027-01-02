@@ -171,3 +171,17 @@ it('项目外只放行技能目录中的说明文件', async () => {
   await expect(preview('/home/me/.claude/skills/a/SKILL.md', { encoding: 'base64' })).rejects.toMatchObject({ code: 'forbidden' })
   expect(invoke).not.toHaveBeenCalledWith('server.req', expect.anything())
 })
+
+it('读取回复中的网页时转交所在回复，读取范围仍由网关决定', async () => {
+  const reply = { agent: 'claude', threadId: 'thread', itemId: 'item' }
+  const invoke = vi.fn(async (method: string, _params: unknown) => method === 'projects.list'
+    ? [{ id: 'one', targetId: 'local', path: '/saved' }] : { path: 'x', content: '' })
+  const open = (path: string) => mobileProjectPreview(invoke, { targetId: 'local', params: { path, reply } })
+  await open('/saved/page.html')
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'fs.project.preview',
+    params: { root: '/saved', path: 'page.html', reply } })
+  await open('/tmp/page.html')
+  expect(invoke).toHaveBeenLastCalledWith('server.req', { targetId: 'local', method: 'fs.temp.htmlPreview',
+    params: { path: '/tmp/page.html', reply } })
+  await expect(open('/etc/hosts')).rejects.toMatchObject({ code: 'forbidden' })
+})

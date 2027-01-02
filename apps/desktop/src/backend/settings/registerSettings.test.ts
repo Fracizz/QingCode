@@ -55,6 +55,7 @@ describe('registerSettingsMethods', () => {
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
         showViewedImages: true,
+        inlineHtml: true,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,

@@ -1,5 +1,10 @@
 // 键为中文原文，值为英文。手机屏幕窄，按钮与徽标尽量用短译法。
 export default {
+  '在回复中显示网页': 'Show web pages in replies',
+  '直接显示 Agent 制作的图表和原型。关闭后点开查看。': 'Show charts and prototypes made by the agent in place. When off, tap to open them.',
+  '页面无法在回复中显示，请点开查看': 'This page cannot be shown in the reply. Tap to open it.',
+  '无法读取页面文件': 'Could not read the page file',
+  '页面加载超时': 'The page took too long to load',
   '使用与网页版相同的账号和密码。也可在账号栏粘贴旧登录码。': 'Use your web username and password. You can also paste a legacy login code in the account field.',
   '请使用管理员提供的短账号或旧登录码。': 'Use the short account or legacy login code from your administrator.',
   '用户名': 'Username',

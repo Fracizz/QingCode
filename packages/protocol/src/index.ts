@@ -97,6 +97,7 @@ export type {
   FsKind,
   FsStat,
   FsReadParams,
+  ReplyPageSource,
   FsReadResult,
   FsWriteParams,
   FsSearchMode,

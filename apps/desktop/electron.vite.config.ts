@@ -14,7 +14,7 @@ const devCspPlugin = (): Plugin => ({
   transformIndexHtml(html) {
     return html.replace(
       /<meta http-equiv="Content-Security-Policy" content="[^"]*"/,
-      '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' \'unsafe-inline\' data: blob:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; connect-src \'self\' ws: wss: http://localhost:*"'
+      '<meta http-equiv="Content-Security-Policy" content="default-src \'self\' \'unsafe-inline\' data: blob:; frame-src \'self\' blob: qn-html:; script-src \'self\' \'unsafe-inline\' \'unsafe-eval\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' data:; connect-src \'self\' ws: wss: http://localhost:*"'
     )
   },
 })

@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join } from 'node:path'
-import { MOBILE_HTML_CSP } from '@qn/codex-client'
+import { HTML_FRAME_PAGE, MOBILE_HTML_CSP } from '@qn/codex-client'
 import { normalizeMobileWebOrigin } from '../../shared/mobileWeb'
 import { acceptsGzip, sendError } from './gatewayHttp'
 import { sendMobileWebPage } from './gatewayWebPage'
@@ -9,21 +9,6 @@ import { sendMobileWebPage } from './gatewayWebPage'
 const SECURE_COOKIE = '__Host-qn-mobile'
 const HTTP_COOKIE = 'qn-mobile'
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60
-// srcdoc 会继承手机网页的 script-src 'self'。单独响应只在不透明源中运行内联脚本，
-// 预览文件通过一次性端口交给该文档，不经网关上传，也不会发给后续导航的页面。
-const HTML_PREVIEW = `<!doctype html><meta charset="utf-8"><script>
-if (parent !== window) {
-  const channel = new MessageChannel()
-  channel.port1.onmessage = ({ data }) => {
-    channel.port1.close()
-    document.open()
-    document.write(data)
-    document.close()
-  }
-  parent.postMessage('qn-html-preview', location.origin, [channel.port2])
-}
-</script>`
-
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -79,7 +64,7 @@ export async function serveMobileWeb(req: IncomingMessage, res: ServerResponse, 
       'Content-Security-Policy': `sandbox allow-scripts; frame-ancestors 'self'; ${MOBILE_HTML_CSP}`,
       'Referrer-Policy': 'no-referrer',
       'X-Content-Type-Options': 'nosniff',
-    }).end(req.method === 'HEAD' ? undefined : HTML_PREVIEW)
+    }).end(req.method === 'HEAD' ? undefined : HTML_FRAME_PAGE)
     return
   }
   const compressible = isBundleAsset && /\.(?:js|css)$/.test(asset)

@@ -10,5 +10,6 @@ export function useMessageFileContext(): LinkContext | null {
   const targetId = useCodex((s) => s.currentTargetId)
   const cwd = useCodex((s) => s.currentCwd)
   const agent = useCodex((s) => s.currentAgent)
-  return useMemo(() => context ?? (targetId ? { targetId, cwd: cwd ?? '', agent } : null), [context, targetId, cwd, agent])
+  const threadId = useCodex((s) => s.currentThreadId)
+  return useMemo(() => context ?? (targetId ? { targetId, cwd: cwd ?? '', agent, threadId: threadId ?? undefined } : null), [context, targetId, cwd, agent, threadId])
 }

@@ -1,5 +1,5 @@
 import { scopedThreadParams } from './threadToolAccess'
-import { readAppSettings } from './settings/settingsStore'
+import { latestAppSettings, readAppSettings } from './settings/settingsStore'
 import { hostname } from 'node:os'
 import { isDeepStrictEqual } from 'node:util'
 import { decodeDirectCode, isPluginManagementMethod, previewEndpoint } from '@qn/protocol'
@@ -90,9 +90,11 @@ export function registerTargetMethods(
   const emit: BackendEmit = (name, payload) => {
     router.emit(name as BackendEvent, payload as BackendEvents[BackendEvent])
   }
+  void readAppSettings(backendConfig.userData)
   const manager = new TargetManager({
     ...backendConfig,
     emit,
+    inlineHtml: () => latestAppSettings()?.general.inlineHtml === true,
     onAgentProjectRequest: (target, link, payload, connected) => receiveAgentProjectRequest(router, target, link, payload, connected),
     beforeReady: async (targetId, link) => {
       const projects = await readProjects(backendConfig.userData)

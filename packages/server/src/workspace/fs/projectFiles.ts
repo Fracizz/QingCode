@@ -73,6 +73,11 @@ async function projectPath(root: string, parts: string[], signal?: AbortSignal):
   return actual
 }
 
+/** 项目内文件的绝对路径，文件可以不存在。 */
+export async function projectFilePath(params: Record<string, unknown>): Promise<string> {
+  return path.join(await projectRoot(params.root), ...pathParts(params.path))
+}
+
 function entryFrom(parts: string[], name: string, stat: Stats): ProjectFileEntry | null {
   if (!stat.isDirectory() && !stat.isFile()) return null
   return {
@@ -257,6 +262,11 @@ export async function previewTempHtml(params: Record<string, unknown>): Promise<
     if (!htmlExtension.test(path.extname(actual))) throw new WorkspaceError('permission', denied)
     return previewOpenFile(handle, stat, read)
   })
+}
+
+/** 与 previewTempHtml 的读取范围一致。 */
+export function isTempFile(file: string): Promise<boolean> {
+  return withTempFile(file, '', async () => true).catch(() => false)
 }
 
 export async function previewTempStyle(params: Record<string, unknown>): Promise<FsReadResult> {

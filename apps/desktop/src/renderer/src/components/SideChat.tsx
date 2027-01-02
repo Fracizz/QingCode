@@ -78,8 +78,9 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
   const shortcuts = useComposerShortcuts((s) => s.shortcuts)
   const sideCwd = side?.cwd ?? ''
   const sideAgent = side?.agent
-  const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd, agent: sideAgent } : undefined, [sideTargetId, sideCwd, sideAgent])
   const sideThreadId = side?.threadId ?? null
+  const attachmentContext = useMemo(() => sideTargetId ? { targetId: sideTargetId, cwd: sideCwd, agent: sideAgent, threadId: sideThreadId ?? undefined } : undefined,
+    [sideTargetId, sideCwd, sideAgent, sideThreadId])
   const scheduleProject = useProjects((state) => state.projects.find((project) => project.targetId === sideTargetId &&
     project.trusted && !!sideCwd && isSamePath(toWorkspaceRoot(project.path), toWorkspaceRoot(sideCwd))))
   const sideError = side?.error

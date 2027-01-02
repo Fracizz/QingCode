@@ -262,3 +262,17 @@ it('binds Codex steering to its actual turn, clearing rejected intents on a norm
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+it.each(['codex', 'claude', 'pi'])('%s 把回复完成、分叉和删除交给网页副本存储', (agent) => {
+  const replyPages = { notification: vi.fn(), response: vi.fn() }
+  const host = new FakeAgent({ replyPages, send: vi.fn(), broadcastRecv: vi.fn(), broadcastEvt: vi.fn(), log: vi.fn() }, agent, agent)
+  const completed = { method: 'item/completed', params: { threadId: 'a', item: { type: 'agentMessage', id: 'i', text: '回复' } } }
+  host.receive(completed)
+  host.receive({ method: 'thread/deleted', params: { threadId: 'a' } })
+  expect(replyPages.notification).toHaveBeenNthCalledWith(1, agent, expect.objectContaining(completed))
+  expect(replyPages.notification).toHaveBeenNthCalledWith(2, agent, expect.objectContaining({ method: 'thread/deleted' }))
+  host.handleClientMessage(1, { id: 1, method: 'thread/fork', params: { threadId: 'a', ephemeral: true } })
+  host.receive({ id: host.sent.at(-1)!.id, result: { thread: { id: 'b' } } })
+  expect(replyPages.response).toHaveBeenCalledWith(agent, expect.objectContaining({ method: 'thread/fork', threadId: 'a', ephemeral: true }),
+    expect.objectContaining({ thread: expect.objectContaining({ id: 'b' }) }))
+})

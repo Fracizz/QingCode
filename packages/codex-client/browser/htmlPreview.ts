@@ -88,7 +88,7 @@ export function prepareHtmlPreview(html: string): HtmlPreview {
   return sanitizePreview(new DOMParser().parseFromString(html, 'text/html'))
 }
 
-function interactiveDocument(parsed: Document): string {
+function interactiveDocument(parsed: Document, extras: readonly Element[] = []): string {
   for (const node of parsed.querySelectorAll('base, meta[http-equiv], link, iframe, frame, object, embed, script[src], input[type=file]')) {
     node.remove()
   }
@@ -107,7 +107,7 @@ function interactiveDocument(parsed: Document): string {
   viewport.content = 'width=device-width, initial-scale=1'
   const style = parsed.createElement('style')
   style.textContent = `@layer qn-preview {${PREVIEW_STYLE}}`
-  parsed.head.prepend(policy, viewport, style)
+  parsed.head.prepend(policy, viewport, style, ...extras)
   return '<!doctype html>' + parsed.documentElement.outerHTML
 }
 
@@ -122,6 +122,53 @@ export async function prepareMobileHtmlPreview(
     Array.from(parsed.querySelectorAll('*')).some((node) => node.getAttributeNames().some((name) => name.startsWith('on')))
   if (interactive) return { interactive: true, document: interactiveDocument(parsed), incomplete, externalScript }
   return { interactive: false, document: sanitizePreview(parsed).document, incomplete, externalScript }
+}
+
+export const INLINE_HTML_SIZE = 'qn-inline-html-size'
+export const INLINE_HTML_THEME = 'qn-inline-html-theme'
+
+// 在页面自己的脚本之前运行：上报内容高度，并接收应用主题。
+const INLINE_BRIDGE = `(() => {
+  const theme = document.getElementById('${INLINE_HTML_THEME}')
+  let last = 0
+  const measure = () => {
+    const root = document.documentElement
+    const box = root.getBoundingClientRect().height
+    const height = Math.ceil(root.scrollHeight > root.clientHeight ? Math.max(root.scrollHeight, box) : box)
+    if (height === last) return
+    last = height
+    parent.postMessage({ type: '${INLINE_HTML_SIZE}', height }, '*')
+  }
+  const observer = new ResizeObserver(measure)
+  observer.observe(document.documentElement)
+  addEventListener('DOMContentLoaded', () => { observer.observe(document.body); measure() })
+  addEventListener('load', measure)
+  addEventListener('resize', measure)
+  addEventListener('message', ({ source, data }) => {
+    if (source === parent && data?.type === '${INLINE_HTML_THEME}') theme.textContent = data.css
+  })
+})()`
+
+/** 对话里直接显示的页面：运行内联脚本，不能联网。同目录的图片和样式表由 read 读取后内嵌。 */
+export async function prepareInlineHtml(
+  html: string, path: string, read: ReadHtmlResource, themeCss: string, signal: AbortSignal,
+): Promise<string> {
+  const parsed = new DOMParser().parseFromString(html, 'text/html')
+  await inlineHtmlResources(parsed, path, read, signal)
+  signal.throwIfAborted()
+  const theme = parsed.createElement('style')
+  theme.id = INLINE_HTML_THEME
+  theme.textContent = themeCss
+  const bridge = parsed.createElement('script')
+  bridge.textContent = INLINE_BRIDGE
+  return interactiveDocument(parsed, [theme, bridge])
+}
+
+/** 与预览默认样式同层且排在后面，页面自己的样式仍可覆盖。 */
+export function inlineHtmlThemeCss(scheme: 'dark' | 'light', variables: Readonly<Record<string, string>>): string {
+  const declarations = Object.entries(variables)
+    .map(([name, value]) => `${name}:${value.replace(/[;{}<>]/g, '')};`).join('')
+  return `@layer qn-preview{:root{color-scheme:${scheme};${declarations}font-family:var(--font-sans)}body{background:transparent}}`
 }
 
 function sanitizePreview(parsed: Document): HtmlPreview {

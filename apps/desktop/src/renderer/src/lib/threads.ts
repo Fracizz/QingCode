@@ -1,4 +1,5 @@
 import { AGENT_CAPABILITIES, getLocale, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, threadHasActivity, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { withoutAgentToolGuide } from '@qn/protocol'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -45,7 +46,7 @@ export function toThreadSummaries(
     const id = text(entry.id)
     if (!id) continue
     // 在截断前移除自动说明，避免截断后无法识别末尾的附件清单。
-    const preview = withoutLeadingImages(stripUserAttachmentNotes(text(entry.preview)))
+    const preview = withoutLeadingImages(stripUserAttachmentNotes(withoutAgentToolGuide(text(entry.preview))))
     const activity = threadActivityFromStatus(entry.status)
     const previewSource = AGENT_CAPABILITIES[agent].historyPreview
     const previewAvailable = previewSource === 'turnSummary' ? isRecord(entry.status) && entry.status.type === 'notLoaded'

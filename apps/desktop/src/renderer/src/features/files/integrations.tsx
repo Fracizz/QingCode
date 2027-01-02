@@ -9,7 +9,7 @@ import { findPathsInText, parseFileHref } from './fileLinks'
 import { LinkMenu, WebLink } from './LinkMenu'
 
 /** agent 用来判断补丁里的行号是否可靠：Codex 报告的都来自真实文件。 */
-export type LinkContext = { targetId: string; cwd: string; agent?: AgentKind }
+export type LinkContext = { targetId: string; cwd: string; agent?: AgentKind; threadId?: string }
 
 /**
  * react-markdown 默认会清空 file: 与盘符路径的 href；只放行这两种本地形式，

@@ -1,9 +1,12 @@
 // 目标机路径纯字符串处理，按路径本身区分 Windows 与 POSIX。
+import type { ReplyPageSource } from '../../protocol/src/workspace'
 
 export type FileLocation = {
   path: string
   line?: number
   column?: number
+  /** 从回复中打开网页时附上，原文件已清理时可读取保存的副本 */
+  reply?: ReplyPageSource
 }
 
 export type PathMatch = {

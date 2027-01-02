@@ -3,7 +3,7 @@ import ReactMarkdown, { type Components } from 'react-markdown'
 import { ContextMenu } from 'radix-ui'
 import { Copy, Download, ExternalLink, FileText } from 'lucide-react'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, replyListFiles, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, basename, canKeepMarkdownPreview, imageDataUrl, previewSandboxFile, markdownPreview, replyListFiles, sandboxFilePath, sandboxImagePath, SANDBOX_IMAGE_ROOT, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, inlineHtmlReferenceInParagraph, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { createMarkdownLink, PathText, qnUrlTransform, type LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
@@ -11,12 +11,14 @@ import { openFile } from '../features/workspace/openers'
 import { downloadProjectFile } from '../features/workspace/download'
 import { copyText } from '../lib/clipboard'
 import { useTargets } from '../store/targets'
+import { useSetting } from '../features/settings'
 import { ContextMenuContent, ContextMenuItem } from './primitives'
 import { serverCall } from '../features/workspace/serverCall'
 import { langFromClassName } from '../lib/highlight'
 import { MermaidBlock } from './MermaidBlock'
 import { CodeBlock } from './CodeBlock'
 import { ImagePreviewGroup } from './ImagePreview'
+import { InlineHtml, inlineHtmlFrameUrl } from './InlineHtml'
 import { MarkdownTaskCheckbox } from './MarkdownElements'
 import { MessageImage } from './MessageImage'
 import { MessageTable } from './MessageTable'
@@ -184,6 +186,18 @@ function markdownComponents(context: LinkContext | null, source: string): Compon
   }
 }
 
+/** 单独成段的 HTML 引用。流式输出期间、关闭设置或环境不支持时显示原来的链接。 */
+function HtmlReference({ path, title, children }: { path: string; title: string; children: ReactNode }) {
+  const context = useMessageFileContext()
+  const streaming = useContext(MarkdownPreviewContext)
+  const enabled = useSetting((settings) => settings.general.inlineHtml)
+  const src = enabled && !streaming ? inlineHtmlFrameUrl() : null
+  if (!src || !context) return <p>{children}</p>
+  const { targetId } = context
+  return <InlineHtml key={`${targetId}:${path}`} context={context} path={path} title={title} src={src} fallback={children}
+    onOpen={() => openFile({ targetId, path, preview: true })} />
+}
+
 const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 const replyTrees = createReplyMarkdownCache(parseLongMarkdown)
@@ -197,18 +211,22 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, targetId, 
   preview?: boolean
 }) {
   const blockComponents = useMemo<Components>(() => {
-    if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
+    if (!text.includes(VISUALIZE_REFERENCE_PREFIX) && !text.includes(' "inline")')) return components
     return {
       ...components,
       p: ({ children, node }) => {
+        const inline = targetId ? inlineHtmlReferenceInParagraph(text, node?.position) : null
+        const show = (link: ReactNode) => inline
+          ? <HtmlReference path={inline.path} title={inline.title ?? basename(inline.path)}>{link}</HtmlReference>
+          : <p>{link}</p>
         const reference = visualizeReferenceInParagraph(text, node?.position)
-        if (!reference) return <p>{children}</p>
+        if (!reference) return show(children)
         const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
         if (!targetId) return <p>{label}</p>
         const open = () => openFile({ targetId, path: reference.path, preview: true })
-        return <p><LinkMenu link={{ kind: 'file', targetId, path: reference.path, open }}>
+        return show(<LinkMenu link={{ kind: 'file', targetId, path: reference.path, open }}>
           <button type="button" className="text-start text-qn-accent underline-offset-2 hover:underline" onClick={open}>{label}</button>
-        </LinkMenu></p>
+        </LinkMenu>)
       },
     }
   }, [components, targetId, text])

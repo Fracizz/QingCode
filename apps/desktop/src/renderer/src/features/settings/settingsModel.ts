@@ -55,6 +55,7 @@ export function defaultAppSettings(): AppSettings {
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
       showViewedImages: true,
+      inlineHtml: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
@@ -141,6 +142,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
       showViewedImages: general.showViewedImages !== false,
+      inlineHtml: general.inlineHtml !== false,
       showResourceMetrics: general.showResourceMetrics !== false,
       resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
@@ -200,6 +202,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
   if (typeof general.showViewedImages === 'boolean') nextGeneral.showViewedImages = general.showViewedImages
+  if (typeof general.inlineHtml === 'boolean') nextGeneral.inlineHtml = general.inlineHtml
   if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
   if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
@@ -558,6 +561,13 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     title: t('显示 Agent 查看的图片'),
     description: t('在对话的工具步骤下方显示 Agent 读取的图片和工具返回的截图。关闭后不再读取这些图片，Agent 生成的图片仍会显示。'),
     keywords: ['图片', '截图', '缩略图', '预览', '对话', '布局', 'viewed images', 'screenshot', 'thumbnail', 'preview', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'inlineHtml',
+    section: 'appearance',
+    title: t('在回复中显示网页'),
+    description: t('Agent 可以用图表、示意图或可操作的原型说明内容，直接显示在回复里。页面不能联网。每个对话会多用约 200 token 告诉 Agent 这项功能，生成页面另计。关闭后只显示链接。'),
+    keywords: ['网页', '图表', '原型', '可视化', '内联', '对话', '布局', 'html', 'inline page', 'chart', 'mockup', 'visualization', 'token', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'sessionPreviewCount',

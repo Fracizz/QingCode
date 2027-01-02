@@ -117,6 +117,7 @@ Claude 的 `sdkChat` 表示支持 SDK 对话。能力表中为 `chat: false`，�
 | 换号检测与空闲重启 | — | ◐ | — | 桌面本机和 SSH 目标通过 `codex.accountSync` 比较官方账号，用户确认后重启。旧版目标隐藏提示。 |
 | 账号额度 | ◐ | ✓ | ◐ | Claude 接收官方 CLI 状态栏和运行中 SDK 限额事件，Codex 用 app-server。pi 的 `openCodeGoQuota` 仅支持 OpenCode Go，打开详情、手动刷新或界面可见且目标 Pi 活跃时按设定间隔查询 5 小时、每周、每月窗口，其他提供方保留会话用量。 |
 | 限额重置后继续 | ◐ | ◐ | — | 目标声明 `schedule.capabilities.limitContinuation`，Codex 与 Claude SDK 的持久对话按该轮官方重置时间逐次确认。两端可取消，目标等空闲后发送一次。Codex 同一配置的耗尽窗口推迟重置后须重新确认。见 [T70](tasks/T70-resume-after-limit.md)。 |
+| 回复中显示网页 | ✓ | ◐ | ✓ | 电脑在对话的第一条消息后告诉 Agent 引用格式，可在设置中关闭。Claude 终端和终端聊天不附说明，也不保存网页副本。见 [T60](tasks/T60-visual-enhancements.md) |
 | 发起其他对话 | ◐ | ◐ | — | 用户按对话开启后，Agent 用 `qn chat` 在同一目标新建 Codex 或 Claude SDK 对话并读取结果。Claude 终端和终端聊天不支持，pi 没有逐次审批，不参与。见 [T84](tasks/T84-agent-chat-collaboration.md) |
 | 单次定时发送 | ◐ | ◐ | ◐ | 桌面目标声明 `schedule.capabilities.once` 后可在已有持久对话设置，或在提示词任务中选择运行一次。Claude 仅限 SDK，旧任务缺少驱动授权时须重新保存。pi 走官方 RPC。见 [T76](tasks/T76-one-off-schedule.md)。 |
 | 目标机历史用量报表 | ✓ | ✓ | ✓ | 桌面标题栏、主聊、侧聊和手机的用量详情按目标机和 Agent 优先读取 ccusage。读取不可用时可显示已导入的逐日 JSON。报表数据范围由目标机历史决定。见 [T42](tasks/T42-offline-tool-plugins.md#ccusage-逐日报表) |

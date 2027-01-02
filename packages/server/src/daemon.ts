@@ -1,3 +1,4 @@
+import { ReplyPages } from './replyPages'
 import { SendModeHistory } from './sendModeHistory'
 import { TranslationService } from './translation/service'
 import { ContentSearch } from './contentSearch'
@@ -208,7 +209,9 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     return Object.values(hosts).some((host) => host.busyInWorkspace?.(matches) ?? !!(host.activeTurns || host.hasPendingTurns)) ||
       terminalManager().busyInWorkspace(matches)
   }, () => notifyIdleWaiters())
+  const replyPages = new ReplyPages(paths.stateDir, (message) => logger.warn(message))
   const cleanExpiredFiles = (prune: boolean) => {
+    void replyPages.prune()
     void checkpoints.clean(prune)
     void cleanCcusageScratch(paths.runDir)
   }
@@ -219,7 +222,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   terminalManager().sendModes = sendModes
   terminalManager().checkpoints = checkpoints
   const worktreeHandlers = createWorktreeHandlers(paths.stateDir, () => hasActiveWork(), (root) => checkpoints.remove(root))
-  const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...checkpoints.handlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
+  const workspaceHandlers = createWorkspaceHandlers(runs, { ...worktreeHandlers, ...checkpoints.handlers, ...replyPages.handlers, ...createHandoffHandlers(paths.stateDir, worktreeHandlers) })
   const clients = new Map<number, ClientSession>()
   const projectBridge = new ProjectBridge()
   const projectExtraDirs = new ProjectExtraDirs(paths.stateDir, (message) => logger.warn(message))
@@ -283,7 +286,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const agentRuntimes: Partial<Record<AgentKind, ScheduleRuntime>> = {}
   // 每个 agent 的 codex.recv 必须带上自己的 agent（缺省等同 codex），否则客户端无法分流。
   const hubFor = (agent: AgentKind): AgentHostHub => ({
-    checkpoints, translation, sendModes, replay: replay[agent],
+    checkpoints, translation, sendModes, replyPages, replay: replay[agent],
     lostTurn: (threadId) => unfinished.lost(agent, threadId),
     rejectedTurn: (threadId, turnId, snapshot) => {
       if (agent === 'claude') limitEvents.rejected(agent, threadId, turnId, snapshot)

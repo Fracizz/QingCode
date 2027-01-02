@@ -2,13 +2,14 @@ import { Image } from 'lucide-react'
 import { Children, createContext, isValidElement, memo, startTransition, useContext, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, isWebLink, markdownPreview, previewSandboxFile, replyListFiles, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type MarkdownPreview } from '@qn/codex-client'
+import { ASYNC_MARKDOWN_LIMIT, canKeepMarkdownPreview, inlineHtmlReferenceInParagraph, isWebLink, markdownPreview, previewSandboxFile, replyListFiles, sandboxImagePath, SANDBOX_SCHEME, STREAM_MARKDOWN_BLOCK_LIMIT, t, visualizeReferenceInParagraph, VISUALIZE_REFERENCE_PREFIX, type InlineHtmlReference, type MarkdownPreview } from '@qn/codex-client'
 import { createMarkdownParser, markdownTreePlugin, type MarkdownTree } from '@qn/codex-client/browser/markdownWorker'
 import { addMarkdownSourceLines, markdownSourceStart, scrollToMarkdownLine } from '@qn/codex-client/browser/markdownSourceLines'
 import { addHeadingIds } from '@qn/codex-client/browser/markdownHeadings'
 import { markdownCallouts } from '@qn/codex-client/browser/markdownCallouts'
 import { markdownFileHtml } from '@qn/codex-client/browser/markdownFileHtml'
 import { allowLocalUrl, basename, isImagePath, parseFileHref, resolvePath, segmentPaths, type FileLocation } from '../fileLinks'
+import { InlineHtml, type PageSource } from './InlineHtml'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { MessageCopyButton } from './MessageActions'
 import { MessageLink } from './MessageLink'
@@ -22,6 +23,8 @@ export type FileActions = {
   loadImage?: (path: string) => Promise<string | null>
   downloadSandbox?: (path: string) => void
   skillPath?: (name: string) => string | undefined
+  /** 回复中的网页从哪里读取；没有提供时只显示打开网页的卡片。 */
+  page?: PageSource
   openFile: (location: FileLocation) => void
   openDiff: (path: string, diff?: string) => void
   annotateDiff?: (quote: string) => void
@@ -284,6 +287,18 @@ function markdownComponents(actions: FileActions | null, source: string, fileCon
 const remarkPlugins = [remarkGfm]
 const parseLongMarkdown = createMarkdownParser(() => new Worker(new URL('./markdown.worker.ts', import.meta.url), { type: 'module' }))
 
+function PageReference({ inline, reference, children }: {
+  inline: InlineHtmlReference | null; reference: InlineHtmlReference | null; children: ReactNode
+}) {
+  const actions = useContext(FileActionsContext)
+  if (inline && actions) return <InlineHtml source={actions.page} path={inline.path} title={inline.title ?? basename(inline.path)} openFile={actions.openFile} />
+  if (!reference) return <p>{children}</p>
+  const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
+  return <p>{actions
+    ? <MessageLink link={{ kind: 'file', path: reference.path, open: () => actions.openFile({ path: reference.path }) }}>{label}</MessageLink>
+    : label}</p>
+}
+
 /** 单块 Markdown：memo 后文本和组件不变就跳过重新解析。 */
 const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, tree, preview, showSourceLines, file }: {
   text: string
@@ -294,20 +309,17 @@ const MarkdownBlock = memo(function MarkdownBlock({ text, components, actions, t
   showSourceLines?: boolean
   file?: boolean
 }) {
-  const blockComponents = useMemo<Components>(() => {
-    if (!text.includes(VISUALIZE_REFERENCE_PREFIX)) return components
-    return {
-      ...components,
-      p: ({ children, node, ...props }) => {
-        const reference = visualizeReferenceInParagraph(text, node?.position)
-        if (!reference) return <p {...props}>{children}</p>
-        const label = reference.title ? t('查看预览：{name}', { name: reference.title }) : t('查看预览')
-        return <p {...props}>{actions
-          ? <MessageLink link={{ kind: 'file', path: reference.path, open: () => actions.openFile({ path: reference.path }) }}>{label}</MessageLink>
-          : label}</p>
-      },
+  // 段落组件只随正文变化。文件操作更新时不重建，已经显示的网页才不会重新加载。
+  const paragraph = useMemo<Components['p']>(() => {
+    if (!text.includes(VISUALIZE_REFERENCE_PREFIX) && !text.includes(' "inline")')) return undefined
+    return ({ children, node, ...props }) => {
+      const inline = file || preview ? null : inlineHtmlReferenceInParagraph(text, node?.position)
+      const reference = visualizeReferenceInParagraph(text, node?.position)
+      if (!inline && !reference) return <p {...props}>{children}</p>
+      return <PageReference inline={inline} reference={reference}>{children}</PageReference>
     }
-  }, [actions, components, text])
+  }, [text, preview, file])
+  const blockComponents = useMemo(() => paragraph ? { ...components, p: paragraph } : components, [components, paragraph])
   if (preview && text.length > STREAM_MARKDOWN_BLOCK_LIMIT) return <div className="whitespace-pre-wrap wrap-anywhere">{text}</div>
   return (
     <ReactMarkdown remarkPlugins={tree ? undefined : remarkPlugins} components={blockComponents} urlTransform={urlTransform}

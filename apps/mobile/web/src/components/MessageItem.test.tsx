@@ -413,8 +413,7 @@ it('历史回复里的可视化引用可打开项目 HTML，代码块和非法�
         <MessageItem item={{ kind: 'agent', id: 'reply', text: markdown, streaming: false }} />
       </FileActionsContext.Provider>,
     ))
-    const links = [...host.querySelectorAll<HTMLElement>('[role="link"]')]
-      .filter((link) => link.textContent === '查看预览：手机和平板')
+    const links = [...host.querySelectorAll('button')].filter((card) => card.textContent === '手机和平板')
     expect(links).toHaveLength(1)
     expect(host.querySelector('pre')?.textContent).toContain(fragment)
     expect(host.textContent).toContain('https://example.invalid/test.html')

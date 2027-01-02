@@ -12,6 +12,7 @@ import { basename, imageDataUrl, isImagePath } from '../fileLinks'
 import { getWindowNativePort } from '../native'
 import { projectConnection, projectFileLocation } from '../projectApi'
 import { getGateway, serverRpc } from '../client'
+import { htmlResourceReader } from '../htmlResources'
 import { friendlyError, parseProjects } from '../state'
 import { useApp } from '../store'
 import { toast } from '../toast'
@@ -48,19 +49,7 @@ function HtmlPreview({ content, title, desktopId, targetId, path }: {
     const timer = setTimeout(() => {
       setLoaded({ source, preview: staticPreview(false), loading: true })
     }, 800)
-    prepareMobileHtmlPreview(source.content, source.path, async (path, kind) => {
-      const connection = projectConnection(source.desktopId)
-      if (!connection) return null
-      const params = kind === 'image'
-        ? { path, encoding: 'base64' as const, length: 5 * 1024 * 1024 }
-        : { path, encoding: 'utf8' as const, length: 512 * 1024, htmlPath: source.path }
-      const file = parseFsRead(await serverRpc(connection, {
-        targetId: source.targetId, method: 'fs.read', params,
-      }), path)
-      if (!file || file.truncated || file.offset !== 0 || file.encoding !== params.encoding || file.size > params.length) return null
-      if (kind === 'style') return file.binary ? null : file.content
-      return /^[a-z0-9+/]+={0,2}$/i.test(file.content) ? file.content : null
-    }, signal).then((preview) => {
+    prepareMobileHtmlPreview(source.content, source.path, htmlResourceReader(() => projectConnection(source.desktopId), source.targetId, source.path), signal).then((preview) => {
       if (!signal.aborted) setLoaded({ source, preview })
     }).catch(() => {
       if (!signal.aborted) setLoaded({ source, preview: staticPreview(true) })

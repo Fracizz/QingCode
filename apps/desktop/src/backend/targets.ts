@@ -23,6 +23,7 @@ import { connectSshPreview } from './sshPreview'
 import { connectSshTarget, runRemoteServerCommands, testSshTarget } from './sshTarget'
 import { withTargetMutation } from './targetStore'
 import { authorizedProjectTarget, projectToolTurn, withProjectToolContext } from './agentProjects'
+import { InlineHtmlGuide } from './inlineHtmlGuide'
 import type {
   BackendEmit,
   DirectLinkContext,
@@ -54,6 +55,8 @@ export interface TargetManagerOptions {
   /** 连接建立、标记就绪之前调用，用于同步目标机需要的项目设置。 */
   beforeReady?: (targetId: string, link: TargetLink) => Promise<void>
   autoAcceptHostKey?: boolean
+  /** 是否告诉 Agent 可以在回复中显示网页。 */
+  inlineHtml?: () => boolean
   /** 账户节点登录：返回新的直连令牌，调用方负责落盘。 */
   nodeAuth?: (target: DirectTarget, signal: AbortSignal) => Promise<string>
   /** 本机节点网关转交的账户加入请求。内容含加入码，只交给账户服务。 */
@@ -165,6 +168,7 @@ function failureCode(err: unknown): string {
 
 /** id → TargetConnection：统一连接、重连、透传与事件加 targetId。 */
 export class TargetManager {
+  private readonly inlineHtmlGuide = new InlineHtmlGuide(() => this.options.inlineHtml?.() === true)
   private readonly projectTools = new WeakMap<TargetLink, Promise<unknown>>()
   private readonly projectSkills = new WeakMap<TargetLink, Map<AgentKind, Promise<string | undefined>>>()
   private readonly authReadings = new WeakMap<TargetLink, Map<AgentKind, AuthProbeEntry>>()
@@ -669,10 +673,11 @@ export class TargetManager {
     const session = this.sessions.get(id)
     if (!session?.link) throw new RouterError('not_connected', `目标 ${id} 未连接`)
     const { link, target } = session
-    if (this.options.onAgentProjectRequest && target.kind === 'ssh' && target.agentProjects?.enabled && projectToolTurn(msg)) {
-      return this.sendWithProjectTool(session, target, link, msg, agent)
+    const guided = this.inlineHtmlGuide.apply(id, agent, msg)
+    if (this.options.onAgentProjectRequest && target.kind === 'ssh' && target.agentProjects?.enabled && projectToolTurn(guided)) {
+      return this.sendWithProjectTool(session, target, link, guided, agent)
     }
-    this.sendAgentMessage(link, msg, agent)
+    this.sendAgentMessage(link, guided, agent)
   }
 
   private async sendWithProjectTool(session: Session, target: SshTarget, link: TargetLink, msg: Record<string, unknown>, agent: AgentKind): Promise<void> {
@@ -791,6 +796,7 @@ export class TargetManager {
       onCodexRecv: (seq, msg, agent, replay) => {
         if (!isCurrent()) return
         if (typeof seq === 'number' && seq > session.lastSeq[agent]) session.lastSeq[agent] = seq
+        this.inlineHtmlGuide.observe(session.id, agent, msg)
         this.options.emit('codex.recv', { targetId: session.id, agent, seq, msg, ...(replay ? { replay: true } : {}) })
       },
       onReceiving: () => {

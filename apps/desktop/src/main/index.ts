@@ -29,6 +29,7 @@ import { registerConfigFile } from './configFile'
 import { registerSecretHandlers } from './secrets'
 import { registerTerminalClipboard } from './terminalClipboard'
 import { registerLocalFileOpen } from './localFileOpen'
+import { registerInlineHtml } from './inlineHtml'
 import { createCrashLog, createPowerControl, installRendererRecovery, registerChildProcessLogging } from './reliability'
 import { BackendRestartThrottle } from './restartGuard'
 import { dimColor, parseScrim } from './windowChrome'
@@ -331,6 +332,7 @@ function registerIpc(): void {
   registerBrowserPreviewIpc(() => win, preloadDirectory)
   registerTerminalClipboard(() => win)
   registerLocalFileOpen(() => win)
+  registerInlineHtml()
   registerConfigFile(() => win)
   ipcMain.on('chat:notify', (event, body: unknown, title: unknown, link: unknown) => {
     if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||

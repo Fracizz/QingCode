@@ -95,6 +95,7 @@ describe('defaultAppSettings', () => {
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
         showViewedImages: true,
+        inlineHtml: true,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,
@@ -162,6 +163,7 @@ describe('sanitizeAppSettings', () => {
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
       showViewedImages: true,
+      inlineHtml: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,
@@ -248,6 +250,7 @@ describe('mergeAppSettings', () => {
     expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.showViewedImages).toBe(false)
     expect(sanitizeSettingsPatch({ general: { showViewedImages: 'false' } })).toEqual({})
     expect(sanitizeAppSettings({}).general.showViewedImages).toBe(true)
+    expect(sanitizeAppSettings(mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({ general: { inlineHtml: false } }))).general.inlineHtml).toBe(false)
   })
 
   it('资源占用默认显示、每 5 秒采样，间隔只接受 3～10 秒', () => {
@@ -291,6 +294,7 @@ describe('mergeAppSettings', () => {
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
       showViewedImages: true,
+      inlineHtml: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,

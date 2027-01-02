@@ -7,6 +7,22 @@ export const HTML_READ_CHUNK_BYTES = 1024 * 1024
 // 只允许文件自带的脚本。网络、文件读取与父页面隔离还由独立 WebView 或沙箱 iframe 保证。
 export const MOBILE_HTML_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'"
 
+export const HTML_FRAME_READY = 'qn-html-preview'
+// srcdoc 会继承应用页面的 script-src 'self'。单独响应只在不透明源中运行内联脚本，
+// 预览文件通过一次性端口交给该文档，不经网关上传，也不会发给后续导航的页面。
+export const HTML_FRAME_PAGE = `<!doctype html><meta charset="utf-8"><script>
+if (parent !== window) {
+  const channel = new MessageChannel()
+  channel.port1.onmessage = ({ data }) => {
+    channel.port1.close()
+    document.open()
+    document.write(data)
+    document.close()
+  }
+  parent.postMessage('${HTML_FRAME_READY}', '*', [channel.port2])
+}
+</script>`
+
 type TextChunk = {
   content: string
   size: number

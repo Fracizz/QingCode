@@ -1,5 +1,11 @@
 // 键为中文原文，值为英文。
 export default {
+  '在回复中显示网页': 'Show web pages in replies',
+  'Agent 可以用图表、示意图或可操作的原型说明内容，直接显示在回复里。页面不能联网。每个对话会多用约 200 token 告诉 Agent 这项功能，生成页面另计。关闭后只显示链接。': 'Agents can explain things with charts, diagrams or interactive mockups shown directly in the reply. Pages have no network access. Each chat uses about 200 extra tokens to tell the agent about this, plus the tokens for any page it writes. When off, replies show a link instead.',
+  '页面超过 2 MiB，请在文件面板中查看': 'This page is larger than 2 MiB. Open it in the file panel.',
+  '无法读取页面文件': 'Could not read the page file',
+  '页面加载超时': 'The page took too long to load',
+  '在文件面板中打开': 'Open in file panel',
   '标题保持原语言': 'Keep titles in the original language',
   '新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。': 'When the first message in a new chat is translated, automatic titles are translated back into its original language. Manual titles stay unchanged.',
   '适用智能体': 'Enabled agents',

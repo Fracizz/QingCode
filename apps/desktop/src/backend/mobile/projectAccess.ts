@@ -159,7 +159,7 @@ export async function mobileProjectPreview(
     if (!relative) throw new RouterError('forbidden', '无法访问此路径')
     const result = await invoke('server.req', {
       targetId, method: 'fs.project.preview',
-      params: { root: SANDBOX_IMAGE_ROOT, path: relative, offset: params.offset, length: params.length, encoding: params.encoding },
+      params: { root: SANDBOX_IMAGE_ROOT, path: relative, offset: params.offset, length: params.length, encoding: params.encoding, reply: params.reply },
     })
     return isRecord(result) ? { ...result, path: requested } : result
   }
@@ -182,7 +182,7 @@ export async function mobileProjectPreview(
     }
     try {
       const result = html
-        ? await request('fs.temp.htmlPreview', { path: requested, offset: params.offset, length: params.length })
+        ? await request('fs.temp.htmlPreview', { path: requested, offset: params.offset, length: params.length, reply: params.reply })
         : await request('fs.temp.imagePreview', { path: requested })
       return isRecord(result) ? { ...result, path: requested } : result
     } catch (error) {
@@ -195,7 +195,7 @@ export async function mobileProjectPreview(
   const preview = async (scope: { root: string; path: string }, file: string): Promise<unknown> => {
     try {
       const result = await request('fs.project.preview', {
-        ...scope, offset: params.offset, length: params.length, encoding: params.encoding,
+        ...scope, offset: params.offset, length: params.length, encoding: params.encoding, reply: params.reply,
       })
       // 保留旧客户端用于显示、复制和续读的目标路径。
       return isRecord(result) ? { ...result, path: file } : result

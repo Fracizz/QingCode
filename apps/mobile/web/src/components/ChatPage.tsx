@@ -473,12 +473,13 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
   const fileActions = useMemo<FileActions>(() => ({
     downloadSandbox,
     cwd,
+    page: selectedTargetId ? { targetId: selectedTargetId, ...(selectedThreadId ? { thread: { agent: selectedAgent, threadId: selectedThreadId } } : {}) } : undefined,
     skillPath: (name) => skills?.find((skill) => skill.name === name)?.path,
     openFile: (location) => void openFile(location),
     openDiff: (path, diff) => void openDiff({ path, diff: diff ?? null }),
     annotateDiff: selectedThreadId && previewKey ? (text) => setQuote({ key: chatKey, text }) : undefined,
     diffHasSourceLines: selectedAgent === 'codex',
-  }), [cwd, downloadSandbox, openFile, openDiff, skills, selectedThreadId, selectedAgent, previewKey, chatKey])
+  }), [cwd, downloadSandbox, openFile, openDiff, skills, selectedTargetId, selectedThreadId, selectedAgent, previewKey, chatKey])
   const loadSandboxImage = useMemo(() => connection && selectedTargetId
     ? sandboxImageLoader(getGateway(), connection, selectedTargetId)
     : null, [connection, selectedTargetId])

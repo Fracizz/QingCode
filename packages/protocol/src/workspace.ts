@@ -29,6 +29,9 @@ export type FsStat = {
   mtimeMs: number
 }
 
+/** 引用网页的那条回复。目标服务据此返回回复完成时保存的副本。 */
+export type ReplyPageSource = { agent: AgentKind; threadId: string; itemId?: string }
+
 export type FsReadParams = {
   path: string
   /** 字节偏移，默认 0 */
@@ -41,6 +44,8 @@ export type FsReadParams = {
   searchWorktrees?: boolean
   /** 仅手机网关使用：读取临时样式表时一并校验所属的 HTML 文件 */
   htmlPath?: string
+  /** 读取回复中引用的网页时附上。没有副本或旧版目标服务时读取原文件 */
+  reply?: ReplyPageSource
 }
 
 export type FsReadResult = {
@@ -61,6 +66,8 @@ export type FsReadResult = {
   bom?: boolean
   /** UTF-16 源文件已解码成 utf8 内容；写回时把该值原样传回 fs.write.sourceEncoding */
   sourceEncoding?: 'utf16le' | 'utf16be'
+  /** 内容来自回复保存的副本，原文件已不存在 */
+  sourceMissing?: boolean
 }
 
 export type FsWriteParams = {
@@ -255,7 +262,7 @@ export interface WorkspaceMethods {
   'fs.project.read': { params: { root: string; path: string; offset?: number; length?: number; version?: string; binary?: boolean }; result: ProjectFileChunk | BinaryFileChunk }
   'fs.project.preview': { params: FsReadParams & { root: string }; result: FsReadResult }
   'fs.temp.imagePreview': { params: { path: string }; result: FsReadResult }
-  'fs.temp.htmlPreview': { params: Pick<FsReadParams, 'path' | 'offset' | 'length'>; result: FsReadResult }
+  'fs.temp.htmlPreview': { params: Pick<FsReadParams, 'path' | 'offset' | 'length' | 'reply'>; result: FsReadResult }
   'fs.temp.stylePreview': { params: { path: string; htmlPath: string }; result: FsReadResult }
   /** 全量替换本连接的监听集合；空数组即取消全部 */
   'fs.watch': { params: { paths: string[] }; result: Record<string, never> }

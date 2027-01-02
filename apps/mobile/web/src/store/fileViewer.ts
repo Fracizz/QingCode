@@ -18,6 +18,8 @@ export type ViewerState = {
   path: string
   cwd: string
   line: number | null
+  /** 引用该网页的回复，续读时沿用，保证读到同一份内容。 */
+  reply?: FileLocation['reply']
   view?: 'preview' | 'source'
   loading: boolean
   loadingMore: boolean
@@ -66,6 +68,7 @@ export function createFileViewer(
           project,
           cwd: project?.path ?? terminal?.cwd ?? currentCwd(get()),
           line: location.line ?? null,
+          reply: location.reply,
           loading: true,
           loadingMore: false,
           error: null,
@@ -90,7 +93,7 @@ export function createFileViewer(
         const pdf = isPdfPath(path)
         const params = isImagePath(path) || pdf
           ? { path, encoding: 'base64' as const, ...(project ? { length: PROJECT_PREVIEW_MAX_BYTES } : pdf ? { length: 5 * 1024 * 1024 } : {}) }
-          : { path, length: !project && isHtmlPath(path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES }
+          : { path, length: !project && isHtmlPath(path) ? HTML_READ_CHUNK_BYTES : READ_CHUNK_BYTES, reply: location.reply }
         const read = async (offset?: number) => {
           const request = offset === undefined ? { ...params, ...(project ? {} : { searchWorktrees: true }) } : { ...params, path, offset }
           const file = parseFsRead(await serverReq(targetId, { method: 'fs.read', params: request }), path)
@@ -125,6 +128,7 @@ export function createFileViewer(
           path: viewer.path,
           offset: nextOffset(file),
           length: READ_CHUNK_BYTES,
+          reply: viewer.reply,
         } })
         const next = parseFsRead(raw, viewer.path)
         if (!next) throw new Error(t('电脑返回的文件内容格式不正确'))

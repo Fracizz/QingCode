@@ -1,4 +1,4 @@
-import { PROJECT_TOOL_GUIDE_START } from '@qn/protocol'
+import { PROJECT_TOOL_GUIDE_START, withoutAgentToolGuide } from '@qn/protocol'
 import { asRecord, scalarText } from '../agentV2'
 import type { PiRpcProcess } from './rpc'
 import { piUserText } from './userText'
@@ -13,7 +13,7 @@ export function titleTopic(input: unknown): string {
   if (!Array.isArray(input)) return ''
   const text = input.filter(item => item?.type === 'text').map(item => scalarText(item.text))
     .filter(text => !text.startsWith(PROJECT_TOOL_GUIDE_START)).join('\n')
-  return piUserText(text).text.trim().slice(0, 1000)
+  return piUserText(withoutAgentToolGuide(text)).text.trim().slice(0, 1000)
 }
 
 export function titleFromContent(content: unknown): string {

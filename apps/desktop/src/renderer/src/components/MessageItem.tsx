@@ -15,6 +15,7 @@ import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
 import { ReplyTranslation } from './ReplyTranslation'
+import { ReplyItemContext } from './InlineHtmlFrame'
 import { ReplyMarkdown } from './MessageMarkdown'
 import { ActivityDetails, CommandItem, FileChangeItem, isRunning, statusTone, StepDuration, ToolPages, ToolResult, ToolRow } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
@@ -45,7 +46,7 @@ function AgentMessage({ id, text, model, streaming, completedAtMs, onReply, onFo
   return (
     <div className="group/msg">
       <div ref={content} className="qn-markdown break-words font-(family-name:--qn-chat-font-family) text-[length:var(--qn-chat-font-size,15px)] leading-[1.7] text-qn-prose">
-        <ReplyMarkdown text={text} streaming={streaming} />
+        <ReplyItemContext.Provider value={id}><ReplyMarkdown text={text} streaming={streaming} /></ReplyItemContext.Provider>
       </div>
       {!streaming && <MessageActions markdown={text} contentRef={content} model={model} onReply={onReply} onContinue={onFork?.(id)}
         translationAction={translationAction}

@@ -7,6 +7,7 @@ import { toolStatus, toolSummary, type WorkGroupEntry } from '../chatGroups'
 import { ReplyTranslation } from '../../../../desktop/src/renderer/src/components/ReplyTranslation'
 import { MessageActions } from './MessageActions'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
+import { ReplyItemContext } from '../../../../desktop/src/renderer/src/components/InlineHtmlFrame'
 import { FileActionsContext, Markdown } from './MessageMarkdown'
 import { CommandItem, FileChangeItem, LazyDetails, ToolPages, ToolStatusIcon } from './MessageToolDetails'
 import { SubagentDetails } from './SubagentDetails'
@@ -131,7 +132,7 @@ export function MessageItem({
           <ReplyTranslation key={item.id} item={item} mobile>
             {(text, translationAction) => <>
               <div ref={markdownRef} className="qn-reply-body qn-markdown break-words text-sm">
-                <Markdown text={text} streaming={item.streaming === true} />
+                <ReplyItemContext.Provider value={item.id}><Markdown text={text} streaming={item.streaming === true} /></ReplyItemContext.Provider>
               </div>
               <MessageActions text={text} model={item.model} holdRef={markdownRef} hideToolbar={!showActions || item.streaming}
                 getPlainText={() => markdownRef.current?.innerText ?? text} onQuote={onQuote} translationAction={translationAction}

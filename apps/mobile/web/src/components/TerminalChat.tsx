@@ -482,6 +482,7 @@ export function TerminalChat({
     const terminal = { targetId, cwd }
     return {
       cwd,
+      page: { targetId },
       openFile: (location) => void useApp.getState().openFile(location, terminal),
       openDiff: (path, diff) => void useApp.getState().openDiff({ path, diff }, terminal),
       annotateDiff: quote,

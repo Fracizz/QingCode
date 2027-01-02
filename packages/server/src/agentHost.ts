@@ -30,6 +30,7 @@ export class AgentStream {
 
 export interface AgentHostHub {
   sendModes?: import('./sendModeHistory').SendModeHistory
+  replyPages?: Pick<import('./replyPages').ReplyPages, 'notification' | 'response'>
   translation?: import('./translation/service').TranslationService
   stream?: AgentStream
   namespace?: string
@@ -385,7 +386,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         this.hub.sendModes?.track(this.eventName, threadId, userId, insert,
           this.eventName === 'codex' && method === 'turn/steer' && typeof params?.expectedTurnId === 'string' ? params.expectedTurnId : undefined)
       }
-      const translation: TranslationCall | undefined = (this.hub.translation || this.hub.sendModes) &&
+      const translation: TranslationCall | undefined = (this.hub.translation || this.hub.sendModes || this.hub.replyPages) &&
         (method.startsWith('thread/') || method === 'turn/start' || method === 'turn/steer')
         ? { method, threadId: typeof threadId === 'string' ? threadId : '',
           id: typeof userId === 'string' ? userId : undefined, ephemeral: params?.ephemeral === true,
@@ -517,6 +518,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         ? { method: 'thread/turns/list', threadId: forwarded.historyThreadId } : undefined)
       if (call && !msg.error) {
         this.hub.sendModes?.response(this.eventName, call, result)
+        this.hub.replyPages?.response(this.eventName, call, result)
         try { this.hub.translation?.response(this.eventName, call, result, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be loaded', 'warn') }
       }
@@ -552,6 +554,7 @@ export abstract class JsonRpcAgentHost implements AgentHost {
         msg.method === 'turn/started' || msg.method === 'turn/completed' || msg.method === 'turn/aborted' || msg.method === 'thread/deleted' ||
         msg.method === 'thread/name/updated') {
         this.hub.sendModes?.notification(this.eventName, msg)
+        this.hub.replyPages?.notification(this.eventName, msg)
         try { this.hub.translation?.notification(this.eventName, msg, note => queueMicrotask(() => this.emit(note))) }
         catch { this.hub.log('Translation history could not be updated', 'warn') }
       }
