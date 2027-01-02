@@ -28,7 +28,8 @@ export async function loopbackModel(steps = [], { manual = false, delayMs = 0 } 
     const auxiliary = typeof last === 'string' && (last.includes('Reply with ONLY the suggestion') ||
       last.startsWith('Generate a concise, single-line task title'))
     const prompt = auxiliary ? [] : JSON.stringify(input ?? []).match(/QN_TEST_[a-z0-9_-]+/gi) ?? []
-    const step = prompt.length ? steps.shift() ?? {} : {}
+    // A function picks the step from the input, for chats that run at the same time.
+    const step = !prompt.length ? {} : (typeof steps === 'function' ? steps(JSON.stringify(input)) : steps.shift()) ?? {}
     // 常驻联调不积累输入正文。自动测试可以卡住回复，等客户端确认断线后再放行。
     if (!manual) requests.push({ api, input, prompt })
     if (step.wait) await step.wait

@@ -99,6 +99,27 @@ console.log('\\x1b[32mdone\\x1b[0m')
     fs.rmSync(root, { recursive: true, force: true })
   }, 30_000)
 
+  it('starts chats only with a grant that the user gave, and cannot give itself one', async () => {
+    const denied = await qn(['chat', 'start', '--grant', 'guess', '--agent', 'codex', 'task'])
+    expect(denied.code).toBe(1)
+    expect(denied.stderr).toContain('has not allowed')
+    const agent = await IpcClient.connectEndpoint(endpoint, qnEnv.QN_AGENT_TOKEN!, 3000, 'qn')
+    for (const method of ['collaboration.set', 'collaboration.get']) {
+      await expect(agent.request(method, { agent: 'codex', threadId: 't', cwd: root, enabled: true })).rejects.toMatchObject({ code: 'forbidden' })
+    }
+    agent.close()
+
+    expect(await desktop.request('collaboration.set', { agent: 'codex', threadId: 't', cwd: root, enabled: true, runtimes: { codex: {} } }))
+      .toEqual({ enabled: true, children: [] })
+    const saved = fs.readFileSync(path.join(root, 'state', 'collaboration.json'), 'utf8')
+    const grant = (JSON.parse(saved) as { grant: string }[])[0]!.grant
+    expect((await qn(['chat', 'list', '--grant', grant])).stdout).toContain('No chats')
+    // No turn is running in that chat.
+    expect((await qn(['chat', 'start', '--grant', grant, '--agent', 'codex', 'task'])).stderr).toContain('not running a turn')
+    await desktop.request('schedule.pauseProject', { cwd: root })
+    expect((await qn(['chat', 'list', '--grant', grant])).code).toBe(1)
+  })
+
   it('daemon 的子进程拿到 qn 的连接信息与 PATH', () => {
     expect(qnEnv.QN_AGENT_TOKEN).toMatch(/^[0-9a-f]{48}$/)
     expect(qnEnv.QN_AGENT_TOKEN).not.toBe(token)

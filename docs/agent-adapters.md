@@ -146,6 +146,7 @@ Claude 接入面向用户本人驱动目标机上已安装并登录的官方 CLI
 - Codex 自动读取须满足界面可见，并且该目标有运行中的轮次或后台任务，或距上述活动结束不足 15 分钟。同一客户端对同一目标的自动查询默认至少间隔 30 分钟，可选 5 分钟至 6 小时的档位。手动刷新可在空闲时发起，距上次额度请求至少 5 分钟。连接、切换目标和历史回放不延长活动时间。兑换重置卡后、恢复操作时确认已重置的额度可即时读取。已启用的「使用重置卡」任务由目标机读取卡片过期时间，不要求界面可见，可为此启动 Codex 但不开会话：保存或启用后、卡片过期前 1 分钟各读一次，其余时间每天一次；读取失败每小时重试，仅在过期前 1 分钟内缩短为 5 秒。实施与验收见 [T44](tasks/T44-idle-quota.md)。
 - 触发限额（`usage_limit` / `rateLimitReachedType` 非空 / Claude 限额错误）时：**停止**、清晰告知重置时间；禁止自动重试风暴、禁止换号续跑。重试最多 1 次且需退避（≥ 官方给出的重置/`retry-after`）。
 - 普通对话仅在用户逐次确认本次限额、官方报告了重置时间时，允许目标 daemon 在重置后至少 30 秒向同一对话发送一次「继续」。确认时显示内容、时间与额度消耗；操作可取消。发送结果未知、再次触发限额、切换配置时均须停下，再次继续由用户决定。已知重置时间前不得发送，未知时间不推测，不更换账号。只支持可可靠判定会话空闲的 Codex 与 Claude SDK。见 [T70](tasks/T70-resume-after-limit.md)。
+- Exception for chats that start other chats (see [T84](tasks/T84-agent-chat-collaboration.md)): the user turns it on for one chat in a trusted project, where the UI states that new chats use quota. Only Codex and Claude SDK chats take part. Started chats run at the ask-for-approval level, cannot start further chats, and number at most three at a time per target. A chat that reaches a usage limit stops without a retry or a change of account. Stopping the first chat, switching this off or withdrawing trust stops them.
 - 并发：同一目标同一 Agent 的并发 turn 数由用户操作产生，不做后台批量派发；任何"批量/定时自动发 prompt"功能都必须用户显式开启，并在 UI 标注会消耗其额度。定时任务的额度预热也属于此类：用户显式新建并启用，每次只在临时对话里发一句最短提示词，界面标注会消耗额度。当天重复的间隔不短于 5 小时，窗口未重置时不重复预热。注意 Anthropic："Advertised usage limits… assume ordinary, individual usage"。
 
 ## 5. 品牌与界面文案

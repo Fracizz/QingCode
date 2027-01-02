@@ -118,7 +118,7 @@ export default {
   '目标中的 Agent 已停用': 'The agent is disabled on this target.',
   '目标未连接。请连接后再更改项目信任或移除项目，以便停用远端定时任务。':
     'Connect to the target before changing trust or removing the project so its scheduled tasks can be paused.',
-  '定时任务正在运行，请稍后切换 Agent 配置': 'Wait for the scheduled task to finish before switching agent configuration.',
+  '后台发起的对话正在运行，请稍后切换 Agent 配置': 'Wait for the chat running in the background to finish before switching agent configuration.',
   '项目已移除': 'Project removed',
   '未选择项目': 'No project selected',
   '查看全部定时任务': 'View all scheduled tasks',

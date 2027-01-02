@@ -13,7 +13,7 @@ import { nativeAgentCwd, normalizePathForCompare } from '../workspace/paths'
 import type { ClaudeWarmup } from './claudeWarmup'
 import { codexSandboxType, codexThreadSandbox, scheduleTurnAccess } from './access'
 
-const CLIENT_ID = -1
+const SCHEDULE_CLIENT = -1
 const START_TIMEOUT = 60_000
 const RUN_TIMEOUT = 60 * 60_000
 const INTERRUPT_TIMEOUT = 15_000
@@ -101,7 +101,9 @@ export class ScheduleRunner {
   private readonly requests = new Map<number, (error?: RequestError, result?: unknown) => void>()
 
   constructor(private readonly hosts: Record<AgentKind, AgentHost>, private readonly onWorkEnded?: () => void,
-    private readonly claudeWarmup?: ClaudeWarmup) {}
+    private readonly claudeWarmup?: ClaudeWarmup,
+    /** Each runner needs its own negative id, so that replies return to the runner that asked. */
+    private readonly clientId = SCHEDULE_CLIENT) {}
 
   get busy(): boolean { return this.active !== undefined }
   busyFor(agent: AgentKind): boolean { return this.active?.agent === agent && !this.active.terminal }
@@ -353,7 +355,7 @@ export class ScheduleRunner {
       }, START_TIMEOUT).unref()
       this.requests.set(id, receive)
       try {
-        this.hosts[active.agent].handleClientMessage(CLIENT_ID, { id, method, params })
+        this.hosts[active.agent].handleClientMessage(this.clientId, { id, method, params })
       } catch {
         receive(new RequestError())
       }
@@ -438,7 +440,7 @@ export class ScheduleRunner {
     clearTimeout(active.deadline)
     this.active = undefined
     active.terminal?.abort()
-    this.hosts[active.agent].detach(CLIENT_ID)
+    this.hosts[active.agent].detach(this.clientId)
     for (const receive of this.requests.values()) receive(new RequestError())
     if (!active.uncertain) active.update(this.runUpdate(active, status, reason, warmup), active.resetAt)
     this.onWorkEnded?.()
@@ -460,7 +462,7 @@ function accessOf(active: Pick<ScheduledExecution, 'agent' | 'access'>): Schedul
   return active.access ?? defaultScheduleAccess(active.agent)
 }
 
-export function isScheduleClient(clientId: number): boolean { return clientId === CLIENT_ID }
+export function isScheduleClient(clientId: number): boolean { return clientId === SCHEDULE_CLIENT }
 
 export function isRateLimited(value: unknown): boolean {
   const fields = asRecord(value)

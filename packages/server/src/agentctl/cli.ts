@@ -15,12 +15,13 @@ export interface QnArgs {
 }
 
 const BOOL_FLAGS = new Set(['json', 'help'])
-const VALUE_FLAGS = new Set(['title', 'line', 'column', 'since', 'tail'])
+const VALUE_FLAGS = new Set(['title', 'line', 'column', 'since', 'tail', 'grant', 'agent', 'wait'])
 const SUBCOMMANDS: Record<string, readonly string[]> = {
   run: ['list', 'output'],
   term: ['list', 'read'],
+  chat: ['start', 'read', 'list'],
 }
-const COMMANDS = ['guide', 'help', 'status', 'notify', 'open', 'run', 'term']
+const COMMANDS = ['guide', 'help', 'status', 'notify', 'open', 'run', 'term', 'chat']
 
 export function parseQnArgs(argv: readonly string[]): QnArgs {
   const positionals: string[] = []
@@ -189,6 +190,8 @@ async function dispatch(args: QnArgs, client: IpcClient, io: QnIo): Promise<numb
       return args.sub === 'list' ? runList(args, client, io) : runOutput(args, client, io)
     case 'term':
       return args.sub === 'list' ? termList(args, client, io) : termRead(args, client, io)
+    case 'chat':
+      return chat(args, client, io)
   }
   // i18n-ignore: qn 命令输出给终端里的 Agent 读取，不随界面语言切换
   throw new QnUsageError(`未知命令 ${args.command}`)
@@ -243,5 +246,45 @@ async function termRead(args: QnArgs, client: IpcClient, io: QnIo): Promise<numb
   const body = plainTail(snapshot + records(result?.chunks).map((chunk) => text(chunk.data)).join(''), tail)
   // i18n-ignore: qn 命令输出给终端里的 Agent 读取，不随界面语言切换
   emit(io, args, { termId, alive: result?.alive ?? null, text: body }, body || '(无输出)')
+  return 0
+}
+
+// The chat commands are written for Agents in any language, so their output stays in English.
+const CHAT_USAGE = 'Usage: qn chat start --grant G --agent codex|claude "task" | qn chat read <id> --grant G [--wait SECONDS] | qn chat list --grant G'
+const CHAT_NOTES: Record<string, string> = {
+  waiting: 'The chat is waiting for the user to answer an approval or question in QingCode.',
+  rateLimited: 'The Agent reached a usage limit. Do not retry. Tell the user.',
+  interrupted: 'The chat was stopped before it finished.',
+  failed: 'The chat failed. Tell the user instead of starting it again.',
+}
+
+function chatLine(chat: Json): string {
+  return `${text(chat.id)}  ${text(chat.status)}  ${text(chat.agent)}  ${text(chat.title)}`
+}
+
+async function chat(args: QnArgs, client: IpcClient, io: QnIo): Promise<number> {
+  const { grant, agent } = args.flags
+  if (typeof grant !== 'string') throw new QnUsageError(CHAT_USAGE)
+  if (args.sub === 'list') {
+    const chats = records(asRecord(await client.request('collaboration.list', { grant }))?.chats)
+    emit(io, args, chats, chats.length ? chats.map(chatLine).join('\n') : 'No chats started yet')
+    return 0
+  }
+  const body = args.positionals.join(' ').trim()
+  if (!body || (args.sub === 'start' && typeof agent !== 'string')) throw new QnUsageError(CHAT_USAGE)
+  const wait = intFlag(args.flags, 'wait') ?? 0
+  // Starting includes launching the Agent and creating the chat, each with its own time limit in the daemon.
+  const result = asRecord(args.sub === 'start'
+    ? await client.request('collaboration.start', { grant, agent, prompt: body }, 150_000)
+    : await client.request('collaboration.read', { grant, id: body, wait }, (wait + 10) * 1000)) ?? {}
+  const status = text(result.status)
+  emit(io, args, result, [
+    chatLine(result),
+    ...(CHAT_NOTES[status] ? [CHAT_NOTES[status]] : []),
+    ...(typeof result.reason === 'string' ? [`Reason: ${result.reason}`] : []),
+    ...(typeof result.result === 'string' ? ['', result.result] : []),
+    ...(result.truncated ? ['(The answer was cut off. The full text is in the chat.)'] : []),
+    ...(args.sub === 'start' && status === 'running' ? [`Read the answer with: qn chat read ${text(result.id)} --grant ${grant} --wait 90`] : []),
+  ].join('\n'))
   return 0
 }

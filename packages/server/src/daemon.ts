@@ -99,6 +99,7 @@ import { raiseInteractivePriority } from './processPriority'
 import { QuotaActivity } from './quotaActivity'
 import { ReplayBuffer } from './replayBuffer'
 import { ProjectBridge, resolveBridgeDirectory } from './projectBridge'
+import { CollaborationService } from './collaboration/service'
 import { ProjectExtraDirs } from './projectDirs'
 import { installProjectSkill } from './projectSkill'
 
@@ -294,6 +295,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         runner.receiveResponse(agent, msg.msg)
         return
       }
+      const started = msg.t === 'codex.recv' ? collaboration.runnerFor(clientId) : undefined
+      if (started && msg.t === 'codex.recv') {
+        started.receiveResponse(agent, msg.msg)
+        return
+      }
       if (msg.t === 'codex.recv' && msg.seq === null) attention.replied(agent, clientId, msg.msg)
       const session = clients.get(clientId)
       if (session?.hello) {
@@ -306,10 +312,11 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     broadcastRecv(seq, msg) {
       const eventThreadId = asRecord(msg.params)?.threadId
       const runtime = agent === 'codex' && hosts.codex.codexHost ? hosts.codex.codexHost.currentRuntime
-        : typeof eventThreadId === 'string' ? runner.runtimeForThread(agent, eventThreadId) : undefined
+        : typeof eventThreadId === 'string' ? allRunners.map((item) => item.runtimeForThread(agent, eventThreadId)).find(Boolean) : undefined
       // 先撤销已过期的发送授权，再处理本次限额引起的停止。
       if (msg.method === 'account/rateLimits/updated') limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
-      runner.receive(agent, msg)
+      for (const item of allRunners) item.receive(agent, msg)
+      collaboration.observe(agent, msg)
       if (msg.method !== 'account/rateLimits/updated') limitEvents.receive(agent, msg, runtime ?? agentRuntimes[agent] ?? {})
       if (msg.method === 'thread/archived' || msg.method === 'thread/deleted' ||
           (msg.method === 'item/started' && asRecord(asRecord(msg.params)?.item)?.type === 'userMessage')) {
@@ -357,7 +364,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
         else reportLost(unfinished.lose(agent))
         quota.clear(agent)
         limitEvents.clear(agent)
-        runner.exited(agent)
+        for (const item of allRunners) item.exited(agent)
+        collaboration.exited(agent)
       }
       broadcastAll({ t: 'evt', name, payload: payload ?? null })
       if (name === 'codex.exited') notifyIdleWaiters()
@@ -389,7 +397,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     new SessionRouter(agent, hubFor(agent), makeHost(agent, runtimeFor[agent] ?? sessionRuntime), (threads) => {
       attention.exited(agent, threads)
       reportLost(unfinished.lose(agent, threads))
-      runner.exited(agent, threads)
+      for (const item of allRunners) item.exited(agent, threads)
+      collaboration.exited(agent, threads)
       notifyIdleWaiters()
     })
   const hosts: Record<AgentKind, SessionRouter> = {
@@ -445,6 +454,18 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     quota: (directory) => hosts.claude.claudeHost?.quotaSnapshot(directory),
     log: (message) => logger.warn(message),
   }))
+  const collaboration = new CollaborationService(paths.stateDir, hosts, {
+    changed: ({ agent, threadId }) => {
+      for (const session of clients.values()) {
+        if (session.hello && session.origin !== 'agent') session.conn.send({ t: 'evt', name: 'collaboration.changed', payload: { agent, threadId } })
+      }
+    },
+    working: (agent, threadId) => unfinished.isActive(agent, threadId),
+    unavailable: (agent) => restarting.has(agent) ? 'The Agent is restarting. Try again shortly' : undefined,
+    workEnded: () => notifyIdleWaiters(),
+    warn: () => logger.warn('collaboration.store.io'),
+  })
+  const allRunners = [runner, ...collaboration.runners]
   const schedule = new ScheduleService(paths.stateDir, runner,
     (cwd) => broadcastAll({ t: 'evt', name: 'schedule.changed', payload: { cwd } satisfies ScheduleChangedEvent }),
     (message) => logger.warn(message),
@@ -476,7 +497,10 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   const chatActive = (includeTerminals: boolean) => Object.values(hosts).some((host) => host.activeTurns > 0)
     || (includeTerminals && terminalManager().hasWorkingAgent)
   const node = new NodeService({
-    pauseProjectSchedules: (cwd) => { schedule.request('schedule.pauseProject', { cwd }) },
+    pauseProjectSchedules: (cwd) => {
+      collaboration.disableProject(cwd)
+      schedule.request('schedule.pauseProject', { cwd })
+    },
     chatActive: () => chatActive(true),
     stateDir: paths.stateDir,
     customStateDir: paths.customStateDir,
@@ -798,7 +822,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             return sendOk(session, id, check)
           }
           // 复查后再判空闲，到标记重启之间不能让出事件循环。
-          if (shuttingDown || host !== hosts.codex.codexHost || hosts.codex.draining || runner.busyFor(agent) || installing.has(agent) || !host.canRestartForAccount) {
+          if (shuttingDown || host !== hosts.codex.codexHost || hosts.codex.draining || allRunners.some((item) => item.busyFor(agent)) || installing.has(agent) || !host.canRestartForAccount) {
             return sendErr(session, id, 'agent_busy', 'Codex 正在运行，请在任务结束后重试')
           }
           await restartAgent('codex', host.restartOptions, host.currentRuntime, true)
@@ -832,8 +856,8 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           const claudeConfigDir = parseAgentConfigDir(openOptions.claudeConfigDir, 'CLAUDE_CONFIG_DIR')
           const runtime = { codexPath, claudePath, piPath, codexHome, claudeConfigDir }
           if (restart) return sendOk(session, id, await restartAgent(agent, openOptions, runtime))
-          if (!runner.matchesOpen(agent, runtime)) {
-            return sendErr(session, id, 'config_dir_busy', '定时任务正在运行，请稍后切换 Agent 配置')
+          if (!allRunners.every((item) => item.matchesOpen(agent, runtime))) {
+            return sendErr(session, id, 'config_dir_busy', '后台发起的对话正在运行，请稍后切换 Agent 配置')
           }
           const host = hosts[agent]
           const structured = agent !== 'claude' || sdk
@@ -942,7 +966,20 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
             (method === 'schedule.upsert' && asRecord(p?.cadence)?.frequency === 'once' && p?.claudeSdk !== true))) {
             return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
           }
+          // Withdrawing trust from a project also ends what its chats may start.
+          if (method === 'schedule.pauseProject') collaboration.disableProject(p?.cwd)
           return sendOk(session, id, schedule.request(method, p ?? {}))
+        case 'collaboration.get':
+          return sendOk(session, id, collaboration.get(agent, p?.threadId))
+        case 'collaboration.set':
+          if (agent === 'claude' && p?.enabled === true && !session.claudeSdk) return sendErr(session, id, 'chat_unavailable', CLAUDE_CHAT_UNAVAILABLE)
+          return sendOk(session, id, collaboration.set(agent, p ?? {}))
+        case 'collaboration.start':
+          return sendOk(session, id, await collaboration.start(p ?? {}))
+        case 'collaboration.read':
+          return sendOk(session, id, await collaboration.read(p ?? {}))
+        case 'collaboration.list':
+          return sendOk(session, id, collaboration.list(p ?? {}))
         case 'translation.reply':
           return sendOk(session, id, translation.translateReply(agent, p ?? {}, note => {
             hubFor(agent).broadcastRecv(replay[agent].push(note).seq, note)
@@ -1088,6 +1125,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     node.dispose()
     schedule.stop()
     runner.stop()
+    collaboration.stop()
     // ensure 通过 IPC 判断旧服务是否退出。释放监听前等 Codex 交还写锁，避免新旧进程并发恢复。
     const codex = hosts.codex
     const stoppingCodex = farewell
@@ -1115,7 +1153,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
   }
 
   const hasOtherWork = (): boolean =>
-    staging || checkpoints.writing || runner.blocksUpgrade || restarting.size > 0 || installing.size > 0 ||
+    staging || checkpoints.writing || allRunners.some((item) => item.blocksUpgrade) || restarting.size > 0 || installing.size > 0 ||
     Object.values(hosts).some((host) => host.activeTurns > 0 || host.hasPendingTurns || host.hasScheduledWork || !!host.backgroundTasks) ||
     runs.activeCount() > 0
   // 只有升级才允许回收已完成、可续接的 Agent，断线和工作树清理仍保护所有存活终端。
@@ -1158,7 +1196,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
     notifyIdleWaiters()
     if (pendingStage && blocksUpgrade()) stage(pendingStage.build, pendingStage.sha256)
     if (staged && !staging && !shuttingDown) {
-      for (const host of Object.values(hosts)) if (!runner.busyFor(host.agent)) host.drain()
+      for (const host of Object.values(hosts)) if (!allRunners.some((item) => item.busyFor(host.agent))) host.drain()
     }
     updater?.tick()
     // 开着直连时 daemon 就是对外服务，不能空闲退出（否则远端客户端无处可连）。
@@ -1286,6 +1324,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           if (typeof threadId === 'string') {
             unfinished.forget(agent, threadId)
             limitEvents.interrupt(agent, threadId)
+            collaboration.stopChildren(agent, threadId)
           }
         }
         if (turn) logger.info(`turn.received agent=${agent} ${turn} transport=${session.origin}`)
@@ -1296,7 +1335,7 @@ export async function runDaemon(options: DaemonOptions): Promise<DaemonOutcome> 
           hubFor(agent).send(session.id, { t: 'codex.recv', seq: null, msg: {
             id: msg.id, error: { code: SCHEDULE_THREAD_BUSY, message: SCHEDULE_THREAD_BUSY_MESSAGE },
           } })
-        } else hosts[agent].handleClientMessage(session.id, msg ?? parsed.msg, session.origin === 'direct', parsed.historyPageSize,
+        } else hosts[agent].handleClientMessage(session.id, msg ? collaboration.withGuide(agent, msg) : parsed.msg, session.origin === 'direct', parsed.historyPageSize,
           session.remote ? REMOTE_HISTORY_PAGE_BYTES : undefined)
       },
       onClose() {

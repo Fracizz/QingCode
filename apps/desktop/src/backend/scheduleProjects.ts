@@ -1,5 +1,5 @@
 import { win32, posix } from 'node:path'
-import { agentSdkSelected, isAgentKind } from '@qn/protocol'
+import { agentSdkSelected, COLLABORATION_AGENTS, isAgentKind } from '@qn/protocol'
 import { agentRuntime } from '../shared/agentOpenConfig'
 import type { Project } from '../shared/backendApi'
 import { backendConfig } from './config'
@@ -79,5 +79,28 @@ export async function scheduleProjectMutation(
         item.id === project.id ? { ...item, hasSchedules: true } : item))
     }
     return forward({ ...params, runtime, ...(claudeSdk && once ? { claudeSdk: true } : {}) })
+  })
+}
+
+/** Lets a chat in a trusted project start other chats, limited to the Agents the user has enabled for this target. */
+export async function enableCollaboration(
+  targetId: string, params: Record<string, unknown>, forward: (params: unknown) => Promise<unknown>,
+): Promise<unknown> {
+  return withProjectMutation(async () => {
+    const { cwd } = params
+    const projects = await readProjects(backendConfig.userData)
+    const project = typeof cwd === 'string' && cwd.trim()
+      ? projects.find((item) => item.targetId === targetId && projectPathKey(item.path) === projectPathKey(cwd)) : undefined
+    if (!project?.trusted) throw new RouterError('forbidden', '仅受信任项目中的对话可以发起其他对话')
+    const prefs = (await readAppSettings(backendConfig.userData)).agents[targetId]
+    const runtimes = Object.fromEntries(COLLABORATION_AGENTS
+      .filter((agent) => prefs?.[agent]?.enabled !== false && (agent !== 'claude' || agentSdkSelected('claude', prefs?.claude)))
+      .map((agent) => [agent, agentRuntime(agent, prefs?.[agent]?.path, prefs?.[agent]?.configDir)]))
+    // Withdrawing trust has to reach the target, so it must not be skipped while the target is offline.
+    if (!project.hasSchedules) {
+      await writeProjects(backendConfig.userData, projects.map((item) =>
+        item.id === project.id ? { ...item, hasSchedules: true } : item))
+    }
+    return forward({ ...params, runtimes })
   })
 }

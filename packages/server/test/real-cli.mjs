@@ -127,7 +127,17 @@ async function run(agent, index, mode) {
   const lifecycle = steering || mode === 'stop' || mode === 'recover'
   const wake = mode === 'wake'
   const steerTool = mode === 'steer-tool'
-  const fixture = await loopbackModel(wake ? [{ tool: { name: 'ScheduleWakeup', input: { delaySeconds: 60, reason: 'fixture', prompt: 'fixture' } } }]
+  const collaborate = mode === 'collaborate'
+  // The Agent reads its grant from the message, starts a chat through the real qn command and waits for the answer.
+  const delegating = (input) => {
+    if (!input.includes('QN_TEST_' + agent + '_')) return { text: input.includes('QN_TEST_child') ? 'QN_TEST_answer' : 'fixture ok' }
+    const grant = /--grant ([\w-]+)/.exec(input)?.[1]
+    const id = /([0-9a-f]{8})  running/.exec(input)?.[1]
+    if (input.includes('QN_TEST_answer')) return { text: 'finished' }
+    const command = id ? `qn chat read ${id} --grant ${grant} --wait 30` : `qn chat start --grant ${grant} --agent ${agent} QN_TEST_child`
+    return { tool: { name: 'Bash', input: { command, description: 'fixture' } } }
+  }
+  const fixture = await loopbackModel(collaborate ? delegating : wake ? [{ tool: { name: 'ScheduleWakeup', input: { delaySeconds: 60, reason: 'fixture', prompt: 'fixture' } } }]
     : steerTool ? [{ tool: { name: 'Bash', input: { command: 'sleep 20; echo done', description: 'fixture' } } }]
     : mode.startsWith('retry') ? [{ error: 429 }] : [{ delay: lifecycle ? 1800 : 250 }])
   let daemon, client
@@ -169,6 +179,38 @@ async function run(agent, index, mode) {
     const { thread } = await client.call('thread/start', { cwd }, agent)
     const text = 'QN_TEST_' + agent + '_' + index
     if (mode === 'terminal') return await terminal(client, fixture, cwd, agent, runtime, text)
+    if (collaborate) {
+      // The chat has to exist before the user can allow this.
+      await client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text: 'QN_TEST_first', text_elements: [] }] }, agent)
+      await wait('first turn', () => client.frames.some((f) => f.msg?.method === 'turn/completed'))
+      await client.call('collaboration.set', { agent, threadId: thread.id, cwd, enabled: true, runtimes: { [agent]: agent === 'claude' ? { claudeConfigDir } : { codexHome } } })
+      client.frames.length = 0
+      const approvals = setInterval(() => {
+        for (const frame of client.frames) {
+          if (!frame.msg?.method?.endsWith('/requestApproval') || frame.answered) continue
+          frame.answered = true
+          client.reply(agent, { id: frame.msg.id, result: { decision: 'accept' } })
+        }
+      }, 50)
+      try {
+        await client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] }, agent)
+        const done = await wait('delegating turn', () => client.frames.find((f) => f.msg?.method === 'turn/completed' && f.msg.params.threadId === thread.id), 45_000)
+        assert.equal(done.msg.params.turn.status, 'completed')
+      } finally {
+        clearInterval(approvals)
+      }
+      const { children } = await client.call('collaboration.get', { agent, threadId: thread.id })
+      assert.equal(children.length, 1)
+      assert.equal(children[0].status, 'completed')
+      assert.deepEqual((await client.call('collaboration.get', { agent, threadId: children[0].threadId })).parent, { agent, threadId: thread.id })
+      const child = fixture.requests.filter((r) => r.prompt.includes('QN_TEST_child') && !r.prompt.includes(text))
+      assert.equal(child.length, 1)
+      assert.ok(!JSON.stringify(child[0].input).includes('--grant'), 'a started chat must not learn the grant')
+      assert.ok(fixture.requests.at(-1).prompt.includes('QN_TEST_answer'), 'the answer did not return to the first chat')
+      assert.deepEqual(fixture.blocked, [])
+      console.log('OK', agent, mode)
+      return
+    }
     const start = () => client.call('turn/start', { threadId: thread.id, input: [{ type: 'text', text, text_elements: [] }] }, agent)
     const { turn } = await start()
     if (steerTool) {
@@ -289,7 +331,10 @@ try {
   await bundle('daemon.cjs', `
     import { runDaemon } from './daemon'
     import { createClaudeHost } from './claude/bridge'
-    runDaemon({ stateDir: process.argv[2], version: '0.0.1', idleTimeoutMs: 3500, idleCheckMs: 200,
+    import { runQn } from './agentctl/cli'
+    if (process.argv[2] === 'qn') runQn(process.argv.slice(3), { env: process.env, cwd: process.cwd(), stdout: console.log, stderr: console.error })
+      .then((code) => { process.exitCode = code }, (error) => { console.error(error); process.exitCode = 1 })
+    else runDaemon({ stateDir: process.argv[2], version: '0.0.1', idleTimeoutMs: 3500, idleCheckMs: 200,
       createClaudeHost: hub => createClaudeHost(hub, { idleTimeoutMs: 3000 }) })
   `)
   const repeat = Number(process.env.QN_REPEAT ?? 1)
@@ -297,7 +342,7 @@ try {
   const agents = ['codex', 'claude', 'pi']
   assert.ok(Number.isSafeInteger(repeat) && repeat > 0)
   assert.ok(process.argv.slice(2).every((agent) => agents.includes(agent)))
-  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer', 'steer-tool', 'recover'].includes(scenario))
+  assert.ok(['delivery', 'wake', 'retry', 'retry-steer', 'terminal', 'extension', 'paused', 'queue', 'stop', 'steer', 'steer-tool', 'recover', 'collaborate'].includes(scenario))
   for (let i = 1; i <= repeat; i++) {
     for (const agent of agents) {
       if (process.argv.length > 2 && !process.argv.includes(agent)) continue

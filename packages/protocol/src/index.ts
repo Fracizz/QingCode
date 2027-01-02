@@ -187,10 +187,15 @@ export type { AutoInstallPluginTool, PluginDownload } from './pluginCatalog'
 export type { CodexPluginInventory, OfflinePluginTool, PluginManagementMethod, PluginMethods, RgPluginInfo, RgPluginPlatform, RgPluginStatus } from './plugins'
 
 export {
+  AGENT_TOOL_GUIDE_END, AGENT_TOOL_GUIDE_START,
   PROJECT_BRIDGE, PROJECT_BRIDGE_TIMEOUT_MS, PROJECT_TOOL_GUIDE_START, PROJECT_TOOL_GUIDE_END,
   parseProjectBridgeAction, withoutAgentToolGuide, withoutProjectToolGuide,
 } from './projectBridge'
 export type { ProjectBridgeAction } from './projectBridge'
+export { COLLABORATION_AGENTS, isCollaborationAgent } from './collaboration'
+export type {
+  CollaborationAgent, CollaborationChild, CollaborationReadResult, CollaborationSetParams, CollaborationState, CollaborationStatus,
+} from './collaboration'
 export {
   MAX_PROJECT_EXTRA_DIRS, PROJECT_EXTRA_DIRS_METHOD, isAbsoluteTargetPath, sanitizeProjectExtraDirs, targetPathKey, trimTargetPath,
 } from './projectDirs'

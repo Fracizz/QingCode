@@ -927,7 +927,7 @@ function isForeignWindowsPath(raw: unknown): boolean {
     path.win32.isAbsolute(raw) && path.win32.parse(raw).root.length > 1
 }
 
-function projectPath(raw: unknown, platform = process.platform): string {
+export function projectPath(raw: unknown, platform = process.platform): string {
   if (typeof raw !== 'string' || !raw || raw.includes('\0') || raw.length > MAX_PROJECT_PATH_LENGTH) {
     throw new WorkspaceError('params', '项目路径无效')
   }
@@ -940,7 +940,7 @@ function projectPath(raw: unknown, platform = process.platform): string {
   return normalized === root ? root : normalized.replace(platform === 'win32' ? /[\\/]+$/ : /\/+$/, '')
 }
 
-function resolveProject(cwd: string): string {
+export function resolveProject(cwd: string): string {
   try {
     const resolved = fs.realpathSync.native(cwd)
     if (fs.statSync(resolved).isDirectory()) return resolved
@@ -950,7 +950,7 @@ function resolveProject(cwd: string): string {
   throw new WorkspaceError('not_found', '定时任务的项目目录不可用')
 }
 
-function parseRuntime(agent: AgentKind, value: unknown): ScheduleRuntime {
+export function parseRuntime(agent: AgentKind, value: unknown): ScheduleRuntime {
   const raw = asRecord(value)
   const options: ScheduleRuntime = {}
   const keys = agent === 'codex' ? ['codexPath', 'codexHome'] as const

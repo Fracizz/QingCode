@@ -1,6 +1,6 @@
 import { AGENT_CAPABILITIES, readConversationMarkdown, readConversationStoragePath, threadDisplayStatus, t } from '@qn/codex-client'
 import { agentChatEnabled } from '@qn/protocol'
-import { Check, CircleAlert, Copy, FileText, GitBranch, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
+import { Check, CircleAlert, Copy, FileText, GitBranch, ListTree, MessageCircleMore, MessageSquarePlus, MoreHorizontal, PanelRightOpen, Plug, Users, RotateCw, SquarePen, SquareTerminal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { closeBrowserPreview } from '../../store/browserPreview'
 import { agentLabel, sessionKey } from '../../lib/agents'
@@ -15,6 +15,7 @@ import { useUi } from '../../store/ui'
 import { ChatFindButton } from '../ChatFindButton'
 import { CHAT_TITLE_CLASS, ChatHeaderTools, ChatMainHeaderFrame } from '../ChatLayout'
 import { ChatWidthMenuGroup } from '../ChatWidthMenuGroup'
+import { CollaborationDialog, useCollaboration } from '../../features/collaboration'
 import { LoadingIcon } from '../LoadingIcon'
 import { McpStatusDialog } from '../McpStatusDialog'
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger, Tip } from '../primitives'
@@ -44,6 +45,7 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
     return session?.opened && session.openedConfig?.mcpStatus ? session.rpc : null
   })
   const [mcpOpen, setMcpOpen] = useState<string | null>(null)
+  const [collaborationOpen, setCollaborationOpen] = useState<string | null>(null)
   const restoringMenuFocus = useRef(false)
   const actionKey = targetId && threadId ? JSON.stringify([targetId, agent, threadId]) : null
   const [copying, setCopying] = useState<string | null>(null)
@@ -81,6 +83,7 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
     : 'idle')
   const title = localName ?? thread?.title ?? (threadId ? t('未命名对话') : t('新对话'))
   const terminalLink = useAgentTerminalLink(targetId ?? '', agent, threadId ?? '')
+  const collaboration = useCollaboration(targetId && threadId && chatEnabled && !terminalLink ? { targetId, agent, threadId } : null)
   // 来自终端、CLI 已退出的会话没有进程占用，续接原会话即可，不必分支。
   const terminalExited = useThreadPrefs((s) => !terminalLink && targetId && key ? s.byTarget[targetId]?.terminal?.[key] === true : false)
   const listLabel = threadId ? t('在侧栏定位当前对话') : t('打开项目对话列表')
@@ -230,6 +233,9 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
             {mcpRpc && actionKey && <MenuItem icon={<Plug size={14} />} onSelect={() => setMcpOpen(actionKey)}>
               {t('MCP 服务状态')}
             </MenuItem>}
+            {collaboration && actionKey && <MenuItem icon={<Users size={14} />} onSelect={() => setCollaborationOpen(actionKey)}>
+              {t('与其他对话协作')}
+            </MenuItem>}
             <ChatWidthMenuGroup />
           </MenuContent>
         </Menu>
@@ -245,6 +251,8 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
       )}
       {mcpRpc && targetId && threadId && actionKey === mcpOpen && <McpStatusDialog key={actionKey} targetId={targetId}
         threadId={threadId} agent={agent} rpc={mcpRpc} onClose={() => setMcpOpen(null)} />}
+      {collaboration && targetId && cwd && threadId && actionKey === collaborationOpen && <CollaborationDialog key={`${actionKey}:collaboration`}
+        chat={{ targetId, agent, threadId }} cwd={cwd} state={collaboration} onClose={() => setCollaborationOpen(null)} />}
     </ChatMainHeaderFrame>
   )
 }

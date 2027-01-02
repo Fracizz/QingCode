@@ -838,6 +838,15 @@ export default {
   '没有匹配的设置项，试试别的关键词。': 'No matching settings. Try another keyword.',
   '加载设置失败': 'Failed to load settings',
   '保存设置失败': 'Failed to save settings',
+  '与其他对话协作': 'Work with other chats',
+  '已达用量限额': 'Usage limit reached',
+  '此对话由另一个 {agent} 对话发起，不能再发起新对话。': 'Another {agent} chat started this one. It cannot start new chats itself.',
+  '打开原对话': 'Open original conversation',
+  '允许此对话发起其他对话': 'Let this chat start other chats',
+  'Agent 可在同一项目中新建 {agents} 对话并读取结果，适合评审和交接。新对话会消耗你的额度。': 'The agent can start {agents} chats in the same project and read their results, for example for a review or a hand-off. New chats use your quota.',
+  '新对话修改文件或运行受限命令前会请你批准，同时最多运行 3 个。': 'New chats ask for your approval before changing files or running restricted commands. Up to 3 can run at once.',
+  '停止此对话或关闭开关时，仍在运行的新对话也会停止。': 'Stopping this chat or turning this off also stops new chats that are still running.',
+  '已发起的对话': 'Started chats',
 
   // 终端
   '正在加载终端…': 'Loading terminal…',

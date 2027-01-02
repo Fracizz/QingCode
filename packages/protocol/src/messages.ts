@@ -259,6 +259,9 @@ export interface ServerMethods extends TranslationRequest, PreviewMethods, Works
   }
   /** Agent 经 `qn open` 请求在编辑器中打开文件；daemon 广播 evt `ui.open`。 */
   'ui.open': { params: UiOpenParams; result: { delivered: number } }
+  /** Whether a chat may start other chats, and the chats it started. Changes broadcast evt `collaboration.changed`. */
+  'collaboration.get': { params: { agent: AgentKind; threadId: string }; result: import('./collaboration').CollaborationState }
+  'collaboration.set': { params: import('./collaboration').CollaborationSetParams; result: import('./collaboration').CollaborationState }
   /** 目标机记录的会话未读状态，电脑和手机共用；变化时广播 evt `thread.unread`。 */
   'thread.unread.list': { params: void; result: { threads: ThreadUnreadEntry[]; tools?: import('./threadTools').ThreadTools } }
   'thread.later.set': { params: { agent: AgentKind; threadId: string; at: number | null }; result: import('./threadTools').ThreadTools }

@@ -7,6 +7,7 @@ export const AGENT_GUIDE = `# qn — 在 QingCode 中调度软件能力
 
 ## 边界
 qn 只做查询和对用户可见的界面动作，不能执行命令或写文件；需要运行命令请用你自己的 shell 工具。
+用户在对话中允许后，还可以发起其他对话。
 
 ## 提醒用户
     qn notify "构建完成，3 个测试失败" [--title 标题]
@@ -27,6 +28,12 @@ qn 只做查询和对用户可见的界面动作，不能执行命令或写文�
     qn term list
     qn term read <termId> [--tail 行数]
 只读：读取屏幕输出（已去除 ANSI 控制符）。
+
+## 发起其他对话（需要用户在当前对话中允许）
+    qn chat start --grant <授权码> --agent codex|claude "任务说明"
+    qn chat read <id> --grant <授权码> [--wait 秒数]
+    qn chat list --grant <授权码>
+授权码随用户消息提供，没有时不可用。新对话看不到当前对话的内容，修改文件前会请用户批准，并消耗用户的额度。
 
 ## 状态
     qn status

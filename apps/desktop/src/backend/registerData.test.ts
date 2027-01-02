@@ -5,8 +5,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { backendConfig } from './config'
 import { registerDataMethods } from './registerData'
 import { BackendRouter, RouterError, type WirePort } from './router'
-import { writeProjects } from './projectStore'
-import { scheduleProjectMutation, setSharedProjectCheck } from './scheduleProjects'
+import { readProjects, writeProjects } from './projectStore'
+import { enableCollaboration, scheduleProjectMutation, setSharedProjectCheck } from './scheduleProjects'
 import { readAppSettings, writeAppSettings } from './settings/settingsStore'
 import { readSecretStore } from './secretStore'
 import { writeTargets } from './targetStore'
@@ -213,6 +213,35 @@ describe('registerDataMethods', () => {
           .rejects.toMatchObject({ code: 'forbidden' })
       }
       expect(forward).toHaveBeenCalledOnce()
+    } finally {
+      await writeAppSettings(userData, settings)
+      await writeProjects(userData, [])
+    }
+  })
+
+  it('lets only chats in trusted projects start others, with the Agents and configuration of this target', async () => {
+    registerDataMethods(new BackendRouter())
+    const targetId = 'ssh-test'
+    const settings = await readAppSettings(userData)
+    const forward = vi.fn(async (params: unknown) => params)
+    const project = { id: 'p', targetId, path: '/workspace/app', name: 'app', trusted: true, lastOpenedAt: 1 }
+    const args = { agent: 'codex', threadId: 't', cwd: project.path, enabled: true, runtimes: { codex: { codexPath: '/from/renderer' } } }
+    try {
+      await writeProjects(userData, [{ ...project, trusted: false }])
+      await expect(enableCollaboration(targetId, args, forward)).rejects.toMatchObject({ code: 'forbidden' })
+      await expect(enableCollaboration(targetId, { ...args, cwd: '/elsewhere' }, forward)).rejects.toMatchObject({ code: 'forbidden' })
+      expect(forward).not.toHaveBeenCalled()
+
+      await writeProjects(userData, [project])
+      await writeAppSettings(userData, { ...settings, agents: { [targetId]: {
+        codex: { enabled: true, configDir: '/work/.codex' }, claude: { enabled: true, terminalView: 'terminal' },
+      } } })
+      await enableCollaboration(targetId, args, forward)
+      const sent = forward.mock.lastCall![0] as { runtimes: object }
+      // Claude runs in the terminal on this target, so chats cannot be started with its SDK.
+      expect(sent.runtimes).toEqual({ codex: { codexPath: undefined, codexHome: '/work/.codex' } })
+      // Trust can then only be withdrawn while the target is reachable.
+      expect((await readProjects(userData))[0]).toMatchObject({ hasSchedules: true })
     } finally {
       await writeAppSettings(userData, settings)
       await writeProjects(userData, [])

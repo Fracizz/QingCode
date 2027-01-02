@@ -22,7 +22,7 @@ import { RouterError, type BackendRouter } from './router'
 import { loadSecret } from './secretStore'
 import { validateTargetInput } from './targetInput'
 import { readTargets, setSshDirect, withTargetMutation } from './targetStore'
-import { scheduleProjectMutation } from './scheduleProjects'
+import { enableCollaboration, scheduleProjectMutation } from './scheduleProjects'
 import { TargetManager, type TargetManagerOptions } from './targets'
 import type { BackendEmit, RemoteServerCommand, TargetCredentials } from './types'
 
@@ -455,6 +455,7 @@ export function registerTargetMethods(
       (method === 'schedule.setEnabled' && isRecord(args) && args.enabled === true)) {
       return scheduleProjectMutation(targetId, method, isRecord(args) ? args : {}, forward)
     }
+    if (method === 'collaboration.set' && isRecord(args) && args.enabled === true) return enableCollaboration(targetId, args, forward)
     return forward(args)
   })
 
