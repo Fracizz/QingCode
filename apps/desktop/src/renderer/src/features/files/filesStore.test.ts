@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { call } from '../../lib/backend'
 import { useDock } from '../../store/dock'
 import { openDiff, openFile } from '../workspace/openers'
-import { serverCall } from '../workspace/serverCall'
+import { onServerEvt, serverCall } from '../workspace/serverCall'
 import { loadDiffSides } from './diffSides'
 import { parseFileHref } from './fileLinks'
 import { getFileWatchPaths, useFiles } from './filesStore'
@@ -16,6 +16,9 @@ vi.mock('../workspace/serverCall', () => ({
   onServerEvt: vi.fn(),
   serverCall: vi.fn(),
 }))
+
+// 模块加载时登记一次，先取出回调，避免被后续清理 mock 影响。
+const fileChanged = vi.mocked(onServerEvt).mock.calls.find(([event]) => event === 'fs.changed')![1] as (targetId: string, payload: unknown) => void
 
 beforeEach(() => {
   useFiles.getState().closeAll()
@@ -193,4 +196,31 @@ it('对话链接指向的文件不存在时改开同仓库其他工作区的文�
   // 文件树等入口不查找其他工作区，照常报错。
   openFile(link)
   await vi.waitFor(() => expect(useFiles.getState().tabs[1]).toMatchObject({ path: link.path, status: 'error', errorCode: 'not_found' }))
+})
+
+it('已打开的文件被删除时说明显示的是旧内容，读取期间重建则再读一次并恢复', async () => {
+  const path = '/repo/notes.txt'
+  const file = (content: string) => ({
+    path, content, length: content.length, size: content.length, offset: 0,
+    mtimeMs: 1, encoding: 'utf8' as const, binary: false, truncated: false,
+  })
+  const missing = Object.assign(new Error('missing'), { code: 'not_found' })
+  const tab = () => useFiles.getState().tabs[0]!
+  const rpc = vi.mocked(serverCall).mockResolvedValue(file('old'))
+  openFile({ targetId: 'ssh', path })
+  await vi.waitFor(() => expect(tab().status).toBe('ready'))
+
+  rpc.mockRejectedValue(missing)
+  fileChanged('ssh', { paths: [path] })
+  await vi.waitFor(() => expect(tab()).toMatchObject({
+    status: 'error', errorCode: 'not_found', content: 'old', error: '文件已被删除或移动，下面是上次读取的内容',
+  }))
+
+  let fail!: (error: Error) => void
+  rpc.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject }) as never)
+  fileChanged('ssh', { paths: [path] })
+  rpc.mockResolvedValue(file('new'))
+  fileChanged('ssh', { paths: [path] })
+  fail(missing)
+  await vi.waitFor(() => expect(tab()).toMatchObject({ status: 'ready', content: 'new', error: undefined }))
 })

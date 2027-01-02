@@ -122,6 +122,51 @@ describe('fs.watch', () => {
     expect(keys.size).toBe(paths.length)
   })
 
+  it('文件被替换或删除后重建，仍能持续收到变化，同目录其他文件不推送', async () => {
+    const fake = fakeCtx()
+    const dir = tempDir()
+    const file = path.join(dir, 'a.txt')
+    fs.writeFileSync(file, '1')
+    await watch({ paths: [file] }, fake.ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    const expectChange = async (change: () => void): Promise<void> => {
+      const before = changedEvents(fake).length
+      change()
+      expect(await waitFor(() => changedEvents(fake).length > before, 3000)).toBe(true)
+    }
+    await expectChange(() => {
+      fs.writeFileSync(path.join(dir, 'a.tmp'), '2')
+      fs.renameSync(path.join(dir, 'a.tmp'), file)
+    })
+    await expectChange(() => fs.appendFileSync(file, '3'))
+    await expectChange(() => fs.rmSync(file))
+    await expectChange(() => fs.writeFileSync(file, '4'))
+    expect(new Set(changedEvents(fake).flatMap((event) => event.paths))).toEqual(new Set([file]))
+  })
+
+  it('监听暂不存在的文件，创建后推送', async () => {
+    const fake = fakeCtx()
+    const file = path.join(tempDir(), 'later.txt')
+    await watch({ paths: [file] }, fake.ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    fs.writeFileSync(file, 'x')
+    expect(await waitFor(() => changedEvents(fake).length > 0, 3000)).toBe(true)
+    expect(changedEvents(fake).flatMap((event) => event.paths)).toEqual([file])
+  })
+
+  it.skipIf(process.platform === 'win32')('符号链接与实际文件同时打开时，两个路径都推送', async () => {
+    const fake = fakeCtx()
+    const real = path.join(fs.realpathSync(tempDir()), 'real.txt')
+    const link = path.join(tempDir(), 'link.txt')
+    fs.writeFileSync(real, 'x')
+    fs.symlinkSync(real, link)
+    await watch({ paths: [link, real] }, fake.ctx)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    fs.appendFileSync(real, 'y')
+    expect(await waitFor(() => changedEvents(fake).length > 0, 3000)).toBe(true)
+    expect(new Set(changedEvents(fake).flatMap((event) => event.paths))).toEqual(new Set([link, real]))
+  })
+
   it('非绝对路径报 params', async () => {
     const fake = fakeCtx()
     const err = await watch({ paths: ['relative'] }, fake.ctx).then(

@@ -284,13 +284,16 @@ export function errorMessage(err: unknown, fallback = t('操作失败')): string
 }
 
 export function failedTab(tab: Tab, err: unknown, fallback: string): Tab {
+  const code = errorCodeOf(err)
+  // 文件打开后才消失：保留的文字已不在磁盘上，需要说明，避免误认为是当前内容。
+  const removed = tab.kind === 'file' && code === 'not_found' && tab.content !== ''
   return {
     ...tab,
     status: 'error',
     busy: false,
     saving: false,
-    error: errorMessage(err, fallback),
-    errorCode: errorCodeOf(err) || undefined,
+    error: removed ? t('文件已被删除或移动，下面是上次读取的内容') : errorMessage(err, fallback),
+    errorCode: code || undefined,
   }
 }
 

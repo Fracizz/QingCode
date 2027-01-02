@@ -233,6 +233,18 @@ function readAtPath(id: string, revision: number, path: string, preview: boolean
   else if (previewExisting) runPreviewedHtml(result.id)
 }
 
+/** 读取期间又有变化的标签；本次读到的可能是旧内容或删除重建的间隙，读完后再读一次。 */
+const changedWhileReading = new Set<string>()
+
+function reloadChanged(id: string): void {
+  const tab = useFiles.getState().tabs.find((item) => item.id === id)
+  if (!tab) return
+  // 未改动直接重载（编辑器内整篇替换，光标/滚动不动）；有改动只提示，避免丢本地编辑。
+  if (isDirty(tab)) patchTab(id, markDiskChanged(tab))
+  else if (tab.busy) changedWhileReading.add(id)
+  else startRead(id, false)
+}
+
 /** 保留已显示内容时只置 busy，避免刷新把编辑器卸载、丢掉滚动位置。 */
 function startRead(id: string, append: boolean, preview = false): void {
   const tab = useFiles.getState().tabs.find((item) => item.id === id)
@@ -281,7 +293,9 @@ function startRead(id: string, append: boolean, preview = false): void {
         tabs: useFiles.getState().tabs.map((item) => (item.id === id ? failedTab(item, err, t('读取文件失败')) : item)),
       })
     }
-  })()
+  })().finally(() => {
+    if (changedWhileReading.delete(id)) reloadChanged(id)
+  })
 }
 
 function startDiff(id: string): void {
@@ -482,8 +496,6 @@ onServerEvt('fs.changed', (targetId: string, payload: unknown) => {
   if (changed.size === 0) return
   for (const tab of useFiles.getState().tabs) {
     if (tab.kind !== 'file' || tab.targetId !== targetId || !changed.has(pathWatchKey(tab.path))) continue
-    // 未改动直接重载（编辑器内整篇替换，光标/滚动不动）；有改动只提示，避免丢本地编辑。
-    if (isDirty(tab)) patchTab(tab.id, markDiskChanged(tab))
-    else startRead(tab.id, false)
+    reloadChanged(tab.id)
   }
 })
