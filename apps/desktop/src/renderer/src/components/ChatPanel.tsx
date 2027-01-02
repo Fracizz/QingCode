@@ -45,7 +45,7 @@ import { DraftQuotes } from './DraftQuotes'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
-import { useBackgroundTasks } from './BackgroundTasksPanel'
+import { BackgroundTaskList, useBackgroundTasks } from './BackgroundTaskList'
 import { Composer } from './Composer'
 import { ChatServiceButton } from './LocalServiceButton'
 import { MessageItem, ReplyMarkdown, TurnProgress, TurnStopped } from './MessageItem'
@@ -212,7 +212,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const { rewindFiles } = revisionCaps
   const messageChat = useMemo(() => currentTargetId && currentThreadId
     ? { targetId: currentTargetId, agent: currentAgent, threadId: currentThreadId } : null, [currentTargetId, currentAgent, currentThreadId])
-  // 卡片与输入框上方共用任务状态，切换显示位置时保留正在提交的停止请求。
   const backgroundTasks = useBackgroundTasks(messageChat, view)
   const delivery = useReviewSync(messageChat, view, currentCwd ?? '', deliveryFits && !openingThread)
   // 从开启一轮的消息定位回退边界。
@@ -371,7 +370,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
   const renderDeliveryCard = (launcher?: ReactNode) => messageChat && (
     <TurnDeliveryCard key={chatKey} chat={messageChat} view={view} delivery={delivery} attention={approvalAttention(approvals)}
       cwd={currentCwd ?? ''} turnError={running ? undefined : turnError} onAttention={jumpToAttention} onQuestion={jumpToEntry}
-      partial={!!view?.historyCursor} subagents={launcher} backgroundTasks={backgroundTasks} />
+      partial={!!view?.historyCursor} subagents={launcher} />
   )
   const commands = useChatCommands({
     draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId, view, items,
@@ -438,7 +437,6 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
           if (browserPreview) closeBrowserPreview()
           addSideChat(sideChatExcerpt(items, { agent: currentAgent, text, itemId }))
         } : undefined}
-        floatingTasks={showDeliveryCard ? null : backgroundTasks}
         overlay={showDeliveryCard && (subagents
           ? <ChatSubagents key={chatKey} {...subagents} renderInDelivery={renderDeliveryCard} />
           : renderDeliveryCard())}>
@@ -481,6 +479,7 @@ export function ChatPanel({ visible = true, preview: browserPreview, previewVisi
                 ? mode => void useCodex.getState().retryQuietTurn(messageChat, activeTurnId, mode) : undefined}
               subagentLabel={running ? undefined : subagentLabel} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
+            {backgroundTasks && <BackgroundTaskList key={backgroundTasks.scope} state={backgroundTasks} visible={visible} />}
             {messageChat && chatKey && <ChatApprovals chat={messageChat} chatKey={chatKey} approvals={approvals} view={view}
               submissions={approvalSubmissions} respondApproval={respondApproval} questionRecord={questions.request} anchored />}
           </>}>

@@ -7,6 +7,8 @@ export type BackgroundTasksState = {
   scope: string
   agent: AgentKind
   connected: boolean
+  /** 当前轮次仍在运行。 */
+  turnRunning: boolean
   selectedKey: string | null
   selectedTask: BackgroundTaskView | undefined
   choose: (task: BackgroundTaskView | null) => void

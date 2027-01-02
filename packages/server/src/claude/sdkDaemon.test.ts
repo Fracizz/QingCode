@@ -483,7 +483,7 @@ describe('daemon 的 agent 分发与协议扩展', () => {
       expect(await client.req('codex.status', { agent: 'claude' })).toMatchObject({ activeTurns: 0 })
 
       const snapshot = (threads: unknown[]) => ({ method: 'qingcode/backgroundTasks/snapshot', params: { threads } })
-      const running = snapshot([{ threadId, tasks: [{ id: 'build', type: 'local_bash', description: '构建' }] }])
+      const running = snapshot([{ threadId, tasks: [{ id: 'build', type: 'local_bash', description: '构建', startedAt: expect.any(Number) }] }])
       await observer.req('codex.attach', untilCurrent)
       expect(observer.all).toContainEqual({ t: 'codex.recv', seq: null, agent: 'claude', replay: true, msg: running })
       expect(await observer.req('codex.replay', untilCurrent)).toMatchObject({ events: [], backgroundTaskSnapshot: running })

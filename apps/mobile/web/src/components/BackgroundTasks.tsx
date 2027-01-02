@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, Square } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { sessionKey } from '../agents'
 import { useApp } from '../store'
+import { Elapsed } from './RunStrip'
 import { Badge, Button, Dialog, LoadingIcon } from './ui'
 
 const NO_TASKS: readonly BackgroundTaskView[] = []
@@ -15,6 +16,8 @@ export type BackgroundTasksSheetState = {
   items: ItemView[] | undefined
   agent: AgentKind
   ready: boolean
+  /** 当前轮次仍在运行。 */
+  turnRunning: boolean
   stopping: ReadonlySet<string>
   /** 当前不能在这里停止时留空，改为提供 onTerminal 入口。 */
   stop?: (task: BackgroundTaskView) => Promise<void>
@@ -61,7 +64,7 @@ export function useBackgroundTasks(): BackgroundTasksSheetState {
     }
   }
 
-  return { tasks: (supported && view?.backgroundTasks) || NO_TASKS, items: view?.items, agent, ready, stopping, stop }
+  return { tasks: (supported && view?.backgroundTasks) || NO_TASKS, items: view?.items, agent, ready, turnRunning: view?.status === 'running', stopping, stop }
 }
 
 /** 在同一个底部弹层内从列表进入详情，已打开的任务结束后保留最后状态。 */
@@ -89,7 +92,8 @@ export function BackgroundTasksSheet({ state, onClose }: {
         {backgroundTaskRows(tasks).map(({ task, depth }) => {
           const name = task.description || task.id
           const id = backgroundTaskKey(task)
-          const status = backgroundTaskStatus({ active: true, connected: state.ready, stopping: state.stopping.has(id) })
+          const status = backgroundTaskStatus({ active: true, connected: state.ready, stopping: state.stopping.has(id),
+            waiting: !state.turnRunning })
           return <li key={id} className={['', 'pl-3', 'pl-6', 'pl-9'][Math.min(depth, 3)]}>
             <button type="button" className="qn-queue-item min-h-11 w-full text-start"
               aria-label={t('查看任务 {name}', { name })} onClick={() => setSelected(task)}>
@@ -100,6 +104,7 @@ export function BackgroundTasksSheet({ state, onClose }: {
                   {[status, backgroundTaskTypeLabel(task.type), subagentUsageLabel(task.progress)].filter(Boolean).join(' · ')}
                 </span>
               </span>
+              {state.ready && task.startedAt !== undefined && <Elapsed since={task.startedAt} />}
               <ChevronRight size={16} className="shrink-0 text-qn-muted" aria-hidden />
             </button>
           </li>
@@ -117,7 +122,7 @@ function BackgroundTaskDetails({ state, task, active }: {
   const [confirming, setConfirming] = useState(false)
   const stopping = state.stopping.has(backgroundTaskKey(task))
   const { label, tone, progress, output, finished } = backgroundTaskDetails(task, state.items, state.agent, {
-    active, connected: state.ready, stopping,
+    active, connected: state.ready, stopping, waiting: !state.turnRunning,
   })
   const { stop, onTerminal } = state
   // 终端聊天一次只能停止一项，停止期间其他任务的按钮先不可用。

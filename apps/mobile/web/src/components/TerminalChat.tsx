@@ -493,7 +493,7 @@ export function TerminalChat({
   const blockedMessage = info.status?.state === 'blocked' ? terminalMessage : state?.notice
   const [tasksOpen, setTasksOpen] = useState(false)
   const background = useTerminalBackgroundTasks({
-    tasks: state?.backgroundTasks, items, sessionId, processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal,
+    tasks: state?.backgroundTasks, items, sessionId, processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, turnRunning: !!state?.working, onTerminal,
     onStop: visible && terminalWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
   })
   const stopTask = background?.stopTask
@@ -534,7 +534,7 @@ export function TerminalChat({
       status={<>
         {progress && <RunStrip text={progress} />}
         {visible && tasksOpen && <BackgroundTasksSheet onClose={() => setTasksOpen(false)} state={{
-          tasks: background?.tasks ?? [], items, agent: 'claude', ready,
+          tasks: background?.tasks ?? [], items, agent: 'claude', ready, turnRunning: !!state?.working,
           stopping: new Set(background?.tasks.filter((task) => background.stopping(task)).map(backgroundTaskKey)),
           stop: stopTask && (async (task) => { await stopTask(task) }),
           onTerminal: () => { setTasksOpen(false); onTerminal() },

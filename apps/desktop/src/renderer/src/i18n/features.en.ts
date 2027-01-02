@@ -74,7 +74,7 @@ export default {
   '启用': 'Enable',
   '对话概览卡片': 'Conversation overview card',
   '显示对话概览卡片': 'Show conversation overview card',
-  '主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。': 'Show pending actions, subagents, background tasks, files changed in this conversation, and the latest checks on the right when the main chat or terminal chat is wide enough. Click the top of the card to collapse it.',
+  '主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。': 'Show pending actions, subagents, files changed in this conversation, and the latest checks on the right when the main chat or terminal chat is wide enough. Click the top of the card to collapse it.',
   '在对话的工具步骤下方显示 Agent 读取的图片和工具返回的截图。关闭后不再读取这些图片，Agent 生成的图片仍会显示。': 'Show images the agent reads and screenshots returned by tools below the tool steps. When off, they are not loaded. Images the agent generates still appear.',
   '在终端输入 /tasks 可查看输出或停止任务。': 'Type /tasks in the terminal to view output or stop tasks.',
   '{count} 项待处理': '{count} pending',

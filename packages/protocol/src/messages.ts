@@ -102,6 +102,8 @@ export type BackgroundTask = {
   itemId?: string
   runId?: string
   parentTaskId?: string
+  /** 目标机首次收到这项任务的时间，旧版 Server 没有此字段。 */
+  startedAt?: number
   progress?: { summary?: string; lastTool?: string; toolCalls?: number; tokens?: number; durationMs?: number }
 }
 

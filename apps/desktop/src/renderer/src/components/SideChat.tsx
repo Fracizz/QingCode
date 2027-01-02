@@ -32,7 +32,7 @@ import { useTargets } from '../store/targets'
 import { useThreadPrefs } from '../store/threadPrefs'
 import { useUi } from '../store/ui'
 import { AgentPicker } from './AgentPicker'
-import { useBackgroundTasks } from './BackgroundTasksPanel'
+import { BackgroundTaskList, useBackgroundTasks } from './BackgroundTaskList'
 import { ChatCommandDialogs, ChatContextUsage, useChatCommands } from './ChatCommands'
 import { ChatApprovals, ChatTranscript } from './ChatTranscript'
 import { ChatTargetNote } from './ChatTargetNote'
@@ -372,7 +372,6 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
           offline={offline} untrusted={untrusted} onClose={() => setGoalOpen(false)} />
       )}
       <ChatReadingArea history={history} contentWidthClassName={contentWidthClassName}
-        floatingTasks={backgroundTasks}
         layoutKey={JSON.stringify([ownerKey, sideThreadId, width, contentWidthClassName])} onAdd={(quote, comment) => {
           addSideAnnotation(quote, comment)
           composerInput.current?.focus()
@@ -395,6 +394,7 @@ export function SideChat({ visible = true, onConnect }: { visible?: boolean; onC
                 ? mode => void useCodex.getState().retryQuietTurn(chat, activeTurn.id, mode, ownerKey) : undefined}
               subagentLabel={running ? undefined : subagentLabel} waitDeadline={waitDeadline} stalled={stalled}
               command={showsRunningCommand(visibleFlow) ? undefined : command} since={turnStart} />}
+            {backgroundTasks && <BackgroundTaskList key={backgroundTasks.scope} state={backgroundTasks} visible={visible} />}
             {chat && chatKey && <MessageFileContext.Provider value={attachmentContext}><ChatApprovals chat={chat}
               chatKey={chatKey} approvals={approvals} view={view} submissions={approvalSubmissions}
               respondApproval={respondApproval} questionRecord={questions.request} /></MessageFileContext.Provider>}

@@ -85,6 +85,7 @@ describe('后台任务', () => {
 
   it('解析时丢弃缺少 ID 的条目', () => {
     expect(parseBackgroundTasks([task, { type: 'x' }, null])).toEqual([task])
+    expect(parseBackgroundTasks([{ ...task, startedAt: 1000 }, { ...task, startedAt: 'x' }])).toEqual([{ ...task, startedAt: 1000 }, task])
     expect(parseBackgroundTasks(undefined)).toEqual([])
     expect(backgroundTaskTypeLabel('local_bash')).toBe('命令')
     expect(backgroundTaskTypeLabel('other_kind')).toBe('other_kind')

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { agentRunUsage, contextBreakdown, updateBackgroundTasks } from './controls'
 
 describe('上下文占用分类', () => {
@@ -51,5 +51,19 @@ it('自动压缩阈值必须来自已启用的 SDK 配置且位于完整窗口�
     { autoCompactThreshold: 200_000 }, { autoCompactThreshold: 1.5 }, { autoCompactThreshold: undefined }]) {
     expect(contextBreakdown({ ...usage, ...values, categories: [{ kind: 'buffer', tokens: 100 }] }))
       .not.toHaveProperty('autoCompactThreshold')
+  }
+})
+
+it('后台任务快照沿用同一次运行的开始时间，新的运行重新计时', () => {
+  vi.useFakeTimers({ now: 1000 })
+  try {
+    const snapshot = (run_id: string) => ({ type: 'system', subtype: 'background_tasks_changed',
+      tasks: [{ task_id: 't', run_id, task_type: 'local_bash', description: '' }] })
+    const first = updateBackgroundTasks(snapshot('a'), [])!
+    vi.setSystemTime(5000)
+    expect(updateBackgroundTasks(snapshot('a'), first)![0]!.startedAt).toBe(1000)
+    expect(updateBackgroundTasks(snapshot('b'), first)![0]!.startedAt).toBe(5000)
+  } finally {
+    vi.useRealTimers()
   }
 })

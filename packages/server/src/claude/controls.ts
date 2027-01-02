@@ -50,9 +50,10 @@ export function updateBackgroundTasks(message: Json, current: readonly Backgroun
       if (!id || task?.ambient === true) return []
       const runId = scalarText(task?.run_id) || undefined
       const parentTaskId = scalarText(task?.parent_task_id)
-      const old = previous.get(id)
-      const progress = old?.runId === runId ? old?.progress : undefined
-      return [{ id, type: scalarText(task?.task_type), description: scalarText(task?.description),
+      const last = previous.get(id)
+      const old = last?.runId === runId ? last : undefined
+      const progress = old?.progress
+      return [{ id, type: scalarText(task?.task_type), description: scalarText(task?.description), startedAt: old?.startedAt ?? Date.now(),
         ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}), ...(progress ? { progress } : {}) }]
     })
   }

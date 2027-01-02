@@ -93,8 +93,11 @@ export class CodexBackgroundTerminals {
   private refresh(threadId: string, session: TerminalSession): Promise<BackgroundTask[]> {
     if (session.listing) return session.listing
     clearTimeout(session.timer)
-    session.listing = this.read(threadId).then((tasks) => {
+    session.listing = this.read(threadId).then((found) => {
       if (this.sessions.get(threadId) !== session) return []
+      // 官方列表不含开始时间，记录首次看到的时刻。
+      const tasks = found.map((task) => ({ ...task, startedAt: session.tasks.find(({ id, itemId }) =>
+        id === task.id && itemId === task.itemId)?.startedAt ?? Date.now() }))
       this.setTasks(threadId, session, tasks)
       return tasks
     }).catch((error: unknown) => {

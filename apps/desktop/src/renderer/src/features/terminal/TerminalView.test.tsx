@@ -2358,6 +2358,7 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
   const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const cardButton = (label: string) => [...card()!.querySelectorAll('button')].find((button) => button.textContent?.includes(label))!
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
+  const taskButton = (label: string) => [...tasks()[0]!.querySelectorAll('button')].find((button) => button.textContent === label)
   const onShowTerminal = vi.fn()
   const pane = (compact: boolean) => act(() => root.render(<TooltipProvider>
     <TerminalChatPane agent="claude" targetId="host" info={info} sessionId="delivery" projectCwd={info.cwd} compact={compact}
@@ -2371,26 +2372,21 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
     expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
     expect(card()?.querySelector('button[aria-label="子代理"]')).toBeTruthy()
     expect(tasks()).toHaveLength(1)
-    expect(card()?.contains(tasks()[0]!)).toBe(true)
+    expect(card()?.contains(tasks()[0]!)).toBe(false)
     expect(tasks()[0]?.textContent).toContain('启动开发服务')
     expect(tasks()[0]?.textContent).not.toContain('上个进程的任务')
-    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
+    await act(() => tasks()[0]!.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
     const detail = document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')!
-    expect([...detail.querySelectorAll('button')].some((button) => button.textContent === '停止任务')).toBe(false)
+    expect(taskButton('停止')).toBeUndefined()
     await act(() => [...detail.querySelectorAll('button')].find((button) => button.textContent === '前往终端')!.click())
     expect(onShowTerminal).toHaveBeenCalledOnce()
     // CLI 空闲且目标支持时可以直接停止，须先确认。
     await act(() => publish({ ...state, canStopTask: true }))
-    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 启动开发服务"]')!.click())
-    const detailButton = (label: string) => [...document.body.querySelectorAll('[role="dialog"][aria-label="后台任务详情"] button')]
-      .find((button) => button.textContent === label) as HTMLButtonElement | undefined
-    expect(detailButton('前往终端')).toBeUndefined()
-    await act(() => detailButton('停止任务')!.click())
+    await act(() => taskButton('停止')!.click())
     expect(stopTask).not.toHaveBeenCalled()
-    await act(() => detailButton('确认停止')!.click())
+    await act(() => taskButton('确认停止')!.click())
     expect(stopTask).toHaveBeenCalledExactlyOnceWith('dev')
     await act(() => publish(state))
-    await act(() => document.body.querySelector<HTMLButtonElement>('[role="dialog"][aria-label="后台任务详情"] [aria-label="关闭"]')!.click())
     // 详情浮层关闭后异步归还焦点，等它完成再点下一项，避免抢走待处理卡片的焦点。
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
     await act(() => cardButton('确认范围').click())
@@ -2398,7 +2394,6 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
 
     const toggle = () => card()!.querySelector<HTMLButtonElement>('button[aria-expanded]')!
     await act(() => toggle().click())
-    expect(card()?.querySelector('[aria-label="后台任务（1）"]')).toBeTruthy()
     expect(toggle().textContent).toContain('1 个文件改动')
     expect(toggle().textContent).toContain('1 项待处理1 项失败')
     expect(JSON.parse(localStorage.getItem('qn-layout')!).turnDeliveryCollapsed).toBe(true)
@@ -2408,8 +2403,6 @@ it('终端聊天足够宽时显示对话概览，可收起、定位提问，变�
     await act(() => { width = 1191; observers.get(area)?.() })
     expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
-    expect(tasks()[0]?.parentElement).toBe(area)
-    await act(() => tasks()[0]!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
     expect(tasks()[0]?.textContent).toContain('启动开发服务')
     expect(host.querySelectorAll('button[aria-label="子代理"]')).toHaveLength(1)
     // 打开源代码管理后留白略窄，卡片收窄后仍放得下。

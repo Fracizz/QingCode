@@ -20,6 +20,7 @@ import { createPortal } from 'react-dom'
 import { AgentPicker } from '../../components/AgentPicker'
 import { DraftQuotes } from '../../components/DraftQuotes'
 import { useReply } from '../../components/ReplyDraft'
+import { BackgroundTaskList } from '../../components/BackgroundTaskList'
 import { ChatHistoryWindow, ChatReadingArea } from '../../components/ChatReadingArea'
 import { CHAT_SURFACE_CLASS, CHAT_TITLE_CLASS, ChatHeaderTools, ChatInputArea, ChatMainHeaderFrame } from '../../components/ChatLayout'
 import { ContextCompactAction, ContextUsagePopover } from '../../components/ContextUsageDetails'
@@ -775,7 +776,7 @@ export function TerminalChatPane({
   const showDeliveryCard = deliveryFits && !!delivery && !!state && !showWelcome
   const backgroundTasks = useTerminalBackgroundTasks({
     tasks: state?.backgroundTasks, items: state?.items, sessionId,
-    processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, onTerminal: onShowTerminal,
+    processStartedAt: state?.processStartedAt ?? info.startedAt, connected: ready, turnRunning: !!state?.working, onTerminal: onShowTerminal,
     onStop: visible && ptyWritable && state?.canStopTask ? async (id) => await controller.current?.stopTask?.(id) ?? false : undefined,
   })
   const subagentLauncher = !!subagents.length && <MessageFileContext.Provider value={context}><SubagentLauncher key={`subagents-${sessionId}`} entries={subagents} rpc={null}
@@ -822,8 +823,7 @@ export function TerminalChatPane({
       else if (decision) reading.jumpToAttention(key)
       else handleHere()
     }}
-    partial={state.hasEarlier} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined}
-    backgroundTasks={backgroundTasks} />
+    partial={state.hasEarlier} onQuestion={reading.jumpToEntry} subagents={subagentLauncher || undefined} />
   const conversationHeader = header && (
     <ChatMainHeaderFrame terminal project={header.project}>
       {header.onLocate ? <button type="button" onClick={header.onLocate}
@@ -853,7 +853,7 @@ export function TerminalChatPane({
       <ChatFind searchKey={searchAddress(null, targetId, agent, sessionId)} chatKey={sessionId} visible={visible} items={items} entries={timeline} scrollRef={scroll}
         header={conversationHeader || sideHeaderTools} tools={!header && !toolsHost && visible && <>{tools}{sessionMenu}</>}
         cursor={state?.historyBefore} loadEarlier={async () => { await controller.current?.earlier() }} onJump={reading.jumpToEntry}>
-        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard} floatingTasks={showDeliveryCard ? null : backgroundTasks}
+        <ChatReadingArea history={reading} areaRef={messageArea} overlay={deliveryCard}
           turns={compact ? undefined : timeline} queued={!!state?.queued?.length} contentWidthClassName={width}
           label={t('聊天记录')} layoutKey={visible ? width : undefined} pending={pendingCard}
           onSide={canSide && ready ? (quote, itemId) => void useTerminalSideChats.getState().open(sideOwner,
@@ -868,6 +868,7 @@ export function TerminalChatPane({
               {visible && ready && !launch?.newChat && (!state || state.loading) && !items.length && <TerminalHistoryLoading />}
               {submittingId && !state?.working && !state?.blocked && <TurnProgress />}
               {pendingCard ? <div data-chat-attention={pendingCard.key} tabIndex={-1}>{live}</div> : live}
+              {backgroundTasks && <BackgroundTaskList key={sessionId} state={backgroundTasks} visible={visible} />}
             </>}>
               <MessageFileContext.Provider value={context}>
                 {state && <SubagentAvatarsProvider entries={subagents}>

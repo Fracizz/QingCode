@@ -475,7 +475,7 @@ it('主聊宽屏卡片打开本轮证据和待处理项，窄屏或关闭时子�
   }
 })
 
-it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，确认后才停止，结束后保留结果', async (agent) => {
+it.each(['claude', 'codex'] as const)('%s 后台任务在消息末尾逐项显示用时，确认后才停止，详情在结束后保留结果', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const observers = new Map<Element, () => void>()
   vi.stubGlobal('ResizeObserver', class {
@@ -504,14 +504,14 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     id: threadId, status: 'idle', activeTurnId: null, pendingApprovals: [],
     items: [{ kind: 'command', id: 'command', command: '运行验证', output: '进程原始输出', status: 'inProgress' }],
     backgroundTasks: [{ id: 'task', ...(agent === 'codex' ? { itemId: 'command' } : { runId: 'run' }),
-      type: 'local_bash', description: '运行验证', progress: { summary: '正在检查' } }],
+      type: 'local_bash', description: '运行验证', startedAt: Date.now() - 722_000, progress: { summary: '正在检查' } }],
   }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const card = () => host.querySelector('aside[aria-label="对话概览"]')
   const tasks = () => host.querySelectorAll('section[aria-label="后台任务"]')
   const detail = () => document.body.querySelector('[role="dialog"][aria-label="后台任务详情"]')
-  const detailButton = (label: string) => [...detail()!.querySelectorAll('button')].find((button) => button.textContent === label)!
+  const rowButton = (label: string) => [...tasks()[0]!.querySelectorAll('button')].find((button) => button.textContent === label)
   const setEnabled = (value: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showTurnDelivery: value } } })
   try {
     await act(() => {
@@ -529,48 +529,29 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
       root.render(<TooltipProvider><ChatPanel onConnect={() => {}} onAddTarget={() => {}} /></TooltipProvider>)
     })
     expect(tasks()).toHaveLength(1)
-    expect(card()?.contains(tasks()[0]!)).toBe(true)
-    expect(tasks()[0]?.textContent?.includes('停止当前轮次不会结束后台任务。')).toBe(agent === 'claude')
-    expect(tasks()[0]?.querySelector('[data-qn-tip="运行验证"]')).toBeTruthy()
-    const area = card()!.parentElement!
-    const resize = (next: number) => act(() => {
-      width = next
-      observers.get(area)?.()
-    })
+    expect(host.querySelector('.qn-chat-area .qn-scroll')?.contains(tasks()[0]!)).toBe(true)
+    expect(tasks()[0]?.textContent).toMatch(/^等待中 · 运行验证12m \d+s详情停止$/)
+    // 概览卡片不重复列出后台任务，没有其他内容时隐藏。
+    expect(card()).toBeNull()
 
-    expect(detail()).toBeNull()
-    expect(host.textContent).not.toContain('后台任务仍在运行')
-    expect(host.textContent).not.toContain('查看任务')
-    await act(() => useUi.setState({ turnDeliveryCollapsed: true }))
-    expect(card()?.querySelector('[aria-label="后台任务（1）"]')).toBeTruthy()
-    await act(() => card()!.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
-    await act(() => card()!.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
+    await act(() => rowButton('停止')!.click())
+    expect(stopBackgroundTask).not.toHaveBeenCalled()
+    await act(() => rowButton('取消')!.click())
+    await act(() => rowButton('停止')!.click())
+    await act(() => rowButton('确认停止')!.click())
+    expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
+    expect(tasks()[0]?.textContent).toContain('正在停止…')
+    expect(rowButton('停止')).toBeUndefined()
+    await act(() => finishStop(true))
+    expect(rowButton('停止')!.disabled).toBe(false)
+
+    await act(() => tasks()[0]!.querySelector<HTMLButtonElement>('[aria-label="查看任务 运行验证"]')!.click())
     expect(detail()?.textContent).toContain('正在检查')
     expect(detail()?.textContent?.includes('进程原始输出')).toBe(agent === 'codex')
-    await act(() => detailButton('停止任务').click())
-    expect(stopBackgroundTask).not.toHaveBeenCalled()
-    await act(() => detailButton('取消').click())
-    await act(() => detailButton('停止任务').click())
-    await act(() => detailButton('确认停止').click())
-    expect(stopBackgroundTask).toHaveBeenCalledExactlyOnceWith(chat, 'task')
-    expect(detailButton('正在停止…').disabled).toBe(true)
-    await resize(1191)
-    expect(card()).toBeNull()
-    expect(tasks()).toHaveLength(1)
-    expect(tasks()[0]?.parentElement).toBe(area)
-    expect(detailButton('正在停止…').disabled).toBe(true)
-    await resize(1600)
-    expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => setEnabled(false))
-    expect(card()).toBeNull()
     expect(tasks()).toHaveLength(1)
-    expect(tasks()[0]?.parentElement).toBe(area)
-    await act(() => finishStop(true))
-    expect(detailButton('停止任务').disabled).toBe(false)
+    expect(detail()).toBeTruthy()
     expect(refreshBackgroundTasks).toHaveBeenCalledExactlyOnceWith(chat)
-
-    await act(() => setEnabled(true))
-    expect(card()?.contains(tasks()[0]!)).toBe(true)
     await act(() => {
       const session = useCodex.getState().sessions[key]!
       const state = applyBackgroundTaskList(session.state, threadId, [], view.backgroundTasks)
@@ -578,7 +559,7 @@ it.each(['claude', 'codex'] as const)('%s 后台任务详情跨布局保留，�
     })
     expect(detail()?.textContent).toContain('已结束')
     expect(detail()?.textContent).toContain('正在检查')
-    expect(detailButton('停止任务')).toBeUndefined()
+    expect(rowButton('停止')).toBeUndefined()
     await act(() => detail()?.querySelector<HTMLButtonElement>('[aria-label="关闭"]')?.click())
     expect(tasks()).toHaveLength(0)
     expect(card()).toBeNull()
@@ -2089,8 +2070,6 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     for (const [selector, id] of [['main', 'front'], ['aside[aria-label="侧边对话"]', 'side']] as const) {
       const panel = host.querySelector(selector)!
       const tasks = panel.querySelector('section[aria-label="后台任务"]')!
-      expect(tasks.textContent).toBe('后台任务（2）')
-      await act(() => tasks.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click())
       expect(tasks.querySelectorAll('li')).toHaveLength(2)
       expect(tasks.textContent).toContain(id + '-build')
       expect(tasks.textContent).toContain(id + '-check')

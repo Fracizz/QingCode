@@ -158,8 +158,10 @@ export function parseBackgroundTasks(value: unknown, wakeup?: unknown): Backgrou
     const toolCalls = reported(raw?.toolCalls)
     const tokens = reported(raw?.tokens)
     const durationMs = reported(raw?.durationMs)
+    const startedAt = reported(entry.startedAt)
     return [{ id: text(entry.id), type: text(entry.type), description: text(entry.description),
       ...(itemId ? { itemId } : {}), ...(runId ? { runId } : {}), ...(parentTaskId ? { parentTaskId } : {}),
+      ...(startedAt ? { startedAt } : {}),
       ...(summary || lastTool || toolCalls !== undefined ? { progress: { summary, lastTool, toolCalls,
         ...(tokens !== undefined ? { tokens } : {}), ...(durationMs !== undefined ? { durationMs } : {}) } } : {}) }]
   })
@@ -206,12 +208,13 @@ export function backgroundTaskProgressLabel({ progress }: BackgroundTaskView): s
 
 export const backgroundTaskKey = (task: BackgroundTaskView): string => JSON.stringify([task.id, task.runId ?? task.itemId])
 
-type BackgroundTaskActivity = { active: boolean; connected: boolean; stopping: boolean }
+/** waiting 表示本轮已结束、任务仍在运行，后台命令也算。侧栏的「等待中」另按 isBackgroundCommand 排除命令。 */
+type BackgroundTaskActivity = { active: boolean; connected: boolean; stopping: boolean; waiting?: boolean }
 
-export function backgroundTaskStatus({ active, connected, stopping }: BackgroundTaskActivity): string {
+export function backgroundTaskStatus({ active, connected, stopping, waiting }: BackgroundTaskActivity): string {
   if (!connected) return t('连接已断开')
   if (!active) return t('已结束')
-  return stopping ? t('正在停止…') : t('运行中')
+  return stopping ? t('正在停止…') : waiting ? t('等待中') : t('运行中')
 }
 
 export function backgroundTaskDetails(task: BackgroundTaskView, items: readonly ItemView[] | undefined, agent: AgentKind, activity: BackgroundTaskActivity) {

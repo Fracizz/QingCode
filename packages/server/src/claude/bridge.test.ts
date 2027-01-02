@@ -2868,8 +2868,8 @@ describe('Claude 的 qingcode 方法', () => {
       progress('run-1', '旧结果')
       await until(() => updates().length === 4)
       expect((await call(h, 'list', 'qingcode/backgroundTasks/list', { threadId })).result).toEqual({ tasks: [
-        { id: 'parent', type: 'local_agent', description: '实施' },
-        { id: 'child', parentTaskId: 'parent', runId: 'run-2', type: 'local_bash', description: '验收' },
+        { id: 'parent', type: 'local_agent', description: '实施', startedAt: expect.any(Number) },
+        { id: 'child', parentTaskId: 'parent', runId: 'run-2', type: 'local_bash', description: '验收', startedAt: expect.any(Number) },
       ] })
     } finally {
       h.bridge.shutdown()
@@ -2887,7 +2887,7 @@ describe('Claude 的 qingcode 方法', () => {
       Object.assign(query, { stopTask: async (id: string) => { stopped.push(id) } })
       query.emit(taskLevel({ task_id: 'build', task_type: 'local_bash', description: '构建' }, { task_id: 'watch', ambient: true }))
       await until(() => notes('qingcode/backgroundTasks/updated').length === 1)
-      const tasks = [{ id: 'build', type: 'local_bash', description: '构建' }]
+      const tasks = [{ id: 'build', type: 'local_bash', description: '构建', startedAt: expect.any(Number) }]
       expect(notes('qingcode/backgroundTasks/updated')[0]).toEqual({ threadId, tasks })
       expect((await call(h, 'list', 'qingcode/backgroundTasks/list', { threadId })).result).toEqual({ tasks })
       expect((await call(h, 'stop', 'qingcode/backgroundTasks/stop', { threadId, taskId: 'build' })).result).toEqual({})

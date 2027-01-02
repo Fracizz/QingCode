@@ -6,12 +6,13 @@ import type { BackgroundTasksState } from '../../components/backgroundTasksState
  * 终端聊天的后台任务。任务由 CLI 管理：空闲时可在这里停止，运行中、终端留有输入或目标版本较旧时需到终端操作。
  * onStop 由控制器经 CLI 的 /tasks 面板停止一项，收到结束通知才返回 true。
  */
-export function useTerminalBackgroundTasks({ tasks, items, sessionId, processStartedAt, connected, onTerminal, onStop }: {
+export function useTerminalBackgroundTasks({ tasks, items, sessionId, processStartedAt, connected, turnRunning, onTerminal, onStop }: {
   tasks: readonly TerminalBackgroundTask[] | undefined
   items: ItemView[] | undefined
   sessionId: string
   processStartedAt: number
   connected: boolean
+  turnRunning: boolean
   onTerminal: () => void
   onStop?: (id: string) => Promise<boolean>
 }): BackgroundTasksState | null {
@@ -37,7 +38,7 @@ export function useTerminalBackgroundTasks({ tasks, items, sessionId, processSta
     }
   }
   return {
-    tasks: running, items, scope: sessionId, agent: 'claude', connected, selectedKey,
+    tasks: running, items, scope: sessionId, agent: 'claude', connected, turnRunning, selectedKey,
     // 详情打开时任务结束，仍保留最后一次内容。
     selectedTask: running.find((task) => backgroundTaskKey(task) === selectedKey) ?? selected ?? undefined,
     choose: setSelected, stopping: ({ id }) => id === stoppingId, busy: stoppingId !== null, onTerminal,
