@@ -1046,7 +1046,7 @@ it('shows a context compaction with its token counts and distinguishes progress 
   const row = async (summary: string, status: string) => {
     await act(() => root.render(<MessageItem item={{ ...base, summary, status }} active />))
     const element = host.querySelector('[role="status"]')
-    return [element?.textContent, !!element?.querySelector('.lucide-minimize-2')]
+    return [element?.textContent, !!element?.querySelector('.lucide-chevrons-down-up')]
   }
   try {
     expect(await row('上下文已压缩', 'completed')).toEqual(['上下文已压缩(382K → 33.7K token)', true])

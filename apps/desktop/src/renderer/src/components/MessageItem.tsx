@@ -1,5 +1,5 @@
 import { memo, useCallback, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { ChartNoAxesGantt, CircleX, FileText, Layers, Lightbulb, ListChecks, Minimize2, Workflow } from 'lucide-react'
+import { ChartNoAxesGantt, ChevronsDownUp, CircleX, FileText, Layers, Lightbulb, ListChecks, Workflow } from 'lucide-react'
 import { outputSpeedLabel, type TokenSpeed } from '@qn/codex-client'
 import { backgroundTaskLabel, compactionTokensLabel, formatReplyTime, isCompactionItem, localReplyDay, parseHookNotice, quietTurnLabel, subscribeToQuietTurn, subscribeToReplyDay, t, toolStepName, toolTargetLabel, translateMessage, workSummaryLabel, type ItemView, type MessageRevisionNote, type ThreadActivity, type WorkTime, type WorkTimeline } from '@qn/codex-client'
 import { cn } from '../lib/cn'
@@ -205,7 +205,7 @@ function MessageContent({ item, attachmentContext, availableSkills, onReply, onF
         renderItem={(child) => <MessageItem key={child.id} item={child} />} /></TurnStartContext.Provider>
     case 'other':
       if (isCompactionItem(item)) {
-        const Icon = item.status === 'failed' ? CircleX : Minimize2
+        const Icon = item.status === 'failed' ? CircleX : ChevronsDownUp
         const tokens = compactionTokensLabel(item)
         return (
           <div role="status" className="flex min-h-7 items-center gap-2 text-ui text-qn-muted">
