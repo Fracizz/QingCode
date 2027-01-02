@@ -44,17 +44,17 @@
 }
 
 .qn-archive-action {
-  background: var(--color-qn-archive);
+  background-color: var(--color-qn-archive);
   color: var(--color-qn-archive-text);
 }
 
 .qn-archive-action:enabled:active {
-  background: var(--color-qn-archive-active);
+  background-color: var(--color-qn-archive-active);
 }
 
 @media (hover: hover) {
   .qn-archive-action:enabled:hover {
-    background: var(--color-qn-archive-active);
+    background-color: var(--color-qn-archive-active);
   }
 }
 

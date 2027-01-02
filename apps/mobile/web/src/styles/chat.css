@@ -433,6 +433,7 @@
 .qn-turn-continue::before { position: absolute; inset: -6px 0; content: ''; }
 
 .qn-chat-surface .qn-body dialog .qn-button { font-size: 14px; }
+.qn-chat-surface .qn-body dialog .qn-compact-actions > .qn-button { font-size: var(--text-compact); }
 
 /*
  * 用户消息紧跟工作过程时合成一行：左边是工作过程，右边是复制和编辑，比分两行少占一行高度。

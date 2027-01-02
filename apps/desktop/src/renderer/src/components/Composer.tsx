@@ -533,7 +533,7 @@ export function Composer({
             </div>
           ) : <div className="flex flex-wrap items-center gap-1.5 pb-2 pl-(--qn-composer-padding-inline) pr-2 pt-1 whitespace-nowrap">
             {/* 按控件实际宽度决定发送按钮是否换行，避免模型选择器被挤到只剩几个字。 */}
-            <div className="qn-composer-tools flex min-w-0 grow items-center gap-1.5 empty:hidden">
+            <div className="flex min-w-0 grow items-center gap-1.5 empty:hidden">
               {leading}
               {!terminalScope && targetId && translationSupported && <TranslationButton key={JSON.stringify([targetId, agent, threadId])}
                 onConfigure={isWebWorkbench() ? undefined : () => openSettings('translation', targetId)}

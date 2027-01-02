@@ -699,7 +699,7 @@ function LinkJournal({ onClose }: { onClose: () => void }) {
   const routeName = { lan: t('局域网'), hub: 'Hub' }
   return (
     <Dialog title={t('连接日志')} placement="full" onClose={onClose}>
-      <div className="flex gap-2 pb-3">
+      <div className="qn-compact-actions justify-start pb-3">
         <Button disabled={!entries.length} onClick={(event) => void copyWithFeedback(entries.map((entry) =>
           `${new Date(entry.at).toISOString()} ${entry.route} ${entry.phase} ${entry.elapsedMs}ms ${entry.reason ?? ''}`.trimEnd()
         ).join('\n'), { from: event.currentTarget })}>{t('复制')}</Button>

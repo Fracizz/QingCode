@@ -147,7 +147,7 @@ export function AccessModePicker(props: AccessPickerProps) {
               {props.terminal && <p className="mb-4 text-sm text-qn-muted">{props.fullAccessRestart
                 ? t('启用会重启当前对话：Claude 将退出并在原终端续接，历史保留，正在后台运行的任务会结束。')
                 : t('此模式需要在 Claude CLI 启动时已开放。')}</p>}
-              <div className="flex justify-end gap-2">
+              <div className="qn-compact-actions">
                 <Button onClick={() => setConfirm(null)}>{t('取消')}</Button>
                 <Button
                   variant="danger"

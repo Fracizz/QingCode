@@ -630,6 +630,25 @@ html[data-qn-browser] :is(.qn-input, .qn-textarea) {
   cursor: not-allowed;
 }
 
+/* 弹层和编辑区并排的短操作。上下各留 6px 透明边，单行底色高 32px，整块 44px 都能点。 */
+.qn-compact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0 6px;
+}
+
+.qn-compact-actions > .qn-button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 10px;
+  border-block: 6px solid transparent;
+  border-radius: var(--qn-radius) / calc(var(--qn-radius) + 6px);
+  background-clip: padding-box;
+  font-size: var(--text-compact);
+}
+
 .qn-badge {
   display: inline-flex;
   align-items: center;

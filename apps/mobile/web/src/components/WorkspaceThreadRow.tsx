@@ -352,7 +352,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       {confirmDesktop && confirmDesktop === desktopId && (
         <Dialog title={t('归档对话')} onClose={() => setConfirmDesktop(null)}>
           <p className="mb-3 text-sm text-qn-muted">{t('归档会关闭终端并中断当前任务。已发送过消息的对话仍会在历史同步后显示。')}</p>
-          <div className="flex justify-end gap-2">
+          <div className="qn-compact-actions">
             <Button onClick={() => setConfirmDesktop(null)}>{t('取消')}</Button>
             <Button variant="danger" onClick={() => { setConfirmDesktop(null); void archive(true) }}>{t('归档')}</Button>
           </div>
@@ -361,7 +361,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
       {confirmClose && confirmClose.desktopId === desktopId && (
         <Dialog title={t('关闭终端？')} onClose={() => setConfirmClose(null)}>
           <p className="mb-3 text-sm text-qn-muted">{t('关闭终端会中断当前任务。对话记录会保留，之后可以查看或续接。')}</p>
-          <div className="flex justify-end gap-2">
+          <div className="qn-compact-actions">
             <Button onClick={() => setConfirmClose(null)}>{t('取消')}</Button>
             <Button variant="danger" onClick={() => { setConfirmClose(null); void closeTerminal(confirmClose.termId, true) }}>{t('关闭')}</Button>
           </div>
