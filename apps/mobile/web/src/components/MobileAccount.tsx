@@ -43,7 +43,8 @@ export function MobileAccount({ targetId, agent, ready, revision }: {
       close: () => getGateway().rpc(connection, 'mobile.term.close', { targetId, projectId: project.id, termId }),
     }
   }, [desktopId, targetId, agent])
-  return <AccountCard key={JSON.stringify([desktopId, targetId, agent, provider, runtimeId])}
+  const cacheKey = JSON.stringify([desktopId, conn?.fp, targetId, agent, runtimeId])
+  return <AccountCard key={JSON.stringify([cacheKey, provider])} cacheKey={cacheKey}
     title={(target?.name ?? targetId) + ' · ' + agentLabel(agent)} agent={agent} ready={ready && !!conn}
     provider={provider} account={account} codexRpc={codexRpc} revision={revision} open={open}
     query={async (force, provider) => conn && serverRpc(conn, { targetId, method: 'agent.authStatus',

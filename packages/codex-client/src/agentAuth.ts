@@ -114,3 +114,46 @@ export async function readAccountDetails(request: () => Promise<unknown>): Promi
   }
   return result
 }
+
+/** 账户信息在这段时间内直接复用，超过后先显示旧内容再静默核对。 */
+export const ACCOUNT_DETAILS_FRESH_MS = 5 * 60_000
+const MAX_ACCOUNT_DETAILS = 64
+type AccountDetailsRequest = { order: number; at: number }
+type AccountDetailsEntry = AccountDetailsRequest & { details?: AgentAccountDetails; rpc?: object }
+let accountDetailsOrder = 0
+// 含邮箱，只放在内存里，不写入本地存储。
+const accountDetails = new Map<string, AccountDetailsEntry>()
+
+const accountDetailsKey = (account: string, provider?: string) => JSON.stringify([account, provider ?? null])
+
+/** 发出查询前调用，保存结果时交回，用来判断先后。 */
+export function startAccountDetails(): AccountDetailsRequest {
+  return { order: ++accountDetailsOrder, at: Date.now() }
+}
+
+/** fresh 为 false 时仍可先显示，但需要重新核对。未登录和账户不一致随时可能在别处解决，不算新鲜。 */
+export function cachedAccountDetails(account: string, provider?: string, rpc?: object): { details: AgentAccountDetails; fresh: boolean } | undefined {
+  const entry = accountDetails.get(accountDetailsKey(account, provider))
+  if (!entry?.details) return
+  const { details } = entry
+  return { details, fresh: details.status !== 'required' && !details.outOfSync && entry.rpc === rpc &&
+    Date.now() - entry.at < ACCOUNT_DETAILS_FRESH_MS }
+}
+
+/** 界面关闭后才返回的结果也会保存。较早发出的请求不能覆盖较新的结果。 */
+export function saveAccountDetails(account: string, provider: string | undefined, rpc: object | undefined, request: AccountDetailsRequest, details: AgentAccountDetails): void {
+  if (details.status === 'unknown') return
+  const key = accountDetailsKey(account, provider)
+  const previous = accountDetails.get(key)
+  if (previous && previous.order > request.order) return
+  accountDetails.delete(key)
+  if (accountDetails.size >= MAX_ACCOUNT_DETAILS) accountDetails.delete(accountDetails.keys().next().value!)
+  accountDetails.set(key, { ...request, details, rpc })
+}
+
+/** 登录、登出或重启 Agent 前后调用。留下标记，挡住此前发出、尚未返回的查询。 */
+export function forgetAccountDetails(account: string): void {
+  for (const key of accountDetails.keys()) {
+    if ((JSON.parse(key) as [string])[0] === account) accountDetails.set(key, startAccountDetails())
+  }
+}

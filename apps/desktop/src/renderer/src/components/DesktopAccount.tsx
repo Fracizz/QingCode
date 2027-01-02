@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { AGENT_CAPABILITIES, piModelProvider, recheckProviderQuota, type AgentKind } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, forgetAccountDetails, piModelProvider, recheckProviderQuota, type AgentKind } from '@qn/codex-client'
 import { configuredAgentRuntime } from '../../../shared/agentOpenConfig'
 import { agentPrefs } from '../features/settings/settingsModel'
 import { useSettings } from '../features/settings/settingsStore'
@@ -48,8 +48,9 @@ export function DesktopAccount({ targetId, agent, threadId, revision = 0 }: {
     }
   }, [agent, targetId, runtime])
   if (!target) return null
+  const cacheKey = JSON.stringify([targetId, agent, runtime])
   return <>
-    <AccountCard key={JSON.stringify([targetId, agent, runtime, provider, restarted])} title={targetDisplayName(target) + ' · ' + agentLabel(agent)}
+    <AccountCard key={JSON.stringify([cacheKey, provider, restarted])} cacheKey={cacheKey} title={targetDisplayName(target) + ' · ' + agentLabel(agent)}
       agent={agent} ready={ready} provider={provider} revision={revision} account={account} codexRpc={codexRpc} open={open}
       query={(force, provider) => {
         if (force && AGENT_CAPABILITIES[agent].accountSync) setSync((n) => n + 1)
@@ -64,6 +65,9 @@ export function DesktopAccount({ targetId, agent, threadId, revision = 0 }: {
           if (session?.opened) void recheckProviderQuota(session.rpc, provider)
         } else void useRateLimits.getState().refresh(targetId, agent, 'revalidate')
       }} />
-    {AGENT_CAPABILITIES[agent].accountSync && <CodexAccountChange key={targetId} targetId={targetId} revision={sync} onRestart={() => setRestarted((n) => n + 1)} />}
+    {AGENT_CAPABILITIES[agent].accountSync && <CodexAccountChange key={targetId} targetId={targetId} revision={sync} onRestart={() => {
+      forgetAccountDetails(cacheKey)
+      setRestarted((n) => n + 1)
+    }} />}
   </>
 }

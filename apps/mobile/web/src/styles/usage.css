@@ -24,7 +24,9 @@
 }
 
 .qn-account-card .qn-button-quiet:not(:active) { background: transparent; }
-.qn-account-actions > button { flex: 1; }
+/* 触控高度不变，用负外边距收回多出的行距，图标与卡片内容右缘对齐。 */
+.qn-account-card .qn-account-refresh { margin: -10px -14px -10px auto; }
+.qn-account-card .qn-account-email { margin: -9px -14px -9px 0; }
 
 .qn-account-terminal {
   padding: 16px;
