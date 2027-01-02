@@ -754,6 +754,7 @@ export default {
   '一条消息最多 {max} 张图片': 'Up to {max} images per message',
   '有 {count} 张 HEIF 照片无法添加：需要 Android 9 及以上系统': '{count} HEIF photos couldn’t be added. Android 9 or later is required',
   '图片压缩': 'Image compression',
+  '包括工具返回的截图。关闭后不再读取这些图片，可节省流量。Agent 生成的图片仍会显示。': 'Includes screenshots returned by tools. When off, these images are not loaded, which saves data. Images the agent generates still appear.',
   '高（体积最小）': 'High (smallest)',
   '中（默认）': 'Medium (default)',
   '低（画质最好）': 'Low (best quality)',

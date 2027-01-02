@@ -54,6 +54,7 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
@@ -139,6 +140,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      showViewedImages: general.showViewedImages !== false,
       showResourceMetrics: general.showResourceMetrics !== false,
       resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
@@ -197,6 +199,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.showViewedImages === 'boolean') nextGeneral.showViewedImages = general.showViewedImages
   if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
   if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
@@ -548,6 +551,13 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     title: t('对话概览卡片'),
     description: t('主对话或终端聊天足够宽时，在右侧显示待处理事项、子代理、后台任务、本次对话的文件改动和最近的验证结果。点卡片顶部可收起。'),
     keywords: ['对话', '概览', '本轮', '交付', '待处理', '后台任务', '文件改动', '验证', '布局', 'conversation overview', 'turn', 'delivery', 'background tasks', 'summary', 'verification', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'showViewedImages',
+    section: 'appearance',
+    title: t('显示 Agent 查看的图片'),
+    description: t('在对话的工具步骤下方显示 Agent 读取的图片和工具返回的截图。关闭后不再读取这些图片，Agent 生成的图片仍会显示。'),
+    keywords: ['图片', '截图', '缩略图', '预览', '对话', '布局', 'viewed images', 'screenshot', 'thumbnail', 'preview', 'layout'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'sessionPreviewCount',

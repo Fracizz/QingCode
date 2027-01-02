@@ -1117,4 +1117,5 @@ export default {
   '搜索网页': 'Web search',
   '另有 1 张图片': '1 more image',
   '另有 {count} 张图片': '{count} more images',
+  '显示 Agent 查看的图片': 'Show images the agent views',
 } satisfies Record<string, string>

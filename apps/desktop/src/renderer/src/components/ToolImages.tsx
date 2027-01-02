@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ImageOff } from 'lucide-react'
 import { imageDataUrl, sandboxRelativePath, SANDBOX_IMAGE_ROOT, t, toolImages, type ItemView } from '@qn/codex-client'
+import { useSetting } from '../features/settings/settingsStore'
 import { serverCall } from '../features/workspace/serverCall'
 import { ImagePreviewGroup } from './ImagePreview'
 import { MessageImage } from './MessageImage'
@@ -51,20 +52,26 @@ function TargetImage({ targetId, path, name }: { targetId: string; path: string;
   )
 }
 
-/** Agent 查看过的图片和工具返回的图片，排在步骤下方，点击可放大并依次翻看。 */
+/** Agent 查看过的图片和工具返回的图片，排在步骤下方，点击可放大并依次翻看。设置里关闭后只留生成的图片。 */
 export function ToolImages({ items }: { items: readonly ItemView[] }) {
   const context = useMessageFileContext()
-  const images = toolImages(items, context?.cwd).filter((image) => 'src' in image || context)
+  const showViewed = useSetting((settings) => settings.general.showViewedImages)
+  const [expanded, setExpanded] = useState(false)
+  const images = toolImages(items, context?.cwd, showViewed).filter((image) => 'src' in image || context)
   if (!images.length) return null
   const rest = images.length - MAX_SHOWN
   return (
     <div className="flex flex-wrap items-center gap-2 py-1 pl-6" data-tool-images>
       <ImagePreviewGroup>
-        {images.slice(0, MAX_SHOWN).map((image) => 'src' in image
+        {images.slice(0, expanded ? undefined : MAX_SHOWN).map((image) => 'src' in image
           ? <MessageImage key={image.key} src={image.src} label={image.name} />
           : <TargetImage key={`${context!.targetId}:${image.key}`} targetId={context!.targetId} path={image.path} name={image.name} />)}
       </ImagePreviewGroup>
-      {rest > 0 && <span className="text-ui-sm text-qn-muted">{rest === 1 ? t('另有 1 张图片') : t('另有 {count} 张图片', { count: rest })}</span>}
+      {rest > 0 && (
+        <button type="button" className="qn-button-subtle qn-button-quiet qn-button-sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? t('收起') : rest === 1 ? t('另有 1 张图片') : t('另有 {count} 张图片', { count: rest })}
+        </button>
+      )}
     </div>
   )
 }

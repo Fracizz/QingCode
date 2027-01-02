@@ -35,6 +35,8 @@ type MobilePreferences = {
   /** 会话运行中点发送键的默认处理。 */
   runningSend: RunningSendPreference
   imageCompression: ImageCompression
+  /** 对话中显示 Agent 查看的图片和工具返回的截图；关闭后不再读取。 */
+  showViewedImages: boolean
   /** 终端 WebGL 渲染；只影响本机绘制，不同步到电脑。 */
   terminalGpu: TerminalGpuAcceleration
   /** 终端草稿框的回车：默认换行（与旧版一致），选「发送」后回车直接发送，Shift+Enter 换行。 */
@@ -48,7 +50,7 @@ const defaults: MobilePreferences = {
   chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [],
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
-  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium',
+  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium', showViewedImages: true,
   terminalGpu: 'auto', terminalSendKey: 'newline',
 }
 
@@ -85,6 +87,7 @@ function readPreferences(): MobilePreferences {
       sendKey: value?.sendKey === 'send' ? 'send' : defaults.sendKey,
       runningSend: parseRunningSend(value?.runningSendMode),
       imageCompression: parseImageCompression(value?.imageCompression),
+      showViewedImages: value?.showViewedImages !== false,
       terminalGpu: parseTerminalGpu(value?.terminalGpu),
       terminalSendKey: value?.terminalSendKey === 'send' ? 'send' : defaults.terminalSendKey,
     }

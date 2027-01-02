@@ -3,7 +3,7 @@ import {
   MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, Image, ImageDown, Info, Languages, List, Minus, Moon, Palette, Plus, Sparkles,
   BellOff, BellRing, CircleAlert, CircleCheck, MessageCircleQuestion, Settings, ShieldCheck, SlidersHorizontal,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
@@ -331,6 +331,7 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const sendKey = useMobilePreferences((state) => state.sendKey)
   const runningSend = useMobilePreferences((state) => state.runningSend)
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
+  const showViewedImages = useMobilePreferences((state) => state.showViewedImages)
   const terminalGpu = useMobilePreferences((state) => state.terminalGpu)
   const terminalSendKey = useMobilePreferences((state) => state.terminalSendKey)
   const update = useMobilePreferences((state) => state.update)
@@ -531,6 +532,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           <ChoiceRow icon={CornerDownRight} title={t('运行中发送')} value={runningSend} options={runningSendOptions}
             onChange={(value) => reportLocalSave(update({ runningSend: value }))}
             hint={t('无法引导时直接发送或排队，不会打断当前一轮。长按发送键可临时选择其他方式。')} />
+          <SwitchRow icon={Image} title={t('显示 Agent 查看的图片')} checked={showViewedImages}
+            hint={t('包括工具返回的截图。关闭后不再读取这些图片，可节省流量。Agent 生成的图片仍会显示。')}
+            onChange={(value) => reportLocalSave(update({ showViewedImages: value }))} />
           <ChoiceRow icon={ImageDown} title={t('图片压缩')} value={imageCompression} options={imageCompressionOptions}
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
             hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')

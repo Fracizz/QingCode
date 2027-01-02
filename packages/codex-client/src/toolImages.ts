@@ -54,12 +54,15 @@ function viewedImagePath(item: Extract<ItemView, { kind: 'other' }>, cwd: string
   return isAbsolutePath(cwd) ? joinPath(cwd, target) : undefined
 }
 
-/** Images opened or returned by the given steps, in order. The same file read twice is listed once. */
-export function toolImages(items: readonly ItemView[], cwd = ''): ToolImage[] {
+/**
+ * Images opened or returned by the given steps, in order. The same file read twice is listed once.
+ * Without `showViewed` only the images an agent generated are left, since those are its output.
+ */
+export function toolImages(items: readonly ItemView[], cwd = '', showViewed = true): ToolImage[] {
   const images: ToolImage[] = []
   const seen = new Set<string>()
   for (const item of items) {
-    if (item.kind !== 'other' || !item.toolDetails) continue
+    if (item.kind !== 'other' || !item.toolDetails || (!showViewed && item.type !== 'imageGeneration')) continue
     const embedded = item.toolDetails.images ?? []
     embedded.forEach((src, index) => images.push({ key: `${item.id}:${index}`, name: toolImageName(item, index), src }))
     // Running and failed steps have not opened their file.

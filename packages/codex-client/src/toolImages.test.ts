@@ -49,6 +49,8 @@ it('Codex 内置的搜索、看图和生成图片显示名称与对象，不再�
     .toMatchObject({ toolDetails: { target: 'https://example.com', args: [['pattern', 'foo']] } })
   const generated = { type: 'imageGeneration', status: 'generating', revisedPrompt: '一只猫', failure: null, savedPath: '/home/u/.codex/cat.png', result: PNG }
   expect(toolImages([view(generated)])).toEqual([{ key: 'i:0', name: 'cat.png', src: `data:image/png;base64,${PNG}` }])
+  // 关闭「显示 Agent 查看的图片」后只留生成的图片，它们是 Agent 的产出。
+  expect(toolImages([view({ type: 'imageView', path: '/tmp/shot.png' }), view({ ...generated, id: 'g' })], '', false)).toMatchObject([{ name: 'cat.png' }])
   expect(paths([view({ ...generated, result: '' })])).toEqual(['/home/u/.codex/cat.png'])
   expect(view({ ...generated, failure: { message: '额度不足' } })).toMatchObject({ status: 'failed', toolDetails: { result: '额度不足' } })
   expect(view({ ...generated, result: '' }, true)).toMatchObject({ status: 'inProgress' })

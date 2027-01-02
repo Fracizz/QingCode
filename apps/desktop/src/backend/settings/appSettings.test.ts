@@ -94,6 +94,7 @@ describe('defaultAppSettings', () => {
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
+        showViewedImages: true,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,
@@ -160,6 +161,7 @@ describe('sanitizeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,
@@ -241,6 +243,13 @@ describe('mergeAppSettings', () => {
     expect(sanitizeAppSettings({}).general.showTurnDelivery).toBe(true)
   })
 
+  it('Agent 查看的图片默认显示，保存关闭后重新读取仍关闭', () => {
+    const saved = mergeAppSettings(defaultAppSettings(), { general: { showViewedImages: false } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.showViewedImages).toBe(false)
+    expect(sanitizeSettingsPatch({ general: { showViewedImages: 'false' } })).toEqual({})
+    expect(sanitizeAppSettings({}).general.showViewedImages).toBe(true)
+  })
+
   it('资源占用默认显示、每 5 秒采样，间隔只接受 3～10 秒', () => {
     expect(sanitizeAppSettings({}).general).toMatchObject({ showResourceMetrics: true, resourceRefreshSeconds: 5 })
     const saved = mergeAppSettings(defaultAppSettings(), { general: { showResourceMetrics: false, resourceRefreshSeconds: 10 } })
@@ -281,6 +290,7 @@ describe('mergeAppSettings', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,

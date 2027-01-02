@@ -58,6 +58,7 @@ export function defaultAppSettings(): AppSettings {
       sessionPreviewCount: DEFAULT_SESSION_PREVIEW_COUNT,
       codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
@@ -147,6 +148,7 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       sessionPreviewCount: isSessionPreviewCount(general.sessionPreviewCount) ? general.sessionPreviewCount : defaults.general.sessionPreviewCount,
       codexQuotaRefreshMinutes: isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes) ? general.codexQuotaRefreshMinutes : defaults.general.codexQuotaRefreshMinutes,
       showTurnDelivery: general.showTurnDelivery !== false,
+      showViewedImages: general.showViewedImages !== false,
       showResourceMetrics: general.showResourceMetrics !== false,
       resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
@@ -203,6 +205,7 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (isSessionPreviewCount(general.sessionPreviewCount)) nextGeneral.sessionPreviewCount = general.sessionPreviewCount
   if (isCodexQuotaRefreshMinutes(general.codexQuotaRefreshMinutes)) nextGeneral.codexQuotaRefreshMinutes = general.codexQuotaRefreshMinutes
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
+  if (typeof general.showViewedImages === 'boolean') nextGeneral.showViewedImages = general.showViewedImages
   if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
   if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake

@@ -64,7 +64,7 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
     return Array.from(options, ([value, label]) => ({ value, label }))
   }
 
-  const showLayout = visible('showTurnDelivery') || visible('sessionPreviewCount') ||
+  const showLayout = visible('showTurnDelivery') || visible('showViewedImages') || visible('sessionPreviewCount') ||
     visible('showResourceMetrics') || visible('resourceRefreshSeconds')
 
   return (
@@ -129,6 +129,15 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
                 label={settingText('showTurnDelivery').title}
                 checked={general.showTurnDelivery}
                 onChange={(value) => void update({ general: { showTurnDelivery: value } })}
+              />
+            </SettingRow>
+          )}
+          {visible('showViewedImages') && (
+            <SettingRow {...settingText('showViewedImages')} controlClassName="sm:w-auto">
+              <Switch
+                label={settingText('showViewedImages').title}
+                checked={general.showViewedImages}
+                onChange={(value) => void update({ general: { showViewedImages: value } })}
               />
             </SettingRow>
           )}

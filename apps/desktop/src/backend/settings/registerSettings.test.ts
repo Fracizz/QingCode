@@ -54,6 +54,7 @@ describe('registerSettingsMethods', () => {
         sessionPreviewCount: 10,
         codexQuotaRefreshMinutes: 30,
         showTurnDelivery: true,
+        showViewedImages: true,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,

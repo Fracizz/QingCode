@@ -99,13 +99,17 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('终端 GPU 加速', '关')
     await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
-      chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [], theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium',
+      chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [], theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium', showViewedImages: true,
       sessionPreviewCount: 10, chatSidebarWidth: 300, composerHeight: null, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 和 Pi 额度自动刷新间隔', '5 分钟')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toMatchObject({ codexQuotaRefreshMinutes: 5 })
     await choose('图片压缩', '高（体积最小）')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toMatchObject({ imageCompression: 'high' })
+    const viewedImages = [...host.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find((item) => item.textContent?.includes('显示 Agent 查看的图片'))!
+    expect(viewedImages.getAttribute('aria-checked')).toBe('true')
+    await act(() => viewedImages.click())
+    expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toMatchObject({ showViewedImages: false })
     await act(() => root.render(<Harness settings={false} />))
     const input = host.querySelector('textarea')!
     const enter = (options?: KeyboardEventInit) =>

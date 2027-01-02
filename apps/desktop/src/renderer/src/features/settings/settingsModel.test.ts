@@ -43,6 +43,7 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,
@@ -80,6 +81,7 @@ describe('默认设置与白名单', () => {
       sessionPreviewCount: 10,
       codexQuotaRefreshMinutes: 30,
       showTurnDelivery: true,
+      showViewedImages: true,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,
@@ -239,6 +241,7 @@ describe('filterSettings', () => {
 
   it('按标题或关键字匹配，多关键字按 AND 语义', () => {
     expect(filterSettings('外观 终端').itemIds).toEqual(['showTurnDelivery', 'terminalFontSize'])
+    expect(filterSettings('截图').itemIds).toEqual(['showViewedImages'])
     expect(filterSettings('遥测').itemIds).toEqual(['startup', 'periodic', 'intervalDays'])
     expect(filterSettings('telemetry 15').itemIds).toEqual(['periodic'])
     expect(filterSettings('上次检查').itemIds).toEqual(['softwareUpdate'])

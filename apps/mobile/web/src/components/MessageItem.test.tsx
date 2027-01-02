@@ -6,6 +6,7 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { expect, it, vi } from 'vitest'
 import { clearToasts, useToasts } from '../toast'
+import { useMobilePreferences } from '../mobilePreferences'
 import { FileActionsContext, isLongUserText, MessageItem, ToolGroup, WorkGroup } from './MessageItem'
 import { Markdown, SandboxImageLoaderContext } from './MessageMarkdown'
 
@@ -1083,6 +1084,42 @@ it('查看过的图片进入视口才取缩略图，工具返回的图片直接�
     await show(null)
     expect(images()).toEqual(['data:image/png;base64,BB=='])
   } finally {
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})
+
+it('关闭显示查看的图片后不再读取，生成的图片仍显示；超过 8 张时可全部展开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('IntersectionObserver', undefined)
+  const load = vi.fn(async () => 'data:image/jpeg;base64,AA==')
+  const setShown = (showViewedImages: boolean) => useMobilePreferences.setState({ showViewedImages })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const step = (id: string, type: string, toolDetails: object): ItemView => ({ kind: 'other', id, type, summary: '', status: 'completed',
+    toolDetails: { name: 'read', result: '', ...toolDetails } })
+  const reads = Array.from({ length: 10 }, (_, index) => step(`r${index}`, 'dynamicToolCall', { target: `/repo/${index}.png` }))
+  const generated = step('g', 'imageGeneration', { images: ['data:image/png;base64,GG=='] })
+  const images = () => [...host.querySelectorAll('[data-tool-images] img')].map((image) => image.getAttribute('src'))
+  const more = () => host.querySelector<HTMLButtonElement>('[data-tool-images] button[aria-expanded]')
+  const show = (items: ItemView[]) => act(() => root.render(<SandboxImageLoaderContext.Provider value={load}>
+    <ToolGroup items={items} onQuote={vi.fn()} />
+  </SandboxImageLoaderContext.Provider>))
+  try {
+    setShown(false)
+    await show([...reads, generated])
+    expect(images()).toEqual(['data:image/png;base64,GG=='])
+    expect(load).not.toHaveBeenCalled()
+
+    await act(() => setShown(true))
+    expect(images()).toHaveLength(8)
+    expect(more()?.textContent).toBe('另有 3 张图片')
+    await act(() => more()!.click())
+    expect(images()).toHaveLength(11)
+    await act(() => more()!.click())
+    expect(images()).toHaveLength(8)
+  } finally {
+    setShown(true)
     await act(() => root.unmount())
     vi.unstubAllGlobals()
   }

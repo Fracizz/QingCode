@@ -1,6 +1,7 @@
 import { ImageOff } from 'lucide-react'
 import { t, toolImages, type ItemView } from '@qn/codex-client'
 import { useContext, useEffect, useRef, useState } from 'react'
+import { useMobilePreferences } from '../mobilePreferences'
 import { ImagePreviewGroup, ImageThumbnail } from './ImageThumbnail'
 import { FileActionsContext, SandboxImageLoaderContext } from './MessageMarkdown'
 
@@ -41,21 +42,27 @@ function TargetImage({ path, name, load }: {
   )
 }
 
-/** Agent 查看过的图片和工具返回的图片，排在步骤下方，点按可放大并左右翻看。 */
+/** Agent 查看过的图片和工具返回的图片，排在步骤下方，点按可放大并左右翻看。设置里关闭后只留生成的图片。 */
 export function ToolImages({ items }: { items: readonly ItemView[] }) {
   const load = useContext(SandboxImageLoaderContext)
   const cwd = useContext(FileActionsContext)?.cwd
-  const images = toolImages(items, cwd).filter((image) => 'src' in image || load)
+  const showViewed = useMobilePreferences((state) => state.showViewedImages)
+  const [expanded, setExpanded] = useState(false)
+  const images = toolImages(items, cwd, showViewed).filter((image) => 'src' in image || load)
   if (!images.length) return null
   const rest = images.length - MAX_SHOWN
   return (
     <div className="flex flex-wrap items-center gap-2 px-2.5 py-1" data-tool-images>
       <ImagePreviewGroup>
-        {images.slice(0, MAX_SHOWN).map((image) => 'src' in image
+        {images.slice(0, expanded ? undefined : MAX_SHOWN).map((image) => 'src' in image
           ? <ImageThumbnail key={image.key} src={image.src} alt={image.name} className={IMAGE_CLASS} loading="lazy" />
           : <TargetImage key={image.key} path={image.path} name={image.name} load={load!} />)}
       </ImagePreviewGroup>
-      {rest > 0 && <span className="text-xs text-qn-muted">{rest === 1 ? t('另有 1 张图片') : t('另有 {count} 张图片', { count: rest })}</span>}
+      {rest > 0 && (
+        <button type="button" className="min-h-11 px-2 text-xs text-qn-accent" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? t('收起') : rest === 1 ? t('另有 1 张图片') : t('另有 {count} 张图片', { count: rest })}
+        </button>
+      )}
     </div>
   )
 }

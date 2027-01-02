@@ -1258,3 +1258,39 @@ it('工具组收起时列出查看过的图片，单个步骤的图片排在行�
     vi.unstubAllGlobals()
   }
 })
+
+it('关闭显示查看的图片后不再读取，生成的图片仍显示；超过 8 张时可全部展开', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  clearToolImageCache()
+  vi.mocked(serverCall).mockReset().mockResolvedValue({ encoding: 'base64', content: 'AA==', truncated: false } as never)
+  const { settings } = useSettings.getState()
+  const setShown = (showViewedImages: boolean) => useSettings.setState({ settings: { ...settings, general: { ...settings.general, showViewedImages } } })
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const step = (id: string, type: string, toolDetails: object): ItemView => ({ kind: 'other', id, type, summary: '', status: 'completed',
+    toolDetails: { name: 'read', result: '', ...toolDetails } })
+  const reads = Array.from({ length: 10 }, (_, index) => step(`r${index}`, 'dynamicToolCall', { target: `/repo/${index}.png` }))
+  const generated = step('g', 'imageGeneration', { images: ['data:image/png;base64,GG=='] })
+  const images = () => [...host.querySelectorAll('[data-tool-images] img')].map((image) => image.getAttribute('src'))
+  const more = () => host.querySelector<HTMLButtonElement>('[data-tool-images] button[aria-expanded]')
+  const show = (items: ItemView[]) => act(() => root.render(
+    <MessageFileContext.Provider value={{ targetId: 'local', cwd: '/repo' }}><ToolGroup items={items} /></MessageFileContext.Provider>))
+  try {
+    setShown(false)
+    await show([...reads, generated])
+    expect(images()).toEqual(['data:image/png;base64,GG=='])
+    expect(serverCall).not.toHaveBeenCalled()
+
+    await act(() => setShown(true))
+    expect(images()).toHaveLength(8)
+    expect(more()?.textContent).toBe('另有 3 张图片')
+    await act(() => more()!.click())
+    expect(images()).toHaveLength(11)
+    await act(() => more()!.click())
+    expect(images()).toHaveLength(8)
+  } finally {
+    useSettings.setState({ settings })
+    await act(() => root.unmount())
+    vi.unstubAllGlobals()
+  }
+})

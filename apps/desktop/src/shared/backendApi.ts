@@ -441,6 +441,8 @@ export type AppSettings = {
     sessionPreviewCount: number
     codexQuotaRefreshMinutes: number
     showTurnDelivery: boolean
+    /** 对话中显示 Agent 查看的图片和工具返回的截图；关闭后不再读取。 */
+    showViewedImages: boolean
     /** 底栏显示 CPU 与内存胶囊；关闭后不再采样。 */
     showResourceMetrics: boolean
     /** 资源胶囊与资源面板的采样间隔，3～10 秒。 */
