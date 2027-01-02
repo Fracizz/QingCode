@@ -289,7 +289,7 @@ export function ModelPicker({ targetId, agent, open: controlledOpen, onOpenChang
       {!terminal?.unavailable && !locked && pendingSpeed !== undefined && speeds.length > 0 && (
         <Dialog title={t('速度')} onClose={() => setPendingSpeed(undefined)}>
           <p className="qn-hint text-qn-muted">{terminal ? terminalSpeedConfirmation(pendingSpeed) : claudeFastModeNotice()}</p>
-          <div className="mt-3 flex justify-end gap-2">
+          <div className="qn-compact-actions mt-3">
             <Button variant="ghost" onClick={() => setPendingSpeed(undefined)}>{t('取消')}</Button>
             <Button variant="primary" onClick={() => {
               setPendingSpeed(undefined)

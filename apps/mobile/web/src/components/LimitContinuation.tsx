@@ -86,7 +86,7 @@ export function LimitContinuation({ connection, targetId, agent, threadId, cwd }
         <p>{continuationConfirmation(confirm.sendAt)}</p>
         <p className="text-qn-muted">{t('对话空闲后最多发送一次，可以提前取消。')}</p>
         {error && <Note tone="error" message={error} />}
-        <div className="flex justify-end gap-2">
+        <div className="qn-compact-actions">
           <Button variant="ghost" disabled={pending} onClick={() => setConfirm(undefined)}>{t('取消')}</Button>
           <Button variant="primary" disabled={pending || record.turnId !== confirm.turnId || record.status !== 'available'}
             onClick={() => void change(confirm)}>{t('开启本次继续')}</Button>

@@ -37,7 +37,7 @@ export function PassagePicker({ list, onQuote, onSelect, onClose }: {
       ))}
     </div>
     {chosen.length > QUOTE_LIMIT && <QuoteLimitHint />}
-    <div className="mt-3 flex shrink-0 items-center justify-between gap-2">
+    <div className="qn-compact-actions mt-3 shrink-0 justify-between">
       <Button variant="ghost" onClick={() => onSelect(chosen)}><TextCursor size={16} aria-hidden />{t('选择')}</Button>
       <Button variant="primary" disabled={chosen.length > QUOTE_LIMIT} onClick={() => {
         flushSync(onClose)
@@ -119,7 +119,7 @@ export function MessageTextSelection({ text, onClose, onQuote }: {
       {text.slice(0, start)}<mark>{handle(true)}{selected}{handle(false)}</mark>{text.slice(end)}
     </div>
     {onQuote && selected.length > QUOTE_LIMIT && <QuoteLimitHint />}
-    <div className="mt-3 flex shrink-0 items-center gap-2">
+    <div className="qn-compact-actions mt-3 shrink-0">
       <Button variant="ghost" className="mr-auto" onClick={() => { setStart(0); setEnd(text.length) }}>{t('全选')}</Button>
       {onQuote && <Button variant="ghost" disabled={!selected.trim() || selected.length > QUOTE_LIMIT} onClick={() => {
         flushSync(onClose)

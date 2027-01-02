@@ -777,7 +777,7 @@ export function Composer({
           )}
         </div>
         {queuedEdit ? (
-          <div className="qn-composer-toolbar justify-end gap-2">
+          <div className="qn-compact-actions px-3 pb-1">
             {attachmentPicker}
             <Button disabled={!text.trim()} onClick={(event) => void copyWithFeedback(text, { from: event.currentTarget })}>
               {t('复制')}

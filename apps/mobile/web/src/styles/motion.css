@@ -44,7 +44,7 @@
 }
 
 .qn-button-ghost { border-color: transparent; }
-.qn-button-ghost:not(:disabled):active { background: var(--qn-press); }
+.qn-button-ghost:not(:disabled):active { background-color: var(--qn-press); }
 
 /* ===== 页面切换 ===== */
 .qn-page {

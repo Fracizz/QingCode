@@ -76,7 +76,7 @@ function GoalForm({ rpc, threadId, offline, untrusted }: Props) {
     {untrusted && <p className="text-sm text-qn-muted">{t('项目未信任')}</p>}
     {goal && changes?.objective && !confirmClear && <p className="text-sm text-qn-muted">{t('更换目标会重新统计目标用量。')}</p>}
     {confirmClear && <p className="text-sm text-qn-muted">{t('清除目标及其用量记录？')}</p>}
-    <div className="flex flex-wrap justify-end gap-2">
+    <div className="qn-compact-actions">
       {confirmClear ? <>
         <Button onClick={() => setConfirmClear(false)} disabled={busy}>{t('取消')}</Button>
         <Button variant="primary" onClick={() => void update(null)} disabled={disabled}>{t('确认清除')}</Button>

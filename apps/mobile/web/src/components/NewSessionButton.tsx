@@ -186,7 +186,7 @@ function AgentPicker({ project, onClose, onBack, onCreated }: {
     <Dialog title={t('应用预设 {name}？', { name: pendingPreset.name })} onClose={() => setPendingPreset(undefined)}>
       <p className="text-sm text-qn-text">{warning}</p>
       <p className="mt-1 text-sm text-qn-muted">{t('仅应用于当前对话。')}</p>
-      <div className="mt-3 flex justify-end gap-2">
+      <div className="qn-compact-actions mt-3">
         <Button onClick={() => setPendingPreset(undefined)}>{t('取消')}</Button>
         <Button variant="primary" onClick={() => {
           setPendingPreset(undefined)

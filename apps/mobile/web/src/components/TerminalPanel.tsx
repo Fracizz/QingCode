@@ -581,7 +581,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
           ? t('其中 {count} 个仍在运行，关闭会中断当前任务。', { count: closingRunning })
           : t('该终端仍在运行，关闭会中断当前任务。')} tone="warn" />}
         {error?.action === 'close' && <Note message={error.message} tone="error" />}
-        <div className="flex justify-end gap-2">
+        <div className="qn-compact-actions">
           <Button disabled={busy} onClick={dismissClose}>{t('取消')}</Button>
           <Button variant="danger" disabled={busy || !connected} onClick={() => void terminate()}>{busy ? t('正在关闭…') : t('关闭')}</Button>
         </div>

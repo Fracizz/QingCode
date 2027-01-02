@@ -926,7 +926,7 @@ function ChatConversation({ wide, drawerOpen, switchSession }: {
               ? <input className="qn-input w-full" aria-label={t('对话名称')} value={commandName} onChange={(event) => setCommandName(event.target.value)} />
               : <p className="text-sm text-qn-muted">{activeCommand === 'archive' ? t('可在已归档对话中恢复。') : t('从当前对话复制上下文并打开新分支。')}</p>}
             {commandMessage && <Note tone="error" message={commandMessage} />}
-            <div className="mt-4 flex justify-end gap-2">
+            <div className="qn-compact-actions mt-4">
               <Button onClick={closeCommand}>{t('取消')}</Button>
               <Button type="submit" variant="primary" className={activeCommand === 'archive' ? 'qn-archive-action' : undefined}
                 disabled={commandPending || (activeCommand === 'rename' && !commandName.trim())}>{t('确认')}</Button>
@@ -949,7 +949,7 @@ function withoutErrorEcho(items: readonly ItemView[], error: string | undefined,
 
 function QuietRetry({ turnId }: { turnId: string }) {
   const [mode, setMode] = useState<'retry' | 'fork' | null>(null)
-  return <div className="flex flex-wrap items-center justify-end gap-2 px-3 py-1">
+  return <div className="qn-compact-actions px-3 py-1">
     {mode ? <>
       <span className="text-sm text-qn-muted">{t('停止当前轮次并重新发送？')}</span>
       <button type="button" className="qn-button" onClick={() => setMode(null)}>{t('取消')}</button>

@@ -231,7 +231,7 @@ export function AppUpdateDialog({ ready }: { ready: boolean }) {
               </span>}
             </div>
           </div>}
-          <div className="flex flex-wrap justify-end gap-2">
+          <div className="qn-compact-actions">
             {alternatives.map((asset) => (
               <Button key={asset.source} variant="ghost" onClick={() => void download(asset)}>
                 {t('改从 {source} 下载', { source: updateSourceLabel(asset.source) })}
