@@ -65,6 +65,8 @@
 | [T79](tasks/T79-message-translation.md) | Node-local translation of outgoing messages, automatic titles and final agent replies with original-text history | MVP on feature branch, pending real provider and device acceptance |
 | [T80](tasks/T80-desktop-draft-persistence.md) | Keep unsent desktop drafts across restarts | Implemented, pending acceptance in the installed Windows app |
 | [T81](tasks/T81-worktree-setup-and-cleanup.md) | Setup commands for new worktrees, and cleanup of worktrees that contain ignored files | Implemented, pending Windows and Linux SSH acceptance |
+| [T82](tasks/T82-ci-on-push.md) | Run type checks and tests on every push and pull request | Backlog |
+| [T83](tasks/T83-pr-watch.md) | Watch a pull request and continue the chat on failures or review requests, enabled per pull request | Backlog |
 | [T84](tasks/T84-agent-chat-collaboration.md) | Let an Agent start other chats on the same target and read their results, enabled per chat | First version implemented, pending Codex, Windows and Linux SSH acceptance |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的发布镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
