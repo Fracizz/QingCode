@@ -7,6 +7,7 @@ import {
   MAX_ATTACHMENTS, MAX_FILE_BYTES, removePlaceholder, stripAttachmentPlaceholders, uniqueImageName, type Attachment, type SkillRef,
 } from '../lib/attachments'
 import { readImage, uploadToTarget } from '../lib/attachmentIo'
+import { flushChatDrafts, loadChatDrafts, saveChatDrafts, type ChatDraft } from '../lib/chatDraftStorage'
 import { friendlyError } from '../lib/errors'
 import type { ModelPrefs } from '../lib/models'
 import { startConversation } from '../features/terminal/agentConversation'
@@ -14,14 +15,9 @@ import { takeHandoffDraft, useHandoff } from '../features/handoff/handoffStore'
 import { screenFiles, useImageSupport, type ImageSupport } from '../features/composer'
 import type { DraftClipboardAttachment } from '../features/composer/draftClipboard'
 import { composerDraftKey, currentSideKey, useCodex, type SendMode } from '../store/codex'
-import { draftExcerpt, publishMainDrafts, rememberNewChatAgent } from '../store/draftMarks'
+import { draftExcerpt, publishMainDrafts, rememberNewChatAgent, useMainDrafts } from '../store/draftMarks'
 
-type Draft = {
-  text: string
-  annotations: Annotation[]
-  attachments: Attachment[]
-  skills: Partial<Record<AgentKind, SkillRef[]>>
-}
+type Draft = ChatDraft
 type PendingImage = DraftClipboardAttachment & { id: string }
 const emptyDraft: Draft = { text: '', annotations: [], attachments: [], skills: {} }
 const emptySkills: SkillRef[] = []
@@ -49,9 +45,25 @@ export function useChatDraft({ draftKey, currentTargetId, currentThreadId, curre
   const annotationCounter = useRef(0)
   const sendingDraftKeys = useRef(new Set<string>())
   const [startingTerminal, setStartingTerminal] = useState(false)
-  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   // Only the main chat panel sends through sendAndFollow. Side chats keep their drafts in the store.
   const isMain = !!sendAndFollow
+  const [restored] = useState(() => isMain ? loadChatDrafts() : null)
+  const [drafts, setDrafts] = useState<Record<string, Draft>>(() => restored?.drafts ?? {})
+  useEffect(() => {
+    if (!restored) return
+    for (const [key, agent] of Object.entries(restored.agents)) rememberNewChatAgent(key, agent)
+    if (restored.dropped) useCodex.setState({
+      notice: t('已恢复上次未发送的草稿，其中 {count} 个图片或未传完的附件没有保留，请重新添加', { count: restored.dropped }),
+    })
+    window.addEventListener('pagehide', flushChatDrafts)
+    return () => {
+      window.removeEventListener('pagehide', flushChatDrafts)
+      flushChatDrafts()
+    }
+  }, [restored])
+  useEffect(() => {
+    if (isMain) saveChatDrafts(drafts, useMainDrafts.getState().newChatAgents)
+  }, [isMain, drafts])
   useEffect(() => {
     if (isMain) publishMainDrafts(Object.fromEntries(Object.entries(drafts).filter(([, draft]) => hasUnsent(draft))
       .map(([key, draft]) => [key, draftExcerpt({ ...draft, skills: Object.values(draft.skills).flat() })])))

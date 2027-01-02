@@ -492,6 +492,7 @@ export default {
   '项目名称': 'Project name',
   '已置顶': 'Pinned',
   '有未发送的草稿': 'Unsent draft',
+  '已恢复上次未发送的草稿，其中 {count} 个图片或未传完的附件没有保留，请重新添加': 'Unsent drafts restored. Images and unfinished uploads were not kept, so add them again ({count}).',
   '侧边对话有未发送的草稿': 'Unsent draft in side chat',
   '取消置顶': 'Unpin',
   '侧聊运行中，点击展开': 'Side chat running. Click to expand',

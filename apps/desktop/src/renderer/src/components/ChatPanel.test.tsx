@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { appendImageNote, applyBackgroundTaskList, applyNotification, applyServerRequest, CodexRpc, emptyState, parseAsyncQuestionReply, parseAsyncQuestions, pendingSteerItem, type ItemView, type ServerNotification, type Thread, type ThreadView, type UserInput } from '@qn/codex-client'
 import { useComposerShortcuts } from '../features/composer/shortcuts'
 import { getAccessSelection, rememberAccessMode } from '../features/access/accessModel'
@@ -28,6 +28,9 @@ import { SideChat } from './SideChat'
 import { MainHeader } from './shell/MainHeader'
 import { LOCAL_TARGET, type SshTarget } from '../../../shared/backendApi'
 import type { BrowserPreviewApi, BrowserPreviewEvent } from '../../../shared/browserPreview'
+
+// Unsent drafts survive a remount, so a test must not inherit the previous one's.
+afterEach(() => localStorage.removeItem('qn-chat-drafts'))
 
 it('主聊底栏跟随 Claude、Codex 和 pi 各自的 Git 工作树', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
