@@ -81,7 +81,7 @@ goto :eof
 
 ## 进程与事件
 
-- 临时侧聊使用 `--no-session --no-tools --no-extensions`，不写入会话历史。依赖扩展提供的模型在侧聊中不可用。侧栏收起后仍可追问，显式结束会释放进程。
+- 临时会话使用 `--no-session --no-tools --no-extensions`，不写入会话历史，依赖扩展提供的模型不可用，显式结束会释放进程。当前电脑版侧聊使用持久会话，临时会话供旧版客户端使用。
 - 每个会话一个 `pi --mode rpc` 进程；`cwd` = 会话目录；持久会话空闲 30 分钟关闭 stdin 并结束子进程；
   daemon 退出时结束全部子进程。进程退出且本轮未结束时补 `turn/completed {status:'failed'}`。
 - 扩展触发或排队消息续跑的 run 没有对应的 `turn/start`：收到 `agent_start`（或 `turn_start`）且当前无轮次时

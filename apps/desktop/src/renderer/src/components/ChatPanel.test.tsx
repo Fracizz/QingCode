@@ -1980,8 +1980,8 @@ it('主对话和侧聊根据思考、等待输入和子代理运行更新进度'
     ))
     expectProgress()
     expect(host.textContent?.match(/正在等待 Codex 首次响应/g)).toHaveLength(2)
-    expect(host.textContent?.match(/重新连接并重试/g)).toHaveLength(1)
-    expect(host.textContent?.match(/创建分支重试/g)).toHaveLength(1)
+    expect(host.textContent?.match(/重新连接并重试/g)).toHaveLength(2)
+    expect(host.textContent?.match(/创建分支重试/g)).toHaveLength(2)
 
     await update((threadId) => ({ method: 'item/reasoning/summaryTextDelta', params: {
       threadId, turnId: 'turn', itemId: 'reasoning', summaryIndex: 0, delta: '分析请求',

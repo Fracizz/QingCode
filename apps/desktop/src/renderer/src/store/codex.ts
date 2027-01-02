@@ -59,12 +59,10 @@ export const useCodex = create<CodexState>((set, get) => {
     onThreadUnarchived, threadNavigationToken, invalidateThreadNavigation } = threads
   const sides = createCodexSideChats({ get, set }, {
     sessions, submitting,
-    interruptAndWait: async (session, threadId, turnId, mode) => { await sending.interruptAndWait(session, threadId, turnId, mode) },
-    updatePending: (chat, update) => sending.updatePending(chat, update),
     pausePending: (chat, error) => sending.pausePending(chat, error),
     inheritThreadPrefs: (source, threadId) => sending.inheritThreadPrefs(source, threadId),
   })
-  const { patchSide, expireSides, dropSide, sideHasWork } = sides
+  const { patchSide, expireSides, dropSide } = sides
   const sending = createCodexSending({ get, set }, { sessions, threads, sides, submitting })
   const { threadHasWork, flushPending } = sending
 
@@ -117,7 +115,7 @@ export const useCodex = create<CodexState>((set, get) => {
     const state = get()
     const main = isMainChat(state, chat)
     const side = currentSideChat(state)
-    const inSide = side?.open && !side.expired && !side.ending && side.targetId === chat.targetId
+    const inSide = side?.open && !side.expired && side.targetId === chat.targetId
       && side.agent === chat.agent && side.threadId === chat.threadId
     // 旧卡片可能在切换会话后才触发事件，审批仍须来自当前可见会话。
     if (state.openingThread || (!main && !inSide)) return false
@@ -222,9 +220,9 @@ export const useCodex = create<CodexState>((set, get) => {
     }
     const busyMessage = allowRunning ? t('请先处理待发送的消息') : t('请先停止对话并处理审批或排队消息')
     if (hasWork()) return { message: busyMessage, notice: true }
-    const sides = Object.entries(get().sideChats).filter(([, side]) => !side.forked && pendingSendKey(parentAddress(side)) === key)
-    if (sides.some(([, side]) => sideHasWork(side))) {
-      return { message: t('请先停止侧聊并处理审批或排队消息'), notice: true }
+    // 侧聊的会话独立保存，只有正在从主聊建立时才需要等待。
+    if (Object.values(get().sideChats).some((side) => side.busy && !side.threadId && pendingSendKey(parentAddress(side)) === key)) {
+      return { message: t('正在创建侧边对话，请稍后重试'), notice: true }
     }
     setThreadChange(key, action)
     try {
@@ -246,23 +244,15 @@ export const useCodex = create<CodexState>((set, get) => {
         if (turnId) await sending.interruptAndWait(session, threadId, turnId, 'end')
       }
       // Claude 与 pi 的归档也由目标机 server 记录（archiveStore），与 Codex 一样电脑和手机同步。
-      for (const [sideKey] of sides) {
-        const side = get().sideChats[sideKey]
-        if (!side?.threadId || side.expired) continue
-        if (sideHasWork(side)) throw new Error(t('请先停止侧聊并处理审批或排队消息'))
-        await session.rpc.request('thread/unsubscribe', { threadId: side.threadId })
-        patchSide(sideKey, { expired: true, error: t('侧聊已结束，可重新开始。') })
-      }
       if (hasWork()) throw new Error(busyMessage)
       await (action === 'archive' ? archiveThread : deleteThread)(session.rpc, threadId)
       releaseThreadTerminals(targetId, agent, threadId)
-      for (const [sideKey, side] of sides) dropSide(sideKey, side)
       for (const [sideKey, side] of Object.entries(get().sideChats)) {
-        if (side.forked && side.targetId === targetId && side.agent === agent && (side.parentThreadId === threadId || side.threadId === threadId)) {
-          dropSide(sideKey, side)
+        if (side.targetId === targetId && side.agent === agent && (side.parentThreadId === threadId || side.threadId === threadId)) {
+          dropSide(sideKey, side, true)
         }
       }
-      // 未接回的侧聊记录只在本机，主聊或分支移除后一并清掉。
+      // 未接回的侧聊记录只在本机，主聊或侧聊移除后一并清掉。
       useThreadPrefs.getState().dropSideBranches(targetId, agent, threadId)
       if (action === 'archive') useThreadPrefs.getState().setArchived(targetId, agent, threadId, true)
       // 当前会话被移除后回到草稿态，其他主机或会话保持打开。

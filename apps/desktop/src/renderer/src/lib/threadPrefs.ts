@@ -12,7 +12,8 @@ import { threadKey } from './threads'
  * - revisionTurns：修订分支中开始新对话的轮次 ID
  * - orderByProject：按项目记录拖动后的顺序
  * - forkedFrom：本机创建的分支对应的来源会话 ID；Claude、pi 的列表不带分支来源，靠它在侧栏标记分支
- * - sideBranches：主聊 → 侧边对话当前挂着的持久分支 ID（同一 Agent），按打开顺序排列，重启后打开侧聊时据此接回
+ * - sideBranches：主聊 → 名下侧聊的会话 ID（同一 Agent），按创建顺序排列，重启后据此接回
+ * - closedSides：已关闭的侧聊，不占标签，可从侧聊面板重新打开
  * - terminal：在本机 Agent 终端里运行过的会话；CLI 关闭后侧栏仍以灰色终端图标标记
  * 键统一用 threadKey(agent, id)，并按目标隔离，避免不同主机的同 id 会话互相影响。
  */
@@ -26,6 +27,7 @@ export type ThreadPrefs = {
   orderByProject?: Record<string, string[]>
   forkedFrom?: Record<string, string>
   sideBranches?: Record<string, string[]>
+  closedSides?: Record<string, true>
   terminal?: Record<string, true>
 }
 
@@ -71,6 +73,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
     const orderByProject = pick(value.orderByProject, isOrder)
     const forkedFrom = pick(value.forkedFrom, isName)
     const sideBranches = parseSideBranches(value.sideBranches)
+    const closedSides = pick(value.closedSides, isTrue)
     const terminal = pick(value.terminal, isTrue)
     result[targetId] = {
       pinned: pick(value.pinned, isNumber),
@@ -82,6 +85,7 @@ export function parseThreadPrefs(raw: string | null): Record<string, ThreadPrefs
       ...(Object.keys(orderByProject).length ? { orderByProject } : {}),
       ...(Object.keys(forkedFrom).length ? { forkedFrom } : {}),
       ...(Object.keys(sideBranches).length ? { sideBranches } : {}),
+      ...(Object.keys(closedSides).length ? { closedSides } : {}),
       ...(Object.keys(terminal).length ? { terminal } : {}),
     }
   }

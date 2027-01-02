@@ -24,7 +24,7 @@ export type TargetSession = {
   approvalSubmissions?: ReadonlyMap<RequestId, { threadId: string; token: symbol }>
   threadsAwaitingResume: ReadonlySet<string>
   opened: boolean
-  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; threadRecovery?: boolean; messageTranslation?: boolean; ephemeralFork?: boolean; historyPreview?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
+  openedConfig: { claudeSdk?: boolean; directory: string | undefined; accessModes: boolean; threadRecovery?: boolean; messageTranslation?: boolean; historyPreview?: boolean; mcpStatus?: boolean; mcpReload?: boolean; backgroundTasks?: boolean } | null
   opening: boolean
   openError: string | null
   openFailure: unknown
@@ -93,11 +93,8 @@ export type SideChatState = {
   agent: AgentKind
   cwd: string | null
   parentThreadId: string
+  /** 首次发送时创建，之后一直保存在会话列表，侧聊只是它的打开位置。 */
   threadId: string | null
-  /** 持久分支保留在会话列表，侧栏只是它的打开位置。 */
-  forked?: true
-  /** 侧聊实际继承了主聊上下文。 */
-  inheritedContext?: boolean
   /** 会话列表刷新前，先显示创建分支时的标题。 */
   title?: string
   draft: string
@@ -110,11 +107,12 @@ export type SideChatState = {
   draftSkipTranslation?: true
   annotations: Annotation[]
   open: boolean
+  /** 用户已关闭：不占标签，会话、草稿和排队消息保留，可重新打开。 */
+  closed?: true
   busy: boolean
   /** 会话尚未建立时，先在侧聊显示首条消息。 */
   initialSend?: PendingUser
-  ending?: boolean
-  /** 重启后按本机记录接回持久分支，正在读取分支历史。 */
+  /** 待接回：首次显示时重新订阅并读取历史。 */
   restoring?: true
   firstMessage: string
   expired: boolean
@@ -147,24 +145,30 @@ export function nextSideKey(state: Pick<CodexState, 'sideChats'>, ownerKey: stri
   return state.sideChats[ownerKey] ? `${ownerKey}\n${++sideKeySeq}` : ownerKey
 }
 
-/** 主聊名下的全部侧聊，按打开顺序排列。 */
+/** 主聊名下的全部侧聊，含已关闭的，按创建顺序排列。 */
 export function sideKeysOf(state: Pick<CodexState, 'sideChats'>, ownerKey: string): string[] {
   return Object.keys(state.sideChats).filter((key) => sideOwnerKey(key) === ownerKey)
 }
 
-/** 主聊当前选中的侧聊。还没有侧聊时返回第一个侧聊将使用的键。 */
+/** 占用标签的侧聊，不含已关闭的。 */
+export function openSideKeysOf(state: Pick<CodexState, 'sideChats'>, ownerKey: string): string[] {
+  return sideKeysOf(state, ownerKey).filter((key) => !state.sideChats[key]!.closed)
+}
+
+/** 主聊当前选中的侧聊。没有打开的侧聊时返回主聊键，该键可能属于已关闭的侧聊。 */
 export function currentSideKey(state: CodexState): string {
   return activeSideKey(state, currentChatKey(state))
 }
 
 export function activeSideKey(state: Pick<CodexState, 'sideChats' | 'activeSides'>, ownerKey: string): string {
+  const shown = openSideKeysOf(state, ownerKey)
   const active = state.activeSides[ownerKey]
-  if (active && state.sideChats[active]) return active
-  return state.sideChats[ownerKey] ? ownerKey : sideKeysOf(state, ownerKey)[0] ?? ownerKey
+  return active && shown.includes(active) ? active : shown[0] ?? ownerKey
 }
 
-export function currentSideChat(state: CodexState) {
-  return state.sideChats[currentSideKey(state)]
+export function currentSideChat(state: CodexState): SideChatState | undefined {
+  const side = state.sideChats[currentSideKey(state)]
+  return side?.closed ? undefined : side
 }
 
 /** 选中并展开一个侧聊，同一主聊名下只有一个处于展开状态。 */
@@ -173,7 +177,8 @@ export function showSideState(state: Pick<CodexState, 'sideChats' | 'activeSides
   const sideChats = { ...state.sideChats }
   for (const key of sideKeysOf(state, ownerKey)) {
     const side = sideChats[key]!
-    if (side.open !== (key === sideKey)) sideChats[key] = { ...side, open: key === sideKey }
+    if (key === sideKey) sideChats[key] = { ...side, open: true, closed: undefined }
+    else if (side.open) sideChats[key] = { ...side, open: false }
   }
   return { sideChats, activeSides: { ...state.activeSides, [ownerKey]: sideKey } }
 }
@@ -184,7 +189,7 @@ export function isBlankDraft(side: Pick<SideChatState, 'draft' | 'attachments' |
 
 /** A side chat whose first message has not been sent, so it will still branch from the latest history. */
 export function isUnsentSide(side: SideChatState): boolean {
-  return !side.threadId && !side.busy && !side.ending && !side.initialSend
+  return !side.threadId && !side.busy && !side.initialSend
 }
 
 /** 还没写过内容的空白侧聊，可直接拿来用，不必另开。 */
@@ -199,10 +204,10 @@ export function isMainChat(state: CodexState, { targetId, agent, threadId }: Cha
   return state.currentTargetId === targetId && state.currentAgent === agent && state.currentThreadId === threadId
 }
 
-/** 持久分支切到主区前须先处理的原因；没有阻碍时返回 null。 */
+/** 侧聊切到主区前须先处理的原因；没有阻碍时返回 null。 */
 export function sidePromotionBlock(side: SideChatState | undefined): string | null {
-  if (!side?.forked || !side.threadId) return t('临时对话不能在主区打开')
-  if (side.busy || side.ending || side.restoring) return t('请先等待当前操作结束')
+  if (!side?.threadId) return t('请先打开对话')
+  if (side.busy || side.restoring) return t('请先等待当前操作结束')
   // 主聊草稿只在输入框组件内，侧聊草稿无法带过去。
   if (side.draft.trim() || side.attachments?.length || side.annotations.length) return t('请先发送或清空侧聊中未发送的内容')
   return null
@@ -244,7 +249,7 @@ export function isOpeningChat(state: CodexState, { targetId, agent, threadId }: 
 export function viewingThread(state: CodexState, chat: ChatAddress): boolean {
   return (isMainChat(state, chat) && !isOpeningChat(state, chat)) || Object.values(state.sideChats).some((side) =>
     side.targetId === chat.targetId && side.agent === chat.agent && side.threadId === chat.threadId
-    && (!side.forked || (side.open && isMainChat(state, parentAddress(side)))),
+    && side.open && isMainChat(state, parentAddress(side)),
   )
 }
 
@@ -269,7 +274,7 @@ export function currentThreadApprovals(state: CodexState): readonly ApprovalView
 
 export function currentSideApprovals(state: CodexState): readonly ApprovalView[] {
   const side = currentSideChat(state)
-  if (!side?.open || side.expired || side.ending || !side.threadId || state.openingThread) return noApprovals
+  if (!side?.open || side.expired || !side.threadId || state.openingThread) return noApprovals
   return state.sessions[sessionKey(side.targetId, side.agent)]?.state.threads[side.threadId]?.pendingApprovals ?? noApprovals
 }
 
@@ -411,7 +416,7 @@ export type CodexState = {
   interruptPendingSend: (chat: ChatAddress, id: number) => Promise<boolean>
   /** 把排队消息移到新会话发送，并切换到新会话。 */
   sendPendingInNewThread: (chat: ChatAddress, id: number, mode: PendingThreadMode) => Promise<boolean>
-  /** 展开当前侧聊。threadId 指定接回哪个持久分支。 */
+  /** 展开当前侧聊。threadId 指定接回哪个侧聊。 */
   openSideChat: (quote?: string, threadId?: string) => void
   /** 再开一个侧聊，已有空白侧聊时直接选中它。 */
   /** Opens another side chat. A quote joins the current one while that is still unsent. */
@@ -422,10 +427,10 @@ export type CodexState = {
   editSideAnnotation: (id: string, change: AnnotationEdit) => void
   removeSideAnnotation: (id: string) => void
   restartSideChat: () => Promise<void>
-  /** 把当前侧聊的持久分支切到主区继续，成功后侧聊卸下。 */
+  /** 把当前侧聊切到主区继续，成功后不再挂在主聊名下。 */
   promoteSideChat: () => Promise<boolean>
-  /** branch：持久分支关闭后保留在会话列表（keep），或按 Agent 能力删除或归档（remove）。 */
-  endSideChat: (discardUnsent?: boolean, branch?: 'keep' | 'remove', sideKey?: string) => Promise<void>
+  /** 关闭侧聊标签。已建立的会话保留，可重新打开；还没发送的直接丢弃。 */
+  dismissSideChat: (sideKey?: string) => void
   setSideDraft: (draft: string) => void
   clearSideError: () => void
   closeSideChat: () => void

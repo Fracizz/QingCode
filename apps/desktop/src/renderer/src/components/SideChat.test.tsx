@@ -66,10 +66,8 @@ it('侧聊在工作区暂时测不到宽度时保留上次布局，恢复后跟�
 })
 
 it.each([
-  { running: true, queued: true, description: '当前回复会停止，未发送的内容会被丢弃。' },
-  { running: true, queued: false, description: '当前回复会停止。' },
-  { running: false, queued: false, description: '结束后将清除这次临时对话。' },
-])('结束临时侧聊先确认（运行 $running，排队 $queued）', async ({ running, queued, description }) => {
+  { running: true, queued: true }, { running: true, queued: false }, { running: false, queued: false },
+])('关闭已建立的侧聊不需要确认（运行 $running，排队 $queued）', async ({ running, queued }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -77,7 +75,6 @@ it.each([
   const key = sessionKey(chat.targetId, chat.agent)
   const transport = new BackendCodexTransport(chat.targetId, chat.agent)
   const rpc = new CodexRpc(transport)
-  const endSideChat = vi.fn(async () => {})
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
@@ -90,41 +87,44 @@ it.each([
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: queued ? { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] } : {},
-    endSideChat,
   })
   useCodex.getState().openSideChat()
   const state = useCodex.getState()
   const [sideKey, side] = Object.entries(state.sideChats)[0]!
-  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId } } })
+  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, firstMessage: '> 主对话里的引用\n\n检查配置文件\n只需核对路径' } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  const dialogButton = (label: string) => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button'))
-    .find((button) => button.textContent === label)!
   try {
     await act(() => root.render(<TooltipProvider><SideChat /></TooltipProvider>))
     expect(host.querySelector('aside header h2')?.textContent).toBe('检查配置文件')
     expect(host.querySelector('aside header h2')?.getAttribute('data-qn-tip')).toBe('检查配置文件')
     const status = host.querySelector('aside header [role="status"]')!
     const labels = [...status.parentElement!.children].map((element) => element.textContent).filter(Boolean)
-    expect(labels).toEqual(running ? ['Codex', '·', '临时分支', '·', '正在运行'] : ['Codex', '·', '临时分支'])
+    expect(labels).toEqual(['Codex', '·', running ? '正在运行' : '分支对话'])
     expect(host.querySelector('[aria-label="原始错误"]')?.textContent).toBe(running ? '503: {"message":"provider unavailable"}' : undefined)
     expect(host.querySelector('button[aria-label="MCP 服务状态"]')).toBeNull()
-    expect(host.querySelector('button[aria-label="在主区打开分支"]')).toBeNull()
     const composer = host.querySelector('.qn-vt-composer')!
     expect(composer.querySelector('button[aria-label^="访问模式"]')).not.toBeNull()
     expect(composer.querySelector('button[aria-label="添加附件"]')).not.toBeNull()
     expect(composer.firstElementChild?.lastElementChild?.getAttribute('aria-hidden')).toBe('true')
     expect(composer.firstElementChild?.lastElementChild?.textContent).toBe('')
-    const end = host.querySelector<HTMLButtonElement>('button[aria-label="结束侧边对话"]')!
-    expect(end.disabled).toBe(false)
-    await act(() => end.click())
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(description)
-    expect(endSideChat).not.toHaveBeenCalled()
-    await act(() => dialogButton('取消').click())
-    expect(endSideChat).not.toHaveBeenCalled()
-    await act(() => end.click())
-    await act(() => dialogButton('结束对话').click())
-    expect(endSideChat).toHaveBeenCalledExactlyOnceWith(true, 'keep', sideKey)
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭侧边对话"]')!.click())
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(host.querySelector('aside')).toBeNull()
+    expect(useCodex.getState().sideChats[sideKey]).toMatchObject({ threadId: chat.threadId, closed: true })
+    expect(useCodex.getState().sessions[key]?.state.threads.side?.status).toBe(running ? 'running' : 'idle')
+    expect(useCodex.getState().pendingSends[pendingSendKey(chat)] ?? []).toHaveLength(queued ? 1 : 0)
+
+    // 再次展开是空白侧聊，已关闭的从顶栏菜单重新打开。
+    await act(() => useCodex.getState().openSideChat())
+    expect(host.querySelector('aside header h2')?.textContent).toBe('侧边对话')
+    await act(() => host.querySelector('aside button[aria-label="已关闭的侧聊"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    expect(items.map((item) => item.textContent)).toEqual([running ? '检查配置文件运行中' : '检查配置文件'])
+    await act(() => items[0]!.click())
+    expect(host.querySelector('aside header h2')?.textContent).toBe('检查配置文件')
+    expect(host.querySelector('aside button[aria-label="已关闭的侧聊"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -135,7 +135,7 @@ it.each([
   }
 })
 
-it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程，支持从中断消息继续和编辑', async (agent) => {
+it.each(['codex', 'claude'] as const)('%s 侧聊折叠工作过程，支持从中断消息继续和编辑，可按普通对话永久删除', async (agent) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const initial = useCodex.getState()
@@ -148,6 +148,7 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
   const send = vi.fn(async () => true)
   const forkThread = vi.fn(async () => true)
   const sendRevision = vi.fn(async () => true)
+  const deleteThread = vi.fn(async () => true)
   useCodex.setState({
     currentTargetId: chat.targetId, currentAgent: chat.agent, currentThreadId: 'parent', currentCwd: '/work',
     sessions: { [key]: {
@@ -166,13 +167,13 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       openError: null, openFailure: null, agentVersion: null, lastSeq: null,
     } },
     pendingSends: { [pendingSendKey(chat)]: [{ id: 1, text: '排队消息', overrides: {}, input: [] }] },
-    send, sendRevision, forkThread,
+    send, sendRevision, forkThread, deleteThread,
   })
   useTargets.setState({ states: { [chat.targetId]: { id: chat.targetId, state: 'ready' } } })
   useCodex.getState().openSideChat()
   useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true)
   const [sideKey, side] = Object.entries(useCodex.getState().sideChats)[0]!
-  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, forked: true, title: '分支会话' } } })
+  useCodex.setState({ sideChats: { [sideKey]: { ...side, threadId: chat.threadId, title: '分支会话' } } })
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   try {
@@ -244,15 +245,19 @@ it.each(['codex', 'claude'] as const)('%s 持久分支侧聊折叠工作过程�
       { type: 'text', text: '检查配置', text_elements: [] },
     ], { sideKey, mode: agent === 'claude' ? 'replace' : 'revert' })
     await act(() => useCodex.setState({ sessions: { [key]: session } }))
-    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭分支对话"]')!.click())
+    await act(() => host.querySelector('aside button[aria-label="对话命令"]')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })))
+    await act(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent === '永久删除')!.click())
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('可保留分支，之后在对话列表中继续，也可删除这条分支。')
-    expect([...dialog.querySelectorAll('button')].map((button) => button.textContent).filter(Boolean)).toEqual(['取消', '删除分支', '保留分支'])
-    const confirm = [...dialog.querySelectorAll('button')].find((button) => button.textContent === '保留分支')!
-    await act(() => confirm.click())
-    expect(useCodex.getState().sideChats[sideKey]).toBeUndefined()
+    expect(dialog.textContent).toContain('「同步后的标题」及其全部记录将从')
+    expect(deleteThread).not.toHaveBeenCalled()
+    await act(() => [...dialog.querySelectorAll('button')].find((button) => button.textContent === '永久删除')!.click())
+    expect(deleteThread).toHaveBeenCalledExactlyOnceWith(chat.threadId, agent, { targetId: chat.targetId, allowRunning: true })
+
+    await act(() => useThreadPrefs.getState().setUnread(chat.targetId, threadKey(agent, chat.threadId), true))
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="关闭侧边对话"]')!.click())
+    expect(useCodex.getState().sideChats[sideKey]).toMatchObject({ closed: true, open: false })
     expect(useCodex.getState().sessions[key]?.state.threads.branch).toBeDefined()
-    expect(host.querySelector('button[aria-label="关闭分支对话"]')).toBeNull()
     expect(host.querySelector('[role="img"][aria-label="有新结果"]')).toBeNull()
     const branch = [...host.querySelectorAll('button')].find((button) => button.textContent === '分支会话')!
     await act(() => branch.focus())
@@ -277,9 +282,9 @@ it('多个侧聊可分别关闭，关闭后台标签保留当前草稿，剩一�
   const root = createRoot(host)
   const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="toolbar"][aria-label="切换侧边对话"] button[aria-pressed]')]
   const close = (name: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="关闭 ${name}"]`)!
-  const headerClose = () => host.querySelector('header button[aria-label="结束侧边对话"]')
+  const headerClose = () => host.querySelector('header button[aria-label="关闭侧边对话"]')
   const confirm = () => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
-    .find((button) => button.textContent === '结束对话')!
+    .find((button) => button.textContent === '关闭')!
   try {
     useCodex.setState({ currentTargetId: 'local', currentAgent: 'codex', currentThreadId: 'parent', currentCwd: '/work', sideChats: {}, activeSides: {} })
     useCodex.getState().openSideChat()
@@ -298,11 +303,8 @@ it('多个侧聊可分别关闭，关闭后台标签保留当前草稿，剩一�
     expect(tabs().map((tab) => tab.getAttribute('aria-pressed'))).toEqual(['true', 'false'])
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')
     await act(() => close('侧边对话 2').click())
-    const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('侧边对话 2')
-    expect(dialog.textContent).not.toContain('未发送的内容会被丢弃')
-    expect(tabs()[0]!.getAttribute('aria-pressed')).toBe('true')
-    await act(() => confirm().click())
+    // 空白侧聊没有可丢失的内容，直接关闭。
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(tabs()).toHaveLength(0)
     expect(headerClose()).toBeTruthy()
     expect(host.querySelector<HTMLTextAreaElement>('.qn-composer-editor textarea')?.value).toBe('检查配置')

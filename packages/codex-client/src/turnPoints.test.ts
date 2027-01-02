@@ -149,9 +149,7 @@ describe('停止后的继续消息', () => {
       const current = { ...replied, claudeFirstTurnReset: true as const }
       expect(messageRevisionModes(current, caps).get('u1')).toBe('restart')
       expect(messageRevisionModes({ ...current, status: 'idle', activity: 'completed', turns: [turn('one', 'u1', 'a1')] }, caps).get('u1')).toBe('restart')
-      expect(messageRevisionModes(current, caps, true).get('u1')).toBe('unavailable')
     }
-    expect([...messageRevisionModes(view, caps, true)]).toEqual([['u1', 'unavailable']])
     expect(messageRevisionModes({ ...view, status: 'running' }, caps).size).toBe(0)
     const later = { ...view, items: [user('earlier'), ...view.items], turns: [turn('prior', 'earlier'), ...view.turns!] }
     expect(messageRevisionModes(later, caps).get('u1')).toBe('revert')

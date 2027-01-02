@@ -9,7 +9,7 @@
 - 会话启动时跳过已删除或不是目录的附加目录。
   - **Codex**：每轮把附加目录并入 `workspaceWrite` 的 `writableRoots`。只读和完全访问不变。注入后该对话按受管权限处理，之后普通发送先恢复基线再并入，设置清除后自动收回。`skills/list` 在每个 cwd 后追加附加目录，主项目的同名技能优先。选中附加目录里的技能时保留原技能项，再补一段文字让 Codex 先读该 `SKILL.md`。新建对话，以及能从列表得知 cwd 的恢复和分支，在 `developerInstructions` 末尾追加附加目录说明。
   - **Claude**：传入 `additionalDirectories`，并设置官方环境变量 `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`，同时读取附加目录里的 CLAUDE.md。SDK 对话另以本地插件加载附加目录的 `.agents/skills`。技能列表把附加目录的 `.claude/skills` 排在主项目之后、用户级之前。
-  - **pi**：持久会话对附加目录下存在的 `.agents/skills` 和 `.pi/skills` 传 `--skill`，并用 `--append-system-prompt` 传入目录说明文件。临时侧聊无工具，不加载附加目录。
+  - **pi**：持久会话对附加目录下存在的 `.agents/skills` 和 `.pi/skills` 传 `--skill`，并用 `--append-system-prompt` 传入目录说明文件。临时会话无工具，不加载附加目录。
 - 设置变化只影响之后启动的 Agent 进程。Codex 下一轮即生效。Claude 和 pi 在会话进程重启后生效。
 
 ## 不在范围

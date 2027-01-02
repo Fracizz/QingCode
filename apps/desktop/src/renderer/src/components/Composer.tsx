@@ -6,7 +6,7 @@ import { useAtomicComposer } from '../features/composer/atomicComposer'
 import { useStopSendGuard } from '../features/composer/useStopSendGuard'
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react'
 import { AGENT_CAPABILITIES, interruptTurnIdOf, resolveAccessMode, t, translateMessage, type PiExtensionUi, type SessionAccessSelection } from '@qn/codex-client'
-import { ArrowUp, CalendarClock, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, ShieldOff, Trash2, X } from 'lucide-react'
+import { ArrowUp, CalendarClock, FileText, FoldVertical, Image as ImageIcon, ImageOff, ImagePlus, ListTodo, Paperclip, Play, ShieldAlert, Trash2, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import type { AgentKind } from '../../../shared/backendApi'
 import { agentPlaceholder, sessionKey } from '../lib/agents'
@@ -75,7 +75,6 @@ export function Composer({
   onChange,
   agent,
   capabilities,
-  toolsDisabled = false,
   annotationCount = 0,
   onProjectQuote,
   projectQuoteKey,
@@ -123,7 +122,6 @@ export function Composer({
   onChange: (value: string) => void
   agent: AgentKind
   /** codex.open 的能力字段；pi 为 { approvals: false }，未透传时按 agent 兜底。 */
-  toolsDisabled?: boolean
   capabilities?: { approvals?: boolean; rateLimits?: boolean } | null
   annotationCount?: number
   onProjectQuote?: (quote: string, comment?: string) => void
@@ -331,22 +329,10 @@ export function Composer({
         {!queuedEdit && (showNoApprovals || (attach && !imageSupport.allowed) || imageBlock) && (
           <div className={cn('mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-sm leading-4', !showNoApprovals && 'px-3')}>
             {showNoApprovals && (
-              <span className={cn(
-                'inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5',
-                toolsDisabled ? 'bg-qn-panel text-qn-muted' : 'bg-qn-warn/10 text-qn-warn',
-              )}>
-                {toolsDisabled ? (
-                  <>
-                    <ShieldOff size={14} className="shrink-0" aria-hidden />
-                    <span>{t('此侧聊已禁用工具')}</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert size={14} className="shrink-0" aria-hidden />
-                    <span className="font-medium">{t('无审批')}</span>
-                    <span className="text-qn-muted">{t('· 工具直接执行')}</span>
-                  </>
-                )}
+              <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-qn-warn/10 px-2 py-0.5 text-qn-warn">
+                <ShieldAlert size={14} className="shrink-0" aria-hidden />
+                <span className="font-medium">{t('无审批')}</span>
+                <span className="text-qn-muted">{t('· 工具直接执行')}</span>
               </span>
             )}
             {attach && !imageSupport.allowed && (

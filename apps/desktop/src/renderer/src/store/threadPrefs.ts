@@ -23,10 +23,12 @@ type ThreadPrefsState = {
   setRevisionTurn: (targetId: string, key: string, turnId: string) => void
   /** 记录本机创建的聊天分支，侧栏据此显示分支标记。 */
   setForkedFrom: (targetId: string, key: string, parentThreadId: string) => void
-  /** 记录主聊侧边对话挂着的持久分支，key 为主聊的 threadKey。 */
+  /** 记录主聊名下的侧聊，key 为主聊的 threadKey。 */
   addSideBranch: (targetId: string, key: string, branchThreadId: string) => void
   removeSideBranch: (targetId: string, key: string, branchThreadId: string) => void
-  /** 会话被移除后，清掉以它为主聊或分支的侧聊记录。 */
+  /** 记录侧聊是否已关闭，key 为侧聊自己的 threadKey。 */
+  setSideClosed: (targetId: string, key: string, closed: boolean) => void
+  /** 会话被移除后，清掉以它为主聊或侧聊的记录。 */
   dropSideBranches: (targetId: string, agent: AgentKind, threadId: string) => void
   /** 记录在 Agent 终端里运行过的会话；已全部记录时不写存储。 */
   markTerminal: (targetId: string, keys: readonly string[]) => void
@@ -121,7 +123,16 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       const branches = get().byTarget[targetId]?.sideBranches?.[key]
       if (!branches?.includes(branchThreadId)) return
       const rest = branches.filter((id) => id !== branchThreadId)
-      patch(targetId, (prefs) => ({ ...prefs, sideBranches: toggleKey(prefs.sideBranches ?? {}, key, rest.length ? rest : undefined) }))
+      const closedKey = key.slice(0, key.indexOf(':') + 1) + branchThreadId
+      patch(targetId, (prefs) => ({
+        ...prefs,
+        sideBranches: toggleKey(prefs.sideBranches ?? {}, key, rest.length ? rest : undefined),
+        ...(prefs.closedSides && { closedSides: toggleKey(prefs.closedSides, closedKey, undefined) }),
+      }))
+    },
+    setSideClosed: (targetId, key, closed) => {
+      if (!!get().byTarget[targetId]?.closedSides?.[key] === closed) return
+      patch(targetId, (prefs) => ({ ...prefs, closedSides: toggleKey(prefs.closedSides ?? {}, key, closed ? true : undefined) }))
     },
     dropSideBranches: (targetId, agent, threadId) => {
       const current = get().byTarget[targetId]?.sideBranches
@@ -131,7 +142,11 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
       const sideBranches = Object.fromEntries(Object.entries(current)
         .map(([key, branches]) => [key, key.startsWith(`${agent}:`) ? branches.filter((id) => id !== threadId) : branches] as const)
         .filter(([key, branches]) => key !== own && branches.length))
-      patch(targetId, (prefs) => ({ ...prefs, sideBranches }))
+      const removed = new Set([own, ...(current[own] ?? []).map((id) => threadKey(agent, id))])
+      patch(targetId, (prefs) => ({
+        ...prefs, sideBranches,
+        ...(prefs.closedSides && { closedSides: Object.fromEntries(Object.entries(prefs.closedSides).filter(([key]) => !removed.has(key))) }),
+      }))
     },
     markTerminal: (targetId, keys) => {
       const current = get().byTarget[targetId]?.terminal ?? {}
@@ -153,6 +168,7 @@ export const useThreadPrefs = create<ThreadPrefsState>((set, get) => {
         revisionTurns: toggleKey(prefs.revisionTurns, key, undefined),
         ...(prefs.forkedFrom && { forkedFrom: toggleKey(prefs.forkedFrom, key, undefined) }),
         ...(prefs.sideBranches && { sideBranches: toggleKey(prefs.sideBranches, key, undefined) }),
+        ...(prefs.closedSides && { closedSides: toggleKey(prefs.closedSides, key, undefined) }),
         ...(prefs.terminal && { terminal: toggleKey(prefs.terminal, key, undefined) }),
         ...(prefs.orderByProject && { orderByProject: Object.fromEntries(Object.entries(prefs.orderByProject)
           .map(([id, order]) => [id, order.filter((entry) => entry !== key)] as const)

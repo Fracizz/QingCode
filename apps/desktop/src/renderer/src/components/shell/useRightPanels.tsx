@@ -42,9 +42,9 @@ export function useRightPanels() {
   const cwd = useCodex((s) => s.currentCwd)
   const threadId = useCodex((s) => s.currentThreadId)
   const chatKey = useCodex(currentChatKey)
-  const { sideOpen, sideEnding, sideDraftId } = useCodex(useShallow((s) => {
+  const { sideOpen, sideDraftId } = useCodex(useShallow((s) => {
     const side = currentSideChat(s)
-    return { sideOpen: !!side?.open, sideEnding: !!side?.ending, sideDraftId: side?.draftId }
+    return { sideOpen: !!side?.open, sideDraftId: side?.draftId }
   }))
   const view = useDock((s) => s.view)
   const tool = useDock((s) => s.tool)
@@ -103,7 +103,7 @@ export function useRightPanels() {
   const items: RightPanelItem[] = rightPanelMeta().filter(({ id }) => available(id)).map((meta) => ({ ...meta, checked: checked(meta.id) }))
 
   return {
-    targetId, cwd, chatKey, view, tool, filesOpen, hasFiles, sideOpen, sideEnding, sideDraftId, terminalExpanded, preview,
+    targetId, cwd, chatKey, view, tool, filesOpen, hasFiles, sideOpen, sideDraftId, terminalExpanded, preview,
     previewVisible, toolVisible, pickerVisible, filesVisible, sideVisible, expanded, items, select, updateLayout,
   }
 }

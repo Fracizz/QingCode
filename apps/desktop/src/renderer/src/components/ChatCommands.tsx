@@ -28,7 +28,7 @@ import { EmptyState, ErrorNote, Modal } from './ui'
 export function useChatCommands({
   draftKey, currentTargetId, currentAgent, currentThreadId, currentCwd, project, sessionId,
   view, items, running, opened, skillKey, skillRpc, skillList, openingThread, sending,
-  queued, compacting, compactionQueued, hasApprovals, sideKey, sideForked,
+  queued, compacting, compactionQueued, hasApprovals, sideKey,
 }: {
   draftKey: string
   currentTargetId: string | null
@@ -51,7 +51,6 @@ export function useChatCommands({
   compactionQueued: boolean
   hasApprovals: boolean
   sideKey?: string
-  sideForked?: boolean
 }) {
   const interrupt = useCodex((s) => s.interrupt)
   const refreshThreads = useCodex((s) => s.refreshThreads)
@@ -108,8 +107,8 @@ export function useChatCommands({
     : sending || compacting || openingThread ? t('请先等待当前操作结束') : null
   const localCommands = chatCommandsForAgent(currentAgent).filter(({ id }) => {
     if (!sideKey) return true
+    if (id === 'goal') return !!currentThreadId
     // 侧聊与主聊同时打开，命令只操作当前输入框所属会话或共用工作区。
-    if (id === 'goal') return sideForked
     return id !== 'new' && id !== 'resume' && id !== 'refresh' && id !== 'rename' && id !== 'fork' && id !== 'archive'
   })
   const threadActionBlocked = !opened || !targetReady || !rpc ? t('请先连接当前 Agent')

@@ -1,8 +1,9 @@
 import { sessionStatusLabels, t, type SessionStatus } from '@qn/codex-client'
-import { CircleDotDashed, X } from 'lucide-react'
+import { CircleDotDashed, History, X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { cn } from '../lib/cn'
 import { LoadingIcon } from './LoadingIcon'
+import { Menu, MenuContent, MenuItem, MenuTrigger } from './primitives'
 import { IconButton } from './ui'
 
 export type SideChatTab = { key: string; title: string | null; status: SessionStatus | null; closeDisabled?: boolean }
@@ -10,6 +11,28 @@ export type SideChatCloseTarget = { key: string; name?: string }
 
 const attention: Partial<Record<SessionStatus, string>> = {
   pending: 'bg-qn-warn', input: 'bg-qn-warn', failed: 'bg-qn-danger', unread: 'bg-qn-brand',
+}
+
+function StatusMark({ status }: { status: SessionStatus | null }) {
+  if (status === 'running') return <LoadingIcon size={12} />
+  if (status === 'waiting') return <CircleDotDashed size={12} className="shrink-0 text-qn-muted" aria-hidden />
+  return status && attention[status] ? <span className={cn('size-1.5 shrink-0 rounded-full', attention[status])} aria-hidden /> : null
+}
+
+/** 已关闭的侧聊不占标签，从顶栏菜单重新打开。 */
+export function ClosedSideChats({ tabs, onSelect }: { tabs: readonly SideChatTab[]; onSelect: (key: string) => void }) {
+  if (!tabs.length) return null
+  return (
+    <Menu>
+      <MenuTrigger asChild><IconButton label={t('已关闭的侧聊')} tooltipSide="bottom"><History size={16} /></IconButton></MenuTrigger>
+      <MenuContent align="end" className="qn-scroll max-h-[min(22rem,var(--radix-dropdown-menu-content-available-height))] w-72 max-w-[calc(100vw-1rem)] overflow-y-auto">
+        {tabs.map(({ key, title, status }) => (
+          <MenuItem key={key} icon={<StatusMark status={status} />} onSelect={() => onSelect(key)}
+            hint={status && status !== 'idle' ? sessionStatusLabels[status] : undefined}>{title || t('侧边对话')}</MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  )
 }
 
 /** 同一主聊有多个侧聊时的切换条，主聊侧聊与终端侧聊共用。数量不设上限，放不下时横向滚动。 */
@@ -39,9 +62,7 @@ export function SideChatTabs({ tabs, activeKey, onSelect, onClose }: {
               data-qn-tip={label} data-qn-tip-size="compact"
               className="qn-button-subtle qn-button-sm flex w-full min-w-0 items-center gap-1.5"
               onClick={() => { if (!selected) onSelect(key) }}>
-              {status === 'running' ? <LoadingIcon size={12} />
-                : status === 'waiting' ? <CircleDotDashed size={12} className="shrink-0 text-qn-muted" aria-hidden />
-                : status && attention[status] && <span className={cn('size-1.5 shrink-0 rounded-full', attention[status])} aria-hidden />}
+              <StatusMark status={status} />
               <span className="mr-5 truncate" dir="auto">{name}</span>
             </button>
             <IconButton label={t('关闭 {name}', { name })} size="sm" danger className="absolute right-0.5 top-0.5"

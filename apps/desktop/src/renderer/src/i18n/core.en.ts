@@ -32,7 +32,6 @@ export default {
   '请等待对话打开后重试': 'Wait for the chat to open, then try again',
   '请先停止对话并处理审批或排队消息': 'Stop the chat and resolve approvals or queued messages first',
   '请先处理待发送的消息': 'Handle pending messages first',
-  '请先停止侧聊并处理审批或排队消息': 'Stop the side chat and resolve approvals or queued messages first',
   '归档失败': 'Failed to archive',
   '删除失败': 'Failed to delete',
   '重命名失败': 'Failed to rename',
@@ -65,14 +64,10 @@ export default {
   '提交审批失败': 'Failed to submit the approval',
 
   // 侧聊
-  '侧聊已结束，可重新开始。': 'Side chat ended. You can start again.',
-  '侧聊已结束，重开后可继续发送': 'Side chat ended. Restart it to continue sending',
-  '侧聊已重开，检查后可继续发送': 'Side chat restarted. Review, then continue sending',
   '正在提交另一条消息，请稍后重试': 'Another message is being submitted. Try again shortly',
   '侧聊发送失败': 'Failed to send in the side chat',
-  '重新开始侧聊失败': 'Failed to restart the side chat',
-  '侧聊连接已断开': 'The side chat is disconnected',
-  '结束侧聊失败': 'Failed to end the side chat',
+  '正在创建侧边对话，请稍后重试': 'Creating a side chat. Try again shortly',
+  '这个侧聊的会话已不存在，已从列表移除': 'This side chat no longer exists and was removed from the list',
 
   // Agent 状态
   '和 {agent} 一起工作': 'Work with {agent}',
@@ -239,9 +234,6 @@ export default {
   '打断未成功，消息已保留在队列': 'Couldn’t interrupt. The message was kept in the queue',
   '当前无法引导，消息已排队': 'Can’t steer right now. Message queued',
   '当前无法引导，消息继续排队': 'Can’t steer right now. The message stays queued',
-  '请先确认丢弃侧边对话中未发送的内容': 'Confirm discarding the unsent side chat content first',
-  '侧聊仍有活动轮次或待处理审批，请检查后重试': 'The side chat still has an active turn or pending approvals. Check and retry',
-  '结束侧聊失败，队列已暂停': 'Failed to end the side chat. Queue paused',
   '请先处理当前轮次、审批或排队消息': 'Resolve the current turn, approvals or queued messages first',
   '请先等待当前一轮结束': 'Wait for the current turn to finish',
   '当前额度已用完': 'Quota used up',

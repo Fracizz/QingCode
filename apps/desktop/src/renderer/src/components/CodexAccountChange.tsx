@@ -78,7 +78,7 @@ export function CodexAccountChange({ targetId, revision, onRestart }: { targetId
   return <div role="status" className="space-y-2 rounded-lg bg-qn-accent/10 px-3 py-2 text-ui-sm">
     {confirmation && <>
       <p className="font-medium">{t('检测到 Codex 账号已切换')}</p>
-      <p>{t('重启后使用新账号并保留已保存的对话。临时侧聊会关闭，发送队列会暂停，额度恢复后的自动续发会取消。')}</p>
+      <p>{t('重启后使用新账号并保留已保存的对话。发送队列会暂停，额度恢复后的自动续发会取消。')}</p>
       <button type="button" className="qn-button qn-button-sm" disabled={busy} onClick={() => void restart()}>
         {busy ? t('正在重启…') : t('重启 Codex')}
       </button>

@@ -19,7 +19,7 @@ type PanelLayout = {
 
 export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }) {
   const {
-    targetId, cwd, tool, filesOpen, hasFiles, sideOpen, sideEnding, sideDraftId, terminalExpanded, preview,
+    targetId, cwd, tool, filesOpen, hasFiles, sideOpen, sideDraftId, terminalExpanded, preview,
     previewVisible, toolVisible, pickerVisible, filesVisible, sideVisible, expanded, items, select, updateLayout,
   } = useRightPanels()
   const pinned = useDock((s) => s.pinned)
@@ -45,7 +45,7 @@ export function RightPanelControls({ showWorkspace }: { showWorkspace: boolean }
   const recent = layouts.current.get(scope)
   const canPreview = !!window.qn?.browserPreview
   const recentPreview = canPreview ? recent?.preview : undefined
-  const recentSideChat = !!sideDraftId && !sideEnding && sideDraftId === recent?.sideDraftId
+  const recentSideChat = !!sideDraftId && sideDraftId === recent?.sideDraftId
   const recentFiles = hasFiles && !!recent?.files
   const recentTool = recent?.tool ?? null
   const canRestore = !!(preview || recentPreview || recentSideChat || recentFiles || recentTool)

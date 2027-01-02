@@ -47,7 +47,7 @@ it.each(['主聊', '侧聊'])('%s打字和切换对话不新增定时发送行�
     } else {
       useCodex.getState().openSideChat()
       const [key, side] = Object.entries(useCodex.getState().sideChats)[0]!
-      switchTo = (index) => useCodex.setState({ sideChats: { [key]: { ...side, forked: true, threadId: `side-${index}` } } })
+      switchTo = (index) => useCodex.setState({ sideChats: { [key]: { ...side, threadId: `side-${index}` } } })
       switchTo(0)
     }
     await act(async () => root.render(<TooltipProvider>

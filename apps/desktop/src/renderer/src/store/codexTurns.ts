@@ -111,8 +111,7 @@ export function createCodexTurns({ get, set }: CodexStore, {
       const models = useModels.getState().lists[session.key]?.models ?? []
       const view = get().sessions[session.key]?.state.threads[threadId]
       const config = view?.lastTurnConfig ?? view?.savedConfig
-      const temporary = Object.values(get().sideChats).some(side => side.threadId === threadId && !side.forked && side.targetId === session.targetId)
-      const reconnect = session.openedConfig?.threadRecovery && !temporary && !retryCurrent && reconnectForModelChange(session.rpc, session.agent, view, models, overrides)
+      const reconnect = session.openedConfig?.threadRecovery && !retryCurrent && reconnectForModelChange(session.rpc, session.agent, view, models, overrides)
       if (reconnect) await reconnect
       if (reconnect || retryCurrent) {
         const live = get().sessions[session.key]

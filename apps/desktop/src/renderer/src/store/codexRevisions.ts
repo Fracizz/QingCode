@@ -48,7 +48,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       if (token !== threadNavigationToken()) return false
       if (!sideKey) return isMainChat(current, chat) && !isOpeningChat(current, chat)
       const active = current.sideChats[sideKey]
-      return !!active?.open && !active.expired && !active.ending && !active.restoring &&
+      return !!active?.open && !active.expired && !active.restoring &&
         active.targetId === targetId && active.agent === agent && active.threadId === threadId &&
         active.draftId === side?.draftId && sideKey === currentSideKey(current) && !isOpeningChat(current, parentAddress(active))
     }
@@ -79,7 +79,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
         live.openedConfig?.directory === configDirFor(targetId, agent)
     }
     const turn = view?.turns?.findLast((item) => item.itemIds.includes(itemId))
-    if (!view || !turn || messageRevisionModes(view, caps, !!side && !side.forked).get(itemId) !== mode) {
+    if (!view || !turn || messageRevisionModes(view, caps).get(itemId) !== mode) {
       report(t('未找到原消息的轮次，请重新打开对话后再试'))
       return false
     }
@@ -128,7 +128,7 @@ export function createCodexRevision({ get, set }: CodexStore, {
       if (!isCurrent()) throw new Error(t('对话已切换，请重新打开后发送'))
       await startTurn(session, threadId, input, overrides, pendingUser, () => { submitted = true })
       if (isCurrent()) markThreadUnread(targetId, agent, threadId, false)
-      if (!side || side.forked) refreshThreadListsFor(targetId, agent, threadId, cwd || undefined)
+      refreshThreadListsFor(targetId, agent, threadId, cwd || undefined)
       return true
     } catch (error) {
       removePendingUser(session.key, [threadId], pendingUser.id)

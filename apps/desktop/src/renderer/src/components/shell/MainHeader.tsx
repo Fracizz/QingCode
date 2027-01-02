@@ -60,15 +60,14 @@ export function MainHeader({ subagents, services, previewOpen = false }: {
   }, [copyResult])
   const side = useCodex(currentSideChat)
   const sideVisible = !previewOpen && !!side?.open
-  // 重启后侧聊还没接回时，本机记录的持久分支也显示展开入口。
-  const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && AGENT_CAPABILITIES[agent].sideChatFork === 'persistent'
-    && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
+  // 侧聊都已关闭，或重启后还没接回时，也显示展开入口。
+  const savedSideBranch = useThreadPrefs((s) => !!targetId && !!threadId && !!s.byTarget[targetId]?.sideBranches?.[threadKey(agent, threadId)])
   const sideStatus = useCodex((s) => {
-    if (!side || sideVisible) return null
+    if (sideVisible) return null
     const statuses = sideKeysOf(s, currentChatKey(s)).map((key) => sideChatStatus(s, s.sideChats[key]!))
     // 任一侧聊需要处理都提示，展开后由切换条标出是哪一个。
     const status = statuses.find((item) => item === 'input' || item === 'pending')
-    if (!status && side.expired && !side.restoring) return t('侧聊已结束')
+    if (!status && side?.expired && !side.restoring) return t('侧聊已断开')
     // 运行中由侧栏所属主聊行尾的转圈提示，顶栏只标出需要处理的状态。
     return status === 'input' ? t('侧聊待回答') : status === 'pending' ? t('侧聊待审批') : null
   })

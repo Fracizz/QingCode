@@ -102,19 +102,19 @@ it('连接失败没能打开时保留记录，下次启动再试', async () => {
   expect(readLastConversation()).toBeNull()
 })
 
-it('只记录打开着的持久侧聊，重启后核对本机分支再接回', async () => {
+it('只记录打开着且已建立会话的侧聊，重启后核对本机分支再接回', async () => {
   const thread = { agent: 'pi' as const, threadId: 'main' }
   useCodex.setState({ currentTargetId: targetId, currentCwd: cwd, currentThreadId: thread.threadId, currentAgent: thread.agent })
   const key = currentChatKey(useCodex.getState())
-  const side = { ...newSideChat({ targetId, ...thread }, cwd), open: true, threadId: 'branch', draft: '私人草稿' }
+  const side = { ...newSideChat({ targetId, ...thread }, cwd), open: true, draft: '私人草稿' }
   stop = trackLastConversation()
   useCodex.setState({ sideChats: { [key]: side } })
   expect(readLastConversation()?.thread).toEqual(thread)
-  useCodex.setState({ sideChats: { [key]: { ...side, forked: true } } })
+  useCodex.setState({ sideChats: { [key]: { ...side, threadId: 'branch' } } })
   const saved = readLastConversation()!
   expect(saved.thread).toEqual({ ...thread, sideThreadId: 'branch' })
   expect(localStorage.getItem(KEY)).not.toContain('私人草稿')
-  useCodex.setState({ sideChats: { [key]: { ...side, forked: true, open: false } } })
+  useCodex.setState({ sideChats: { [key]: { ...side, threadId: 'branch', open: false } } })
   expect(readLastConversation()?.thread).toEqual(thread)
   stop()
   const openSideChat = vi.fn()

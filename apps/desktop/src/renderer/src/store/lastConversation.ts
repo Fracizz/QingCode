@@ -70,7 +70,7 @@ function write(value: LastConversation | null): void {
 
 function openSideThreadId(state: CodexState) {
   const side = currentSideChat(state)
-  return side?.open && side.forked && !side.ending ? side.threadId : undefined
+  return side?.open && side.threadId || undefined
 }
 
 /** 主区当前的对话；停在新对话草稿或普通 Shell 时为 null。 */

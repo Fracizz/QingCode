@@ -180,7 +180,6 @@ export function messageRevisionNote(mode: MessageRevisionMode): MessageRevisionN
 export function messageRevisionModes(
   view: ThreadView | undefined,
   caps: { revert: boolean; revertSteeredTurn: boolean; revertFirstTurn: boolean; claudeFirstTurnReset?: boolean },
-  ephemeral = false,
 ): ReadonlyMap<string, MessageRevisionMode> {
   const modes = new Map<string, MessageRevisionMode>()
   if (!view || view.status === 'running') return modes
@@ -191,7 +190,7 @@ export function messageRevisionModes(
   const owners = turnsByItem(view.turns)
   const stoppedOpener = (id: string) => id === stoppedOpening || (id === stoppedMessage && owners.get(id)?.outcome === 'interrupted')
   const first = caps.revertFirstTurn ? undefined : view.items.find((item) => openers.has(item.id) || stoppedOpener(item.id))?.id
-  const silent = caps.revert && !ephemeral ? interruptedWithoutOutput(view)?.id : undefined
+  const silent = caps.revert ? interruptedWithoutOutput(view)?.id : undefined
   const firstPoint = first ? branchPoint(view, first) : undefined
   // 按条目翻页时，最早可见的用户消息可能是轮内引导。等加载到该轮开头再允许回退。
   const partialTurnId = view.historyCursor && 'items' in view.historyCursor ? view.historyCursor.turn.id : undefined
@@ -199,11 +198,11 @@ export function messageRevisionModes(
     const stopped = stoppedOpener(item.id)
     if (item.kind !== 'user' || item.sendError || item.pendingSteer || (item.pending && !stopped)) continue
     const owner = owners.get(item.id)
-    const hasBoundary = owner && owner.id !== partialTurnId && !ephemeral &&
+    const hasBoundary = owner && owner.id !== partialTurnId &&
       (item.id !== first || (firstPoint !== null && firstPoint?.kind !== 'start'))
     if (hasBoundary && caps.revert && (stopped || canReviseMessage(caps, false, item.id, openers))) {
       modes.set(item.id, 'revert')
-    } else if (!ephemeral && firstPoint?.kind === 'start' && item.id === first && caps.revert) {
+    } else if (firstPoint?.kind === 'start' && item.id === first && caps.revert) {
       if (caps.claudeFirstTurnReset && view.claudeFirstTurnReset) modes.set(item.id, 'restart')
       else if (item.id === stoppedMessage) modes.set(item.id, item.id === silent ? 'replace' : 'savedFirst')
     } else if (item.id === stoppedMessage) {

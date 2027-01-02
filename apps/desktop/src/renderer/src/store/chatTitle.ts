@@ -9,7 +9,7 @@ export function sideChatQuestionTitle(text: string): string | undefined {
   return lines.find((line) => !line.startsWith('>')) || lines[0]?.replace(/^>+\s*/, '')
 }
 
-/** 已加载的对话标题，本地重命名优先。临时侧聊不进列表，沿用侧聊自己的标题。 */
+/** 已加载的对话标题，本地重命名优先。列表刷新前，侧聊用首条消息作标题。 */
 export function chatTitle(state: Pick<CodexState, 'threadLists' | 'sideChats'>, { targetId, agent, threadId }: ChatAddress): string | null {
   const local = useThreadPrefs.getState().byTarget[targetId]?.names[threadKey(agent, threadId)]
   if (local) return local
@@ -20,5 +20,5 @@ export function chatTitle(state: Pick<CodexState, 'threadLists' | 'sideChats'>, 
   }
   const side = Object.values(state.sideChats).find((item) =>
     item.targetId === targetId && item.agent === agent && item.threadId === threadId)
-  return side?.title || (side && !side.forked && sideChatQuestionTitle(side.firstMessage)) || null
+  return side?.title || (side && sideChatQuestionTitle(side.firstMessage)) || null
 }
