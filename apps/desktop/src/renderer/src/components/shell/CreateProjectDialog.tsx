@@ -74,6 +74,7 @@ export function CreateProjectDialog({
     if (targetId && !useProjects.getState().byTarget[targetId]) void useProjects.getState().load(targetId)
   }, [targetId])
 
+  const browse = (id: string) => onBrowse(id, name.trim() || undefined)
   const canSubmit = !saving && !!target && (mode === 'folder' ? !!path : draft.ok)
   const submit = () => {
     if (!canSubmit || !target) return
@@ -151,7 +152,7 @@ export function CreateProjectDialog({
             <h3 id={`${formId}-source`} className="text-ui-sm font-medium text-qn-muted">{t('源文件夹')}</h3>
             {/* The selected path appears as a tag, and the button then offers to change it. */}
             <div className="flex flex-col items-center gap-2.5 rounded-xl bg-qn-inset px-4 py-5">
-              <ProjectHostPicker selectedTarget={target} onChange={onChangeHost} actions={actions} disabled={saving} />
+              <ProjectHostPicker selectedTarget={target} onChange={browse} actions={actions} disabled={saving} />
               {path && (
                 <div className="flex max-w-full items-start gap-1.5 rounded-lg bg-qn-active px-2.5 py-1.5 font-mono text-ui-sm text-qn-text">
                   <Folder size={14} aria-hidden className="mt-0.5 shrink-0 text-qn-muted" />
@@ -163,7 +164,7 @@ export function CreateProjectDialog({
                 className="qn-button-subtle inline-flex items-center gap-1.5"
                 type="button"
                 disabled={saving || !target}
-                onClick={() => target && onBrowse(target.id, name.trim() || undefined)}
+                onClick={() => target && browse(target.id)}
               >
                 <FolderPlus size={14} aria-hidden />
                 {path ? t('更换文件夹') : t('添加')}

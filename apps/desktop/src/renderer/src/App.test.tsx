@@ -459,15 +459,25 @@ it('可选择主机和目录创建项目，信任随项目移除', async () => {
     await act(() => search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect(picker.isConnected).toBe(false)
     expect(button(modal, remote.name)).toBeTruthy()
-    expect(connect).not.toHaveBeenCalled()
-
-    await act(() => button(modal, '添加').click())
     expect(connect).toHaveBeenCalledExactlyOnceWith(remote.id)
     expect(document.body.textContent).toContain('正在连接…')
     expect(call).not.toHaveBeenCalledWith('server.req', expect.objectContaining({ method: 'fs.home' }))
 
     await act(() => setRemoteState('ready'))
-    expect(call).toHaveBeenCalledWith('server.req', { targetId: remote.id, method: 'fs.home', params: {} })
+    const readHome = () => rpc.mock.calls.filter(([method, params]) => method === 'server.req'
+      && (params as { method?: string; targetId?: string }).method === 'fs.home'
+      && (params as { targetId?: string }).targetId === remote.id)
+    expect(readHome()).toHaveLength(1)
+    await act(() => dialog('选择项目目录').querySelector<HTMLButtonElement>('[aria-label="关闭"]')!.click())
+    await vi.waitFor(() => expect(document.activeElement).toBe(button(modal, '添加')))
+
+    await act(() => button(modal, remote.name).click())
+    const selectedHost = hostPicker().querySelector<HTMLButtonElement>('button[aria-pressed="true"]')!
+    expect(selectedHost.textContent).toContain(remote.name)
+    await act(() => selectedHost.click())
+    expect(readHome()).toHaveLength(2)
+    expect(connect).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(dialog('选择项目目录').contains(document.activeElement)).toBe(true))
     await act(() => button(dialog('选择项目目录'), '选择当前目录').click())
     expect(modal.textContent).toContain('/projects')
     expect(name.value).toBe(' 我的项目 ')

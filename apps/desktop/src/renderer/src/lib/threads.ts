@@ -13,6 +13,8 @@ export type ThreadSummary = {
   createdAt?: number
   updatedAt: number
   agent: AgentKind
+  /** 目标报告的当前或最近保存的模型。 */
+  model?: string
   activity?: ThreadActivity
   previewAvailable?: true
   /** 分支来源会话 ID：Codex 由 thread/list 的 forkedFromId 给出。 */
@@ -54,6 +56,7 @@ export function toThreadSummaries(
     const forkedFrom = text(entry.forkedFromId)
     const storagePath = agent === 'codex' ? text(entry.path) : ''
     const source = agent === 'codex' ? text(entry.source) : ''
+    const model = text(entry.model).trim()
     summaries.push({
       id,
       title: text(entry.name) || preview.split('\n')[0]?.trim() || t('未命名对话'),
@@ -62,6 +65,7 @@ export function toThreadSummaries(
       createdAt: toTimestamp(entry.createdAt) || undefined,
       updatedAt: toTimestamp(entry.updatedAt ?? entry.recencyAt ?? entry.createdAt),
       agent,
+      ...(model ? { model } : {}),
       ...(activity ? { activity } : {}),
       ...(previewAvailable ? { previewAvailable: true } : {}),
       ...(forkedFrom ? { forkedFrom } : {}),

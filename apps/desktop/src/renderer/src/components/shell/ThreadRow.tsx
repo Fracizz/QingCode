@@ -2,7 +2,7 @@ import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../GitWo
 import { serverCall } from '../../features/workspace/serverCall'
 import { LaterPicker } from '../LaterPicker'
 import { call as threadRequest } from '../../lib/backend'
-import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, threadHasActivity, sessionStatusLabels, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, claudeModelName, modelPickerName, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, threadHasActivity, sessionStatusLabels, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -39,6 +39,7 @@ import { formatRelative } from '../../lib/time'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
 import { currentSideKey, isMainChat, pendingSendKey, runningSideKey, sideChatActivity, useCodex } from '../../store/codex'
 import { threadDraftExcerpt, useTerminalUnsent, useThreadUnsent } from '../../store/draftMarks'
+import { threadPrefsKey, useModels } from '../../store/models'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
 import { useAttention } from '../../store/threadAttention'
@@ -179,9 +180,10 @@ function DraftPreview({ owner }: { owner: Parameters<typeof threadDraftExcerpt>[
   )
 }
 
-function ThreadPreview({ thread, status, statusLabel, sortable, draftOwner, workspace }: {
+function ThreadPreview({ thread, targetId, status, statusLabel, sortable, draftOwner, workspace }: {
   workspace: GitWorkspaceInfo | null
   thread: ThreadSummary
+  targetId: string
   status: ThreadRowStatus | 'idle'
   statusLabel: string
   sortable: boolean
@@ -189,8 +191,20 @@ function ThreadPreview({ thread, status, statusLabel, sortable, draftOwner, work
   draftOwner?: Parameters<typeof threadDraftExcerpt>[0]
 }) {
   const preview = threadPreviewText(thread)
-  const { createdAt, updatedAt } = thread
-  const hasTime = Boolean(createdAt) || updatedAt > 0
+  const { agent, id, createdAt, updatedAt } = thread
+  const key = sessionKey(targetId, agent)
+  const reportedModel = useCodex((state) => {
+    const view = state.sessions[key]?.state.threads[id]
+    return view?.lastTurnConfig?.model || thread.model || view?.savedConfig?.model
+  })
+  const model = useModels((state) => {
+    const modelId = reportedModel || state.threadPrefs[threadPrefsKey(targetId, agent, id)]?.seen?.model
+    if (!modelId) return undefined
+    const option = state.lists[key]?.models.find((item) => item.model === modelId)
+    if (option) return modelPickerName(option, agent)
+    return agent === 'claude' ? claudeModelName(modelId) : modelId
+  })
+  const hasDetails = Boolean(model || createdAt) || updatedAt > 0
 
   return (
     <span className="grid gap-2.5">
@@ -209,10 +223,14 @@ function ThreadPreview({ thread, status, statusLabel, sortable, draftOwner, work
       {preview && (
         <span className="line-clamp-4 font-(family-name:--qn-session-font-family) leading-relaxed wrap-anywhere whitespace-pre-line text-qn-muted">{preview}</span>
       )}
-      {(hasTime || sortable) && (
+      {(hasDetails || sortable) && (
         <span className="grid gap-2.5 border-t border-qn-border pt-2.5 text-ui-xs leading-snug text-qn-muted">
-          {hasTime && (
+          {hasDetails && (
             <span className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1 tabular-nums">
+              {model && <>
+                <span>{t('模型')}</span>
+                <span className="text-right wrap-anywhere text-qn-text" dir="ltr">{model}</span>
+              </>}
               {createdAt ? <>
                 <span>{t('创建时间')}</span>
                 <span className="text-right text-qn-text">{formatTime(createdAt, true)}</span>
@@ -697,7 +715,7 @@ export const ThreadRow = memo(function ThreadRow({
             <RowStatus status={showOpening ? 'opening' : status} label={statusLabel} unsent={unsent} />
             {/* 预览覆盖行尾时鼠标会离开这一行，卡片打开期间保留行尾布局，避免标题锚点来回移动。 */}
             <Tip
-              label={<ThreadPreview workspace={git.info} thread={thread} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} draftOwner={unsent ? draftOwner : undefined} />}
+              label={<ThreadPreview workspace={git.info} thread={thread} targetId={targetId} status={showOpening ? 'opening' : status} statusLabel={statusLabel} sortable={Boolean(sortProps)} draftOwner={unsent ? draftOwner : undefined} />}
               side="right"
               align="start"
               className="w-80 max-w-[calc(100vw-16px)] rounded-xl px-3.5 py-3"

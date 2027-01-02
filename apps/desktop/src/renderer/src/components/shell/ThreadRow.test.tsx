@@ -8,6 +8,7 @@ import { backendTransportIo } from '../../lib/codexTransport'
 import { duplicateTitleSuffixes, threadKey, toThreadSummaries, type ThreadSummary } from '../../lib/threads'
 import { useCodex } from '../../store/codex'
 import { threadListKey } from '../../store/codexState'
+import { threadPrefsKey, useModels } from '../../store/models'
 import { useProjects } from '../../store/projects'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -21,18 +22,21 @@ import { WelcomePane } from './WelcomePane'
 import { LaunchingTerminalRow, TerminalPendingThreadRow, ThreadRow } from './ThreadRow'
 
 it.each([
-  { agent: 'codex', label: 'Codex' },
-  { agent: 'claude', label: 'Claude' },
-  { agent: 'pi', label: 'Pi' },
-] as const)('对话行显示 $label 的图标，提示卡显示精确到秒的创建与更新时间', async ({ agent, label }) => {
+  { agent: 'codex', label: 'Codex', model: 'gpt-5.5', modelLabel: 'gpt-5.5' },
+  { agent: 'claude', label: 'Claude', model: 'claude-opus-5-5', modelLabel: 'Opus 5.5' },
+  { agent: 'pi', label: 'Pi', model: 'openai/gpt-5.5', modelLabel: 'openai/gpt-5.5' },
+] as const)('对话行显示 $label 的图标，提示卡显示会话模型和精确到秒的时间', async ({ agent, label, model, modelLabel }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const createdAt = new Date(2026, 10, 30, 11, 23, 14).getTime()
   const updatedAt = createdAt + 27_000
-  const [thread] = toThreadSummaries([{ id: 'thread', name: '拉取代码', cwd: '/project', createdAt: createdAt / 1000, updatedAt }], agent)
+  const targetId = 'local'
+  const [thread] = toThreadSummaries([{ id: 'thread', name: '拉取代码', cwd: '/project', createdAt: createdAt / 1000, updatedAt, model }], agent)
+  const { sessions } = useCodex.getState()
+  const { threadPrefs } = useModels.getState()
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
   const render = (summary: ThreadSummary, sortable = false) => root.render(
-    <TooltipProvider><ThreadRow thread={summary} targetId="local" current={false} onActivate={() => {}} sortProps={sortable ? {} : undefined} /></TooltipProvider>,
+    <TooltipProvider><ThreadRow thread={summary} targetId={targetId} current={false} onActivate={() => {}} sortProps={sortable ? {} : undefined} /></TooltipProvider>,
   )
 
   try {
@@ -42,6 +46,7 @@ it.each([
     if (agent === 'pi') expect(mark?.getAttribute('src')).toBe(piLogo)
     await act(() => host.querySelector('button')!.focus())
     const preview = () => document.querySelector('[role="tooltip"]')?.textContent
+    expect(preview()).toContain(`模型${modelLabel}`)
     expect(preview()).toMatch(/创建时间\s*2026.*11:23:14/)
     expect(preview()).toMatch(/更新时间\s*2026.*11:23:41/)
     expect([...document.querySelectorAll('[role="tooltip"] kbd')].map((key) => key.textContent)).toEqual(['Alt+↑', 'Alt+↓'])
@@ -49,9 +54,27 @@ it.each([
     expect(preview()).not.toContain('创建时间')
     expect(preview()).toMatch(/更新时间\s*2026.*11:23:41/)
     expect(preview()).not.toContain('拖动排序')
+
+    const view = { id: thread!.id, status: 'idle', activeTurnId: null, items: [], pendingApprovals: [],
+      lastTurnConfig: { model: 'reported-model', effort: null } }
+    await act(() => useCodex.setState({ sessions: { ...sessions,
+      [sessionKey(targetId, agent)]: { state: { threads: { [thread!.id]: view } } },
+    } } as never))
+    expect(preview()).toContain('模型reported-model')
+
+    await act(() => {
+      useCodex.setState({ sessions })
+      useModels.setState({ threadPrefs: { ...threadPrefs,
+        [threadPrefsKey(targetId, agent, thread!.id)]: { model: 'unsent-selection', effort: null, serviceTier: null },
+      } })
+      render({ ...thread!, model: undefined })
+    })
+    expect(preview()).not.toContain('模型')
   } finally {
     await act(() => root.unmount())
     host.remove()
+    useCodex.setState({ sessions })
+    useModels.setState({ threadPrefs })
     vi.unstubAllGlobals()
   }
 })

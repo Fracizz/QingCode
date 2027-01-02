@@ -744,7 +744,7 @@ export default function App() {
           }}
           onBrowse={(id, name) => {
             setProjectSaveError(null)
-            setProjectDraft((draft) => draft && { ...draft, name })
+            setProjectDraft((draft) => draft && { ...draft, targetId: id, path: draft.targetId === id ? draft.path : '', name })
             setProjectHostId(id)
             requestConnect(id)
           }}
