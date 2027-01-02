@@ -43,12 +43,10 @@
   --qn-splash-fold-opacity: .55;
   --qn-splash-shadow-opacity: .31;
   --qn-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  --qn-ease-emphasized: cubic-bezier(0.05, 0.7, 0.1, 1);
-  /* 底部弹层专用：起步斜率低、尾段长减速，整屏高度的位移也不会像 emphasized 那样首帧猛冲。 */
+  /* 页面、弹层、菜单和悬浮按钮的位移与缩放：起步平缓、尾段长减速，不在首帧猛冲，也不过冲。 */
   --qn-ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
   /* 底部导航切换专用：缓起缓停、不过冲，淡入不会在头几帧就跳到位。 */
   --qn-ease-soft: cubic-bezier(0.4, 0, 0.2, 1);
-  --qn-ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 15.5%, 0.938 20.7%, 1.017 25.1%, 1.043 28.6%, 1.04 32.4%, 1.017 39.5%, 0.999 46.7%, 0.996 55.6%, 1);
   color-scheme: dark;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   font-size: 15px;
@@ -233,7 +231,7 @@ html { touch-action: pan-x pan-y; }
   background: radial-gradient(closest-side at 50% 43%,
     color-mix(in srgb, var(--color-qn-brand) 9%, var(--color-qn-bg)), var(--color-qn-bg));
   user-select: none;
-  transition: opacity var(--qn-motion-splash) ease, transform var(--qn-motion-splash) var(--qn-ease-emphasized);
+  transition: opacity var(--qn-motion-splash) ease, transform var(--qn-motion-splash) var(--qn-ease-out);
 }
 
 .qn-splash[data-leaving] { opacity: 0; transform: scale(1.03); pointer-events: none; }
@@ -251,7 +249,7 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-tile {
   transform-origin: center;
-  animation: qn-splash-tile 620ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  animation: qn-splash-tile 620ms var(--qn-ease-out) both;
 }
 
 /* 浅色圆环向内加粗，深色沿用 SVG 的原始轮廓。 */
@@ -261,12 +259,12 @@ html { touch-action: pan-x pan-y; }
 
 .qn-splash-ring {
   transform-origin: center;
-  animation: qn-splash-ring 520ms 220ms var(--qn-ease-emphasized) both;
+  animation: qn-splash-ring 520ms 220ms var(--qn-ease-out) both;
 }
 
 .qn-splash-cursor {
   transform-origin: left center;
-  animation: qn-splash-cursor 420ms 400ms var(--qn-ease-emphasized) both;
+  animation: qn-splash-cursor 420ms 400ms var(--qn-ease-out) both;
 }
 
 .qn-splash-title {
@@ -274,7 +272,7 @@ html { touch-action: pan-x pan-y; }
   font-size: 29px;
   font-weight: 600;
   letter-spacing: 0.04em;
-  animation: qn-splash-rise 520ms 300ms var(--qn-ease-emphasized) both;
+  animation: qn-splash-rise 520ms 300ms var(--qn-ease-out) both;
 }
 
 
@@ -309,8 +307,8 @@ html { touch-action: pan-x pan-y; }
   animation: qn-splash-rise 440ms 500ms ease-out both;
 }
 
-@keyframes qn-splash-tile { from { opacity: 0; transform: scale(0.72) rotate(-6deg); } }
-@keyframes qn-splash-ring { from { opacity: 0; transform: scale(0.6) rotate(-90deg); } }
+@keyframes qn-splash-tile { from { opacity: 0; transform: scale(0.88); } }
+@keyframes qn-splash-ring { from { opacity: 0; transform: scale(0.85) rotate(-45deg); } }
 @keyframes qn-splash-cursor { from { opacity: 0; transform: scaleX(0); } }
 @keyframes qn-splash-rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes qn-splash-slide {

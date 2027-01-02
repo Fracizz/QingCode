@@ -133,8 +133,8 @@
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
-  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) var(--qn-ease-out),
-    max-height var(--qn-motion-medium) var(--qn-ease-emphasized), visibility var(--qn-motion-medium);
+  transition: transform var(--qn-motion-medium) var(--qn-ease-sheet), opacity var(--qn-motion-medium) var(--qn-ease-out),
+    max-height var(--qn-motion-medium) var(--qn-ease-sheet), visibility var(--qn-motion-medium);
 }
 .qn-status-dock[data-collapsed] { max-height: 44px; }
 /* 顶栏叠在对话区上方时，胶囊排在右侧按钮组正下方。 */
@@ -145,7 +145,7 @@
   padding-top: calc(var(--qn-status-dock-top) + 52px);
   scroll-padding-top: calc(var(--qn-status-dock-top) + 52px);
 }
-.qn-status-dock[data-state="open"] { animation: qn-dock-in var(--qn-motion-medium) var(--qn-ease-emphasized) backwards; }
+.qn-status-dock[data-state="open"] { animation: qn-dock-in var(--qn-motion-long) var(--qn-ease-sheet) backwards; }
 .qn-status-dock[data-dragging] { animation: none; transition: none; }
 /* 滑动消息时大半退到屏幕外并变淡，露出的一截仍可点。 */
 .qn-status-dock[data-tucked] { opacity: 0.45; transform: translateX(34px); }
@@ -291,7 +291,7 @@
 .qn-tool[open] > .qn-tool-row,
 .qn-tool-group[open] > .qn-tool-row { color: var(--color-qn-text); }
 
-.qn-tool-chevron { transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized); }
+.qn-tool-chevron { transition: transform var(--qn-motion-medium) var(--qn-ease-out); }
 .qn-tool[open] > .qn-tool-row .qn-tool-chevron,
 .qn-tool-group[open] > .qn-tool-row .qn-tool-chevron { transform: rotate(90deg); }
 .qn-work-group > .qn-tool-row { display: inline-flex; gap: 4px; padding-inline: 4px; }
@@ -331,7 +331,7 @@
   background: var(--color-qn-panel);
   /* 展开内容里的代码再小一档，与外层圆角保持同心。 */
   --qn-radius: var(--radius-md);
-  animation: qn-rise var(--qn-motion-medium) var(--qn-ease-emphasized) backwards;
+  animation: qn-rise var(--qn-motion-medium) var(--qn-ease-sheet) backwards;
 }
 
 .qn-chat-surface {

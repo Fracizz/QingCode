@@ -422,7 +422,7 @@
 .qn-send-button,
 .qn-stop-button { transition: transform var(--qn-motion-short) var(--qn-ease-out), background-color var(--qn-motion-short) var(--qn-ease-out); }
 .qn-send-button:not(:disabled):active,
-.qn-stop-button:not(:disabled):active { transform: scale(0.94); }
+.qn-stop-button:not(:disabled):active { transform: scale(0.97); }
 
 /* 引用草稿：底色、圆角和投影与输入框共用（见文件开头），引文用品牌色竖线标出，正文色略淡但保持易读。 */
 .qn-quote-draft {

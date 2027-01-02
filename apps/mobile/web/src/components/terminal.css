@@ -196,7 +196,7 @@
   touch-action: none;
   user-select: none;
   -webkit-touch-callout: none;
-  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized), opacity var(--qn-motion-medium) var(--qn-ease-out);
+  transition: transform var(--qn-motion-medium) var(--qn-ease-sheet), opacity var(--qn-motion-medium) var(--qn-ease-out);
 }
 /* 窄屏聊天右上角先放切换按钮，任务胶囊排在它下方。 */
 .qn-terminal-panel:has(> .qn-view-float) .qn-terminal-chat { --qn-status-dock-top: 112px; }
@@ -206,7 +206,7 @@
 /* 聊天查找栏占用同一区域，查找期间收起，避免挡住它的按钮。 */
 .qn-terminal-panel:has(> .qn-terminal-stage > .qn-chat-surface:not([data-covered]) .qn-chat-find) > .qn-view-float { display: none; }
 /* 贴边时一直半隐藏，图标左移到露出的部分；滑动内容时再变淡。 */
-.qn-view-float > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized); }
+.qn-view-float > svg { transition: transform var(--qn-motion-medium) var(--qn-ease-sheet); }
 .qn-view-float[data-docked] { opacity: 0.8; }
 .qn-view-float[data-docked] > svg { transform: translateX(-8px); }
 .qn-view-float[data-tucked] { opacity: 0.45; }
@@ -368,7 +368,7 @@
   user-select: none;
   container: program-scroll / size;
   color: var(--color-qn-accent);
-  transition: transform var(--qn-motion-medium) var(--qn-ease-emphasized),
+  transition: transform var(--qn-motion-medium) var(--qn-ease-sheet),
     background-color var(--qn-motion-short) var(--qn-ease-out), color var(--qn-motion-short) var(--qn-ease-out);
 }
 

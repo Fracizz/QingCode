@@ -135,7 +135,7 @@
   border-radius: 50%;
   background: var(--color-qn-muted);
   content: "";
-  transition: transform var(--qn-motion-short) var(--qn-ease-emphasized), background-color var(--qn-motion-short) var(--qn-ease-out);
+  transition: transform var(--qn-motion-medium) var(--qn-ease-sheet), background-color var(--qn-motion-short) var(--qn-ease-out);
 }
 
 [aria-checked="true"] > .qn-switch {
