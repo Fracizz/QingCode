@@ -10,8 +10,8 @@ export function HelpMenu() {
   return (
     <Menu>
       <MenuTrigger asChild>
-        <IconButton label={t('帮助文档')} size="sm">
-          <CircleQuestionMark size={14} aria-hidden />
+        <IconButton label={t('帮助文档')} className="h-7 w-7">
+          <CircleQuestionMark size={16} aria-hidden />
         </IconButton>
       </MenuTrigger>
       <MenuContent side="top">

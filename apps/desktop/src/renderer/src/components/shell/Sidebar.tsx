@@ -49,7 +49,7 @@ const SORT_KEY = 'qn-sidebar-project-sort'
 type ProjectSort = 'manual' | 'recent'
 const workspaceButtonClass = 'h-7 w-7'
 // 宽度不够时「QingCode」折到第二行并被裁掉，只留图标；这样不依赖固定断点，侧栏字号调大也适用。
-const brandClass = 'ml-auto flex h-6 min-w-0 flex-wrap content-start justify-end gap-x-1.5 overflow-hidden rounded-md px-1 text-qn-muted font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-detail-font-size)]'
+const brandClass = 'ml-auto flex h-7 min-w-0 flex-wrap content-start justify-end gap-x-1.5 overflow-hidden rounded-md px-1 text-qn-muted font-(family-name:--qn-sidebar-font-family) text-[length:var(--qn-sidebar-list-font-size)]'
 function readLayout(): WorkspaceLayout {
   try {
     return localStorage.getItem(LAYOUT_KEY) === 'grouped' ? 'grouped' : 'mixed'
@@ -463,17 +463,17 @@ export function Sidebar({
       {window.qn?.web?.hubDeviceId && <div className="shrink-0 px-2"><HubMenu id={window.qn.web.hubDeviceId} name={window.qn.web.desktopName} /></div>}
       <div className="flex shrink-0 items-center gap-2 px-2 py-1.5">
         <div className="flex shrink-0 gap-0.5">
-          {!isWebWorkbench() && <IconButton label={t('远程访问')} size="sm" onClick={onMobile}>
-            <Smartphone size={14} aria-hidden />
+          {!isWebWorkbench() && <IconButton label={t('远程访问')} className="h-7 w-7" onClick={onMobile}>
+            <Smartphone size={16} aria-hidden />
           </IconButton>}
-          <IconButton label={connectionsLabel.join(' · ')} size="sm" className="relative" onClick={onRemoteConnections}>
-            <Network size={14} aria-hidden />
+          <IconButton label={connectionsLabel.join(' · ')} className="relative h-7 w-7" onClick={onRemoteConnections}>
+            <Network size={16} aria-hidden />
             {(sshConnectionFailed || serverUpdatePending) && (
-              <StatusDot className={`pointer-events-none absolute right-0.5 top-0.5 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
+              <StatusDot className={`pointer-events-none absolute right-1 top-1 forced-colors:outline ${sshConnectionFailed ? 'bg-qn-danger' : 'bg-qn-warn'}`} />
             )}
           </IconButton>
-          <IconButton label={t('设置')} size="sm" onClick={onSettings}>
-            <Settings size={14} aria-hidden />
+          <IconButton label={t('设置')} className="h-7 w-7" onClick={onSettings}>
+            <Settings size={16} aria-hidden />
           </IconButton>
           <HelpMenu />
         </div>
@@ -510,8 +510,8 @@ export function Sidebar({
 function BrandMark() {
   return (
     <>
-      <span className="flex h-6 shrink-0 items-center"><Logo size={14} markOnly /></span>
-      <span className="flex h-6 shrink-0 items-center">
+      <span className="flex h-7 shrink-0 items-center"><Logo size={16} markOnly /></span>
+      <span className="flex h-7 shrink-0 items-center">
         {/* 按大写字高居中：行框含上下伸部留白，直接居中会让文字比图标低约 1px。 */}
         <span className="[text-box:trim-both_cap_alphabetic]">QingCode</span>
       </span>
