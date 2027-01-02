@@ -370,6 +370,20 @@ export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
+/** 浮层、输入框和对话顶栏的材质，可与任一主题搭配。 */
+export type SettingsMaterial = 'standard' | 'glass'
+/** 玻璃透明度（%）。上限按对比度要求确定，见 docs/design/contrast.md §2.3。 */
+export const MAX_GLASS_TRANSPARENCY = 40
+export const GLASS_TRANSPARENCY_STEP = 5
+export const DEFAULT_GLASS_TRANSPARENCY = 30
+
+export function isSettingsMaterial(value: unknown): value is SettingsMaterial {
+  return value === 'standard' || value === 'glass'
+}
+
+export function isGlassTransparency(value: unknown): value is number {
+  return typeof value === 'number' && value >= 0 && value <= MAX_GLASS_TRANSPARENCY && value % GLASS_TRANSPARENCY_STEP === 0
+}
 /** 终端 GPU 渲染档位：自动尝试 WebGL 并按需回退 DOM；开强制尝试；关只用 DOM。 */
 export type TerminalGpuAcceleration = 'auto' | 'on' | 'off'
 export type SettingsAgentKind = AgentKind
@@ -419,6 +433,9 @@ export type AppSettings = {
     globalAccessModes: GlobalAccessModes
     density: SettingsDensity
     theme: SettingsTheme
+    material: SettingsMaterial
+    /** 玻璃材质透出后方内容的比例，0～40，步进 5。 */
+    glassTransparency: number
     /** 字号默认值的版本，用于把旧默认值迁移到新默认（见 shared/fontSizes.ts），界面不展示 */
     fontSizesVersion: number
     sessionPreviewCount: number

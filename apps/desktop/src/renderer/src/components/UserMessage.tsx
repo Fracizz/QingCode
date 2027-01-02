@@ -17,6 +17,7 @@ import { useMessageRevision, type AddedImage } from '../features/composer/useMes
 import { readRevisionImages } from '../features/composer/readRevisionImages'
 import { useRevisionImages } from '../features/composer/useRevisionImages'
 import { isAbsolutePath, joinPath } from '../features/files/fileLinks'
+import { coveredBottom, coveredTop } from '../lib/glass'
 import type { LinkContext } from '../features/files'
 import { LinkMenu } from '../features/files/LinkMenu'
 import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
@@ -73,9 +74,10 @@ export function UserMessage({ item, attachmentContext, availableSkills, onEdit, 
     const reveal = () => {
       if (!scroll.clientHeight || !form.contains(form.ownerDocument.activeElement)) return
       // 只在消息区内滚动刚好够的距离，给正文和操作按钮一起留出位置。
-      const top = scroll.getBoundingClientRect().top + scroll.clientTop
+      const box = scroll.getBoundingClientRect().top + scroll.clientTop
+      const top = box + coveredTop(scroll)
       const bounds = form.getBoundingClientRect()
-      const bottomOffset = bounds.bottom - (top + scroll.clientHeight - 8)
+      const bottomOffset = bounds.bottom - (box + scroll.clientHeight - coveredBottom(scroll) - 8)
       const offset = bottomOffset > 0 ? bottomOffset : Math.min(0, bounds.top - (top + 8))
       if (offset) scroll.scrollTop += offset
     }

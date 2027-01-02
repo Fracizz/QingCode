@@ -10,6 +10,7 @@ import { syncComposerMirror, type ComposerComposition } from '@qn/codex-client/b
 import type { AgentKind } from '../../../shared/backendApi'
 import { consumeSlashToken, filterSlashItems, imagePlaceholder, insertImagePlaceholders, slashToken,
   type Attachment, type SkillRef, type SlashItem } from '../lib/attachments'
+import { coveredTop } from '../lib/glass'
 import { useRunningSend } from '../features/settings/runningSend'
 import { SEND_KEY_BINDINGS } from '../features/settings/settingsModel'
 import { useSetting } from '../features/settings/settingsStore'
@@ -230,7 +231,7 @@ export function useComposerEditor({
 
     const updateHeight = () => {
       // 用消息区的上沿限制浮层，给上下各留 8px，避免盖住会话标题或被窗体裁掉。
-      const availableHeight = anchor.getBoundingClientRect().top - boundary.getBoundingClientRect().top - 16
+      const availableHeight = anchor.getBoundingClientRect().top - boundary.getBoundingClientRect().top - coveredTop(boundary) - 16
       anchor.style.setProperty('--qn-suggestions-max-height', `${Math.max(0, availableHeight)}px`)
     }
     updateHeight()

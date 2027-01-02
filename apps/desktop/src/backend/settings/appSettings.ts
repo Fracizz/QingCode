@@ -11,7 +11,7 @@ import type {
 } from '../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies } from '../../shared/fontFamilies'
-import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../shared/backendApi'
+import { DEFAULT_GLASS_TRANSPARENCY, DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isGlassTransparency, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsMaterial, isSettingsSendKey } from '../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../shared/terminalHibernate'
 import { readTerminalPrewarm, terminalPrewarmField } from '../../shared/terminalPrewarm'
@@ -64,6 +64,8 @@ export function defaultAppSettings(): AppSettings {
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
+      material: 'standard',
+      glassTransparency: DEFAULT_GLASS_TRANSPARENCY,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
@@ -150,6 +152,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
+      material: isSettingsMaterial(general.material) ? general.material : defaults.general.material,
+      glassTransparency: isGlassTransparency(general.glassTransparency) ? general.glassTransparency : defaults.general.glassTransparency,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
       ...resolveFontSizes(general),
       ...DEFAULT_FONT_FAMILIES,
@@ -206,6 +210,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
+  if (isSettingsMaterial(general.material)) nextGeneral.material = general.material
+  if (isGlassTransparency(general.glassTransparency)) nextGeneral.glassTransparency = general.glassTransparency
   // 补丁里出现的 Agent 整份替换，空数组表示清空。
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels

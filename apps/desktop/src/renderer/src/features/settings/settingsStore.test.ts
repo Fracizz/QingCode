@@ -148,15 +148,16 @@ describe('settingsStore', () => {
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-size', '16px')
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-family', '"JetBrains Mono", var(--font-mono)')
     expect(setProperty).toHaveBeenCalledWith('--qn-session-font-size', '24px')
-    expect(setAttribute).toHaveBeenLastCalledWith('data-theme', 'light')
+    expect(setAttribute).toHaveBeenCalledWith('data-theme', 'light')
     setProperty.mockClear()
     await update
     expect(useSettings.getState().settings).toEqual(defaultAppSettings())
     expect(useSettings.getState().error).toContain('磁盘已满')
     expect(useSettings.getState().saving).toBe(false)
-    expect(setAttribute.mock.calls.slice(-2)).toEqual([
+    expect(setAttribute.mock.calls.slice(-3)).toEqual([
       ['data-density', 'comfortable'],
       ['data-theme', 'dark'],
+      ['data-material', 'standard'],
     ])
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-size', `${DEFAULT_FONT_SIZES.editorFontSize}px`)
     expect(setProperty).toHaveBeenCalledWith('--qn-editor-font-family', 'var(--font-mono)')

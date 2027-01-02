@@ -5,6 +5,7 @@
 @import "@qn/codex-client/browser/sent-message.css";
 @import "@qn/codex-client/browser/message-table.css";
 @import "@qn/codex-client/browser/markdown-callout.css";
+@import "./glass.css";
 
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */
 @custom-variant focus-visible (&:focus-visible:where(:root:not([data-qn-pointer-focus]) *));
@@ -599,6 +600,25 @@ button:disabled {
     --qn-switch-thumb: var(--qn-switch-thumb-on, var(--color-qn-text));
   }
 
+  .qn-settings-slider-track {
+    background-color: var(--qn-switch-off, color-mix(in srgb, var(--color-qn-card), var(--color-qn-fg) 32%));
+  }
+
+  .qn-settings-slider-thumb {
+    background-color: var(--color-qn-accent);
+    box-shadow: 0 0 0 3px var(--color-qn-card);
+  }
+
+  .qn-settings-slider-thumb:focus-visible {
+    outline: 2px solid var(--color-qn-outline-hover);
+    outline-offset: 3px;
+  }
+
+  @media (forced-colors: active) {
+    .qn-settings-slider-track { background-color: GrayText; }
+    .qn-settings-slider-thumb { forced-color-adjust: none; background-color: Highlight; }
+  }
+
   .qn-settings-switch > span {
     background-color: var(--qn-switch-thumb);
   }
@@ -1130,6 +1150,12 @@ button:disabled {
 /* 侧聊引用跟随消息列宽，避免引用里的短行把卡片一直收得很窄。 */
 .qn-side-chat .qn-user-bubble:has(> .qn-sent-annotation) {
   width: 100%;
+}
+
+/* 玻璃材质下滚动容器伸到顶栏和输入框后面（见 glass.css），标准材质两个变量为 0。 */
+.qn-chat-selection {
+  margin-block: calc(-1 * var(--qn-under-top, 0px)) calc(-1 * var(--qn-under-bottom, 0px));
+  scroll-padding-block: var(--qn-under-top, 0px) var(--qn-under-bottom, 0px);
 }
 
 /* 编辑时给表单底部的操作让位，避免悬浮按钮截走点击。 */

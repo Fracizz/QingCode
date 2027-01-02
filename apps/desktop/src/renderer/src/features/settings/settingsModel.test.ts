@@ -49,6 +49,8 @@ describe('默认设置与白名单', () => {
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
+      material: 'standard',
+      glassTransparency: 30,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
@@ -84,6 +86,8 @@ describe('默认设置与白名单', () => {
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'dark',
+      material: 'standard',
+      glassTransparency: 30,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
@@ -118,6 +122,12 @@ describe('默认设置与白名单', () => {
       general: { density: 'compact', theme: 'light' },
     })
     expect(sanitizeSettingsPatch({ general: { theme: 'sepia' } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { material: 'glass', glassTransparency: 40 } })).toEqual({
+      general: { material: 'glass', glassTransparency: 40 },
+    })
+    expect(sanitizeSettingsPatch({ general: { material: 'mica', glassTransparency: 45 } })).toEqual({})
+    expect(sanitizeSettingsPatch({ general: { glassTransparency: 12 } })).toEqual({})
+    expect(filterSettings('透明度').itemIds).toContain('material')
     expect(sanitizeSettingsPatch({ agents: { local: { codex: { path: '' } } } })).toEqual({
       agents: { local: { codex: { path: '' } } },
     })

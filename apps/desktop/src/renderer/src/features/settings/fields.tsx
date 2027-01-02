@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
-import { Switch as RadixSwitch } from 'radix-ui'
+import { Slider as RadixSlider, Switch as RadixSwitch } from 'radix-ui'
 import { t } from '@qn/codex-client'
 import type { Target } from '../../../../shared/backendApi'
 import { Select } from '../../components/primitives'
@@ -158,6 +158,44 @@ export function Switch({
     >
       <RadixSwitch.Thumb className="block size-3.5 rounded-full data-[state=checked]:translate-x-4 motion-safe:transition-transform" />
     </RadixSwitch.Root>
+  )
+}
+
+/** 百分比滑块：拖动时只通知 onPreview，松开或按键后才用 onChange 提交，避免每一步都写设置。 */
+export function PercentSlider({ value, max, step, label, onPreview, onChange }: {
+  value: number
+  max: number
+  step: number
+  label: string
+  onPreview: (value: number) => void
+  onChange: (value: number) => void
+}) {
+  const [draft, setDraft] = useState<number | null>(null)
+  const shown = draft ?? value
+  return (
+    <div className="flex w-full items-center gap-3">
+      <RadixSlider.Root
+        className="qn-settings-slider relative flex h-7 min-w-0 flex-1 touch-none items-center"
+        value={[shown]}
+        min={0}
+        max={max}
+        step={step}
+        onValueChange={([next = value]) => {
+          setDraft(next)
+          onPreview(next)
+        }}
+        onValueCommit={([next = value]) => {
+          setDraft(null)
+          onChange(next)
+        }}
+      >
+        <RadixSlider.Track className="qn-settings-slider-track relative h-1 flex-1 rounded-full">
+          <RadixSlider.Range className="absolute h-full rounded-full bg-qn-accent" />
+        </RadixSlider.Track>
+        <RadixSlider.Thumb className="qn-settings-slider-thumb block size-4 rounded-full outline-none" aria-label={label} aria-valuetext={`${shown}%`} />
+      </RadixSlider.Root>
+      <span className="w-9 shrink-0 text-right text-ui-sm text-qn-muted tabular-nums" aria-hidden>{shown}%</span>
+    </div>
   )
 }
 

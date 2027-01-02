@@ -1,0 +1,115 @@
+/*
+ * 玻璃材质（设置 → 外观 → 材质）：浮层、对话输入框和主对话顶栏透出后方内容，侧栏、正文和代码面保持实色。
+ * 底色沿用各表面自己的 token，只降低不透明度；后方内容先压暗（深色、灰色）或提亮（浅色），
+ * 最坏背景下的文字对比度见 docs/design/contrast.md §2.3，取值由 lib/glass.test.ts 校验。
+ */
+html[data-material="glass"][data-theme] {
+  --qn-glass-opacity: calc(100% - var(--qn-glass-transparency, 30%));
+  /* 浮层的行有悬停叠色，后方内容比顶栏和输入框压得更暗。 */
+  --qn-glass-filter: blur(14px) saturate(1.8) brightness(0.36);
+  --qn-glass-bar-filter: blur(14px) saturate(1.8) brightness(0.52);
+  --qn-glass-edge: inset 0 0 0 1px rgb(255 255 255 / 0.07), inset 0 1px 0 rgb(255 255 255 / 0.13);
+  --qn-glass-text: var(--color-qn-text);
+  --qn-glass-muted: #c6c6ce;
+  --qn-glass-dim: #b4b4ba;
+}
+
+html[data-material="glass"][data-theme="gray"] {
+  --qn-glass-filter: blur(14px) saturate(1.8) brightness(0.3);
+  --qn-glass-bar-filter: blur(14px) saturate(1.8) brightness(0.42);
+  --qn-glass-text: #e8e8e8;
+  --qn-glass-muted: #c8c8c8;
+  --qn-glass-dim: #b4b4b4;
+}
+
+html[data-material="glass"][data-theme="light"] {
+  --qn-glass-filter: blur(14px) saturate(1.8) contrast(0.4) brightness(1.45);
+  --qn-glass-bar-filter: var(--qn-glass-filter);
+  --qn-glass-edge: inset 0 1px 0 rgb(255 255 255 / 0.9), 0 0 0 1px rgb(0 0 0 / 0.07);
+  --qn-glass-muted: #404045;
+  --qn-glass-dim: #4b4b50;
+}
+
+/* 系统要求减少透明度、提高对比度或强制颜色时换回实色，布局不变。 */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-material="glass"][data-theme] {
+    --qn-glass-opacity: 100%;
+    --qn-glass-filter: none;
+    --qn-glass-bar-filter: none;
+  }
+}
+
+html[data-material="glass"] :is(.qn-surface-float, .qn-composer-surface, .qn-chat-header) {
+  --color-qn-text: var(--qn-glass-text);
+  --color-qn-muted: var(--qn-glass-muted);
+  --color-qn-dim: var(--qn-glass-dim);
+}
+
+html[data-material="glass"] .qn-surface-float {
+  background: color-mix(in srgb, var(--color-qn-float) var(--qn-glass-opacity), transparent);
+  box-shadow: var(--qn-glass-edge), var(--qn-float-shadow);
+  backdrop-filter: var(--qn-glass-filter);
+  /* 行的状态叠在玻璃上，不再盖一块实色。 */
+  --color-qn-hover: color-mix(in srgb, var(--color-qn-fg) 7%, transparent);
+  --color-qn-active: color-mix(in srgb, var(--color-qn-fg) 10%, transparent);
+  --color-qn-border: color-mix(in srgb, var(--color-qn-fg) 15%, transparent);
+}
+
+html[data-material="glass"] .qn-surface-float.qn-chat-float {
+  box-shadow: var(--qn-glass-edge), var(--qn-chat-float-shadow);
+}
+
+/*
+ * 输入框和顶栏的玻璃画在伪元素上：backdrop-filter 写在元素自身会成为后代的取样边界，
+ * 里面再弹出的候选列表和提示就取不到对话内容。
+ */
+html[data-material="glass"] :is(.qn-composer-surface, .qn-chat-header) {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+
+html[data-material="glass"] :is(.qn-composer-surface, .qn-chat-header)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--color-qn-composer) var(--qn-glass-opacity), transparent);
+  box-shadow: var(--qn-glass-edge);
+  content: "";
+  pointer-events: none;
+  backdrop-filter: var(--qn-glass-bar-filter);
+}
+
+html[data-material="glass"] .qn-chat-header::before {
+  background: color-mix(in srgb, var(--color-qn-bg) var(--qn-glass-opacity), transparent);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-qn-fg) 7%, transparent);
+}
+
+/*
+ * 只有滚动容器伸到顶栏和输入框下面，并用等量内边距补回，阅读区的尺寸和其中浮层的定位都不变。
+ * 中间隔着查找栏、提示等没有底色的行时不伸入，避免正文与它们重叠。
+ * --qn-composer-under 由 ChatInputArea 按输入框的实际位置写入。
+ */
+html[data-material="glass"] .qn-chat-header + .qn-chat-area {
+  --qn-under-top: calc(var(--spacing) * 10);
+}
+
+html[data-material="glass"] .qn-chat-area:has(+ .qn-chat-input) {
+  --qn-under-bottom: var(--qn-composer-under, 0px);
+}
+
+/* 高于阅读区里的浮动卡片（z-10），低于划词工具条（z-30）。 */
+html[data-material="glass"] :is(.qn-chat-header, .qn-chat-input) {
+  z-index: 20;
+}
+
+/* 输入框两侧的留白不拦截对正文和滚动条的操作。 */
+html[data-material="glass"] :is(.qn-chat-input, .qn-chat-input > .qn-vt-composer) {
+  position: relative;
+  pointer-events: none;
+}
+
+html[data-material="glass"] :is(.qn-chat-input > :not(.qn-vt-composer), .qn-chat-input > .qn-vt-composer > *) {
+  pointer-events: auto;
+}

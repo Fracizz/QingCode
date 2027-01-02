@@ -29,14 +29,14 @@ export function ChatReadingArea({ history, turns, areaRef, contentWidthClassName
 }) {
   const { scrollRef, contentRef, pinned } = history
   return (
-    <div ref={areaRef} className={cn('relative flex flex-1', turns ? 'min-h-12' : 'min-h-0 flex-col')}>
+    <div ref={areaRef} className={cn('qn-chat-area relative flex flex-1', turns ? 'min-h-12' : 'min-h-0 flex-col')}>
       <SelectionLayer {...selection} showSideAction={!!selection.onSide}
         containerRef={scrollRef} onScroll={history.onScroll}
         className={cn('qn-scroll min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable_both-edges]',
           // 首条用户消息靠右，给收起的任务卡片留出一行。
-          floatingTasks ? 'pt-10' : 'pt-2',
+          floatingTasks ? 'pt-[calc(var(--qn-under-top,0px)+var(--spacing)*10)]' : 'pt-[calc(var(--qn-under-top,0px)+var(--spacing)*2)]',
           turns ? 'px-6 [container-type:size]' : ['min-h-0', SIDE_CHAT_CONTENT_PADDING_CLASS],
-          pinned && queued ? 'pb-3' : 'pb-6', pinned && '[overflow-anchor:none]')}>
+          pinned && queued ? 'pb-[calc(var(--qn-under-bottom,0px)+var(--spacing)*3)]' : 'pb-[calc(var(--qn-under-bottom,0px)+var(--spacing)*6)]', pinned && '[overflow-anchor:none]')}>
         <div ref={contentRef} className={cn('mx-auto flex min-h-full min-w-0 flex-col', contentWidthClassName)}>
           {children}
         </div>

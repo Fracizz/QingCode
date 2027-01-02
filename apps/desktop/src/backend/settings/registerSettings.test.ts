@@ -60,6 +60,8 @@ describe('registerSettingsMethods', () => {
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
+        material: 'standard',
+        glassTransparency: 30,
         ...DEFAULT_FONT_SIZES,
         ...DEFAULT_FONT_FAMILIES,
         fontSizesVersion: FONT_SIZES_VERSION,

@@ -6,13 +6,14 @@ import type {
   AppSettingsPatch,
   SettingsAgentKind,
   SettingsDensity,
+  SettingsMaterial,
   SettingsSendKey,
   SettingsTheme,
   TerminalGpuAcceleration,
 } from '../../../../shared/backendApi'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION, resolveFontSizes, sanitizeFontSizes, type FontSizeKey } from '../../../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES, sanitizeFontFamilies, type FontFamilyKey } from '../../../../shared/fontFamilies'
-import { DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsSendKey } from '../../../../shared/backendApi'
+import { DEFAULT_GLASS_TRANSPARENCY, DEFAULT_RESOURCE_REFRESH_SECONDS, DEFAULT_SESSION_PREVIEW_COUNT, isAutoArchiveDays, isGlassTransparency, isResourceRefreshSeconds, isSessionPreviewCount, isSettingsMaterial, isSettingsSendKey } from '../../../../shared/backendApi'
 import { readDefaultAgents, sanitizeDefaultAgentsPatch } from '../../../../shared/defaultAgents'
 import { readTerminalHibernate, sanitizeTerminalHibernatePatch, terminalHibernateField } from '../../../../shared/terminalHibernate'
 import { readTerminalPrewarm, terminalPrewarmField } from '../../../../shared/terminalPrewarm'
@@ -59,6 +60,8 @@ export function defaultAppSettings(): AppSettings {
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'comfortable',
       theme: 'dark',
+      material: 'standard',
+      glassTransparency: DEFAULT_GLASS_TRANSPARENCY,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
@@ -141,6 +144,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       keepAwake: general.keepAwake !== false,
       density: isSettingsDensity(general.density) ? general.density : defaults.general.density,
       theme: isSettingsTheme(general.theme) ? general.theme : defaults.general.theme,
+      material: isSettingsMaterial(general.material) ? general.material : defaults.general.material,
+      glassTransparency: isGlassTransparency(general.glassTransparency) ? general.glassTransparency : defaults.general.glassTransparency,
       globalAccessModes: readGlobalAccessModes(general.globalAccessModes, general.globalAccessMode) ?? defaults.general.globalAccessModes,
       ...resolveFontSizes(general),
       ...DEFAULT_FONT_FAMILIES,
@@ -199,6 +204,8 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (globalAccessModes) nextGeneral.globalAccessModes = globalAccessModes
   if (isSettingsDensity(general.density)) nextGeneral.density = general.density
   if (isSettingsTheme(general.theme)) nextGeneral.theme = general.theme
+  if (isSettingsMaterial(general.material)) nextGeneral.material = general.material
+  if (isGlassTransparency(general.glassTransparency)) nextGeneral.glassTransparency = general.glassTransparency
   // 补丁里出现的 Agent 整份替换，空数组表示清空。
   const hiddenModels = sanitizeHiddenModelsPatch(general.hiddenModels)
   if (hiddenModels) nextGeneral.hiddenModels = hiddenModels
@@ -396,6 +403,11 @@ export const THEME_OPTIONS: ReadonlyArray<{ value: SettingsTheme; label: string 
   { value: 'light', label: t('浅色') },
 ]
 
+export const MATERIAL_OPTIONS: ReadonlyArray<{ value: SettingsMaterial; label: string }> = [
+  { value: 'standard', label: t('标准') },
+  { value: 'glass', label: t('玻璃') },
+]
+
 export const DEFAULT_AGENT_OPTIONS: ReadonlyArray<{ value: SettingsAgentKind | 'auto'; label: string }> = [
   { value: 'auto', label: t('自动选择可用 Agent') },
   ...SETTINGS_AGENTS.map((value) => ({ value, label: AGENT_LABELS[value] })),
@@ -515,6 +527,13 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     title: t('主题'),
     description: t('深色为默认；灰色整体抬亮一档，浅色为白底。立即生效。'),
     keywords: ['主题', '深色', '灰色', '浅色', '外观', '配色', 'theme', 'dark', 'gray', 'light', 'appearance', 'color'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'material',
+    section: 'appearance',
+    title: t('材质'),
+    description: t('选「玻璃」后，菜单、输入框和对话顶栏透出后方内容。系统开启减少透明度或高对比度时自动用实色。'),
+    keywords: ['材质', '玻璃', '毛玻璃', '磨砂', '液态玻璃', '透明度', '半透明', '模糊', 'material', 'glass', 'frosted', 'transparency', 'translucent', 'blur'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'density',

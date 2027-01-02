@@ -1,3 +1,5 @@
+import { coveredBottom, coveredTop } from './glass'
+
 type Box = { top: number; left: number; width: number; height: number }
 
 export type SelectionSnapshot = {
@@ -100,7 +102,9 @@ export function selectionPosition(root: HTMLElement, snapshot: SelectionSnapshot
   }
 
   const base = clientBox(root)
-  let viewport = base
+  // 玻璃材质下消息区伸到顶栏和输入框后面，被盖住的选区不显示工具条。
+  const covered = coveredTop(root)
+  let viewport = { ...base, top: base.top + covered, height: base.height - covered - coveredBottom(root) }
   // 命令输出和代码块也有自己的滚动区，选区被裁掉时工具条应一起消失。
   for (let element = rangeElement(range); element && element !== root; element = element.parentElement) {
     const { overflowX, overflowY } = getComputedStyle(element)

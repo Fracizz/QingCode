@@ -5,6 +5,7 @@ import type {
   AppSettings,
   AppSettingsPatch,
   SettingsDensity,
+  SettingsMaterial,
 } from '../../../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../../../shared/defaultAgents'
 import { fontFamilyStack } from '../../../../shared/fontFamilies'
@@ -47,10 +48,19 @@ export function applyDensity(density: SettingsDensity): void {
   document.documentElement.setAttribute('data-density', densityAttribute(density))
 }
 
+/** 透明度为 0 时与标准材质外观一致，直接用实色，省去模糊开销。拖动滑块时也用它预览。 */
+export function applyMaterial(material: SettingsMaterial, transparency: number): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.setAttribute('data-material', material === 'glass' && transparency > 0 ? 'glass' : 'standard')
+  root.style.setProperty('--qn-glass-transparency', `${transparency}%`)
+}
+
 function applyAppearance(general: AppSettings['general']): void {
   if (typeof document === 'undefined') return
   applyDensity(general.density)
   applyTheme(general.theme)
+  applyMaterial(general.material, general.glassTransparency)
   const { style } = document.documentElement
   style.setProperty('--qn-ui-font-size', `${general.uiFontSize}px`)
   style.setProperty('--qn-chat-font-size', `${general.chatFontSize}px`)

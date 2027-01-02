@@ -100,6 +100,8 @@ describe('defaultAppSettings', () => {
         globalAccessModes: { codex: 'default', claude: 'default' },
         density: 'comfortable',
         theme: 'dark',
+        material: 'standard',
+        glassTransparency: 30,
         ...DEFAULT_FONT_SIZES,
         ...DEFAULT_FONT_FAMILIES,
         fontSizesVersion: FONT_SIZES_VERSION,
@@ -164,11 +166,15 @@ describe('sanitizeAppSettings', () => {
       globalAccessModes: { codex: 'default', claude: 'default' },
       density: 'compact',
       theme: 'light',
+      material: 'standard',
+      glassTransparency: 30,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,
     })
     expect(sanitizeAppSettings({ general: { theme: 'sepia' } }).general.theme).toBe('dark')
+    expect(sanitizeAppSettings({ general: { material: 'glass', glassTransparency: 0 } }).general).toMatchObject({ material: 'glass', glassTransparency: 0 })
+    expect(sanitizeAppSettings({ general: { material: 'mica', glassTransparency: 80 } }).general).toMatchObject({ material: 'standard', glassTransparency: 30 })
     expect(result.defaultAgents).toEqual({ local: 'pi' })
     expect(result.agents.local).toEqual({
       codex: { enabled: false, path: 'C:\\bin\\codex.exe', configDir: 'D:\\codex-home' },
@@ -281,6 +287,8 @@ describe('mergeAppSettings', () => {
       globalAccessModes: { codex: 'auto', claude: 'default' },
       density: 'compact',
       theme: 'dark',
+      material: 'standard',
+      glassTransparency: 30,
       ...DEFAULT_FONT_SIZES,
       ...DEFAULT_FONT_FAMILIES,
       fontSizesVersion: FONT_SIZES_VERSION,

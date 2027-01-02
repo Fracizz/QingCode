@@ -3,6 +3,7 @@ import { watchHistoryEdge } from '@qn/codex-client/browser/historyScroll'
 import { approachingHistoryStart, changedStreamingReply, includeWorkSummary, t, type ItemView, type ThreadView, type TurnEntry } from '@qn/codex-client'
 import { isAtBottom } from '../lib/diff'
 import { friendlyError } from '../lib/errors'
+import { coveredTop } from '../lib/glass'
 import { MOTION_LONG, playEnter, smoothScroll } from '../lib/motion'
 import { groupTurns } from '../lib/turnGroups'
 import { useCodex } from '../store/codex'
@@ -54,7 +55,7 @@ function bottomOf(scroll: HTMLElement): number {
 }
 
 function chatAnchorTop(scroll: HTMLElement, anchor: HTMLElement): number {
-  const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 12
+  const offset = anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top - coveredTop(scroll) - 12
   return Math.max(0, Math.min(scroll.scrollTop + offset, bottomOf(scroll)))
 }
 
@@ -73,11 +74,12 @@ function visibleAnchor(scroll: HTMLElement, content: HTMLElement | null): ChatRe
   const entries = content?.querySelectorAll<HTMLElement>('[data-chat-entry]')
   if (!entries?.length) return
   const top = scroll.getBoundingClientRect().top
+  const visibleTop = top + coveredTop(scroll)
   let low = 0
   let high = entries.length
   while (low < high) {
     const middle = (low + high) >>> 1
-    if (entries[middle]!.getBoundingClientRect().bottom <= top) low = middle + 1
+    if (entries[middle]!.getBoundingClientRect().bottom <= visibleTop) low = middle + 1
     else high = middle
   }
   const entry = entries[low]

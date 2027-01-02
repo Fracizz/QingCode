@@ -5,16 +5,19 @@ import { Select } from '../../components/primitives'
 import {
   DEFAULT_RESOURCE_REFRESH_SECONDS,
   DEFAULT_SESSION_PREVIEW_COUNT,
+  GLASS_TRANSPARENCY_STEP,
+  MAX_GLASS_TRANSPARENCY,
   RESOURCE_REFRESH_SECONDS,
   SESSION_PREVIEW_COUNTS,
   isResourceRefreshSeconds,
   isSessionPreviewCount,
+  isSettingsMaterial,
 } from '../../../../shared/backendApi'
-import { Segmented, SettingRow, Switch } from './fields'
+import { PercentSlider, Segmented, SettingRow, Switch } from './fields'
 import { SearchSelect } from '../../components/SearchSelect'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
-import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
-import { useSettings } from './settingsStore'
+import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, MATERIAL_OPTIONS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
+import { applyMaterial, useSettings } from './settingsStore'
 
 const genericFontFamilies = [
   { name: '', label: t('默认字体'), monospace: true },
@@ -75,6 +78,31 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
             onChange={(value) => {
               if (isSettingsTheme(value)) void update({ general: { theme: value } })
             }}
+          />
+        </SettingRow>
+      )}
+
+      {visible('material') && (
+        <SettingRow {...settingText('material')}>
+          <Segmented
+            ariaLabel={settingText('material').title}
+            value={general.material}
+            options={MATERIAL_OPTIONS}
+            onChange={(value) => {
+              if (isSettingsMaterial(value)) void update({ general: { material: value } })
+            }}
+          />
+        </SettingRow>
+      )}
+      {visible('material') && general.material === 'glass' && (
+        <SettingRow title={t('玻璃透明度')}>
+          <PercentSlider
+            label={t('玻璃透明度')}
+            value={general.glassTransparency}
+            max={MAX_GLASS_TRANSPARENCY}
+            step={GLASS_TRANSPARENCY_STEP}
+            onPreview={(value) => applyMaterial('glass', value)}
+            onChange={(value) => void update({ general: { glassTransparency: value } })}
           />
         </SettingRow>
       )}

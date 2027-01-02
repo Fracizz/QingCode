@@ -325,6 +325,24 @@ Project icons use `qn-project-1` to `qn-project-9` as solid fills with white let
 | 命令占位符 / 输入底色 | 6.16 | 5.81 | 5.51 |
 | 快捷键文字 / 按钮底色 | 10.57 | 7.37 | 13.53 |
 
+### 2.3 Glass material (desktop)
+
+Settings → Appearance → Material switches floating surfaces, the message box and the main chat header between solid fills and glass. It combines with any theme and is stored separately from it. The sidebar, messages, code and dialogs stay solid. The tokens live in `apps/desktop/src/renderer/src/glass.css`.
+
+Each glass surface keeps its own colour token and only lowers the opacity. The transparency setting runs from 0 to 40% in steps of 5, with a default of 30%. At 0% the solid material is used. The backdrop filter dims the content behind the glass in the dark and gray themes and lightens it in the light theme, which is what allows up to 40% transparency. Without it the limit would be about 19% in dark and 27% in light.
+
+The values below assume the maximum transparency and the worst backdrop, solid white in dark and gray and solid black in light. `lib/glass.test.ts` recomputes them from the stylesheets.
+
+| Minimum over the glass surfaces | Dark | Gray | Light |
+|---|---:|---:|---:|
+| Text | 8.06 | 7.36 | 10.12 |
+| Secondary text (`qn-muted`) | 5.26 | 5.39 | 5.99 |
+| Auxiliary text (`qn-dim`) | 4.33 | 4.35 | 5.04 |
+| Text / hovered menu row | 7.88 | 7.20 | 8.73 |
+| Secondary text / pressed menu row | 4.69 | 4.81 | 4.84 |
+
+Solid fills return when the system asks for reduced transparency, higher contrast or forced colours. The glass of the message box and header is drawn on `::before`, because a `backdrop-filter` on the element itself would stop the menus inside it from sampling the messages. Messages scroll behind the message box only when nothing sits directly above it. With a shortcut bar, queue or notice there, they end above that row.
+
 ## 3. 写法约定
 
 1. **不写裸色值**。新增颜色先进 `@theme`，组件里用 token；需要更亮的局部变体时像 `.qn-surface-float` 那样在子树里重定向 token。

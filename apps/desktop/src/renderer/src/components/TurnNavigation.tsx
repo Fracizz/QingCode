@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type Re
 import { t, type ItemView } from '@qn/codex-client'
 import { splitUserText } from '../lib/attachments'
 import { isAtBottom } from '../lib/diff'
+import { coveredTop } from '../lib/glass'
 import type { TurnEntry } from '../lib/turnGroups'
 import { Tip } from './primitives'
 
@@ -108,7 +109,7 @@ export function TurnNavigation({
         setActiveId(lastId)
         return
       }
-      const readingLine = scroll.getBoundingClientRect().top + Math.min(24, scroll.clientHeight / 3)
+      const readingLine = scroll.getBoundingClientRect().top + coveredTop(scroll) + Math.min(24, scroll.clientHeight / 3)
       const anchors = content.querySelectorAll<HTMLElement>('[data-turn-anchor]')
       let low = 0
       let high = anchors.length
