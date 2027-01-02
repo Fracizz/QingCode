@@ -1,4 +1,5 @@
 import { useAtomicComposer } from '../../../../desktop/src/renderer/src/features/composer/atomicComposer'
+import { watchComposerUnderlap } from '../../../../desktop/src/renderer/src/lib/glass'
 import { MobileComposerResize, setComposerHeight } from './MobileComposerResize'
 import { useStopSendGuard } from '../../../../desktop/src/renderer/src/features/composer/useStopSendGuard'
 import {
@@ -139,6 +140,12 @@ function fitTextarea(input: HTMLTextAreaElement) {
   input.style.height = 'auto'
   // CSS 按键盘弹出后的可视高度限制显示区域，超出后内部滚动。
   input.style.height = `${input.scrollHeight}px`
+}
+
+/** 玻璃材质下正文从输入框后面滚过，止于 24px 圆角（--radius-input）起点。 */
+function trackUnderlap(footer: HTMLElement | null) {
+  const chat = footer?.closest<HTMLElement>('.qn-chat-surface')
+  if (footer && chat) return watchComposerUnderlap(footer, chat, '.qn-composer', 24)
 }
 
 export function Composer({
@@ -572,7 +579,7 @@ export function Composer({
   </>
 
   return (
-    <div className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
+    <div ref={queuedEdit ? undefined : trackUnderlap} className={queuedEdit ? 'relative' : 'qn-footer qn-composer-footer relative'}>
       {quoteDraft && (
         <div className="qn-quote-draft">
           <div className="qn-quote-draft-text">{quoteDraft}</div>

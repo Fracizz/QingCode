@@ -1,7 +1,7 @@
 import { FolderGit2, MessagesSquare } from 'lucide-react'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { cn } from '../lib/cn'
-import { composerUnderlap } from '../lib/glass'
+import { watchComposerUnderlap } from '../lib/glass'
 import { PANEL_HEADER_CLASS } from '../lib/layout'
 
 export const CHAT_SURFACE_CLASS = 'qn-main-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]'
@@ -44,18 +44,7 @@ function useComposerUnderlap() {
   useLayoutEffect(() => {
     const area = ref.current
     const chat = area?.parentElement
-    if (!area || !chat || typeof ResizeObserver === 'undefined') return
-    let last = ''
-    const observer = new ResizeObserver(() => {
-      const surface = area.querySelector('.qn-composer-surface')
-      const value = `${surface ? composerUnderlap(area.getBoundingClientRect(), surface.getBoundingClientRect()) : 0}px`
-      if (value !== last) chat.style.setProperty('--qn-composer-under', last = value)
-    })
-    observer.observe(area)
-    return () => {
-      observer.disconnect()
-      chat.style.removeProperty('--qn-composer-under')
-    }
+    if (area && chat) return watchComposerUnderlap(area, chat, '.qn-composer-surface')
   }, [])
   return ref
 }

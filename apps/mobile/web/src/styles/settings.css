@@ -191,6 +191,33 @@
   text-align: center;
 }
 
+/* 滑杆单独占一行，整条 44px 高都能拖动。 */
+.qn-range-row { flex-wrap: wrap; row-gap: 0; }
+.qn-range-row > .qn-setting-text { flex: 1; }
+.qn-range-row > input {
+  flex: 1 0 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  touch-action: pan-y;
+}
+.qn-range-row > input::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--color-qn-primary) var(--qn-range), color-mix(in srgb, var(--color-qn-text) 18%, transparent) 0);
+}
+.qn-range-row > input::-webkit-slider-thumb {
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border: 0;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 35%);
+  appearance: none;
+}
+
 /* 主题：三档并排，色块直接给出各主题的底色。放不下时整组换到下一行，不撑宽卡片。 */
 .qn-theme-row { flex-wrap: wrap; row-gap: 6px; }
 .qn-theme-row > .qn-setting-text { flex: 1 0 auto; }

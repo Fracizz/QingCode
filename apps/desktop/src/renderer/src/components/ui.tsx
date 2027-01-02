@@ -137,7 +137,7 @@ export function Modal({
           </Dialog.Close>
         )}
       </div>
-      <div className={cn('qn-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-2 text-ui', bodyClassName)}>
+      <div className={cn('qn-dialog-body qn-scroll min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-2 text-ui', bodyClassName)}>
         {children}
       </div>
       {footer && <div className="shrink-0 border-t border-qn-border px-5 py-3">{footer}</div>}

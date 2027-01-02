@@ -72,6 +72,23 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await act(() => theme('浅色').click())
     expect(theme('浅色').getAttribute('aria-checked')).toBe('true')
     expect(document.querySelector('dialog[aria-label="主题"]')).toBeNull()
+    // 默认标准材质；选玻璃后才出现透明度，默认 80%，调到 0 时回到实色。
+    const page = document.documentElement
+    expect(page.dataset.material).toBe('standard')
+    expect(host.querySelector('input[type="range"]')).toBeNull()
+    await choose('材质', '玻璃')
+    expect(page.dataset.material).toBe('glass')
+    expect(page.style.getPropertyValue('--qn-glass-t')).toBe('0.8')
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!
+    const slide = (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(slider, value)
+      slider.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await slide('0')
+    expect(page.dataset.material).toBe('standard')
+    await slide('60')
+    expect(page.dataset.material).toBe('glass')
+    expect(JSON.parse(localStorage.getItem('qn.mobile.preferences')!)).toMatchObject({ material: 'glass', glassTransparency: 60 })
     await choose('界面动效', '减少动效')
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(document.documentElement.hasAttribute('data-reduce-motion')).toBe(true)
@@ -99,7 +116,7 @@ it('常用设置即时应用并保存，对话继承原有字号且选词时不�
     await choose('终端 GPU 加速', '关')
     await choose('终端草稿回车', '回车发送')
     expect(JSON.parse(localStorage.getItem('qn.mobile.preferences') ?? 'null')).toEqual({
-      chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [], theme: 'light', followSystemDark: false, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium', showViewedImages: true, showInlineHtml: true, showLater: false,
+      chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [], theme: 'light', followSystemDark: false, material: 'glass', glassTransparency: 60, reduceMotion: true, sendKey: 'send', runningSendMode: 'queue', imageCompression: 'medium', showViewedImages: true, showInlineHtml: true, showLater: false,
       sessionPreviewCount: 10, chatSidebarWidth: 300, composerHeight: null, codexQuotaRefreshMinutes: 360, terminalGpu: 'off', terminalSendKey: 'send',
     })
     await choose('Codex 和 Pi 额度自动刷新间隔', '5 分钟')

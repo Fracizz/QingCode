@@ -1,4 +1,6 @@
+import { DEFAULT_GLASS_TRANSPARENCY, isGlassTransparency, isSettingsMaterial, type SettingsMaterial } from '../../../desktop/src/shared/backendApi'
 import { parseComposerHeight } from '../../../desktop/src/renderer/src/features/composer/composerHeight'
+import { applyMaterial } from '../../../desktop/src/renderer/src/lib/glass'
 import {
   DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, DEFAULT_RUNNING_SEND, isCodexQuotaRefreshMinutes, laterPresetsField, parseRunningSend,
   MOBILE_NOTIFICATION_TYPES, type LaterPreset, type MobileNotificationType, type RunningSendPreference,
@@ -22,6 +24,9 @@ type SessionPreviewCount = (typeof SESSION_PREVIEW_COUNTS)[number]
 type MobilePreferences = {
   theme: MobileTheme
   followSystemDark: boolean
+  material: SettingsMaterial
+  /** 玻璃透明度（%），含义与电脑版相同。 */
+  glassTransparency: number
   reduceMotion: boolean
   chatNotifications: boolean
   backgroundWithoutNotifications: boolean
@@ -54,7 +59,7 @@ type MobilePreferences = {
  */
 const defaults: MobilePreferences = {
   chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [],
-  theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
+  theme: 'dark', followSystemDark: false, material: 'standard', glassTransparency: DEFAULT_GLASS_TRANSPARENCY, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
   chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium', showViewedImages: true, showInlineHtml: true, showLater: false,
   terminalGpu: 'auto', terminalSendKey: 'newline',
@@ -80,6 +85,8 @@ function readPreferences(): MobilePreferences {
     return {
       theme: parseTheme(value?.theme),
       followSystemDark: value?.followSystemDark === true,
+      material: isSettingsMaterial(value?.material) ? value.material : defaults.material,
+      glassTransparency: isGlassTransparency(value?.glassTransparency) ? value.glassTransparency : defaults.glassTransparency,
       chatNotifications: value?.chatNotifications === true,
       backgroundWithoutNotifications: value?.backgroundWithoutNotifications === true,
       mutedNotifications: MOBILE_NOTIFICATION_TYPES.filter((type) =>
@@ -136,6 +143,8 @@ function pageBackground(grouped: boolean): string | undefined {
 export function useMobileAppearance(grouped = false) {
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
+  const material = useMobilePreferences((state) => state.material)
+  const glassTransparency = useMobilePreferences((state) => state.glassTransparency)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
   const [systemDark, setSystemDark] = useState(initialSystemDark)
   const effectiveTheme = followSystemDark && systemDark ? 'dark' : theme
@@ -184,6 +193,8 @@ export function useMobileAppearance(grouped = false) {
       await callDevice('appearance.systemBars', { light: effectiveTheme === 'light', background })
     }).catch(() => undefined)
   }, [effectiveTheme, grouped])
+
+  useLayoutEffect(() => applyMaterial(material, glassTransparency), [material, glassTransparency])
 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute('data-reduce-motion', reduceMotion)

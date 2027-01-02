@@ -64,7 +64,7 @@ describe('registerSettingsMethods', () => {
         density: 'comfortable',
         theme: 'dark',
         material: 'standard',
-        glassTransparency: 40,
+        glassTransparency: 80,
         ...DEFAULT_FONT_SIZES,
         ...DEFAULT_FONT_FAMILIES,
         fontSizesVersion: FONT_SIZES_VERSION,

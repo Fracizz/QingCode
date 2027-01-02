@@ -16,9 +16,10 @@ import {
 } from '../../../../shared/backendApi'
 import { PercentSlider, Segmented, SettingRow, SettingsDisclosure, SettingsGroup, Switch } from './fields'
 import { SearchSelect } from '../../components/SearchSelect'
+import { applyMaterial } from '../../lib/glass'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, MATERIAL_OPTIONS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
-import { applyMaterial, useSettings } from './settingsStore'
+import { useSettings } from './settingsStore'
 
 const genericFontFamilies = [
   { name: '', label: t('默认字体'), monospace: true },

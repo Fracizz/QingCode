@@ -3,11 +3,11 @@ import {
   MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
-  ALargeSmall, BatteryCharging, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, Image, ImageDown, Info, Languages, List, Minus, Moon, Palette, PanelTop, Plus, Sparkles,
+  ALargeSmall, BatteryCharging, Blend, CalendarDays, Clock, Power, Bell, Check, ChevronRight, Cpu, CornerDownLeft, CornerDownRight, Download, Globe, Image, ImageDown, Info, Languages, Layers, List, Minus, Moon, Palette, PanelTop, Plus, Sparkles,
   BellOff, BellRing, CircleAlert, CircleCheck, MessageCircleQuestion, Settings, ShieldCheck, SlidersHorizontal,
   RotateCw, Sun, Trash2, Wifi, type LucideIcon,
 } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { appReleasePages, githubRepositoryUrl } from '../../../../../packages/protocol/src/appUpdates'
 import {
@@ -17,6 +17,7 @@ import {
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
 import type { MobileTrafficRow } from '@qn/protocol'
+import { GLASS_TRANSPARENCY_STEP, LEGIBLE_GLASS_TRANSPARENCY, MAX_GLASS_TRANSPARENCY } from '../../../../desktop/src/shared/backendApi'
 import { LaterPresetsEditor } from '../../../../desktop/src/renderer/src/components/LaterPresetsEditor'
 import { callDevice, getGateway } from '../client'
 import { activeConnection } from '../store/chatState'
@@ -162,6 +163,21 @@ function SwitchRow({ icon, title, hint, checked, onChange, disabled }: {
       <RowText title={title} hint={hint} />
       <span className="qn-switch" aria-hidden />
     </button>
+  )
+}
+
+/** 拖动时页面立即变化，不必松手再看效果。 */
+function TransparencyRow({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  return (
+    <div className="qn-setting-row qn-range-row">
+      <RowIcon icon={Blend} />
+      <RowText title={t('玻璃透明度')}
+        hint={t('超过 {limit}% 后，后方内容较亮或较杂时，菜单和弹窗里的文字可能看不清。', { limit: LEGIBLE_GLASS_TRANSPARENCY })} />
+      <output className="qn-setting-value">{value}%</output>
+      <input type="range" aria-label={t('玻璃透明度')} aria-valuetext={`${value}%`} min={0} max={MAX_GLASS_TRANSPARENCY}
+        step={GLASS_TRANSPARENCY_STEP} value={value} style={{ '--qn-range': `${value}%` } as CSSProperties}
+        onChange={(event) => onChange(event.currentTarget.valueAsNumber)} />
+    </div>
   )
 }
 
@@ -326,6 +342,8 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const [viewLinkJournal, setViewLinkJournal] = useState(false)
   const theme = useMobilePreferences((state) => state.theme)
   const followSystemDark = useMobilePreferences((state) => state.followSystemDark)
+  const material = useMobilePreferences((state) => state.material)
+  const glassTransparency = useMobilePreferences((state) => state.glassTransparency)
   const reduceMotion = useMobilePreferences((state) => state.reduceMotion)
   const sessionPreviewCount = useMobilePreferences((state) => state.sessionPreviewCount)
   const codexQuotaRefreshMinutes = useMobilePreferences((state) => state.codexQuotaRefreshMinutes)
@@ -497,6 +515,12 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           <SwitchRow icon={Moon} title={t('跟随系统深色模式')} checked={followSystemDark}
             hint={t('系统退出深色模式后，恢复上面选的主题。')}
             onChange={(value) => reportLocalSave(update({ followSystemDark: value }))} />
+          <ChoiceRow icon={Layers} title={t('材质')} value={material}
+            options={[{ value: 'standard', label: t('标准') }, { value: 'glass', label: t('玻璃') }]}
+            onChange={(value) => reportLocalSave(update({ material: value }))}
+            hint={t('选「玻璃」后，页面透出底层柔光，菜单、弹层和输入框透出后方内容。系统开启减少透明度或高对比度时自动用实色。')} />
+          {material === 'glass' && <TransparencyRow value={glassTransparency}
+            onChange={(value) => reportLocalSave(update({ glassTransparency: value }))} />}
           <ChoiceRow icon={Sparkles} title={t('界面动效')} value={reduceMotion}
             options={[{ value: false, label: t('跟随系统') }, { value: true, label: t('减少动效') }]}
             onChange={(value) => reportLocalSave(update({ reduceMotion: value }))} />

@@ -6,6 +6,7 @@
 @import "@qn/codex-client/browser/message-table.css";
 @import "@qn/codex-client/browser/markdown-callout.css";
 @import "@qn/codex-client/browser/date-time-picker.css";
+@import "@qn/codex-client/browser/glass-material.css";
 @import "./glass.css";
 
 /* 已聚焦的控件被点击后，浏览器可能仍匹配 :focus-visible。 */

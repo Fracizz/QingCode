@@ -1,0 +1,127 @@
+/*
+ * 玻璃材质的共用参数：电脑版见 apps/desktop/src/renderer/src/glass.css，手机版见 apps/mobile/web/src/styles/glass.css。
+ * 对比度由电脑版 lib/glass.test.ts 校验，说明见 docs/design/contrast.md §2.3。
+ *
+ * --qn-glass-t 是设置里的透明度（0–1）。80% 以内后方内容充分压暗（浅色为提亮），再往上逐渐减弱，到 100% 接近清玻璃。
+ */
+html[data-material="glass"][data-theme] {
+  --qn-glass-opacity: calc(100% - 100% * var(--qn-glass-t, 0.8));
+  --qn-glass-clear: max(0, (var(--qn-glass-t, 0.8) - 0.8) / 0.2);
+  --qn-glass-blur: blur(calc(16px - 8px * var(--qn-glass-clear))) saturate(calc(2 - 0.8 * var(--qn-glass-clear)));
+  /* 柔光本身满足文字对比度，区域可以比浮层更透。主区承载正文，始终留一层底。 */
+  --qn-glass-pane: calc(100% * (1 - var(--qn-glass-t, 0.8)) * (1 - var(--qn-glass-t, 0.8)));
+  --qn-glass-main: calc(30% + 0.7 * var(--qn-glass-pane));
+  /* 先降对比再压暗：亮的内容压下来，暗的底色略微抬起，玻璃不会比周围更黑。浮层的行有悬停叠色，压得比顶栏和输入框更暗。 */
+  --qn-glass-filter: var(--qn-glass-blur) contrast(calc(0.5 + 0.4 * var(--qn-glass-clear))) brightness(calc(0.36 + 0.59 * var(--qn-glass-clear)));
+  --qn-glass-bar-filter: var(--qn-glass-blur) contrast(calc(0.5 + 0.4 * var(--qn-glass-clear))) brightness(calc(0.46 + 0.49 * var(--qn-glass-clear)));
+  --qn-glass-dialog-filter: var(--qn-glass-filter);
+  /* 顶栏不另铺底色：滚到下面的正文先淡到这个比例再模糊。滤镜基本不改变柔光的亮度，顶栏与主区之间没有色差。 */
+  --qn-glass-veil: calc(0.5 * var(--qn-glass-t, 0.8) + 0.4 * var(--qn-glass-clear));
+  --qn-glass-head-filter: blur(calc(16px - 8px * var(--qn-glass-clear))) contrast(calc(0.6 + 0.3 * var(--qn-glass-clear))) brightness(calc(0.5 + 0.45 * var(--qn-glass-clear)));
+  --qn-glass-divider: transparent;
+  /* 玻璃上的卡片、引用和输入框不再盖实色：卡片叠一层浅色，输入框压暗一层，靠底色区分，不画边框。 */
+  --qn-glass-tile: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
+  --qn-glass-field: rgb(0 0 0 / 26%);
+  --qn-glass-field-line: transparent;
+  --qn-glass-text: var(--color-qn-text);
+  --qn-glass-muted: #cfcfd6;
+  --qn-glass-dim: #b4b4ba;
+  --qn-pane-muted: #babac2;
+  --qn-pane-dim: #acacb2;
+  --qn-ambient-base: #0e1110;
+  --qn-ambient-1: #14463c;
+  --qn-ambient-2: #1d3a35;
+  --qn-ambient-3: #1b2f2b;
+}
+
+html[data-material="glass"][data-theme="gray"] {
+  --qn-glass-filter: var(--qn-glass-blur) contrast(calc(0.4 + 0.5 * var(--qn-glass-clear))) brightness(calc(0.35 + 0.6 * var(--qn-glass-clear)));
+  --qn-glass-bar-filter: var(--qn-glass-blur) contrast(calc(0.4 + 0.5 * var(--qn-glass-clear))) brightness(calc(0.45 + 0.5 * var(--qn-glass-clear)));
+  --qn-glass-head-filter: blur(calc(16px - 8px * var(--qn-glass-clear))) contrast(calc(0.5 + 0.4 * var(--qn-glass-clear))) brightness(calc(0.45 + 0.5 * var(--qn-glass-clear)));
+  --qn-glass-text: #e8e8e8;
+  --qn-glass-muted: #cecece;
+  --qn-glass-dim: #b4b4b4;
+  --qn-pane-muted: #c0c0c0;
+  --qn-pane-dim: #b0b0b0;
+  --qn-ambient-base: #262827;
+  --qn-ambient-1: #28463e;
+  --qn-ambient-2: #2d443e;
+  --qn-ambient-3: #33403c;
+}
+
+html[data-material="glass"][data-theme="light"] {
+  --qn-glass-filter: var(--qn-glass-blur) contrast(calc(0.2 + 0.7 * var(--qn-glass-clear))) brightness(calc(1.68 - 0.63 * var(--qn-glass-clear)));
+  --qn-glass-bar-filter: var(--qn-glass-filter);
+  /* 弹窗后方被遮罩压暗，多提亮一些，面板不发灰。 */
+  --qn-glass-dialog-filter: var(--qn-glass-blur) contrast(calc(0.2 + 0.7 * var(--qn-glass-clear))) brightness(1.9);
+  --qn-glass-head-filter: blur(calc(16px - 8px * var(--qn-glass-clear))) contrast(calc(0.33 + 0.57 * var(--qn-glass-clear))) brightness(calc(1.44 - 0.39 * var(--qn-glass-clear)));
+  --qn-glass-field: rgb(0 0 0 / 5%);
+  --qn-glass-muted: #3c3c41;
+  --qn-glass-dim: #4b4b50;
+  --qn-pane-muted: #4a4a50;
+  --qn-pane-dim: #55555b;
+  --qn-ambient-base: #eef4f2;
+  --qn-ambient-1: #b5ecdd;
+  --qn-ambient-2: #cdf1e6;
+  --qn-ambient-3: #dff6ef;
+}
+
+/* 系统要求减少透明度、提高对比度或强制颜色时换回实色，布局不变。 */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-material="glass"][data-theme] {
+    --qn-glass-opacity: 100%;
+    --qn-glass-pane: 100%;
+    --qn-glass-filter: none;
+    --qn-glass-bar-filter: none;
+    --qn-glass-dialog-filter: none;
+    --qn-glass-head-filter: none;
+    --qn-glass-veil: 0;
+    --qn-glass-divider: var(--color-qn-border);
+    --qn-glass-field-line: var(--color-qn-outline);
+  }
+}
+
+/* 侧栏、弹窗和手机页面的列表滚动后，被截断的一端淡出，滚到头时完整显示。第二层让滚动条始终完整显示。 */
+@property --qn-soft-top {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --qn-soft-bottom {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@supports (animation-timeline: scroll()) {
+  html[data-material="glass"] :is(.qn-scroll-edges > .qn-scroll, .qn-dialog-surface .qn-dialog-body, .qn-grouped .qn-body) {
+    mask-image:
+      linear-gradient(
+        to bottom,
+        transparent,
+        rgb(0 0 0 / 30%) calc(0.24 * var(--qn-soft-top)),
+        rgb(0 0 0 / 82%) calc(0.62 * var(--qn-soft-top)),
+        #000 var(--qn-soft-top),
+        #000 calc(100% - var(--qn-soft-bottom)),
+        rgb(0 0 0 / 82%) calc(100% - 0.62 * var(--qn-soft-bottom)),
+        rgb(0 0 0 / 30%) calc(100% - 0.24 * var(--qn-soft-bottom)),
+        transparent
+      ),
+      linear-gradient(#000, #000);
+    mask-position: 0 0, 100% 0;
+    mask-repeat: no-repeat;
+    mask-size: 100% 100%, 8px 100%;
+    animation: qn-soft-top linear both, qn-soft-bottom linear both;
+    animation-timeline: scroll(self);
+    animation-range: 0 24px, calc(100% - 24px) 100%;
+  }
+}
+
+@keyframes qn-soft-top {
+  to { --qn-soft-top: 24px; }
+}
+
+@keyframes qn-soft-bottom {
+  from { --qn-soft-bottom: 24px; }
+}

@@ -123,7 +123,7 @@
 | 石墨灰 | 9.19 | 5.25 | 3.64 | 4.50 | 6.98 |
 | 浅色 | 15.04 | 6.20 | 3.80 | 5.51 | 6.98 |
 
-Both clients use neutral greys for surfaces. The optional desktop glass material adds a mint glow behind them and mint actions (§2.3). Otherwise the desktop uses blue for actions and links and keeps teal for the brand. Mobile uses mint, in the hue of the logo, and has no blue or violet interface colours. The mobile dark theme keeps its near-black page `#0e1110`.
+Both clients use neutral greys for surfaces. The optional glass material adds a mint glow behind them, and mint actions on desktop (§2.3). Otherwise the desktop uses blue for actions and links and keeps teal for the brand. Mobile uses mint, in the hue of the logo, and has no blue or violet interface colours. The mobile dark theme keeps its near-black page `#0e1110`.
 
 Mobile primary buttons use a borderless `qn-primary` fill with dark `qn-primary-text` labels and icons. The send button keeps a 36px circle inside a 44px touch target. The selected search scope uses semibold `qn-accent` text on a borderless pill that blends 16% `qn-primary` with `qn-search`. The light theme uses `qn-primary-edge` only for the active switch track. The standalone Hub pages (`apps/hub/portal.html`, `apps/hub/admin/admin.css`) keep the blue pair.
 
@@ -325,32 +325,36 @@ Project icons use `qn-project-1` to `qn-project-9` as solid fills with white let
 | 命令占位符 / 输入底色 | 6.16 | 5.81 | 5.51 |
 | 快捷键文字 / 按钮底色 | 10.57 | 7.37 | 13.53 |
 
-### 2.3 Glass material (desktop)
+### 2.3 Glass material
 
-Settings → Appearance → Material switches the window between solid fills and glass. It combines with any theme and is stored separately from it. The tokens live in `apps/desktop/src/renderer/src/glass.css`.
+Settings → Appearance → Material switches between solid fills and glass on both clients. Each client stores its own choice, separately from the theme. Transparency, filters and glow colours are shared in `packages/codex-client/browser/glass-material.css`. The surfaces are set in `apps/desktop/src/renderer/src/glass.css` and `apps/mobile/web/src/styles/glass.css`.
 
 | Layer | Surfaces | Treatment |
 |---|---|---|
-| Glow | Window background | Static gradients in the mobile mint hue (`qn-ambient-*`). The only coloured surface on desktop |
-| Panes | Title bar, sidebar, side panels, chat, settings, cards | Translucent over the glow, without a backdrop filter |
-| Floating glass | Menus, dialogs, message box, chat header, floating cards | Translucent with a backdrop blur |
+| Glow | Window background, mobile pages | Static gradients in the mobile mint hue (`qn-ambient-*`). The only coloured surface on desktop. On mobile it fades to the page colour at the bottom, where the Android navigation bar continues it |
+| Panes | Title bar, sidebar, side panels, chat, settings, cards, mobile message bubbles | Translucent over the glow, without a backdrop filter |
+| Floating glass | Menus, dialogs, bottom sheets, message box, the cards stacked above it (run status, plan, queue, approvals, questions, quotes), chat header, floating cards and buttons, toasts | Translucent with a backdrop blur |
 | Solid | Code, terminals, sticky table cells, overlay side chat | Unchanged |
 
-Glass surfaces have no outlines, and the lines between panes are hidden. Fill and shadow separate them. Lines that carry meaning stay: field outlines, setting rows, quotes, tables, diffs and terminal splits.
+Glass surfaces have no outlines, and the lines between panes are hidden. Fill and shadow separate them. Cards inside glass, such as quotes, answer options and notices, add a light tint (`--qn-glass-tile`), and text fields add a dark one (`--qn-glass-field`). Fields show an outline only on hover or focus on desktop and on focus on mobile. Outlines return when the system asks for more contrast or less transparency. A queue row being dragged is solid because it passes over other rows. Lines that carry meaning stay: setting rows, quotes, tables, diffs and terminal splits.
 
-Transparency runs from 0 to 100% in steps of 5, with a default of 40%. At 0% the solid material is used. Up to 40%, text on floating glass meets the contrast targets over any content, because the backdrop filter dims what is behind it in dark and gray and lightens it in light. Above 40% the filter fades out and legibility depends on the content behind, which the setting says. Panes are safe at every value because the glow colours are chosen for it.
+Content fades out where it scrolls out of view instead of ending at a straight line: under the chat header, above the message box, and at both ends of the sidebar, dialogs and mobile lists. On desktop the chat fades are narrow strips painted in the pane colour. A mask over the whole chat would be composited every frame and drops frames without a GPU.
+
+Transparency runs from 0 to 100% in steps of 5, with a default of 80%. At 0% the solid material is used. Up to 80%, text on floating glass meets the contrast targets over any content, because the backdrop filter dims what is behind it in dark and gray and lightens it in light. Above 80% the filter fades out and legibility depends on the content behind, which the setting says. Panes are safe at every value because the glow colours are chosen for it.
 
 Glass replaces the desktop blue with the mobile mint pair: `qn-accent` for links and markers, and `qn-primary` with `qn-primary-text` for solid buttons and checkboxes. The standard material keeps blue. Running dots get a halo, because mint is close to the green of online dots. Syntax, terminal and category colours do not change.
 
-The first table assumes 40% transparency and the worst backdrop, solid white in dark and gray and solid black in light. The second assumes a fully transparent pane over the least favourable glow colour. `lib/glass.test.ts` recomputes both from the stylesheets.
+The first table assumes 80% transparency and the worst backdrop, solid white in dark and gray and solid black in light. The second assumes a fully transparent pane over the least favourable glow colour. `lib/glass.test.ts` recomputes both from the stylesheets and applies the same targets to the chat header and to the mobile surfaces.
 
-| Minimum over floating glass at 40% | Dark | Gray | Light |
+| Minimum over floating glass at 80% | Dark | Gray | Light |
 |---|---:|---:|---:|
-| Text | 8.09 | 7.37 | 9.10 |
-| Secondary text (`qn-muted`) | 5.28 | 5.39 | 5.73 |
-| Auxiliary text (`qn-dim`) | 4.34 | 4.35 | 4.53 |
-| Text / hovered menu row | 7.89 | 7.21 | 7.86 |
-| Secondary text / pressed menu row | 4.70 | 4.82 | 4.64 |
+| Text | 7.61 | 7.20 | 8.84 |
+| Secondary text (`qn-muted`) | 5.44 | 5.61 | 5.57 |
+| Auxiliary text (`qn-dim`) | 4.09 | 4.26 | 4.41 |
+| Text / hovered menu row | 7.66 | 7.28 | 7.65 |
+| Secondary text / pressed menu row | 5.01 | 5.17 | 4.52 |
+| Text / card inside glass (quotes, answer options) | 6.43 | 6.07 | 7.81 |
+| Secondary text / card inside glass | 4.60 | 4.73 | 4.92 |
 
 | Minimum over the glow at 100% | Dark | Gray | Light |
 |---|---:|---:|---:|
@@ -362,7 +366,7 @@ The first table assumes 40% transparency and the worst backdrop, solid white in 
 | `qn-accent` | 6.28 | 6.63 | 4.90 |
 | Status colours | 3.82 | 3.70 | 3.52 |
 
-Solid fills and pane lines return when the system asks for reduced transparency, higher contrast or forced colours. The glass of the message box and header is drawn on `::before`, because a `backdrop-filter` on the element itself would stop the menus inside it from sampling the messages. For the same reason the dialog scrim fades its colour instead of its opacity. Messages scroll behind the message box only when nothing sits directly above it. With a shortcut bar, queue or notice there, they end above that row. The main process paints the window buttons in solid `qn-chrome`, so the title bar fades back to that colour next to them.
+Solid fills and pane lines return when the system asks for reduced transparency, higher contrast or forced colours. The glass of the message box and header is drawn on `::before`, because a `backdrop-filter` on the element itself would stop the menus inside it from sampling the messages. For the same reason the dialog scrim fades its colour instead of its opacity. Messages scroll behind the message box only when nothing sits directly above it. With a shortcut bar, queue, run status or notice there, they end above that row. The main process paints the window buttons in solid `qn-chrome`, so the title bar fades back to that colour next to them.
 
 ## 3. 写法约定
 

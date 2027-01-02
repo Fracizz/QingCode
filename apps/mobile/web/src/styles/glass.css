@@ -1,0 +1,322 @@
+/*
+ * 玻璃材质（设置 → 外观 → 材质），取向与电脑版 glass.css 一致，共用参数见 packages/codex-client/browser/glass-material.css。
+ * - 页面底层铺一层静态柔光，卡片、气泡和底部导航只降低不透明度，没有逐帧开销；
+ * - 输入框、弹层、菜单和悬浮按钮浮在内容上，另加背景模糊；
+ * - 对话从顶栏和输入框后面滚过，边缘用渐变遮罩淡出，不画分隔线。
+ * 终端保持实色，代码块沿用原来的浅叠色。柔光到页面底部收回页面底色，与 Android 系统导航区（pageBackground）相接处没有色差。
+ */
+html[data-material="glass"][data-theme] {
+  --color-qn-muted: var(--qn-pane-muted);
+  --color-qn-dim: var(--qn-pane-dim);
+  /* 填充叠在玻璃上，随后方明暗变化，不再盖一块灰。 */
+  --color-qn-control: color-mix(in srgb, var(--color-qn-text) 16%, transparent);
+  --color-qn-control-soft: color-mix(in srgb, var(--color-qn-text) 13%, transparent);
+  --color-qn-control-active: color-mix(in srgb, var(--color-qn-text) 11%, transparent);
+  --color-qn-search: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
+  --color-qn-choice: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
+  --color-qn-divider: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
+  --color-qn-segment-track: color-mix(in srgb, var(--color-qn-text) 7%, transparent);
+  --color-qn-segment-thumb: color-mix(in srgb, var(--color-qn-text) 15%, transparent);
+  --color-qn-segment-sheet-track: var(--color-qn-segment-track);
+  --color-qn-segment-sheet-thumb: var(--color-qn-segment-thumb);
+  --color-qn-status-dock-accent: var(--color-qn-accent);
+  --qn-edge: transparent;
+  /* 透明度越高，卡片越依靠提亮与页面分开。 */
+  --qn-glass-lift: calc(18% * var(--qn-glass-t, 0.8));
+  --qn-glass-ambient:
+    radial-gradient(130% 62% at 0% 0%, var(--qn-ambient-1), transparent),
+    radial-gradient(95% 42% at 100% 48%, var(--qn-ambient-2), transparent);
+}
+
+html[data-material="glass"][data-theme="light"] {
+  --color-qn-segment-thumb: #ffffff;
+  --qn-glass-lift: 100%;
+  /* 白卡片在浅色柔光上靠底色区分，留厚一些。 */
+  --qn-glass-main: calc(55% + 0.45 * var(--qn-glass-pane));
+}
+
+/* ===== 页面 ===== */
+html[data-material="glass"] .qn-app,
+html[data-material="glass"] .qn-viewer,
+html[data-material="glass"] .qn-dialog[data-placement="full"]:not(.qn-terminal-page) > .qn-dialog-panel {
+  background: var(--qn-glass-ambient), var(--color-qn-bg);
+}
+
+html[data-material="glass"] .qn-app[data-grouped],
+html[data-material="glass"] .qn-app[data-grouped]:has(> .qn-nav):not(:has(> .qn-ink)) {
+  background: var(--qn-glass-ambient), var(--color-qn-grouped);
+}
+
+/* 连接页已有墨晕，不再叠加柔光。 */
+html[data-material="glass"] .qn-app[data-grouped]:has(> .qn-ink) {
+  background: var(--color-qn-grouped);
+}
+
+html[data-material="glass"][data-theme] .qn-grouped {
+  --color-qn-dim: var(--qn-pane-dim);
+}
+
+/* 列表在顶栏和导航处自行淡出（见 glass-material.css），这两条栏不需要底色。 */
+html[data-material="glass"] :is(.qn-header, .qn-footer, .qn-nav) {
+  border-color: transparent;
+  border-image: none;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+html[data-material="glass"] .qn-nav::before {
+  display: none;
+}
+
+html[data-material="glass"] .qn-app:has(.qn-chat-header + .qn-chat-surface) > .qn-app-banner {
+  background: transparent;
+  box-shadow: none;
+}
+
+html[data-material="glass"] .qn-chat-layout[data-wide="true"]::before {
+  background: color-mix(in srgb, var(--color-qn-text) 5%, transparent);
+}
+
+/* ===== 卡片 ===== */
+html[data-material="glass"] {
+  --qn-glass-card: color-mix(in srgb, color-mix(in srgb, white var(--qn-glass-lift), var(--color-qn-card)) var(--qn-glass-main), transparent);
+}
+
+html[data-material="glass"] :is(.qn-card, .qn-connection-card, .qn-surface, .qn-settings-group, .qn-list-group, .qn-usage-host, .qn-usage-card > .qn-usage-section, .qn-usage-card > .qn-account-card, .qn-note:not(.qn-note-error, .qn-note-warn), .qn-turn-summary, .qn-tool-open, .qn-tool-body, .qn-project-host-icon, .qn-quote-passage[aria-pressed="true"], button[data-search-result]),
+html[data-material="glass"] .qn-chat-surface .qn-body :is(.bg-qn-panel, .bg-qn-card, .bg-qn-bg):not(.sticky) {
+  background-color: var(--qn-glass-card);
+}
+
+/* 提示条叠一层对应色调，不再混入灰底；文字向正文色靠一些，保住对比度。 */
+html[data-material="glass"] .qn-note-error {
+  background: color-mix(in srgb, var(--color-qn-danger) 14%, transparent);
+  color: color-mix(in srgb, var(--color-qn-danger) 75%, var(--color-qn-text));
+}
+
+html[data-material="glass"] .qn-note-warn {
+  background: color-mix(in srgb, var(--color-qn-warn) 14%, transparent);
+  color: color-mix(in srgb, var(--color-qn-warn) 75%, var(--color-qn-text));
+}
+
+html[data-material="glass"] .qn-note-action {
+  background: color-mix(in srgb, var(--color-qn-text) 9%, transparent);
+}
+
+html[data-material="glass"] .qn-user-bubble[data-send-error] {
+  background: color-mix(in srgb, var(--color-qn-danger) 18%, transparent);
+}
+
+html[data-material="glass"] :is(.qn-usage-host-connect:not(:active), .qn-usage-stat-today, .qn-ctx-footer .qn-button) {
+  background: color-mix(in srgb, var(--color-qn-accent) 14%, transparent);
+}
+
+html[data-material="glass"] :is(.qn-sheet-action-icon, .qn-badge-button, .qn-composer-image-empty) {
+  background: var(--color-qn-control-soft);
+}
+
+/* 菜单式弹层的图标没有底。 */
+html[data-material="glass"] .qn-dialog[data-placement="popup"] .qn-sheet-action-icon:not(.qn-sheet-action-danger *) {
+  background: none;
+}
+
+html[data-material="glass"][data-theme] :is(.qn-input, .qn-textarea:not(.qn-composer .qn-textarea), .qn-project-host-search) {
+  background: var(--qn-glass-field);
+}
+
+html[data-material="glass"][data-theme] :is(.qn-input, .qn-textarea, .qn-project-host-search):not(:focus, :focus-within) {
+  border-color: var(--qn-glass-field-line);
+}
+
+/* 弹层本身已是玻璃，里面的卡片只叠一层浅色。 */
+html[data-material="glass"] .qn-dialog:not([data-placement="full"]) .qn-dialog-panel {
+  --qn-glass-card: color-mix(in srgb, var(--color-qn-text) 6%, transparent);
+}
+
+html[data-material="glass"] .qn-user-bubble:not([data-send-error]) {
+  background: color-mix(in srgb, var(--color-qn-user-bubble) 72%, transparent);
+}
+
+/* 归档按钮垫在对话行后面：行面透明时先隐藏，左滑时行面换回实色盖住它。 */
+html[data-material="glass"] .qn-thread-content {
+  background: transparent;
+}
+
+html[data-material="glass"] .qn-thread-content:active {
+  background: var(--qn-press);
+}
+
+html[data-material="glass"] .qn-thread-content[style*="translateX"] {
+  background: color-mix(in srgb, var(--color-qn-text) 7%, var(--color-qn-panel));
+}
+
+html[data-material="glass"] .qn-thread-content:not([style*="translateX"]) + .qn-thread-archive:not(:focus-visible) {
+  opacity: 0;
+}
+
+html[data-material="glass"][data-theme] .qn-thread-row:has(.qn-thread-content[aria-current="true"]),
+html[data-material="glass"][data-theme] .qn-dialog .qn-dialog-panel :is(.qn-list-row[aria-current="true"]:not(.qn-thread-content), .qn-thread-row:has(.qn-thread-content[aria-current="true"])) {
+  background: color-mix(in srgb, var(--color-qn-accent) 14%, transparent);
+}
+
+/* ===== 浮在内容上的表面 ===== */
+html[data-material="glass"] :is(.qn-popover, .qn-toast, .qn-pull-indicator, .qn-zoom-bar, .qn-status-dock, .qn-chat-float-actions > .qn-button, .qn-composer, .qn-dialog:not([data-placement="full"]) > .qn-dialog-panel) {
+  --color-qn-text: var(--qn-glass-text);
+  --color-qn-muted: var(--qn-glass-muted);
+  --color-qn-dim: var(--qn-glass-dim);
+}
+
+html[data-material="glass"] :is(.qn-popover, .qn-toast, .qn-pull-indicator, .qn-zoom-bar, .qn-status-dock, .qn-chat-float-actions > .qn-button) {
+  background: color-mix(in srgb, var(--color-qn-composer) var(--qn-glass-opacity), transparent);
+  backdrop-filter: var(--qn-glass-filter);
+}
+
+html[data-material="glass"] .qn-dialog[open]:not([data-placement="full"]) > .qn-dialog-panel {
+  background: color-mix(in srgb, var(--color-qn-panel) var(--qn-glass-opacity), transparent);
+  backdrop-filter: var(--qn-glass-dialog-filter);
+}
+
+html[data-material="glass"] .qn-dialog[open][data-placement="popup"] > .qn-dialog-panel {
+  backdrop-filter: var(--qn-glass-filter);
+}
+
+/* 弹层里吸顶、吸底的行下面会滚过文字，留较厚的底并模糊。 */
+html[data-material="glass"] :is(.qn-input-history > .qn-dialog-panel > :first-child, .qn-terminal-manage-bar) {
+  background: color-mix(in srgb, var(--color-qn-panel) max(75%, var(--qn-glass-opacity)), transparent);
+  box-shadow: none;
+  backdrop-filter: blur(16px);
+}
+
+/*
+ * 输入框上方的运行状态、排队消息、审批、提问和引用与输入框同一种玻璃，行之间留白，不画分隔线。
+ * 里面的弹层都在浏览器顶层显示，模糊可以直接写在元素上。拖动中的行盖在其他行上面，保持实色。
+ */
+html[data-material="glass"] .qn-chat-surface > :is(.qn-run-strip, .qn-queue),
+html[data-material="glass"] .qn-chat-surface > .qn-approval-dock > .qn-approval,
+html[data-material="glass"] .qn-chat-surface > [data-question-panel] > .bg-qn-composer,
+html[data-material="glass"] .qn-chat-surface > .qn-chat-notices > .bg-qn-panel:has(> :first-child:not(.qn-note)),
+html[data-material="glass"] .qn-composer-footer :is(.qn-quote-draft, .bg-qn-card) {
+  --color-qn-text: var(--qn-glass-text);
+  --color-qn-muted: var(--qn-glass-muted);
+  --color-qn-dim: var(--qn-glass-dim);
+  --qn-glass-card: var(--qn-glass-tile);
+  background-color: color-mix(in srgb, var(--color-qn-composer) var(--qn-glass-opacity), transparent);
+  backdrop-filter: var(--qn-glass-bar-filter);
+}
+
+html[data-material="glass"] .qn-chat-surface > .qn-approval-dock > .qn-approval {
+  background-image: radial-gradient(120% 130% at 100% 0, color-mix(in srgb, var(--color-qn-warn) 16%, transparent), transparent 62%);
+}
+
+html[data-material="glass"] .qn-queue .qn-queue-item::before {
+  display: none;
+}
+
+/* 通栏的提示行收成与排队消息等宽的卡片；里面只有提示条时不再垫一层底。 */
+html[data-material="glass"] .qn-chat-surface > .qn-chat-notices > .bg-qn-panel {
+  border-color: transparent;
+}
+
+html[data-material="glass"] .qn-chat-notices > .bg-qn-panel:has(> .qn-note:first-child) {
+  background: transparent;
+}
+
+html[data-material="glass"] .qn-chat-notices > .bg-qn-panel:has(> :first-child:not(.qn-note)) {
+  margin: 2px 12px 4px;
+  padding-block: 0;
+  border-radius: var(--radius-dock);
+}
+
+/* 改动预览的文件名吸顶，下面会滚过代码。模糊会从圆角漏出来，用实色。 */
+html[data-material="glass"] .qn-approval .sticky.bg-qn-card {
+  background: color-mix(in srgb, var(--color-qn-text) 6%, var(--color-qn-composer));
+}
+
+/* 输入框里还会弹出面板，玻璃画在伪元素上，不成为它们的取样边界。 */
+html[data-material="glass"] .qn-composer {
+  isolation: isolate;
+  background: transparent;
+}
+
+html[data-material="glass"] .qn-composer::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--color-qn-composer) var(--qn-glass-opacity), transparent);
+  content: "";
+  pointer-events: none;
+  backdrop-filter: var(--qn-glass-bar-filter);
+}
+
+/* ===== 对话 ===== */
+html[data-material="glass"] .qn-chat-header {
+  --color-qn-muted: var(--qn-glass-muted);
+  --qn-island-bg: color-mix(in srgb, var(--color-qn-text) 10%, transparent);
+  --qn-island-shadow: none;
+}
+
+html[data-material="glass"][data-theme="light"] .qn-chat-header {
+  --qn-island-bg: rgb(255 255 255 / 62%);
+  --qn-island-shadow: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 28px rgb(0 0 0 / 7%);
+}
+
+html[data-material="glass"] .qn-chat-header:has(+ .qn-chat-surface)::after {
+  display: none;
+}
+
+/* 顶栏的模糊向下多伸一截并逐渐消失，与正文的淡出重叠。横屏时一并铺进左右安全区。 */
+html[data-material="glass"] .qn-chat-header:has(+ .qn-chat-surface)::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(-1 * var(--qn-right)) -14px calc(-1 * var(--qn-header-bleed-left, var(--qn-left)));
+  mask-image: linear-gradient(to top, transparent, rgb(0 0 0 / 18%) 5px, rgb(0 0 0 / 42%) 10px, rgb(0 0 0 / 70%) 15px, #000 24px);
+  content: "";
+  pointer-events: none;
+  backdrop-filter: var(--qn-glass-head-filter);
+}
+
+html[data-material="glass"] .qn-chat-surface > div:has(+ .qn-composer-footer) {
+  --qn-under-bottom: var(--qn-composer-under, 0px);
+  --qn-fade-to: calc(0.6 * var(--qn-composer-overlaps, 0));
+}
+
+/*
+ * 正文在上下两端淡出。顶栏后面保留一部分供模糊，到状态栏下沿淡到消失；首条消息停在 68px，默认位置不受影响。
+ * 输入框紧接正文时，滚动容器伸到它后面并用等量内边距补回，阅读区的尺寸和悬浮按钮的位置都不变；
+ * 中间隔着运行状态、队列或审批时直接淡到消失。
+ */
+html[data-material="glass"] .qn-chat-surface > div > .qn-body {
+  --qn-fade-foot: calc(100% - var(--qn-under-bottom, 0px));
+  --qn-fade-top: transparent, #000 12px;
+  margin-bottom: calc(-1 * var(--qn-under-bottom, 0px));
+  padding-bottom: calc(12px + var(--qn-under-bottom, 0px));
+  scroll-padding-bottom: var(--qn-under-bottom, 0px);
+  mask-image: linear-gradient(
+    var(--qn-fade-top),
+    #000 calc(var(--qn-fade-foot) - 12px),
+    rgb(0 0 0 / calc(var(--qn-fade-to, 0) + 0.5 * (1 - var(--qn-fade-to, 0)))) calc(var(--qn-fade-foot) - 5px),
+    rgb(0 0 0 / var(--qn-fade-to, 0)) var(--qn-fade-foot)
+  );
+}
+
+html[data-material="glass"] .qn-chat-header + .qn-chat-surface > div > .qn-body {
+  --qn-fade-top:
+    transparent,
+    rgb(0 0 0 / var(--qn-glass-veil)) 20px,
+    rgb(0 0 0 / var(--qn-glass-veil)) 46px,
+    rgb(0 0 0 / calc(var(--qn-glass-veil) + 0.3 * (1 - var(--qn-glass-veil)))) 51px,
+    rgb(0 0 0 / calc(var(--qn-glass-veil) + 0.58 * (1 - var(--qn-glass-veil)))) 55px,
+    rgb(0 0 0 / calc(var(--qn-glass-veil) + 0.82 * (1 - var(--qn-glass-veil)))) 60px,
+    #000 68px;
+}
+
+/* 系统要求减少透明度、提高对比度或强制颜色时换回实色，同 glass-material.css。 */
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  html[data-material="glass"][data-theme] {
+    --qn-glass-main: 100%;
+    --qn-glass-lift: 0%;
+    --qn-glass-ambient: none;
+    --qn-edge: var(--color-qn-border);
+  }
+}

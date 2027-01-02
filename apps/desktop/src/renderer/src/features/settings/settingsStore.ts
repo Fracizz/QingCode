@@ -5,12 +5,12 @@ import type {
   AppSettings,
   AppSettingsPatch,
   SettingsDensity,
-  SettingsMaterial,
 } from '../../../../shared/backendApi'
 import { sanitizeDefaultAgents } from '../../../../shared/defaultAgents'
 import { fontFamilyStack } from '../../../../shared/fontFamilies'
 import { call } from '../../lib/backend'
 import { friendlyError } from '../../lib/errors'
+import { applyMaterial } from '../../lib/glass'
 import { applyTheme } from '../../lib/theme'
 import {
   defaultAppSettings,
@@ -46,14 +46,6 @@ function clearLegacyDefaultAgents(): void {
 export function applyDensity(density: SettingsDensity): void {
   if (typeof document === 'undefined') return
   document.documentElement.setAttribute('data-density', densityAttribute(density))
-}
-
-/** 透明度为 0 时与标准材质外观一致，直接用实色，省去模糊开销。拖动滑块时也用它预览。 */
-export function applyMaterial(material: SettingsMaterial, transparency: number): void {
-  if (typeof document === 'undefined') return
-  const root = document.documentElement
-  root.setAttribute('data-material', material === 'glass' && transparency > 0 ? 'glass' : 'standard')
-  root.style.setProperty('--qn-glass-t', String(transparency / 100))
 }
 
 function applyAppearance(general: AppSettings['general']): void {

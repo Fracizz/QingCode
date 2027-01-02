@@ -375,7 +375,7 @@ export type SettingsMaterial = 'standard' | 'glass'
 /** 玻璃透明度（%）。 */
 export const MAX_GLASS_TRANSPARENCY = 100
 /** 后方是任何内容时文字都达到对比度要求的最高透明度，见 docs/design/contrast.md §2.3。 */
-export const LEGIBLE_GLASS_TRANSPARENCY = 40
+export const LEGIBLE_GLASS_TRANSPARENCY = 80
 export const GLASS_TRANSPARENCY_STEP = 5
 export const DEFAULT_GLASS_TRANSPARENCY = LEGIBLE_GLASS_TRANSPARENCY
 
