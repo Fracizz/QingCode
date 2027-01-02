@@ -1115,6 +1115,8 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
   }
 }
 
+.qn-later-picker { --qn-picker-cell-height: 40px; }
+
 .qn-later-picker button {
   min-height: 44px;
   padding: 8px 12px;

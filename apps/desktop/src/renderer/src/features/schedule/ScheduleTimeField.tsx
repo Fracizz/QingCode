@@ -1,14 +1,11 @@
 import { Clock } from 'lucide-react'
-import { RadioGroup } from 'radix-ui'
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useId, type ReactNode } from 'react'
 import { t } from '@qn/codex-client'
 import { PopoverAnchor, PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/primitives'
+import { hours, minutes, TimeOptions } from '../../components/TimeOptions'
 
 const timePattern = '(?:[01][0-9]|2[0-3]):[0-5][0-9]'
 export const scheduleTimeFormat = new RegExp(`^${timePattern}$`)
-
-const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, '0'))
-const minutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, '0'))
 
 /** 定时任务表单项的名称，必填项带星号。 */
 export function FieldName({ required, children }: { required?: boolean; children: ReactNode }) {
@@ -45,36 +42,6 @@ export function ScheduleTimeField({ value, onChange }: { value: string; onChange
             onChange={(next) => onChange(`${hours.includes(hour) ? hour : '00'}:${next}`)} />
         </PopoverContent>
       </PopoverRoot>
-    </div>
-  )
-}
-
-function TimeOptions({ label, values, value, onChange }: {
-  label: string; values: string[]; value: string; onChange: (value: string) => void
-}) {
-  const labelId = useId()
-  const list = useRef<HTMLDivElement>(null)
-  const selected = useRef<HTMLButtonElement>(null)
-  useLayoutEffect(() => {
-    if (!list.current || !selected.current) return
-    // 浮层定位后才知道列表的可用高度，等尺寸确定后再让已选项进入可视区。
-    const observer = new ResizeObserver(() => selected.current?.scrollIntoView({ block: 'nearest' }))
-    observer.observe(list.current)
-    return () => observer.disconnect()
-  }, [value])
-
-  return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-1">
-      <span id={labelId} className="px-2 text-center text-ui-sm text-qn-muted">{label}</span>
-      <RadioGroup.Root ref={list} aria-labelledby={labelId} orientation="vertical" value={value} onValueChange={onChange}
-        className="qn-scroll min-h-0 space-y-0.5 overflow-y-auto overscroll-contain p-0.5">
-        {values.map((option) => (
-          <RadioGroup.Item key={option} ref={option === value ? selected : undefined} value={option}
-            className="block h-7 w-full rounded-md text-center tabular-nums -outline-offset-2 hover:bg-qn-hover data-[state=checked]:bg-qn-active data-[state=checked]:font-semibold forced-colors:data-[state=checked]:underline">
-            {option}
-          </RadioGroup.Item>
-        ))}
-      </RadioGroup.Root>
     </div>
   )
 }

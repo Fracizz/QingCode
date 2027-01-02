@@ -365,7 +365,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
           </div>
         </Dialog>
       )}
-      {pickingLater && desktopId && <Dialog title={t('稍后处理')} onClose={() => setPickingLater(false)}>
+      {pickingLater && desktopId && <Dialog title={t('稍后处理')} onClose={() => setPickingLater(false)} dragHandleOnly>
         <LaterPicker at={at} onSave={async (time) => {
           const conn = useApp.getState().connections.find((item) => item.id === desktopId)
           if (!conn) throw new Error('Offline')

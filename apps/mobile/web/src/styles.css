@@ -5,6 +5,7 @@
 @import "@qn/codex-client/browser/sent-message.css";
 @import "@qn/codex-client/browser/message-table.css";
 @import "@qn/codex-client/browser/markdown-callout.css";
+@import "@qn/codex-client/browser/date-time-picker.css";
 
 /*
  * 组件样式放进 components 层：Tailwind 工具类在 utilities 层，才能按预期覆盖（如 px-2、text-xs）。
@@ -61,6 +62,9 @@
 @source "../../../desktop/src/renderer/src/components/AccountCard.tsx";
 @source "../../../desktop/src/renderer/src/components/AccountTerminal.tsx";
 @source "../../../desktop/src/renderer/src/components/ContentResults.tsx";
+@source "../../../desktop/src/renderer/src/components/DateTimePicker.tsx";
+@source "../../../desktop/src/renderer/src/components/LaterPicker.tsx";
+@source "../../../desktop/src/renderer/src/components/TimeOptions.tsx";
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";
 @source "../../../desktop/src/renderer/src/components/ChatRequestCard.tsx";

@@ -1,0 +1,79 @@
+/* 双端共用的月历和时间列表。选中项用中性填充加粗，与分段控件一致。 */
+.qn-date-time-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 时间列表与月历等高，不参与撑高。 */
+.qn-picker-times {
+  display: flex;
+  gap: 4px;
+  height: 0;
+  min-height: 100%;
+}
+
+.qn-picker-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+/* 固定留出六行，切换月份时下方按钮不移动。 */
+.qn-picker-month {
+  grid-template-rows: repeat(6, var(--qn-picker-cell-height, 28px));
+}
+
+.qn-picker-label {
+  color: var(--color-qn-muted);
+  font-size: 12px;
+  line-height: 24px;
+}
+
+.qn-picker-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  height: var(--qn-picker-cell-height, 28px);
+  padding: 0;
+  border-radius: var(--radius-md);
+  color: var(--color-qn-text);
+  font-variant-numeric: tabular-nums;
+  outline-offset: -2px;
+}
+
+.qn-picker-nav { width: 36px; }
+
+.qn-picker-cell:disabled {
+  color: var(--color-qn-muted);
+  opacity: 0.45;
+}
+
+@media (hover: hover) {
+  .qn-picker-cell:enabled:hover { background: color-mix(in srgb, var(--color-qn-text) 8%, transparent); }
+}
+
+.qn-picker-cell:enabled:active { background: color-mix(in srgb, var(--color-qn-text) 12%, transparent); }
+
+.qn-picker-cell:is([aria-pressed="true"], [aria-checked="true"]) {
+  background: color-mix(in srgb, var(--color-qn-text) 18%, transparent);
+  font-weight: 600;
+}
+
+/* 今天用数字下方的圆点标出。 */
+.qn-picker-cell[aria-current="date"]::after {
+  content: '';
+  position: absolute;
+  inset-block-end: 3px;
+  width: 4px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
+@media (forced-colors: active) {
+  .qn-picker-cell:is([aria-pressed="true"], [aria-checked="true"]) { text-decoration: underline; }
+}

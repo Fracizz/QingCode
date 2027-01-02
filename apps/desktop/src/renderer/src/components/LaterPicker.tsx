@@ -1,8 +1,11 @@
 import { laterOptions, localLaterTime, t } from '@qn/codex-client'
 import { useState } from 'react'
+import { DateTimePicker, localDateTime } from './DateTimePicker'
+
+const nextHour = () => new Date().setMinutes(60, 0, 0)
 
 export function LaterPicker({ at, onSave }: { at?: number; onSave: (time: number | null) => Promise<void> }) {
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(() => localDateTime(at && at > Date.now() ? at : nextHour()))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
   const custom = localLaterTime(value)
@@ -18,14 +21,16 @@ export function LaterPicker({ at, onSave }: { at?: number; onSave: (time: number
     </button>}
     {laterOptions().map((option) => <button key={option.label} type="button" className={button} disabled={busy}
       onClick={() => void save(option.at)}>{option.label}</button>)}
-    <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (custom) void save(custom) }}>
-      <label className="min-w-0 flex-1 text-qn-muted">{t('自定义本地时间')}
-        <input className="qn-input mt-1 w-full" placeholder="YYYY-MM-DD HH:mm" value={value} disabled={busy}
-          onChange={(event) => setValue(event.target.value)} />
-      </label>
-      <button type="submit" className="qn-button" disabled={busy || !custom}>{t('确定')}</button>
-    </form>
-    {value && !custom && <p className="text-qn-muted">{t('请选择未来的时间')}</p>}
+    <div className="mt-2 flex flex-col gap-2">
+      <div className="flex flex-wrap justify-between gap-x-2">
+        <span className="text-qn-muted">{t('自定义本地时间')}</span>
+        <span className="tabular-nums">{value}</span>
+      </div>
+      <DateTimePicker value={value} disabled={busy} onChange={setValue} />
+      <button type="button" className="qn-button" disabled={busy || !custom}
+        onClick={() => { if (custom) void save(custom) }}>{t('确定')}</button>
+    </div>
+    {!custom && <p className="text-qn-muted">{t('请选择未来的时间')}</p>}
     {error && <p role="alert" className="text-qn-muted">{t('保存失败，请检查连接和待处理事项')}</p>}
   </div>
 }

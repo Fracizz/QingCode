@@ -90,8 +90,6 @@ export default {
   '运行时间': 'Run time',
   '选择运行时间': 'Choose run time',
   '请以 HH:MM 格式填写运行时间。': 'Enter the run time in HH:MM format.',
-  '小时': 'Hours',
-  '分钟': 'Minutes',
   '星期': 'Day of week',
   '时区': 'Time zone',
   '系统时区': 'System time zone',
