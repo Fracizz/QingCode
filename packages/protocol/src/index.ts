@@ -24,7 +24,7 @@ export type {
   JsonRpcKind,
 } from './jsonrpc'
 
-export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isHistoryPageSize } from './messages'
+export { AGENT_AUTH_STATUS_MAX_AGE_MS, UNFINISHED_TURN_MESSAGE, parseClientMessage, parseServerMessage, parseAgent, isAgentKind, isBackgroundCommand, isHistoryPageSize } from './messages'
 export type {
   AgentKind,
   DiskUsage,

@@ -306,7 +306,9 @@ it.each([
   { agent: 'claude', activity: 'input', warning: 'Claude 仍会等待你的回应' },
   { agent: 'pi', activity: 'running', warning: 'Pi 会继续执行当前工作' },
   { agent: 'claude', activity: 'idle', warning: null },
-] as const)('$agent 对话处于 $activity 时从侧栏归档', async ({ agent, activity, warning }) => {
+  // 只剩后台命令时行首不显示运行或等待，归档仍先确认。
+  { agent: 'claude', activity: 'idle', warning: 'Claude 会继续执行当前工作', command: true },
+] as const)('$agent 对话处于 $activity 时从侧栏归档（后台命令=$command）', async ({ agent, activity, warning, ...rest }) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const thread: ThreadSummary = {
     id: 'thread', title: '拉取代码', preview: '', cwd: '/project', updatedAt: 0, agent, activity,
@@ -316,6 +318,11 @@ it.each([
   const archiveThread = vi.fn(async () => true)
   const onActivate = vi.fn()
   useCodex.setState({ archiveThread })
+  if ('command' in rest) {
+    const view = { id: thread.id, status: 'idle', activity: 'completed', activeTurnId: null, items: [], pendingApprovals: [],
+      backgroundTasks: [{ id: 'dev', type: 'local_bash', description: 'pnpm dev' }] }
+    useCodex.setState({ sessions: { [sessionKey(targetId, agent)]: { state: { threads: { [thread.id]: view } } } } as never })
+  }
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
 
@@ -323,6 +330,7 @@ it.each([
     await act(() => root.render(<TooltipProvider>
       <ThreadRow thread={thread} targetId={targetId} current={false} onActivate={onActivate} />
     </TooltipProvider>))
+    if ('command' in rest) expect(host.querySelector('[aria-label="等待中"], [aria-label="运行中"]')).toBeNull()
     const archive = host.querySelector<HTMLButtonElement>('[aria-label="归档"]')!
     const dialog = () => document.querySelector('[role="dialog"]')
     const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((button) => button.textContent === label)!
@@ -347,7 +355,7 @@ it.each([
   } finally {
     await act(() => root.unmount())
     host.remove()
-    useCodex.setState({ archiveThread: before.archiveThread })
+    useCodex.setState({ archiveThread: before.archiveThread, sessions: before.sessions })
     vi.unstubAllGlobals()
   }
 })
@@ -665,9 +673,15 @@ it.each([
     expect(openThread).toHaveBeenCalledExactlyOnceWith('parent', 'claude')
     expect(selectSideChat).toHaveBeenCalledExactlyOnceWith(key)
 
+    // 侧聊只等后台任务时保留入口，不转圈。
+    const waiting = { ...view('idle'), backgroundTasks: [{ id: 'check', type: 'local_agent', description: '检查' }] }
+    await act(() => useCodex.setState({ sessions: { [sessionKey(targetId, 'claude')]: { state: { threads: { ...threads, side: waiting } } } } as never }))
+    expect(host.querySelector('[aria-label="侧聊等待中，点击展开"]')).toBeTruthy()
+    expect(host.querySelectorAll('svg[class*="spin_2s"]')).toHaveLength(main === 'running' ? 1 : 0)
+
     // 侧聊停下后提示消失。
     await act(() => useCodex.setState({ sessions: { [sessionKey(targetId, 'claude')]: { state: { threads: { ...threads, side: view('idle') } } } } as never }))
-    expect(host.querySelector('[aria-label="侧聊运行中，点击展开"]')).toBeNull()
+    expect(host.querySelector('[aria-label^="侧聊"]')).toBeNull()
   } finally {
     await act(() => root.unmount())
     host.remove()
@@ -743,12 +757,13 @@ it.each(['codex', 'claude', 'pi'] as const)('终端标记排在时间之前，�
   }
 })
 
-it.each([false, true])('会话行可仅关闭终端并保留对话（工作中=%s 时先确认）', async (busy) => {
+it.each([false, true, '后台命令'] as const)('会话行可仅关闭终端并保留对话（工作中=%s 时先确认）', async (busy) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const original = useAgentTerminals.getState()
   const archiveThread = vi.spyOn(useCodex.getState(), 'archiveThread')
   const thread: ThreadSummary = { id: 'linked', title: '终端对话', preview: '', cwd: '/project', updatedAt: 0, agent: 'claude' }
-  useAgentTerminals.setState({ links: { local: { 'claude:linked': { termId: 'term', cwd: thread.cwd } } }, busy: busy ? { local: { term: true } } : {} })
+  useAgentTerminals.setState({ links: { local: { 'claude:linked': { termId: 'term', cwd: thread.cwd } } }, busy: busy === true ? { local: { term: true } } : {},
+    status: busy === '后台命令' ? { local: { term: { state: 'done', backgroundTasks: 1, backgroundCommands: 1, source: 'hook' } } } : {} })
   let finish!: () => void
   const call = vi.spyOn(backend, 'call').mockImplementation(() => new Promise((resolve) => { finish = () => resolve(undefined as never) }))
   const host = document.body.appendChild(document.createElement('div'))
@@ -757,6 +772,7 @@ it.each([false, true])('会话行可仅关闭终端并保留对话（工作中=%
   const close = () => host.querySelector<HTMLButtonElement>('[aria-label="仅关闭终端"]')
   try {
     await act(() => root.render(<TooltipProvider><ThreadRow thread={thread} targetId="local" current={false} onActivate={activate} /></TooltipProvider>))
+    if (busy === '后台命令') expect(host.querySelector('[role="img"][aria-label="有新结果"]')).toBeTruthy()
     await act(() => close()!.click())
     if (busy) {
       expect(call).not.toHaveBeenCalled()

@@ -214,14 +214,22 @@ export function sideChatStatus(state: Pick<CodexState, 'sessions'>, side: SideCh
   return threadDisplayStatus(state.sessions[sessionKey(side.targetId, side.agent)]?.state.threads, side.threadId)
 }
 
-/** 某条主聊名下正在运行的侧聊。 */
+/** 某条主聊名下仍有工作的侧聊，运行中的优先于等待后台工作的。 */
 export function runningSideKey(state: CodexState, { targetId, agent, threadId }: ChatAddress): string | undefined {
-  return Object.entries(state.sideChats).find(([, side]) => side.targetId === targetId && side.agent === agent
-    && side.parentThreadId === threadId && sideChatStatus(state, side) === 'running')?.[0]
+  let waiting: string | undefined
+  for (const [key, side] of Object.entries(state.sideChats)) {
+    if (side.targetId !== targetId || side.agent !== agent || side.parentThreadId !== threadId) continue
+    const status = sideChatStatus(state, side)
+    if (status === 'running') return key
+    if (status === 'waiting') waiting ??= key
+  }
+  return waiting
 }
 
-export function sideChatRunning(state: CodexState, chat: ChatAddress): boolean {
-  return runningSideKey(state, chat) !== undefined
+export function sideChatActivity(state: CodexState, chat: ChatAddress): 'running' | 'waiting' | null {
+  const key = runningSideKey(state, chat)
+  if (key === undefined) return null
+  return sideChatStatus(state, state.sideChats[key]!) === 'running' ? 'running' : 'waiting'
 }
 
 export function parentAddress(side: SideChatState): ChatAddress {

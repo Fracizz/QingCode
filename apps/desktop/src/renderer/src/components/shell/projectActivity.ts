@@ -1,4 +1,4 @@
-import { threadDisplayStatus, type ConversationState } from '@qn/codex-client'
+import { isWorkingStatus, threadDisplayStatus, type ConversationState } from '@qn/codex-client'
 import { sessionKey } from '../../lib/agents'
 import { threadKey, type ThreadSummary } from '../../lib/threads'
 
@@ -11,10 +11,10 @@ function runningIds(views: Views): ReadonlySet<string> {
   if (cached) return cached
   const ids = new Set<string>()
   for (const id in views) {
-    if (threadDisplayStatus(views, id) === 'running') ids.add(id)
+    if (isWorkingStatus(threadDisplayStatus(views, id))) ids.add(id)
     // 子代理先发来事件时，父会话可能只有列表摘要，尚无正文。
     const parent = views[id]?.subagent?.parentThreadId
-    if (parent && !views[parent] && threadDisplayStatus(views, parent) === 'running') ids.add(parent)
+    if (parent && !views[parent] && isWorkingStatus(threadDisplayStatus(views, parent))) ids.add(parent)
   }
   runningByViews.set(views, ids)
   return ids
@@ -35,7 +35,7 @@ export function indexProjectActivity(targetId: string, threads: readonly ThreadS
     hasRunningChat(live: Readonly<Record<string, { state: ConversationState }>>) {
       for (const thread of listedRunning) {
         const views = live[sessionKey(targetId, thread.agent)]?.state.threads
-        if (threadDisplayStatus(views, thread.id, thread.activity) === 'running') return true
+        if (isWorkingStatus(threadDisplayStatus(views, thread.id, thread.activity))) return true
       }
       for (const [agent, key] of sessions) {
         const views = live[key]?.state.threads
@@ -43,7 +43,7 @@ export function indexProjectActivity(targetId: string, threads: readonly ThreadS
         for (const id of runningIds(views)) {
           const row = byKey.get(threadKey(agent, id))
           // 只有后台任务时仍要核对列表中的待审批、待回答状态。
-          if (row && threadDisplayStatus(views, id, row.activity) === 'running') return true
+          if (row && isWorkingStatus(threadDisplayStatus(views, id, row.activity))) return true
         }
       }
       return false

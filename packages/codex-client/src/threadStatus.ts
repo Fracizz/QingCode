@@ -1,13 +1,16 @@
 import { t } from '../../protocol/src/i18n'
+import { isBackgroundCommand } from '../../protocol/src/messages'
 import type { ThreadView } from './conversation'
 
 export type ThreadOutcome = 'completed' | 'failed' | 'interrupted'
 export type ThreadActivity = ThreadOutcome | 'idle' | 'running' | 'pending' | 'input'
-export type SessionStatus = ThreadActivity | 'unread'
+/** waiting 表示本轮已结束，仍在等后台任务、定时唤醒或子代理，只用于显示。只剩后台命令时不算。 */
+export type SessionStatus = ThreadActivity | 'unread' | 'waiting'
 
 export const sessionStatusLabels: Record<SessionStatus, string> = {
   idle: t('空闲'),
   running: t('运行中'),
+  waiting: t('等待中'),
   pending: t('待审批'),
   input: t('待回答'),
   completed: t('已完成'),
@@ -24,8 +27,13 @@ export function isThreadOutcome(value: unknown): value is ThreadOutcome {
   return value === 'completed' || value === 'failed' || value === 'interrupted'
 }
 
+/** 仍有工作在进行，包括本轮结束后的等待。 */
+export function isWorkingStatus(value: SessionStatus | null): boolean {
+  return value === 'running' || value === 'waiting'
+}
+
 export function isActiveThread(value: SessionStatus): boolean {
-  return value === 'running' || value === 'pending' || value === 'input'
+  return isWorkingStatus(value) || value === 'pending' || value === 'input'
 }
 
 export function threadActivityFromStatus(value: unknown): ThreadActivity | undefined {
@@ -86,14 +94,19 @@ export function sessionStatus(
   return activity
 }
 
-/** 会话状态包括后台任务，发送和中断仍依据当前轮次。 */
+/** 会话是否仍有工作，包括只剩后台命令。归档、删除等会结束这些工作的操作据此确认。 */
+export function threadHasActivity(status: SessionStatus, view?: Pick<ThreadView, 'backgroundTasks'>): boolean {
+  return isActiveThread(status) || !!view?.backgroundTasks?.length
+}
+
+/** 会话状态包括后台任务，发送和中断仍依据当前轮次。只剩后台命令时照常显示本轮结果。 */
 export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity, unread = false): SessionStatus {
   // 中途接回时可能只收到后台任务或单个条目的完成通知。此时视图的默认 idle 不能覆盖列表里的轮次状态。
   const latest = view?.turns?.at(-1)
   const partial = view?.status === 'idle' && view.activity === undefined && !view.pendingApprovals.length &&
     (view.backgroundTasks || (latest && !latest.outcome))
   const status = sessionStatus(partial ? undefined : view, listed, unread)
-  if (view?.backgroundTasks?.length && status !== 'pending' && status !== 'input') return 'running'
+  if (!isActiveThread(status) && view?.backgroundTasks?.some((task) => !isBackgroundCommand(task.type))) return 'waiting'
   if (!unread && view?.acknowledgedTurnId && isThreadOutcome(status)) {
     if (status === latest?.outcome && (view.acknowledgedTurnId === latest.id ||
       view.acknowledgedTurnId === latest.promptSuggestionTurnId)) return 'idle'
@@ -103,5 +116,5 @@ export function sessionDisplayStatus(view?: SessionView, listed?: ThreadActivity
 
 export function threadDisplayStatus(threads: SessionThreads | undefined, threadId: string, listed?: ThreadActivity, unread = false): SessionStatus {
   const status = sessionDisplayStatus(threads?.[threadId], listed, unread)
-  return !isActiveThread(status) && hasActiveSubagent(threads, threadId) ? 'running' : status
+  return !isActiveThread(status) && hasActiveSubagent(threads, threadId) ? 'waiting' : status
 }

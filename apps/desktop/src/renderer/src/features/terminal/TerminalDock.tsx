@@ -1,5 +1,5 @@
 import { agentChatEnabled, type TermActivityEvt, type TermInfo } from '@qn/protocol'
-import { CircleAlert, CircleCheck, ChevronDown, Columns2, GitBranch, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
+import { CircleAlert, CircleCheck, CircleDotDashed, ChevronDown, Columns2, GitBranch, LocateFixed, Maximize2, MessageSquare, ShieldAlert, MessageSquareShare, Minimize2, Plus, Rows2, Terminal, Ungroup, X } from 'lucide-react'
 import { ContextMenu } from 'radix-ui'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type DragEvent } from 'react'
 import { AGENT_LABELS, basename, getLocale, saveTerminalDraft, t, terminalForkRequest, translateMessage, type ClaudeRateLimitSnapshot } from '@qn/codex-client'
@@ -31,7 +31,7 @@ import { currentTerminalScope, forgetTerminalOwner, DEFAULT_TERMINAL_HEIGHT, MAX
 import { TerminalLaunchOverlay } from './TerminalLaunchOverlay'
 import { requestTerminalAutoSend, terminalDraftKey } from './terminalChatDraft'
 import { moveTerminalTab, restoreTerminalTabs, terminalTabNumbers } from './terminalModel'
-import { isTerminalRunning, terminalStatusLabel, terminalStatusMark } from './terminalStatus'
+import { isTerminalEngaged, isTerminalRunning, terminalStatusLabel, terminalStatusMark } from './terminalStatus'
 import {
   addSplitPane,
   equalizeSplitPair,
@@ -379,8 +379,8 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
   const agentBusy = useAgentTerminals((state) => state.busy[targetId])
   const termStatus = useAgentTerminals((state) => state.status[targetId])
   const termSeen = useAgentTerminals((state) => state.seen[targetId])
-  // Agent 正在工作或在等用户回应时，关闭前先确认。
-  const agentEngaged = (termId: string) => isTerminalRunning(termStatus?.[termId], agentBusy?.[termId]) || termStatus?.[termId]?.state === 'blocked'
+  // Agent 正在工作、在等用户回应或仍有后台任务时，关闭前先确认。
+  const agentEngaged = (termId: string) => isTerminalEngaged(termStatus?.[termId], agentBusy?.[termId])
   const numbers = terminalTabNumbers(tabs)
   const tabLabel = (info: TermInfo) => {
     // Agent 终端显示关联会话的标题，随 CLI 里的重命名更新；会话尚未进入列表时与侧栏占位行同名（续接、分支沿用原标题，新建叫「新对话」）。
@@ -593,6 +593,7 @@ function TerminalPanel({ targetId, cwd, scope, open, expanded, welcome }: {
           return (
             <span role="img" className="flex shrink-0 px-0.5" aria-label={tip} data-qn-tip={tip}>
               {mark === 'working' ? <LoadingIcon />
+                : mark === 'waiting' ? <CircleDotDashed size={12} className="text-qn-muted" aria-hidden />
                 : mark === 'blocked' ? (status?.kind === 'permission'
                   ? <ShieldAlert size={12} className="text-qn-warn" aria-hidden />
                   : <MessageSquare size={12} className="text-qn-warn" aria-hidden />)

@@ -1802,7 +1802,8 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     expect(render).not.toHaveBeenCalled()
 
     await setLiveStatus('active')
-    const runningRow = () => host.querySelector('[aria-label="活动项目对话列表"] [role="img"][aria-label="运行中"]')
+    const statusRow = (label: string) => host.querySelector(`[aria-label="活动项目对话列表"] [role="img"][aria-label="${label}"]`)
+    const runningRow = () => statusRow('运行中')
     expect(runningRow()).toBeTruthy()
     expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
     expect(busyDot()?.getAttribute('aria-label')).toBe('有运行中的对话')
@@ -1817,13 +1818,20 @@ it.each(['codex', 'claude', 'pi'] as const)('对话状态变化更新状态点�
     await setLiveStatus('active')
     expect(firstThread()).toBe('对话 0')
     if (agent === 'claude') {
-      await updateBackground([{ id: 'build', type: 'local_bash', description: '构建' }])
-      await setLiveStatus('idle')
+      const command = { id: 'build', type: 'local_bash', description: '构建' }
+      await updateBackground([command, { id: 'check', type: 'local_agent', description: '检查' }])
       expect(runningRow()).toBeTruthy()
+      await setLiveStatus('idle')
+      // 本轮已结束，只等后台任务时不转圈，项目仍算有工作在进行。
+      expect(runningRow()).toBeNull()
+      expect(statusRow('等待中')).toBeTruthy()
+      expect(statusRow('等待中')?.querySelector('svg[class*="spin_2s"]')).toBeNull()
       expect(busyDot()?.classList.contains('bg-qn-accent')).toBe(true)
       expect(firstThread()).toBe('对话 0')
-      await updateBackground([])
+      // 只剩命令时不算等待，恢复本轮结果，项目圆点也不再点亮。
+      await updateBackground([command])
       expect(runningRow()).toBeNull()
+      expect(statusRow('等待中')).toBeNull()
       expect(busyDot()?.classList.contains('bg-qn-ok')).toBe(true)
       await setLiveStatus('active')
     }

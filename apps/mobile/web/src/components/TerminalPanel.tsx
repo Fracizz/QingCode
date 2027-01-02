@@ -1,6 +1,6 @@
 import { PreviewButton, PreviewScope } from './WebPreview'
-import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalRunning, t, newTerminalConversation, preferredTerminalView, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
-import { Check, ChevronDown, CircleCheck, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
+import { joinDraftQuotes, splitDraftQuotes, loadTerminalDraft, saveTerminalDraft, AGENT_CAPABILITIES, isTerminalEngaged, isTerminalRunning, t, newTerminalConversation, preferredTerminalView, terminalForkRequest, terminalSessionId, terminalStatusLabel, terminalThreadStatus, terminalThreadKey, terminalThreadLinks } from '@qn/codex-client'
+import { Check, ChevronDown, CircleCheck, CircleDotDashed, Ellipsis, MessageCirclePlus, MessagesSquare, Plus, Square, SquareCheck, Terminal as TerminalIcon } from 'lucide-react'
 import type { TermAgentInfo, TermAgentStatus, TermExitInfo, TermInfo, TermOpenResult } from '@qn/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { publishProjectTerminals, terminalListParams, useMarkTerminalSeen, useSeenTerminals } from '../agentTerminals'
@@ -55,8 +55,9 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
 }) {
   const swipe = useSwipeAction(item.termId, onSelect, onClose)
   const running = item.alive && isTerminalRunning(item.status, item.busy)
+  const waiting = running && terminalThreadStatus(item.status) === 'waiting'
   const finished = item.alive && !running && !seen && item.status?.state === 'done'
-  const status = !item.alive ? null : item.status?.backgroundTasks ? terminalStatusLabel(item.status) : termStatusText(item, finished)
+  const status = !item.alive ? null : waiting ? terminalStatusLabel(item.status) : termStatusText(item, finished)
   return (
     <div className="qn-thread-swipe qn-surface qn-terminal-option" {...swipe.rowProps}>
       <button type="button" className="qn-row qn-thread-content gap-3 px-3 py-2" disabled={busy}
@@ -66,6 +67,7 @@ function TerminalOption({ item, title, shell, managing, checked, selected, seen,
           ? checked ? <SquareCheck size={18} className="shrink-0 text-qn-accent" aria-hidden />
             : <Square size={18} className="shrink-0 text-qn-muted" aria-hidden />
           : finished ? <CircleCheck size={18} className="shrink-0 text-qn-ok" aria-hidden />
+          : waiting ? <CircleDotDashed size={18} className="shrink-0 text-qn-muted" aria-hidden />
           : running ? <LoadingIcon size={18} className="text-qn-accent" />
             : <TerminalIcon size={18} strokeWidth={1.75} className="shrink-0 text-qn-muted" aria-hidden />}
         <span className="min-w-0 flex-1 text-left">
@@ -455,7 +457,7 @@ export function TerminalPanel({ project, launch, opening, focus, startedAt, back
   }
 
   const closingTerms = (list ?? []).flatMap((item, index) => closing.includes(item.termId) ? [{ item, title: label(item, index) }] : [])
-  const closingRunning = closingTerms.filter(({ item }) => item.alive && isTerminalRunning(item.status, item.busy)).length
+  const closingRunning = closingTerms.filter(({ item }) => item.alive && isTerminalEngaged(item.status, item.busy)).length
   const visibleIds = visibleTerms.map(({ item }) => item.termId)
   const allPicked = visibleIds.length > 0 && visibleIds.every((id) => picked.includes(id))
   const newTerminal = () => { if (launchable.length) setSheet('new'); else void open() }

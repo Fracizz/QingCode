@@ -362,10 +362,11 @@ describe('移动工作台', () => {
     expect(recentThreadStatus(row)).toBe('running')
   })
 
-  it('Claude 轮次结束后会话行继续显示后台任务运行状态', () => {
+  it('Claude 轮次结束后会话行显示等待后台任务，只剩命令时提示新结果', () => {
     const row = thread(laptop, { agent: 'claude', unread: true, activity: 'idle' })
     const view = { id: row.id, activeTurnId: null, items: [], status: 'idle' as const, activity: 'completed' as const, pendingApprovals: [] }
-    expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }] } })).toBe('running')
+    expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [{ id: 'check', type: 'local_agent', description: '检查' }] } })).toBe('waiting')
+    expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [{ id: 'build', type: 'local_bash', description: '构建' }] } })).toBe('unread')
     expect(recentThreadStatus(row, { [row.id]: { ...view, backgroundTasks: [] } })).toBe('unread')
   })
 

@@ -30,6 +30,31 @@ afterEach(() => {
   clearToasts()
 })
 
+it('终端本轮结束后仍有后台任务时，对话行显示静止的等待中图标', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useApp.getState()
+  useApp.setState({
+    activeId: 'desktop',
+    agentSettings: { defaultAgent: 'codex', defaultAgents: {}, agents: {}, agentTerminals: true, terminalEnabled: true },
+  })
+  publishProjectTerminals('desktop', project, [{
+    termId: 'term-1', cwd: '/project', shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true, alive: true,
+    lastSeq: 0, cols: 80, rows: 24, startedAt: 0, agent: { kind: 'claude', sessionId: 'session' },
+    status: { state: 'done', backgroundTasks: 1, source: 'hook' },
+  }])
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  try {
+    await act(() => root.render(<WorkspaceThreadRow thread={thread} project={project} onOpen={() => {}} />))
+    expect(host.querySelector('.qn-thread-status [aria-label="等待中"]')).toBeTruthy()
+    expect(host.querySelector('.qn-thread-status [aria-label="运行中"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    useApp.setState(previous, true)
+    vi.unstubAllGlobals()
+  }
+})
+
 it('Claude 行显示终端状态，打开时交给终端页核对当前会话', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useApp.getState()
@@ -641,14 +666,15 @@ it('终端对话完成后显示有新结果，看过后消除，下一轮完成�
   }
 })
 
-it.each(['idle', 'blocked', 'rebound'] as const)('正式会话的操作菜单可仅关闭终端并保留对话（%s）', async (scenario) => {
+it.each(['idle', 'blocked', 'command', 'rebound'] as const)('正式会话的操作菜单可仅关闭终端并保留对话（%s）', async (scenario) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const previous = useApp.getState()
   const conn = { id: 'desktop', host: 'localhost', port: 38500, token: '', fp: 'test', name: '电脑', desktopName: '电脑', createdAt: 0 }
   const terminal = (sessionId: string): TermInfo => ({
     termId: 'term-1', cwd: '/project', shell: 'claude', args: [], pid: 1, backend: 'python', supportsResize: true, alive: true,
     lastSeq: 0, cols: 80, rows: 24, startedAt: 0, agent: { kind: 'claude', sessionId },
-    status: scenario === 'blocked' ? { state: 'blocked', kind: 'permission', source: 'hook' } : undefined,
+    status: scenario === 'blocked' ? { state: 'blocked', kind: 'permission', source: 'hook' }
+      : scenario === 'command' ? { state: 'done', backgroundTasks: 1, backgroundCommands: 1, source: 'hook' } : undefined,
   })
   const archiveConversation = vi.fn()
   const rpc = vi.fn(async (_conn: unknown, method: string, _params?: unknown) => method === 'mobile.term.list'
@@ -670,6 +696,8 @@ it.each(['idle', 'blocked', 'rebound'] as const)('正式会话的操作菜单可
     })
     publishProjectTerminals(conn.id, project, [terminal(thread.id)])
     await act(() => root.render(<WorkspaceThreadRow thread={thread} project={project} onOpen={vi.fn()} />))
+    // 只剩后台命令时照常提示结果，关闭前仍先确认。
+    if (scenario === 'command') expect(host.querySelector('.qn-thread-status [aria-label="有新结果"]')).toBeTruthy()
     await act(() => host.querySelector<HTMLButtonElement>('.qn-list-action')!.click())
     await act(() => button('仅关闭终端').click())
     if (scenario === 'rebound') {
@@ -677,7 +705,7 @@ it.each(['idle', 'blocked', 'rebound'] as const)('正式会话的操作菜单可
       expect(host.querySelector('[role="alert"]')?.textContent).toContain('终端关联已变化')
       return
     }
-    if (scenario === 'blocked') {
+    if (scenario === 'blocked' || scenario === 'command') {
       expect(closed()).toEqual([])
       await act(() => button('关闭').click())
     }

@@ -495,6 +495,7 @@ export default {
   '侧边对话有未发送的草稿': 'Unsent draft in side chat',
   '取消置顶': 'Unpin',
   '侧聊运行中，点击展开': 'Side chat running. Click to expand',
+  '侧聊等待中，点击展开': 'Side chat waiting. Click to expand',
   '置顶': 'Pin',
   '重命名': 'Rename',
   '复制路径': 'Copy path',

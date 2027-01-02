@@ -1,5 +1,5 @@
 import { sessionStatusLabels, t, type SessionStatus } from '@qn/codex-client'
-import { X } from 'lucide-react'
+import { CircleDotDashed, X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
 import { cn } from '../lib/cn'
 import { LoadingIcon } from './LoadingIcon'
@@ -40,6 +40,7 @@ export function SideChatTabs({ tabs, activeKey, onSelect, onClose }: {
               className="qn-button-subtle qn-button-sm flex w-full min-w-0 items-center gap-1.5"
               onClick={() => { if (!selected) onSelect(key) }}>
               {status === 'running' ? <LoadingIcon size={12} />
+                : status === 'waiting' ? <CircleDotDashed size={12} className="shrink-0 text-qn-muted" aria-hidden />
                 : status && attention[status] && <span className={cn('size-1.5 shrink-0 rounded-full', attention[status])} aria-hidden />}
               <span className="mr-5 truncate" dir="auto">{name}</span>
             </button>

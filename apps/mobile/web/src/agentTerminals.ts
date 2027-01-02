@@ -1,6 +1,6 @@
 // 手机对话列表与 Agent 终端的关联：在终端里运行的会话照常出现在列表中，但点开时转到终端，
 // 对话页只读，避免手机在对话里续用同一会话、与仍在运行的 CLI 同写。与电脑侧栏同一规则。
-import { AGENT_CAPABILITIES, isTerminalRunning, preferredTerminalView, t, terminalSessionId, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, isTerminalEngaged, isTerminalRunning, preferredTerminalView, t, terminalSessionId, terminalThreadKey, terminalThreadLinks, type TerminalLaunchModel, type TerminalThreadLink } from '@qn/codex-client'
 import type { TermActivityEvt, TermInfo, TerminalThreadInfo } from '@qn/protocol'
 import { useEffect, useMemo } from 'react'
 import { create } from 'zustand'
@@ -263,7 +263,7 @@ export async function closeThreadTerminal(desktopId: string, thread: WorkspaceTh
     if (current === previous) publishProjectTerminals(desktopId, project, terminals)
     throw new Error(t('终端关联已变化，请刷新对话'))
   }
-  if (!confirmed && [link, cached].some(({ status, busy }) => status?.state === 'blocked' || isTerminalRunning(status, busy))) return 'confirm'
+  if (!confirmed && [link, cached].some(({ status, busy }) => isTerminalEngaged(status, busy))) return 'confirm'
   await projectRpc(project, 'mobile.term.close', { termId }, desktopId)
   // 只移除已关闭的终端，保留等待回包时其他终端的新状态，并使在途轮询失效。
   useAgentTerminals.setState((state) => {

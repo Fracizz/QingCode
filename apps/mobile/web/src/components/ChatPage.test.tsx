@@ -95,7 +95,8 @@ it.each(['codex', 'claude'] as const)('手机 %s 后台任务只在右上角显�
         eventsConnected: true, sessions: { [key]: session }, refreshBackgroundTasks: vi.fn() })
       root.render(<ChatPage />)
     })
-    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    // Codex 这里只剩命令，显示本轮结果；Claude 还有子代理，显示等待中。
+    expect(host.querySelector('header')?.textContent).toContain(agent === 'claude' ? '等待中' : '已完成')
     expect(host.querySelector('.qn-run-strip')).toBeNull()
     await act(() => host.querySelector<HTMLButtonElement>('.qn-status-dock [aria-label="后台任务（2）"]')!.click())
     expect(host.querySelectorAll('dialog[open] [aria-label^="查看任务 "]')).toHaveLength(2)
@@ -1819,7 +1820,7 @@ it('会话切换常驻顶栏，出现子代理时也可从顶栏查看记录和�
       } },
     })
     await act(() => useApp.setState({ sessions: { [session.key]: { ...session, state: stopped } } }))
-    expect(host.querySelector('header')?.textContent).toContain('运行中')
+    expect(host.querySelector('header')?.textContent).toContain('等待中')
     expect(host.querySelector('.qn-body')?.textContent).toContain('本轮已中断')
     expect(host.querySelector('.qn-run-strip')?.textContent).toBe('子代理仍在处理…')
     await act(() => host.querySelector<HTMLButtonElement>('button.qn-run-strip')!.click())

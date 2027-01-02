@@ -104,6 +104,17 @@ export type BackgroundTask = {
   parentTaskId?: string
   progress?: { summary?: string; lastTool?: string; toolCalls?: number; tokens?: number; durationMs?: number }
 }
+
+const COMMAND_TASK_TYPES: ReadonlySet<string> = new Set(['local_bash', 'shell', 'monitor', 'monitor_mcp', 'monitor_ws'])
+
+/**
+ * 后台命令和监视常是开发服务器或日志跟踪，可能一直不结束，因此不算本轮还在等的任务。
+ * 同时收录 SDK 的任务类型和 Stop Hook 的类型名，未收录的类型按仍在等处理。
+ */
+export function isBackgroundCommand(type: string): boolean {
+  return COMMAND_TASK_TYPES.has(type)
+}
+
 /** 仅下发进程内计划的摘要。id 绑定当前这一批计划，防止旧页面停止后来的循环。 */
 export type WakeupSummary = { id: string; count: number; nextAt: number }
 export type BackgroundTaskSnapshot = {

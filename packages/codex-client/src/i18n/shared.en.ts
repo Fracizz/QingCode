@@ -659,6 +659,7 @@ export default {
   // 会话状态
   '空闲': 'Idle',
   '运行中': 'Running',
+  '等待中': 'Waiting',
   '待审批': 'Needs approval',
   '待回答': 'Awaiting answer',
   '这条消息及之后的旧对话将被替换。': 'This message and the conversation after it will be replaced.',

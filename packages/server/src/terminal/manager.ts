@@ -335,7 +335,7 @@ async function defaultCheckCwd(cwd: string): Promise<void> {
 
 /** 状态的比较键；无状态为空串。 */
 function statusKey(status: TermAgentStatus | undefined): string {
-  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0, !!status.repeat]) : ''
+  return status ? JSON.stringify([status.state, status.kind ?? '', status.msg ?? '', status.source, status.backgroundTasks ?? 0, status.backgroundCommands ?? 0, !!status.repeat]) : ''
 }
 
 function confirmedIdle(status: TermAgentStatus | undefined): boolean {

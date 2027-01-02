@@ -10,7 +10,7 @@ import { AGENT_CAPABILITIES, isAgentSessionId, MAX_BASE64_READ_BYTES, type Agent
 import {
   addDraftQuote, attachmentDraftText, terminalImageNames, imageDataUrl, newTerminalConversation, isTerminalQuestion, type TerminalQueueItem, isQueueMessage, loadTerminalDraft, saveTerminalDraft, type TerminalQueueSnapshot,
   terminalCommandOptions, terminalCompactAction, isTerminalComposerCommand, isTerminalChatSkill, separateTerminalSkillArgs, isTerminalCompactCommand, canCompleteTerminalSkill, isTerminalDirective, isTerminalLiveText, cachedTerminalChatState, canResumeTerminalDraft, createTerminalChat, isImagePath, retainDraftAttachments,
-  accessOptions, agentLabel, effortLabel, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
+  accessOptions, agentLabel, effortLabel, isWorkingStatus, runningCommand, t, terminalActiveTurn, terminalChatItems, terminalChatTimeline, terminalPermissionLabel,
   takeTerminalDraft, terminalDecisionId, terminalForkPointAt, terminalForkPoints, terminalModelChoices, terminalSubagentEntries, terminalSendWaitMessage, terminalSubmittingId, terminalThreadStatus, translateMessage,
   type ItemView, type TerminalChatController, type TerminalChatRpc, type TerminalChatState, type TerminalModelSetting, terminalSpeedConfirmation,
 } from '@qn/codex-client'
@@ -810,7 +810,7 @@ export function TerminalChatPane({
     widthOptions={!compact} />
   const sideHeaderTools = visible && toolsHost && createPortal(<>{tools}<ChatFindButton />{sessionMenu}</>, toolsHost)
   const activity = state?.blocked ? (isTerminalQuestion(decision) || state.panel?.kind === 'question' || state.panel?.kind === 'menu' ? 'input' : 'pending')
-    : state?.working || submittingId || terminalThreadStatus(terminalStatus, true) === 'running' ? 'running'
+    : state?.working || submittingId || isWorkingStatus(terminalThreadStatus(terminalStatus, true)) ? 'running'
       : terminalStatus?.state === 'error' ? 'failed' : null
   // 能在聊天里作答时定位到对应卡片，其余情况与输入框上方的提示一样交给终端处理。
   const attention = decision ? [{ key: terminalDecisionId(decision), title: decision.title, question: isTerminalQuestion(decision) }]

@@ -50,8 +50,11 @@ it('子代理先到时点亮未接入的父会话，只有后台任务时保留�
   const pending = indexProjectActivity('host', [row('parent', 'pending')])
   expect(parent.hasRunningChat(live)).toBe(true)
   expect(pending.hasRunningChat(live)).toBe(false)
-  const backgroundTasks = [{ id: 'task', type: 'local_bash', description: '' }]
-  const tasks = { 'codex:host': { state: { threads: { parent: { ...view('parent', 'idle'), backgroundTasks } } } } }
+  const withTask = (type: string) => ({ 'codex:host': { state: { threads: {
+    parent: { ...view('parent', 'idle'), backgroundTasks: [{ id: 'task', type, description: '' }] },
+  } } } })
+  const tasks = withTask('local_agent')
   expect(parent.hasRunningChat(tasks)).toBe(true)
   expect(pending.hasRunningChat(tasks)).toBe(false)
+  expect(parent.hasRunningChat(withTask('local_bash'))).toBe(false)
 })

@@ -1,5 +1,5 @@
 import { useId, useState, useSyncExternalStore } from 'react'
-import { laterAt, threadTools, projectThreadPreview, t } from '@qn/codex-client'
+import { laterAt, threadTools, projectThreadPreview, isWorkingStatus, t } from '@qn/codex-client'
 import { ChevronDown } from 'lucide-react'
 import { useAgentTerminals, useProjectTerminalSync } from '../agentTerminals'
 import { useMobilePreferences } from '../mobilePreferences'
@@ -17,7 +17,7 @@ export function useProjectRunning(targetId: string, threads: WorkspaceThread[]):
   const read = () => {
     const app = useApp.getState()
     return !!desktopId && app.activeId === desktopId && app.eventsConnected && app.targetStates[targetId]?.state === 'ready' &&
-      threads.some((thread) => threadListStatus(desktopId, thread) === 'running')
+      threads.some((thread) => isWorkingStatus(threadListStatus(desktopId, thread)))
   }
   useAttention(read)
   useAgentTerminals(read)

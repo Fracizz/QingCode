@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isTerminalEngaged,
   isTerminalRunning,
   rememberTerminalUrl,
   terminalStatusLabel,
@@ -35,13 +36,22 @@ describe('terminalStatus', () => {
     expect(isTerminalRunning({ state: 'error', source: 'program' }, false)).toBe(false)
   })
 
-  it('本轮已停下但后台任务仍在运行时算运行中，出错和等待处理优先', () => {
+  it('本轮已停下但后台任务仍在运行时显示等待中并计入项目运行状态，出错和等待处理优先', () => {
     const status = { state: 'done', backgroundTasks: 1, source: 'hook' } as const
-    expect(terminalThreadStatus(status, true)).toBe('running')
-    expect(terminalThreadStatus({ ...status, state: 'idle' })).toBe('running')
-    expect(terminalStatusMark(status, true)).toBe('working')
+    expect(terminalThreadStatus(status, true)).toBe('waiting')
+    expect(terminalThreadStatus({ ...status, state: 'idle' })).toBe('waiting')
+    expect(terminalStatusMark(status, true)).toBe('waiting')
     expect(isTerminalRunning(status, false)).toBe(true)
     expect(terminalStatusLabel(status)).toBe('后台任务仍在运行…')
+    // 旧版 Server 不区分命令，仍显示等待中；新版只剩命令时照常提示结果，关闭前仍确认。
+    const commands = { ...status, backgroundCommands: 1 }
+    expect(terminalThreadStatus({ ...commands, backgroundTasks: 2 })).toBe('waiting')
+    expect(terminalThreadStatus(commands)).toBe('unread')
+    expect(terminalStatusMark(commands, false)).toBe('done')
+    expect(terminalStatusLabel(commands)).toBe('已完成')
+    expect(isTerminalRunning(commands, false)).toBe(false)
+    expect(isTerminalEngaged(commands, false)).toBe(true)
+    expect(isTerminalEngaged({ state: 'done', source: 'hook' }, false)).toBe(false)
     expect(terminalThreadStatus({ ...status, state: 'error' })).toBe('failed')
   })
 

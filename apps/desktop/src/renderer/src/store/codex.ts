@@ -35,7 +35,7 @@ export type { SendMode } from '@qn/codex-client'
 export type { PendingDraftThread } from './codexState'
 export {
   composerDraftKey, currentChatKey, currentSideApprovals, currentSideChat, currentSideKey, currentThreadApprovals,
-  currentThreads, isMainChat, pendingDraftFor, pendingSendKey, runningSideKey, sideChatRunning, sideChatStatus, sideKeysOf, threadListFor,
+  currentThreads, isMainChat, pendingDraftFor, pendingSendKey, runningSideKey, sideChatActivity, sideChatStatus, sideKeysOf, threadListFor,
 } from './codexState'
 
 export const useCodex = create<CodexState>((set, get) => {

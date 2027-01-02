@@ -2,7 +2,7 @@ import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../GitWo
 import { serverCall } from '../../features/workspace/serverCall'
 import { LaterPicker } from '../LaterPicker'
 import { call as threadRequest } from '../../lib/backend'
-import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, sessionStatusLabels, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
+import { laterAt, threadTools, toolsKey, AGENT_CAPABILITIES, agentResumeCommand, attentionStatus, readConversationStoragePath, getLocale, t, isActiveThread, threadDisplayStatus, threadHasActivity, sessionStatusLabels, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
 import { memo, useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type ComponentProps, type ReactNode } from 'react'
 import { ContextMenu } from 'radix-ui'
 import {
@@ -11,6 +11,7 @@ import {
   ChevronRight,
   CircleAlert,
   CircleCheck,
+  CircleDotDashed,
   CirclePause,
   Clock,
   Copy,
@@ -36,7 +37,7 @@ import { friendlyError } from '../../lib/errors'
 import { formatTime, terminalRowKey, threadKey, threadPreviewText, type ThreadSummary } from '../../lib/threads'
 import { formatRelative } from '../../lib/time'
 import { closeBrowserPreview, useBrowserPreview } from '../../store/browserPreview'
-import { currentSideKey, isMainChat, pendingSendKey, runningSideKey, sideChatRunning, useCodex } from '../../store/codex'
+import { currentSideKey, isMainChat, pendingSendKey, runningSideKey, sideChatActivity, useCodex } from '../../store/codex'
 import { threadDraftExcerpt, useTerminalUnsent, useThreadUnsent } from '../../store/draftMarks'
 import { useTargets } from '../../store/targets'
 import { useThreadPrefs } from '../../store/threadPrefs'
@@ -46,7 +47,7 @@ import { endAgentTerminal, focusAgentConversation, openAgentTerminal, prefersTer
 import { useSettings } from '../../features/settings/settingsStore'
 import { resultRowId } from '../../features/agentctl/viewingConversation'
 import { useAgentTerminalBusy, useAgentTerminalHibernated, useAgentTerminalLink, useTerminalSeen, useTerminalStatus, type AgentTerminalEntry } from '../../features/terminal/agentTerminals'
-import { terminalThreadStatus } from '../../features/terminal/terminalStatus'
+import { isTerminalEngaged, terminalThreadStatus } from '../../features/terminal/terminalStatus'
 import { openListedThread } from '../../features/terminal/openListedThread'
 import { useTerminalDock, useTerminalLaunch, type TerminalLaunch } from '../../features/terminal/dockState'
 import { requestHandoff } from '../../features/handoff/handoffStore'
@@ -63,6 +64,8 @@ type ThreadRowStatus = Exclude<SessionStatus, 'idle' | 'completed'> | 'opening'
 
 const statusIcons: Record<ThreadRowStatus, ReactNode> = {
   running: <LoadingIcon />,
+  // 本轮已结束，只是在等后台工作，不转圈。
+  waiting: <CircleDotDashed size={14} className="text-qn-muted" aria-hidden />,
   pending: <ShieldAlert size={14} className="text-qn-warn" aria-hidden />,
   input: <MessageSquare size={14} className="text-qn-warn" aria-hidden />,
   failed: <CircleAlert size={14} className="text-qn-danger" aria-hidden />,
@@ -305,7 +308,8 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
   const terminalBusy = useAgentTerminalBusy(targetId, entry.termId)
   // CLI 还在启动（尚未画出第一屏）时沿用启动中的转圈，与点击后的占位行衔接。
   const launching = useTerminalLaunch(entry.termId) !== null
-  const status = terminalThreadStatus(useTerminalStatus(targetId, entry.termId), useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
+  const terminalStatus = useTerminalStatus(targetId, entry.termId)
+  const status = terminalThreadStatus(terminalStatus, useTerminalSeen(targetId, entry.termId)) ?? (terminalBusy ? 'running' : 'idle')
   const statusLabel = sessionStatusLabels[status]
   const unsent = useTerminalUnsent(targetId, entry.termId) && !current
   const [confirmClose, setConfirmClose] = useState(false)
@@ -320,9 +324,9 @@ export function TerminalPendingThreadRow({ entry, title, targetId, projectCwd, s
       useTargets.setState({ notice: friendlyError(error, t('关闭终端失败')) })
     }
   }
-  // Agent 正在工作或在等用户回应时，关闭前先确认，与终端面板的关闭一致。
+  // Agent 正在工作、在等用户回应或仍有后台任务时，关闭前先确认，与终端面板的关闭一致。
   const requestClose = (): void => {
-    if (status === 'running' || status === 'pending' || status === 'input') setConfirmClose(true)
+    if (isTerminalEngaged(terminalStatus, terminalBusy)) setConfirmClose(true)
     else void close()
   }
   const row = (
@@ -459,20 +463,23 @@ export const ThreadRow = memo(function ThreadRow({
   // 一轮完成且终端还没被看到时显示「有新结果」，与对话里的完成提示一致。
   // 正在主区看这个会话（含只读对话页）也算看过：否则行首绿勾与顶栏「运行中」（后台任务仍在跑）互相矛盾。
   const terminalSeen = useTerminalSeen(targetId, terminalLink?.termId) || current
-  const terminalStatus = terminalThreadStatus(useTerminalStatus(targetId, terminalLink?.termId), terminalSeen) ?? (terminalBusy ? 'running' : null)
+  const terminalReport = useTerminalStatus(targetId, terminalLink?.termId)
+  const terminalStatus = terminalThreadStatus(terminalReport, terminalSeen) ?? (terminalBusy ? 'running' : null)
   // 查看结果后，侧栏用空闲状态表示会话正在等待下一条消息。
   const status = terminalStatus ?? (activity === 'completed' ? 'idle' : activity)
   const showOpening = resuming || (openingChat && !current)
   const statusLabel = resuming ? t('正在启动终端对话') : showOpening ? t('正在打开对话') : sessionStatusLabels[status]
-  const running = isActiveThread(status)
+  // Agent 正在工作、在等用户回应或仍有后台任务（含只剩后台命令）时，结束前先确认，与终端面板的关闭一致。
+  const terminalEngaged = isTerminalEngaged(terminalReport, terminalBusy)
+  const running = useCodex((s) => threadHasActivity(status, s.sessions[sessionKey(targetId, thread.agent)]?.state.threads[thread.id])) || terminalEngaged
   // The open chat shows its own composer, so only the other rows are marked.
   const draftOwner = { targetId, agent: thread.agent, threadId: thread.id, termId: terminalLink?.termId }
   const unsent = useThreadUnsent(draftOwner) && !current
   const trailingUnsent = unsent && (showOpening || status !== 'idle')
   // 侧聊状态单独提示，行首状态位仍只表示主聊。
-  const sideRunning = useCodex((s) => sideChatRunning(s, { targetId, agent: thread.agent, threadId: thread.id }))
+  const sideActivity = useCodex((s) => sideChatActivity(s, { targetId, agent: thread.agent, threadId: thread.id }))
   // 同一行最多一个转圈：主聊已在行首转圈时，侧聊只留面板图标。
-  const sideSpinner = !opening && status !== 'running'
+  const sideSpinner = sideActivity === 'running' && !opening && status !== 'running'
   const awaitingResponse = status === 'pending' || status === 'input'
   const capabilities = AGENT_CAPABILITIES[thread.agent]
 
@@ -496,8 +503,6 @@ export const ThreadRow = memo(function ThreadRow({
   }, [editing])
 
   const selectThread = () => openListedThread(thread, { targetId, cwd: projectCwd ?? thread.cwd })
-  // Agent 正在工作或在等用户回应时，结束前先确认，与终端面板的关闭一致。
-  const terminalEngaged = terminalStatus === 'running' || terminalStatus === 'pending' || terminalStatus === 'input'
   const endTerminal = async (): Promise<void> => {
     if (!terminalLink || endingTerminal) return
     setEndingTerminal(true)
@@ -719,13 +724,13 @@ export const ThreadRow = memo(function ThreadRow({
                 )}
               </button>
             </Tip>
-            {showGit && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={running} />}
-            {sideRunning && (
+            {showGit && projectCwd && <PullBadge targetId={targetId} cwd={projectCwd} place="thread" running={isActiveThread(status)} />}
+            {sideActivity && (
               <span data-sort-actions className="flex shrink-0" onClick={(e) => e.stopPropagation()}>
                 <IconButton
-                  label={t('侧聊运行中，点击展开')}
+                  label={sideActivity === 'running' ? t('侧聊运行中，点击展开') : t('侧聊等待中，点击展开')}
                   size="sm"
-                  className={cn('w-auto gap-1 px-1 hover:bg-qn-nav-selected', !sideSpinner && 'text-qn-accent')}
+                  className={cn('w-auto gap-1 px-1 hover:bg-qn-nav-selected', sideActivity === 'running' && !sideSpinner && 'text-qn-accent')}
                   onClick={() => void openSide()}
                 >
                   {sideSpinner && <LoadingIcon />}

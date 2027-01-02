@@ -1,4 +1,4 @@
-import { AGENT_CAPABILITIES, getLocale, isActiveThread, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
+import { AGENT_CAPABILITIES, getLocale, projectPathKey, sessionDisplayStatus, stripUserAttachmentNotes, t, threadActivityFromStatus, threadHasActivity, withoutLeadingImages, type ThreadActivity, type ThreadView } from '@qn/codex-client'
 import type { AgentKind } from '../../../shared/backendApi'
 import { DEFAULT_AGENT } from './agents'
 
@@ -92,7 +92,7 @@ export function threadKey(agent: AgentKind, id: string): string {
 export const terminalRowKey = (termId: string): string => `term:${termId}`
 
 export function isThreadInProgress(thread: ThreadSummary, view?: ThreadView): boolean {
-  return isActiveThread(sessionDisplayStatus(view, thread.activity))
+  return threadHasActivity(sessionDisplayStatus(view, thread.activity), view)
 }
 
 /** 临时将活动项提到前面，两组内部沿用当前顺序。 */

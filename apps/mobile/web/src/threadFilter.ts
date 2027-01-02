@@ -17,7 +17,8 @@ export function threadFilterFor(desktopId: string, thread: WorkspaceThread): Thr
     case 'pending':
     case 'input':
     case 'failed': return 'attention'
-    case 'running': return 'running'
+    case 'running':
+    case 'waiting': return 'running'
     case 'unread': return 'unread'
     // 用户自己停止的不算，只算目标机意外退出造成的中断。
     case 'interrupted': return threadAttentionFor(desktopId, thread.targetId, thread.agent, thread.id)?.interrupted ? 'attention' : null

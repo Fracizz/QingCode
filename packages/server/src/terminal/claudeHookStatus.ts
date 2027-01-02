@@ -5,6 +5,7 @@
 // 合规：Hook 只读取事件名与少量字段，响应永远为空，不做审批决定、不改输入（docs/agent-adapters.md §2.2 R7）。
 // 日志约束：Hook 负载含提示词、工具参数与输出，本文件不输出任何日志。
 import path from 'node:path'
+import { isBackgroundCommand } from '@qn/protocol'
 import type { ClaudeMessageDelta } from './claudeLiveReply'
 import type { TermAgentBlockKind, TermAgentState } from './types'
 
@@ -137,6 +138,8 @@ export type ClaudeHookEvent = {
   error?: string
   /** Stop 时仍在后台运行的任务 id，不含 Artifact 监听；旧版 CLI 不带此字段，空数组表示确实没有 */
   backgroundTasks?: string[]
+  /** backgroundTasks 中的命令和监视 */
+  backgroundCommands?: string[]
   /** 只有会话内的定时器会随 PTY 退出而丢失。丢弃 Hook 里的计划正文。 */
   sessionCrons?: number
   /** PostToolUse 刚转入后台的命令 id */
@@ -157,15 +160,20 @@ function isArtifactWatch(task: Record<string, unknown>): boolean {
     typeof task.description === 'string' && task.description.startsWith(ARTIFACT_WATCH_PREFIX)
 }
 
-/** 任务 id 只用来计数，并与会话记录里的结束通知对应。类型和说明只用于排除 Artifact 监听，不保留。 */
-function backgroundTaskIds(value: unknown): string[] | undefined {
+/** 任务 id 只用来计数，并与会话记录里的结束通知对应。类型只用来区分命令，说明只用于排除 Artifact 监听，都不保留。 */
+function backgroundTaskIds(value: unknown): Pick<ClaudeHookEvent, 'backgroundTasks' | 'backgroundCommands'> | undefined {
   if (!Array.isArray(value)) return undefined
-  return value.flatMap((task: unknown) => {
-    if (typeof task !== 'object' || task === null) return []
+  const backgroundTasks: string[] = []
+  const backgroundCommands: string[] = []
+  for (const task of value as unknown[]) {
+    if (typeof task !== 'object' || task === null) continue
     const record = task as Record<string, unknown>
     const id = stringField(record.id)
-    return id && !isArtifactWatch(record) ? [id] : []
-  })
+    if (!id || isArtifactWatch(record)) continue
+    backgroundTasks.push(id)
+    if (typeof record.type === 'string' && isBackgroundCommand(record.type)) backgroundCommands.push(id)
+  }
+  return { backgroundTasks, ...(backgroundCommands.length ? { backgroundCommands } : {}) }
 }
 
 const FIELDS = { toolName: 'tool_name', agentId: 'agent_id', notificationType: 'notification_type', reason: 'reason', source: 'source', sessionId: 'session_id' } as const
@@ -210,7 +218,7 @@ export function parseClaudeHookBody(name: ClaudeHookEventName, body: string, com
         const error = name === 'StopFailure' ? stringField(record.error, 64) : undefined
         if (error && /^[a-z_]+$/.test(error)) event.error = error
         const tasks = name === 'Stop' ? backgroundTaskIds(record.background_tasks) : undefined
-        if (tasks) event.backgroundTasks = tasks
+        if (tasks) Object.assign(event, tasks)
         if (name === 'Stop' && Array.isArray(record.session_crons)) event.sessionCrons = record.session_crons.length
         const response = name === 'PostToolUse' ? record.tool_response : undefined
         if (response && typeof response === 'object' && 'backgroundTaskId' in response) {
@@ -284,6 +292,8 @@ export class ClaudeHookTracker {
   private pending: 'answer' | 'interrupt' | null = null
   /** 仍在后台运行的任务。Stop 带来完整列表；中断没有 Stop，靠 PostToolUse 补记；结束由会话记录告知（见 endTasks）。 */
   private tasks: ReadonlySet<string> = new Set()
+  /** 其中的命令和监视，可能含已结束的，计数时以 tasks 为准。 */
+  private commands: ReadonlySet<string> = new Set()
   private crons = 0
 
   get hasWakeups(): boolean { return this.crons > 0 }
@@ -316,8 +326,13 @@ export class ClaudeHookTracker {
     if (event.name === 'SessionEnd') this.crons = 0
     else if (!sub && event.sessionCrons !== undefined) this.crons = event.sessionCrons
     if (event.name === 'SessionEnd') this.tasks = new Set()
-    else if (event.backgroundTasks && !sub) this.tasks = new Set(event.backgroundTasks)
-    else if (event.backgroundTask) this.tasks = new Set([...this.tasks, event.backgroundTask])
+    else if (event.backgroundTasks && !sub) {
+      this.tasks = new Set(event.backgroundTasks)
+      this.commands = new Set(event.backgroundCommands)
+    } else if (event.backgroundTask) {
+      this.tasks = new Set([...this.tasks, event.backgroundTask])
+      this.commands = new Set([...this.commands, event.backgroundTask])
+    }
     switch (event.name) {
       case 'SessionStart':
         // 压缩在同一会话里继续，状态由后续事件决定；启动、/clear、/resume 后都在等输入。
@@ -382,7 +397,7 @@ export class ClaudeHookTracker {
    * - Hook 认为空闲或完成、另一路却在工作（如手动 /compact、切换思考强度、后台任务唤醒），显示运行中。
    *   真正的一轮会以 Stop 收尾；没有 Stop 就回到完成时带 repeat，避免客户端把旧结果再提醒一次。
    */
-  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number; repeat?: true } | null {
+  resolve(secondary: SecondaryActivity): { state: TermAgentState; kind?: TermAgentBlockKind; backgroundTasks?: number; backgroundCommands?: number; repeat?: true } | null {
     if (this.state === null) return null
     if (this.pending === 'interrupt' && (this.state === 'working' || this.state === 'blocked') && secondary === 'idle') {
       this.set('idle')
@@ -398,7 +413,10 @@ export class ClaudeHookTracker {
     }
     if (this.state === 'done') this.settled = true
     const repeat = this.repeat ? { repeat: true as const } : {}
-    if (this.awaitingTasks) return { state: this.state, backgroundTasks: this.tasks.size, ...repeat }
+    if (this.awaitingTasks) {
+      const commands = this.commandCount
+      return { state: this.state, backgroundTasks: this.tasks.size, ...(commands ? { backgroundCommands: commands } : {}), ...repeat }
+    }
     return this.state === 'blocked' && this.kind ? { state: 'blocked', kind: this.kind } : { state: this.state, ...repeat }
   }
 
@@ -408,6 +426,7 @@ export class ClaudeHookTracker {
     this.kind = undefined
     this.pending = null
     this.tasks = new Set()
+    this.commands = new Set()
     this.crons = 0
     this.settled = this.repeat = false
   }
@@ -418,7 +437,11 @@ export class ClaudeHookTracker {
     this.settled = this.repeat = false
   }
 
+  private get commandCount(): number {
+    return [...this.tasks].filter((id) => this.commands.has(id)).length
+  }
+
   private key(): string {
-    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}:${this.crons}:${this.repeat}`
+    return `${this.state ?? ''}:${this.kind ?? ''}:${this.tasks.size}:${this.commandCount}:${this.crons}:${this.repeat}`
   }
 }

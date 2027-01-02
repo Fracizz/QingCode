@@ -114,16 +114,18 @@ describe('后台任务', () => {
     const snapshot = (state: ConversationState, threads: unknown[]) =>
       notify(state, 'qingcode/backgroundTasks/snapshot', { threads })
     const finished = notify(emptyState(), 'turn/completed', { threadId: 't', turn: { id: 'turn', status: 'completed', items: [] } })
-    const running = snapshot(finished, [{ threadId: 't', tasks: [task] }, { threadId: 'other', tasks: [task] }])
+    const agentTask = { ...task, type: 'local_agent' }
+    const running = snapshot(finished, [{ threadId: 't', tasks: [agentTask] }, { threadId: 'other', tasks: [agentTask] }])
     const view = running.threads.t!
-    expect(sessionDisplayStatus(view, undefined, true)).toBe('running')
+    expect(sessionDisplayStatus(view, undefined, true)).toBe('waiting')
     expect(sessionStatus(view)).toBe('completed')
     expect(view.status).toBe('idle')
     expect(view.activeTurnId).toBeNull()
     expect(sessionDisplayStatus({ ...view, activity: 'pending' })).toBe('pending')
     expect(sessionDisplayStatus({ ...view, activity: 'input' })).toBe('input')
-    expect(sessionDisplayStatus(running.threads.other)).toBe('running')
+    expect(sessionDisplayStatus(running.threads.other)).toBe('waiting')
     expect(sessionDisplayStatus(running.threads.other, 'pending')).toBe('pending')
+    expect(sessionDisplayStatus(snapshot(finished, [{ threadId: 't', tasks: [task] }]).threads.t, undefined, true)).toBe('unread')
     expect(sessionDisplayStatus(updated(running, []).threads.t, undefined, true)).toBe('unread')
     expect(sessionDisplayStatus(snapshot(running, []).threads.t)).toBe('completed')
   })

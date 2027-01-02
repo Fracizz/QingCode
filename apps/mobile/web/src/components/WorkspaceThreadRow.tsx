@@ -3,7 +3,7 @@ import { GitWorkspaceDetails, GitWorkspaceIcon, useGitWorkspace } from '../../..
 import { LaterPicker } from '../../../../desktop/src/renderer/src/components/LaterPicker'
 import { serverRpc as threadRequest } from '../client'
 import { hasTerminalDraft, laterAt, subscribeTerminalDrafts, threadTools, AGENT_CAPABILITIES, attentionStatus, isTerminalRunning, sessionStatusLabels, t, terminalThreadStatus, translateMessage, workspaceCwd, type GitWorkspaceInfo, type SessionStatus } from '@qn/codex-client'
-import { Clock, Archive, CircleCheck, Ellipsis, Eye, EyeOff, FileText, GitBranch, PenLine, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
+import { Clock, Archive, CircleCheck, CircleDotDashed, Ellipsis, Eye, EyeOff, FileText, GitBranch, PenLine, Pencil, Pin, PinOff, SquareX } from 'lucide-react'
 import { useSyncExternalStore, useLayoutEffect, useRef, useState } from 'react'
 import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerminalThreadHibernated, useTerminalThreadLink } from '../agentTerminals'
 import { mobileChatEnabled, sessionKey } from '../agents'
@@ -25,7 +25,7 @@ import { TerminalIcon } from './TerminalIcon'
 import { AgentTag, Badge, Button, Dialog, LoadingIcon, Note, SheetAction } from './ui'
 
 const statusTone: Record<SessionStatus, 'muted' | 'accent' | 'warn' | 'danger'> = {
-  idle: 'muted', running: 'accent', pending: 'warn', input: 'warn', completed: 'muted',
+  idle: 'muted', running: 'accent', waiting: 'muted', pending: 'warn', input: 'warn', completed: 'muted',
   failed: 'danger', interrupted: 'muted', unread: 'accent',
 }
 const QUIET_STATUS = new Set<SessionStatus>(['idle', 'completed', 'interrupted'])
@@ -330,6 +330,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
                   ) : status === 'running' ? (
                     // 与完成对勾一致只留图标，文字交给读屏。
                     <LoadingIcon className="text-qn-accent" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
+                  ) : status === 'waiting' ? (
+                    <CircleDotDashed size={16} className="shrink-0 text-qn-muted" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
                   ) : status === 'unread' ? (
                     <CircleCheck size={16} className="shrink-0 text-qn-ok" role="img" aria-hidden={false} aria-label={sessionStatusLabels[status]} />
                   ) : QUIET_STATUS.has(status) ? null : <Badge tone={statusTone[status]}>{sessionStatusLabels[status]}</Badge>}

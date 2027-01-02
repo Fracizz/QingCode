@@ -865,7 +865,7 @@ describe('子代理条目', () => {
 
     state = update(state, 'thread/started', { thread: { id: 'child', parentThreadId: 't1', status: { type: 'active' } } })
     state = update(state, 'turn/started', { threadId: 'child', turn: { id: 'child-turn', status: 'inProgress' } })
-    expect(threadDisplayStatus(state.threads, 't1')).toBe('running')
+    expect(threadDisplayStatus(state.threads, 't1')).toBe('waiting')
     expect(subagentProgressLabel(state.threads, 't1')).toBe('子代理仍在处理…')
     expect(threadOf(state)).toMatchObject({ activity: 'interrupted', activeTurnId: null })
     expect(interruptTurnIdOf(threadOf(state))).toBeNull()
@@ -883,11 +883,13 @@ describe('子代理条目', () => {
     const tasks = (type: string) => applyNotification(stopped, note('qingcode/backgroundTasks/snapshot', {
       threads: [{ threadId: 't1', tasks: [{ id: 'task', type, description: '核对变更' }] }],
     }))
-    expect(subagentProgressLabel(tasks('local_agent').threads, 't1')).toBeUndefined()
+    const delegated = tasks('local_agent')
+    expect(threadDisplayStatus(delegated.threads, 't1')).toBe('waiting')
+    expect(subagentProgressLabel(delegated.threads, 't1')).toBeUndefined()
     const bash = tasks('local_bash')
-    expect(threadDisplayStatus(bash.threads, 't1')).toBe('running')
+    expect(threadDisplayStatus(bash.threads, 't1')).toBe('interrupted')
     expect(subagentProgressLabel(bash.threads, 't1')).toBeUndefined()
-    const cleared = applyNotification(bash, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
+    const cleared = applyNotification(delegated, note('qingcode/backgroundTasks/updated', { threadId: 't1', tasks: [] }))
     expect(threadDisplayStatus(cleared.threads, 't1')).toBe('interrupted')
     const piRun = applyNotification(stopped, note('turn/started', { threadId: 't1', turn: { id: 'next', status: 'inProgress' } }))
     expect(threadDisplayStatus(piRun.threads, 't1')).toBe('running')

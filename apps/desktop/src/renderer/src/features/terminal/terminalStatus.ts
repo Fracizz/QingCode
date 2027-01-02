@@ -3,12 +3,14 @@
 import type { TermAgentStatus } from '@qn/protocol'
 import { t, terminalThreadStatus } from '@qn/codex-client'
 
-/** 标签栏状态标记：working 转圈，blocked 提醒，done 在看过之前提示结果，error 一直提示。 */
-export type TerminalStatusMark = 'working' | 'blocked' | 'done' | 'error' | null
+/** 标签栏状态标记：working 转圈，waiting 表示本轮已结束、在等后台任务，blocked 提醒，done 在看过之前提示结果，error 一直提示。 */
+export type TerminalStatusMark = 'working' | 'waiting' | 'blocked' | 'done' | 'error' | null
 
 export function terminalStatusMark(status: TermAgentStatus | undefined, active: boolean, seen = false): TerminalStatusMark {
-  // 后台任务仍在运行时同样转圈，判定与侧栏共用。
-  if (terminalThreadStatus(status) === 'running') return 'working'
+  // 是否在等后台任务与侧栏共用判定。
+  const activity = terminalThreadStatus(status)
+  if (activity === 'running') return 'working'
+  if (activity === 'waiting') return 'waiting'
   switch (status?.state) {
     case 'blocked': return 'blocked'
     case 'done': return active || seen ? null : 'done'
@@ -18,7 +20,7 @@ export function terminalStatusMark(status: TermAgentStatus | undefined, active: 
 }
 
 // 说明文字、行首状态与运行判定与手机对话列表共用，实现在 codex-client。
-export { isTerminalRunning, terminalStatusLabel, terminalThreadStatus } from '@qn/codex-client'
+export { isTerminalEngaged, isTerminalRunning, terminalStatusLabel, terminalThreadStatus } from '@qn/codex-client'
 
 /** 地址按出现顺序保留最近 5 个，重复出现的移到最后。 */
 export function rememberTerminalUrl(urls: readonly string[] | undefined, url: string): string[] {
