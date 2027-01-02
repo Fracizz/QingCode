@@ -101,7 +101,7 @@ export function TurnDeliveryCard({ chat, view, delivery, attention, cwd, turnErr
     </li>
   }
 
-  return <aside aria-label={t('对话概览')} style={deliveryCardStyle(chatWidth)} className={cn('qn-scroll absolute top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
+  return <aside aria-label={t('对话概览')} style={deliveryCardStyle(chatWidth)} className={cn('qn-floating-card qn-scroll absolute top-4 z-10 overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow) [interpolate-size:allow-keywords] [max-height:calc(100%_-_2rem)] motion-safe:transition-[width,padding] motion-safe:duration-(--qn-motion-medium)',
     collapsed ? 'w-max max-w-(--qn-delivery-width) p-1' : 'w-(--qn-delivery-width) p-2.5')}>
     <div className="flex justify-end">
       <button type="button" className={cn(rowClass, !collapsed && 'min-h-5 w-auto')} aria-expanded={!collapsed}

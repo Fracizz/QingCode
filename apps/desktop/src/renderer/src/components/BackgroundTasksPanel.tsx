@@ -91,7 +91,7 @@ export function BackgroundTasksPanel({ state, floating = false }: {
   }
   return (
     <section aria-label={t('后台任务')} className={cn('text-ui-sm', floating && [
-      'qn-scroll absolute top-2 right-3 z-10 max-h-[calc(100%_-_1rem)] max-w-[calc(100%_-_1.5rem)] overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow)',
+      'qn-floating-card qn-scroll absolute top-2 right-3 z-10 max-h-[calc(100%_-_1rem)] max-w-[calc(100%_-_1.5rem)] overflow-y-auto overscroll-contain rounded-lg bg-qn-card shadow-(--qn-card-shadow)',
       open ? 'w-60 p-2' : 'p-1',
     ])}>
       {floating ? (

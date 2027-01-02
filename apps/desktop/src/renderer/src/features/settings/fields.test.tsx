@@ -36,7 +36,7 @@ it('百分比滑块逐步预览，提交后按新值显示', async () => {
   const onPreview = vi.fn()
   const onChange = vi.fn()
   try {
-    await act(() => root.render(<PercentSlider label="玻璃透明度" value={35} max={40} step={5} onPreview={onPreview} onChange={onChange} />))
+    await act(() => root.render(<PercentSlider label="玻璃透明度" value={35} max={100} step={5} onPreview={onPreview} onChange={onChange} />))
     const thumb = host.querySelector<HTMLElement>('[role="slider"]')!
     expect(thumb.getAttribute('aria-label')).toBe('玻璃透明度')
     expect(thumb.getAttribute('aria-valuetext')).toBe('35%')

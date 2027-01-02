@@ -53,7 +53,7 @@ export function applyMaterial(material: SettingsMaterial, transparency: number):
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.setAttribute('data-material', material === 'glass' && transparency > 0 ? 'glass' : 'standard')
-  root.style.setProperty('--qn-glass-transparency', `${transparency}%`)
+  root.style.setProperty('--qn-glass-t', String(transparency / 100))
 }
 
 function applyAppearance(general: AppSettings['general']): void {

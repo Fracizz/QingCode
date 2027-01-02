@@ -370,12 +370,14 @@ export function isSettingsSendKey(value: unknown): value is SettingsSendKey {
 export type SettingsDensity = 'comfortable' | 'compact'
 /** 界面主题：深色为默认，灰色是抬亮的中性灰，浅色是白底。 */
 export type SettingsTheme = 'dark' | 'gray' | 'light'
-/** 浮层、输入框和对话顶栏的材质，可与任一主题搭配。 */
+/** 界面各表面的材质，可与任一主题搭配。 */
 export type SettingsMaterial = 'standard' | 'glass'
-/** 玻璃透明度（%）。上限按对比度要求确定，见 docs/design/contrast.md §2.3。 */
-export const MAX_GLASS_TRANSPARENCY = 40
+/** 玻璃透明度（%）。 */
+export const MAX_GLASS_TRANSPARENCY = 100
+/** 后方是任何内容时文字都达到对比度要求的最高透明度，见 docs/design/contrast.md §2.3。 */
+export const LEGIBLE_GLASS_TRANSPARENCY = 40
 export const GLASS_TRANSPARENCY_STEP = 5
-export const DEFAULT_GLASS_TRANSPARENCY = 30
+export const DEFAULT_GLASS_TRANSPARENCY = LEGIBLE_GLASS_TRANSPARENCY
 
 export function isSettingsMaterial(value: unknown): value is SettingsMaterial {
   return value === 'standard' || value === 'glass'

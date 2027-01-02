@@ -6,6 +6,7 @@ import {
   DEFAULT_RESOURCE_REFRESH_SECONDS,
   DEFAULT_SESSION_PREVIEW_COUNT,
   GLASS_TRANSPARENCY_STEP,
+  LEGIBLE_GLASS_TRANSPARENCY,
   MAX_GLASS_TRANSPARENCY,
   RESOURCE_REFRESH_SECONDS,
   SESSION_PREVIEW_COUNTS,
@@ -95,7 +96,8 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
         </SettingRow>
       )}
       {visible('material') && general.material === 'glass' && (
-        <SettingRow title={t('玻璃透明度')}>
+        <SettingRow title={t('玻璃透明度')}
+          description={t('超过 {limit}% 后，后方内容较亮或较杂时，菜单和弹窗里的文字可能看不清。', { limit: LEGIBLE_GLASS_TRANSPARENCY })}>
           <PercentSlider
             label={t('玻璃透明度')}
             value={general.glassTransparency}

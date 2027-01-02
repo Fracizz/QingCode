@@ -535,7 +535,7 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     id: 'material',
     section: 'appearance',
     title: t('材质'),
-    description: t('选「玻璃」后，菜单、输入框和对话顶栏透出后方内容。系统开启减少透明度或高对比度时自动用实色。'),
+    description: t('选「玻璃」后，窗口各区域透出底层柔光，菜单、弹窗和输入框透出后方内容。系统开启减少透明度或高对比度时自动用实色。'),
     keywords: ['材质', '玻璃', '毛玻璃', '磨砂', '液态玻璃', '透明度', '半透明', '模糊', 'material', 'glass', 'frosted', 'transparency', 'translucent', 'blur'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {

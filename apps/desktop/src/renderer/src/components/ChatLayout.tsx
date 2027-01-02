@@ -4,7 +4,7 @@ import { cn } from '../lib/cn'
 import { composerUnderlap } from '../lib/glass'
 import { PANEL_HEADER_CLASS } from '../lib/layout'
 
-export const CHAT_SURFACE_CLASS = 'relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]'
+export const CHAT_SURFACE_CLASS = 'qn-main-pane relative flex min-h-0 min-w-0 flex-1 flex-col bg-qn-bg [container-type:size]'
 export const CHAT_TITLE_CLASS = 'min-w-0 max-w-[min(50%,40rem)]'
 
 export function ChatMainHeaderFrame({ project, children, terminal }: {

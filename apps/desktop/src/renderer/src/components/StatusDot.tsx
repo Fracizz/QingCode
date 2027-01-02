@@ -7,7 +7,7 @@ export function StatusDot({ className, title }: { className: string; title?: str
       role={title ? 'img' : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
-      className={cn('size-1.5 shrink-0 rounded-full motion-reduce:animate-none', className)}
+      className={cn('qn-status-dot size-1.5 shrink-0 rounded-full motion-reduce:animate-none', className)}
     />
   )
 }
