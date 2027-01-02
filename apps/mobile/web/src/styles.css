@@ -65,6 +65,7 @@
 @source "../../../desktop/src/renderer/src/components/DateTimePicker.tsx";
 @source "../../../desktop/src/renderer/src/components/InlineHtmlFrame.tsx";
 @source "../../../desktop/src/renderer/src/components/LaterPicker.tsx";
+@source "../../../desktop/src/renderer/src/components/LaterPresetsEditor.tsx";
 @source "../../../desktop/src/renderer/src/components/TimeOptions.tsx";
 @source "../../../desktop/src/renderer/src/components/QuestionPanel.tsx";
 @source "../../../desktop/src/renderer/src/components/UserInputCard.tsx";

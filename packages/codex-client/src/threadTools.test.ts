@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { laterAt, laterOptions, localLaterTime, threadTools, toolsKey } from './threadTools'
+import { laterOptions } from './laterPresets'
+import { laterAt, localLaterTime, threadTools, toolsKey } from './threadTools'
 
 it('converts local times to absolute deadlines and omits past or invalid options', () => {
   const now = new Date(2026, 11, 31, 21).getTime()

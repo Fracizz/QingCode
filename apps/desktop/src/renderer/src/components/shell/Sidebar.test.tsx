@@ -2,7 +2,7 @@
 import { act, Profiler } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, type ServerNotification } from '@qn/codex-client'
+import { addEnglishMessages, applyNotification, CodexRpc, getLocale, setLocale, threadTools, toolsKey, type ServerNotification } from '@qn/codex-client'
 import { LOCAL_TARGET, type Project, type SshTarget, type TargetStateEvent } from '../../../../shared/backendApi'
 import { useSettings } from '../../features/settings/settingsStore'
 import { useAgentTerminals } from '../../features/terminal/agentTerminals'
@@ -1346,6 +1346,60 @@ it('项目默认展开并预览 10 条，增减条数时保留当前对话，显
     useProjects.setState(originalProjects, true)
     useTargets.setState(originalTargets, true)
     useCodex.setState(originalCodex, true)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('稍后处理默认不显示，已移入的对话留在原位置，开启后才出现分组和菜单项', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const originalProjects = useProjects.getState()
+  const originalTargets = useTargets.getState()
+  const originalCodex = useCodex.getState()
+  const originalSettings = useSettings.getState().settings
+  const targetId = LOCAL_TARGET.id
+  const scope = toolsKey(null, targetId)
+  const project: Project = { id: 'later', targetId, name: '稍后项目', path: '/later', lastOpenedAt: 0, trusted: true }
+  const threads: ThreadSummary[] = ['甲', '乙'].map((title, index) => ({
+    id: title, title, preview: '', agent: 'codex', cwd: project.path, updatedAt: 2 - index, activity: 'idle',
+  }))
+  useProjects.setState({
+    byTarget: { [targetId]: { projects: [project], loading: false, error: null } },
+    treeByTarget: new Map(), targetId, selectedId: project.id, load: vi.fn(async () => undefined),
+  })
+  useTargets.setState({ selectedId: targetId, states: { [targetId]: { id: targetId, state: 'ready' } } })
+  useCodex.setState({
+    currentTargetId: targetId, currentCwd: project.path, currentAgent: 'codex', currentThreadId: null,
+    threadLists: { [JSON.stringify([targetId, project.path])]: { targetId, cwd: project.path, threads, loading: false, error: null } },
+    refreshThreads: vi.fn(async () => undefined),
+  })
+  threadTools.update(scope, {
+    instance: 'later-setting', revision: 1, search: true, landed: true, later: [{ agent: 'codex', threadId: '乙', at: Date.now() + 60_000 }],
+  })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const rows = () => [...host.querySelectorAll('[role="group"][aria-label="稍后项目对话列表"] button[aria-busy]')].map(({ textContent }) => textContent)
+  const openMenu = () => act(() => host.querySelector('[role="group"][aria-label="稍后项目对话列表"] button[aria-busy]')!
+    .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+  const items = () => [...document.querySelectorAll('[role="menuitem"]')].map(({ textContent }) => textContent)
+  try {
+    await act(() => root.render(<TooltipProvider><ProjectTree target={LOCAL_TARGET} onSelectTarget={vi.fn()} /></TooltipProvider>))
+    expect(rows()).toEqual(['甲', '乙'])
+    expect(host.textContent).not.toContain('稍后 · 1')
+    await openMenu()
+    expect(items().length).toBeGreaterThan(0)
+    expect(items()).not.toContain('稍后处理')
+    await act(() => useSettings.setState({ settings: { ...originalSettings, general: { ...originalSettings.general, showLater: true } } }))
+    expect(items()).toContain('稍后处理')
+    expect(rows()).toEqual(['甲'])
+    expect(host.textContent).toContain('稍后 · 1')
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    threadTools.update(scope, undefined)
+    useProjects.setState(originalProjects, true)
+    useTargets.setState(originalTargets, true)
+    useCodex.setState(originalCodex, true)
+    useSettings.setState({ settings: originalSettings })
     vi.unstubAllGlobals()
   }
 })

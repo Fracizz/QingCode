@@ -1,6 +1,5 @@
 import type { AgentKind } from '../../protocol/src/messages'
 import type { ThreadTools } from '../../protocol/src/threadTools'
-import { t } from '../../protocol/src/i18n'
 
 export type * from '../../protocol/src/threadTools'
 
@@ -27,19 +26,6 @@ export const threadTools = {
 
 export function laterAt(tools: ThreadTools | undefined, thread: { agent: AgentKind; id: string }) {
   return tools?.later.find((entry) => entry.agent === thread.agent && entry.threadId === thread.id)?.at
-}
-
-export function laterOptions(now = Date.now()) {
-  const tonight = new Date(now)
-  tonight.setHours(20, 0, 0, 0)
-  const tomorrow = new Date(now)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  tomorrow.setHours(9, 0, 0, 0)
-  return [
-    { label: t('1 小时后'), at: now + 3600000 },
-    { label: t('今晚 20:00'), at: tonight.getTime() },
-    { label: t('明天上午 9:00'), at: tomorrow.getTime() },
-  ].filter((option) => option.at > now)
 }
 
 export function localLaterTime(value: string, now = Date.now()): number | undefined {

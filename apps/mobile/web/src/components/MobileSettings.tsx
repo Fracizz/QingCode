@@ -1,5 +1,5 @@
 import {
-  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, readLocalePreference, saveLocalePreference, t, updateSourceLabel, type LocalePreference,
+  CODEX_QUOTA_REFRESH_OPTIONS, codexQuotaRefreshLabel, DEFAULT_LATER_PRESETS, laterPresetLabel, readLocalePreference, saveLocalePreference, t, updateSourceLabel, type LocalePreference,
   MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, readUpdateChecks, saveUpdateCheck, subscribeUpdateStatus, updateStatusText, updateIntervalOptions,
 } from '@qn/codex-client'
 import {
@@ -17,6 +17,7 @@ import {
 import { browserBuild } from '../browserGateway'
 import { DEFAULT_CHAT_FONT, MAX_CHAT_FONT, MIN_CHAT_FONT, readChatFont, saveChatFont } from '../chatFont'
 import type { MobileTrafficRow } from '@qn/protocol'
+import { LaterPresetsEditor } from '../../../../desktop/src/renderer/src/components/LaterPresetsEditor'
 import { callDevice, getGateway } from '../client'
 import { activeConnection } from '../store/chatState'
 import { formatBytes } from '../viewer'
@@ -333,6 +334,9 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
   const imageCompression = useMobilePreferences((state) => state.imageCompression)
   const showViewedImages = useMobilePreferences((state) => state.showViewedImages)
   const showInlineHtml = useMobilePreferences((state) => state.showInlineHtml)
+  const showLater = useMobilePreferences((state) => state.showLater)
+  const laterPresets = useMobilePreferences((state) => state.laterPresets) ?? DEFAULT_LATER_PRESETS
+  const [editLaterPresets, setEditLaterPresets] = useState(false)
   const terminalGpu = useMobilePreferences((state) => state.terminalGpu)
   const terminalSendKey = useMobilePreferences((state) => state.terminalSendKey)
   const update = useMobilePreferences((state) => state.update)
@@ -498,13 +502,6 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             onChange={(value) => reportLocalSave(update({ reduceMotion: value }))} />
           <ChoiceRow icon={List} title={t('每个项目默认显示的对话数')} value={sessionPreviewCount}
             options={sessionPreviewOptions} onChange={(value) => reportLocalSave(update({ sessionPreviewCount: value }))} />
-          <ChoiceRow icon={Cpu} title={t('终端 GPU 加速')} value={terminalGpu} options={terminalGpuOptions}
-            onChange={(value) => reportLocalSave(update({ terminalGpu: value }))}
-            hint={t('用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。')} />
-          <ChoiceRow icon={CornerDownLeft} title={t('终端草稿回车')} value={terminalSendKey}
-            options={[{ value: 'newline', label: t('回车换行') }, { value: 'send', label: t('回车发送') }]}
-            onChange={(value) => reportLocalSave(update({ terminalSendKey: value }))}
-            hint={t('终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。')} />
         </SettingGroup>
 
         <SettingGroup title={t('对话')}>
@@ -539,6 +536,16 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
           {browserBuild && <SwitchRow icon={PanelTop} title={t('在回复中显示网页')} checked={showInlineHtml}
             hint={t('直接显示 Agent 制作的图表和原型。关闭后点开查看。')}
             onChange={(value) => reportLocalSave(update({ showInlineHtml: value }))} />}
+          <SwitchRow icon={Clock} title={t('稍后处理')} checked={showLater}
+            hint={t('在对话菜单中显示，把对话移入项目的「稍后」分组，到时标为未读。关闭后，分组中的对话回到原位置。')}
+            onChange={(value) => reportLocalSave(update({ showLater: value }))} />
+          {showLater && (
+            <button type="button" className="qn-setting-row qn-setting-link" aria-haspopup="dialog" onClick={() => setEditLaterPresets(true)}>
+              <RowIcon icon={SlidersHorizontal} />
+              <RowText title={t('时间选项')} hint={laterPresets.map(laterPresetLabel).join(' · ') || t('仅自定义时间')} />
+              <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
+            </button>
+          )}
           <ChoiceRow icon={ImageDown} title={t('图片压缩')} value={imageCompression} options={imageCompressionOptions}
             onChange={(value) => reportLocalSave(update({ imageCompression: value }))}
             hint={browserBuild ? t('发送前压缩浏览器可读取的图片。压缩越高体积越小，上传越快。')
@@ -553,6 +560,16 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
               <RowText title={t('清除离线对话缓存')} hint={t('移除这台设备保存的对话正文副本。')} />
             </button>
           )}
+        </SettingGroup>
+
+        <SettingGroup title={t('终端')}>
+          <ChoiceRow icon={Cpu} title={t('终端 GPU 加速')} value={terminalGpu} options={terminalGpuOptions}
+            onChange={(value) => reportLocalSave(update({ terminalGpu: value }))}
+            hint={t('用 WebGL 绘制终端，输出多时滚动更流畅。自动：能识别硬件显卡时启用，软件渲染或无法识别时用普通渲染。开：始终尝试 WebGL。关：普通渲染，兼容性最好。WebGL 失败或切到后台丢失时，该终端自动回退普通渲染，重新打开终端后再试。')} />
+          <ChoiceRow icon={CornerDownLeft} title={t('终端草稿回车')} value={terminalSendKey}
+            options={[{ value: 'newline', label: t('回车换行') }, { value: 'send', label: t('回车发送') }]}
+            onChange={(value) => reportLocalSave(update({ terminalSendKey: value }))}
+            hint={t('终端草稿框里按回车的行为。选回车发送时 Shift+Enter 换行；任何时候 Ctrl 或 ⌘+Enter 都会发送。')} />
         </SettingGroup>
 
         {screenError && <Note tone="error" message={screenError} />}
@@ -620,6 +637,13 @@ export function MobileSettings({ onClose }: { onClose: () => void }) {
             <ChevronRight className="qn-setting-chevron" size={18} aria-hidden />
           </button>
         </SettingGroup>
+        {editLaterPresets && createPortal(
+          <Dialog title={t('时间选项')} onClose={() => setEditLaterPresets(false)} dragHandleOnly>
+            <p className="qn-select-hint">{t('「稍后处理」菜单中的时间，按先后排列。星期几指今天之后最近的一天。')}</p>
+            <LaterPresetsEditor presets={laterPresets} onChange={(value) => reportLocalSave(update({ laterPresets: value }))} />
+          </Dialog>,
+          document.body,
+        )}
         {viewLinkJournal && <LinkJournal onClose={() => setViewLinkJournal(false)} />}
         {error && <Note tone="error" message={error} />}
         {native && <TelemetrySettings />}

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as client from './client'
 import { SessionSwitcher } from './components/SessionSwitcher'
 import { WorkspaceHome } from './components/WorkspaceHome'
+import { useMobilePreferences } from './mobilePreferences'
 import { useApp } from './store'
 import { useThreadFilterChoice } from './threadFilter'
 import type { Connection } from './types'
@@ -56,6 +57,7 @@ afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
   threadTools.update(workspaceToolsKey(conn, 'local'), undefined)
+  useMobilePreferences.setState({ showLater: false })
   useApp.setState(app)
   useWorkspace.setState(workspace)
   useThreadFilterChoice.setState({ desktopId: null, filter: null })
@@ -82,7 +84,25 @@ it('按状态筛选对话，选项写明数量，待处理包含审批和失败'
   expect(titles()).toHaveLength(5)
 })
 
+it('稍后处理默认不显示，已移入的对话留在原位置，开启后才出现分组和菜单项', async () => {
+  await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), {
+    instance: 'test', revision: 1, search: true, later: [{ agent: 'codex', threadId: '空闲', at: Date.now() + 60_000 }],
+  }))
+  const openMenu = () => act(() => host.querySelector<HTMLButtonElement>('button[aria-label="运行 的对话操作"]')!.click())
+  const action = () => [...document.querySelectorAll('.qn-sheet-actions button')].some(({ textContent }) => textContent === '稍后处理')
+  expect(titles()).toContain('空闲')
+  expect(host.textContent).not.toContain('稍后 · 1')
+  await openMenu()
+  expect(document.querySelector('.qn-sheet-actions')).toBeTruthy()
+  expect(action()).toBe(false)
+  await act(() => useMobilePreferences.setState({ showLater: true }))
+  expect(action()).toBe(true)
+  expect(titles()).not.toContain('空闲')
+  expect(host.textContent).toContain('稍后 · 1')
+})
+
 it('稍后分组与会话行按同一台电脑的指纹读取，切换后不混用同名目标', async () => {
+  useMobilePreferences.setState({ showLater: true })
   await act(() => threadTools.update(workspaceToolsKey(conn, 'local'), {
     instance: 'test', revision: 1, search: true, later: [{ agent: 'codex', threadId: '空闲', at: Date.now() + 60_000 }],
   }))

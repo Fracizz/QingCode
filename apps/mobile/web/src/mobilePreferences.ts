@@ -1,7 +1,7 @@
 import { parseComposerHeight } from '../../../desktop/src/renderer/src/features/composer/composerHeight'
 import {
-  DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, DEFAULT_RUNNING_SEND, isCodexQuotaRefreshMinutes, parseRunningSend,
-  MOBILE_NOTIFICATION_TYPES, type MobileNotificationType, type RunningSendPreference,
+  DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, DEFAULT_RUNNING_SEND, isCodexQuotaRefreshMinutes, laterPresetsField, parseRunningSend,
+  MOBILE_NOTIFICATION_TYPES, type LaterPreset, type MobileNotificationType, type RunningSendPreference,
 } from '@qn/codex-client'
 import { useLayoutEffect, useState } from 'react'
 import { create } from 'zustand'
@@ -39,6 +39,10 @@ type MobilePreferences = {
   showViewedImages: boolean
   /** 手机浏览器在回复中直接显示网页；关闭后显示为点开查看的卡片。Android 始终为卡片。 */
   showInlineHtml: boolean
+  /** 对话菜单的「稍后处理」和项目里的「稍后」分组；关闭后对话留在原位置。 */
+  showLater: boolean
+  /** 「稍后处理」菜单的时间选项；缺省即默认选项。 */
+  laterPresets?: LaterPreset[]
   /** 终端 WebGL 渲染；只影响本机绘制，不同步到电脑。 */
   terminalGpu: TerminalGpuAcceleration
   /** 终端草稿框的回车：默认换行（与旧版一致），选「发送」后回车直接发送，Shift+Enter 换行。 */
@@ -52,7 +56,7 @@ const defaults: MobilePreferences = {
   chatNotifications: false, backgroundWithoutNotifications: false, mutedNotifications: [],
   theme: 'dark', followSystemDark: false, reduceMotion: false, sessionPreviewCount: 6,
   codexQuotaRefreshMinutes: DEFAULT_CODEX_QUOTA_REFRESH_MINUTES,
-  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium', showViewedImages: true, showInlineHtml: true,
+  chatSidebarWidth: CHAT_SIDEBAR_WIDTH.default, composerHeight: null, sendKey: 'newline', runningSend: DEFAULT_RUNNING_SEND, imageCompression: 'medium', showViewedImages: true, showInlineHtml: true, showLater: false,
   terminalGpu: 'auto', terminalSendKey: 'newline',
 }
 
@@ -91,6 +95,8 @@ function readPreferences(): MobilePreferences {
       imageCompression: parseImageCompression(value?.imageCompression),
       showViewedImages: value?.showViewedImages !== false,
       showInlineHtml: value?.showInlineHtml !== false,
+      showLater: value?.showLater === true,
+      ...laterPresetsField(value?.laterPresets),
       terminalGpu: parseTerminalGpu(value?.terminalGpu),
       terminalSendKey: value?.terminalSendKey === 'send' ? 'send' : defaults.terminalSendKey,
     }

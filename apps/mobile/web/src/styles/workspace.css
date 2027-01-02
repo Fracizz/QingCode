@@ -1131,3 +1131,17 @@ button.qn-list-row:disabled > * { opacity: 0.45; }
 .qn-later-picker button:disabled {
   color: var(--color-qn-muted);
 }
+
+/* 双端共用的时间选项编辑器，手机补上触控尺寸和列表底色。 */
+.qn-later-presets { --qn-picker-cell-height: 40px; }
+.qn-later-presets ul { background: color-mix(in srgb, var(--color-qn-text) 5%, transparent); }
+.qn-later-presets .qn-button-subtle {
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding-inline: 12px;
+  border-radius: var(--qn-radius);
+  color: var(--color-qn-text);
+}
+.qn-later-presets .qn-button-subtle:active { background: var(--qn-press); }
+.qn-later-presets .qn-button-subtle[aria-disabled="true"] { color: var(--color-qn-muted); }

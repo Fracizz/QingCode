@@ -48,6 +48,16 @@ it('点选日期、小时和分钟后按本地时间保存，不需要输入文�
   expect(onSave).toHaveBeenCalledWith(new Date(2027, 0, 3, 8, 45).getTime())
 })
 
+it('按设置的选项显示，一段时间后从点下时算起', async () => {
+  await act(() => root.render(<LaterPicker onSave={onSave} presets={[{ kind: 'after', minutes: 30 }, { kind: 'at', day: 'today', time: '20:00' }, { kind: 'at', day: 'friday', time: '08:00' }]} />))
+  const options = [...host.querySelectorAll('button')].filter((item) => item.className.includes('justify-between'))
+  // 2026-12-30 是周三 21:20，今晚 20:00 已过。
+  expect(options.map((item) => item.textContent)).toEqual(['30 分钟后21:50', '周五 08:001/1'])
+  vi.setSystemTime(new Date(2026, 11, 30, 21, 25))
+  await click(options[0]!)
+  expect(onSave).toHaveBeenCalledWith(new Date(2026, 11, 30, 21, 55).getTime())
+})
+
 it('不能选过去的日期，今天已过的时刻不能保存', async () => {
   await render()
   expect(day(29).disabled).toBe(true)

@@ -717,7 +717,8 @@ function ThreadList({ project, active, list, threads, prefs, pendingTerminals, g
   const newChatTitle = t('新对话')
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[toolsKey(null, targetId)])
   const [showLater, setShowLater] = useState(false)
-  const later = useMemo(() => threads.filter((thread) => laterAt(tools, thread)), [threads, tools])
+  const laterEnabled = useSettings((s) => s.settings.general.showLater)
+  const later = useMemo(() => laterEnabled ? threads.filter((thread) => laterAt(tools, thread)) : [], [laterEnabled, threads, tools])
   const sortable = useMemo(() => mergePendingRows(later.length ? threads.filter((thread) => !later.includes(thread)) : threads,
     pendingTerminals.map((entry) => ({
       entry, key: pendingTerminalOrderKey(entry, bindings ?? {}),

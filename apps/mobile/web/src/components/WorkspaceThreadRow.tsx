@@ -9,6 +9,7 @@ import { closeThreadTerminal, useSeenTerminals, useTerminalThreadExited, useTerm
 import { mobileChatEnabled, sessionKey } from '../agents'
 import { copyWithFeedback } from '../clipboard'
 import { draftKey, formatListTime, friendlyError } from '../state'
+import { useMobilePreferences } from '../mobilePreferences'
 import { useApp } from '../store'
 import { attentionScope, useAttention } from '../threadAttention'
 import { setThreadUnread } from '../threadRead'
@@ -178,6 +179,8 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
     ? threadRequest<GitWorkspaceInfo | null>(connection, { targetId: thread.targetId, method: 'git.workspaceInfo', params: { cwd } })
     : null)
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
+  const laterEnabled = useMobilePreferences((s) => s.showLater)
+  const laterPresets = useMobilePreferences((s) => s.laterPresets)
   const at = laterAt(tools, thread)
   const [pickingLater, setPickingLater] = useState(false)
   const [menu, setMenu] = useState<'actions' | 'rename' | null>(null)
@@ -368,7 +371,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
         </Dialog>
       )}
       {pickingLater && desktopId && <Dialog title={t('稍后处理')} onClose={() => setPickingLater(false)} dragHandleOnly>
-        <LaterPicker at={at} onSave={async (time) => {
+        <LaterPicker at={at} presets={laterPresets} onSave={async (time) => {
           const conn = useApp.getState().connections.find((item) => item.id === desktopId)
           if (!conn) throw new Error('Offline')
           const result = await threadRequest(conn, { targetId: thread.targetId, method: 'thread.later.set',
@@ -386,7 +389,7 @@ function RemoteThreadRow({ thread, onOpen, selected = false, project }: Workspac
               changeThreadPreference(desktopId, thread, { pinned: !preference?.pinned })
               setMenu(null)
             }}>{preference?.pinned ? t('取消置顶（仅此手机）') : t('置顶（仅此手机）')}</SheetAction>
-            {tools && !thread.terminalOnlyId && <SheetAction icon={Clock} disabled={!targetReady || (!at && ['pending', 'input', 'failed'].includes(status))}
+            {laterEnabled && tools && !thread.terminalOnlyId && <SheetAction icon={Clock} disabled={!targetReady || (!at && ['pending', 'input', 'failed'].includes(status))}
               onClick={() => { setMenu(null); setPickingLater(true) }}>{t('稍后处理')}{at ? ' · ' + new Date(at).toLocaleString() : ''}</SheetAction>}
             <SheetAction icon={Pencil} onClick={() => { setName(thread.title); setMenu('rename') }}>
               {t('重命名')}

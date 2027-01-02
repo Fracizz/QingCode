@@ -14,7 +14,7 @@ import {
   isSessionPreviewCount,
   isSettingsMaterial,
 } from '../../../../shared/backendApi'
-import { PercentSlider, Segmented, SettingRow, Switch } from './fields'
+import { PercentSlider, Segmented, SettingRow, SettingsDisclosure, SettingsGroup, Switch } from './fields'
 import { SearchSelect } from '../../components/SearchSelect'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
 import { DENSITY_OPTIONS, FONT_SIZE_SETTINGS, MATERIAL_OPTIONS, THEME_OPTIONS, isSettingsDensity, isSettingsTheme, settingText } from './settingsModel'
@@ -37,7 +37,7 @@ const resourceRefreshOptions = RESOURCE_REFRESH_SECONDS.map((seconds) => ({
   label: seconds === DEFAULT_RESOURCE_REFRESH_SECONDS ? t('{count} 秒（默认）', { count: seconds }) : t('{count} 秒', { count: seconds }),
 }))
 
-export function AppearanceSection({ visible }: { visible: (itemId: string) => boolean }) {
+export function AppearanceSection({ visible, searching }: { visible: (itemId: string) => boolean; searching: boolean }) {
   const general = useSettings((state) => state.settings.general)
   const update = useSettings((state) => state.update)
   const fontSizes = FONT_SIZE_SETTINGS.filter(({ id }) => visible(id))
@@ -65,8 +65,8 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
     return Array.from(options, ([value, label]) => ({ value, label }))
   }
 
-  const showLayout = visible('showTurnDelivery') || visible('showViewedImages') || visible('inlineHtml') || visible('sessionPreviewCount') ||
-    visible('showResourceMetrics') || visible('resourceRefreshSeconds')
+  const changedFonts = FONT_SIZE_SETTINGS.filter(({ id, familyId }) =>
+    general[id] !== DEFAULT_FONT_SIZES[id] || (familyId && general[familyId] !== '')).length
 
   return (
     <div>
@@ -122,9 +122,8 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
         </SettingRow>
       )}
 
-      {showLayout && (
-        <section className="mt-6">
-          <h3 className="mb-2 text-ui-lg font-semibold">{t('布局')}</h3>
+      {(visible('showTurnDelivery') || visible('showViewedImages') || visible('inlineHtml')) && (
+        <SettingsGroup title={t('对话显示')}>
           {visible('showTurnDelivery') && (
             <SettingRow {...settingText('showTurnDelivery')} controlClassName="sm:w-auto">
               <Switch
@@ -152,6 +151,11 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               />
             </SettingRow>
           )}
+        </SettingsGroup>
+      )}
+
+      {(visible('sessionPreviewCount') || visible('showResourceMetrics') || visible('resourceRefreshSeconds')) && (
+        <SettingsGroup title={t('侧栏与底栏')}>
           {visible('sessionPreviewCount') && (
             <SettingRow {...settingText('sessionPreviewCount')}>
               <Select
@@ -174,7 +178,7 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               />
             </SettingRow>
           )}
-          {visible('resourceRefreshSeconds') && (
+          {visible('resourceRefreshSeconds') && (searching || general.showResourceMetrics) && (
             <SettingRow {...settingText('resourceRefreshSeconds')}>
               <Select
                 aria-label={settingText('resourceRefreshSeconds').title}
@@ -188,12 +192,12 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               />
             </SettingRow>
           )}
-        </section>
+        </SettingsGroup>
       )}
 
       {fontSizes.length > 0 && (
-        <section className="mt-6">
-          <h3 className="mb-2 text-ui-lg font-semibold">{t('字体与字号')}</h3>
+        <SettingsDisclosure heading forceOpen={searching} title={t('字体与字号')}
+          summary={changedFonts ? t('已调整 {count} 处', { count: changedFonts }) : t('均为默认')}>
           {fontSizes.map(({ id, title, area, familyId, familyTitle, description }) => {
             const sizeSelect = (
               <Select
@@ -232,7 +236,7 @@ export function AppearanceSection({ visible }: { visible: (itemId: string) => bo
               </SettingRow>
             )
           })}
-        </section>
+        </SettingsDisclosure>
       )}
     </div>
   )

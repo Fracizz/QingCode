@@ -1,4 +1,4 @@
-import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, UsageReports } from '@qn/codex-client'
+import type { AgentAuthReadings, AgentKind, AgentPresets, CcusageReport, GlobalAccessModes, HiddenModels, ImportedUsageReport, LaterPreset, UsageReports } from '@qn/codex-client'
 import type { AgentConversationMode, AgentInstallSource, MobileProjectAction, MobileProjectAdd, OfflinePluginTool, ProcessUsage, RgPluginInfo, RgPluginPlatform, RgPluginStatus, TargetListState, TargetStateEvent } from '@qn/protocol'
 import type { ConfigExportParams, ConfigExportResult, ConfigImportParams, ConfigImportResult, ConfigOverview } from './configTransfer'
 import type { FontFamilyKey } from './fontFamilies'
@@ -447,6 +447,10 @@ export type AppSettings = {
     showViewedImages: boolean
     /** 对话回复中直接显示 Agent 写的 HTML 页面，并告诉 Agent 可以这样做。关闭后只显示链接。 */
     inlineHtml: boolean
+    /** 对话菜单的「稍后处理」和项目里的「稍后」分组；关闭后对话留在原位置。 */
+    showLater: boolean
+    /** 「稍后处理」菜单的时间选项；缺省即默认选项，默认值不写入。 */
+    laterPresets?: LaterPreset[]
     /** 底栏显示 CPU 与内存胶囊；关闭后不再采样。 */
     showResourceMetrics: boolean
     /** 资源胶囊与资源面板的采样间隔，3～10 秒。 */

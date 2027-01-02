@@ -1,3 +1,4 @@
+import { DEFAULT_LATER_PRESETS } from '@qn/codex-client'
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_FONT_SIZES, FONT_SIZES_VERSION } from '../../shared/fontSizes'
 import { DEFAULT_FONT_FAMILIES } from '../../shared/fontFamilies'
@@ -96,6 +97,7 @@ describe('defaultAppSettings', () => {
         showTurnDelivery: true,
         showViewedImages: true,
         inlineHtml: true,
+        showLater: false,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,
@@ -164,6 +166,7 @@ describe('sanitizeAppSettings', () => {
       showTurnDelivery: true,
       showViewedImages: true,
       inlineHtml: true,
+      showLater: false,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,
@@ -253,6 +256,22 @@ describe('mergeAppSettings', () => {
     expect(sanitizeAppSettings(mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({ general: { inlineHtml: false } }))).general.inlineHtml).toBe(false)
   })
 
+  it('稍后处理默认不显示，保存开启后重新读取仍开启', () => {
+    expect(sanitizeAppSettings({}).general.showLater).toBe(false)
+    const saved = mergeAppSettings(defaultAppSettings(), { general: { showLater: true } })
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.showLater).toBe(true)
+    expect(sanitizeSettingsPatch({ general: { showLater: 'true' } })).toEqual({})
+  })
+
+  it('稍后处理的时间选项整份替换，丢弃无效项，恢复默认后不再写入', () => {
+    const presets = [{ kind: 'at', day: 'monday', time: '09:30' }, { kind: 'after', minutes: 30 }, { kind: 'after', minutes: 0 }, { kind: 'at', day: 'monday', time: '25:00' }]
+    const saved = mergeAppSettings(defaultAppSettings(), sanitizeSettingsPatch({ general: { laterPresets: presets } }))
+    expect(sanitizeAppSettings(JSON.parse(JSON.stringify(saved))).general.laterPresets).toEqual([presets[1], presets[0]])
+    expect(mergeAppSettings(saved, { general: { laterPresets: [] } }).general.laterPresets).toEqual([])
+    expect(mergeAppSettings(saved, { general: { laterPresets: [...DEFAULT_LATER_PRESETS] } }).general).not.toHaveProperty('laterPresets')
+    expect(sanitizeSettingsPatch({ general: { laterPresets: 'x' } })).toEqual({})
+  })
+
   it('资源占用默认显示、每 5 秒采样，间隔只接受 3～10 秒', () => {
     expect(sanitizeAppSettings({}).general).toMatchObject({ showResourceMetrics: true, resourceRefreshSeconds: 5 })
     const saved = mergeAppSettings(defaultAppSettings(), { general: { showResourceMetrics: false, resourceRefreshSeconds: 10 } })
@@ -295,6 +314,7 @@ describe('mergeAppSettings', () => {
       showTurnDelivery: true,
       showViewedImages: true,
       inlineHtml: true,
+      showLater: false,
       showResourceMetrics: true,
       resourceRefreshSeconds: 5,
       keepAwake: true,

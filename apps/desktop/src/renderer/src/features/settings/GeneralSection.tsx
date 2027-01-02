@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import {
-  alternateSendMode, readLocalePreference, saveLocalePreference, t, type LocalePreference,
+  alternateSendMode, DEFAULT_LATER_PRESETS, laterPresetLabel, readLocalePreference, saveLocalePreference, t, type LocalePreference,
 } from '@qn/codex-client'
+import { LaterPresetsEditor } from '../../components/LaterPresetsEditor'
 import { Select } from '../../components/primitives'
 import { AUTO_ARCHIVE_DAYS, isAutoArchiveDays, isSettingsSendKey } from '../../../../shared/backendApi'
 import { useFiles } from '../files/filesStore'
@@ -14,7 +15,7 @@ import {
   SEND_KEY_OPTIONS,
   settingText,
 } from './settingsModel'
-import { Segmented, SettingRow, Switch } from './fields'
+import { Segmented, SettingRow, SettingsDisclosure, SettingsGroup, Switch } from './fields'
 
 const archiveOptions = AUTO_ARCHIVE_DAYS.map((days) => ({
   value: String(days),
@@ -34,9 +35,10 @@ const runningSendHints = {
   interrupt: t('先停止当前回复，再发送新消息。'),
 }
 
-export function GeneralSection({ visible }: { visible: (itemId: string) => boolean }) {
+export function GeneralSection({ visible, searching }: { visible: (itemId: string) => boolean; searching: boolean }) {
   const general = useSettings((state) => state.settings.general)
   const update = useSettings((state) => state.update)
+  const laterPresets = general.laterPresets ?? DEFAULT_LATER_PRESETS
   const runningSend = useRunningSend((state) => state.preference)
   const setRunningSend = useRunningSend((state) => state.setPreference)
   const [language, setLanguage] = useState(readLocalePreference)
@@ -77,57 +79,74 @@ export function GeneralSection({ visible }: { visible: (itemId: string) => boole
         </SettingRow>
       )}
 
-      {visible('sendKey') && (
-        <SettingRow {...settingText('sendKey')}>
-          <Select
-            aria-label={settingText('sendKey').title}
-            value={general.sendKey}
-            options={[...SEND_KEY_OPTIONS]}
-            onValueChange={(value) => {
-              if (isSettingsSendKey(value)) void update({ general: { sendKey: value } })
-            }}
-          />
-        </SettingRow>
-      )}
-
-      {visible('runningSend') && (
-        <SettingRow
-          title={t('运行中发送')}
-          description={(
-            <>
-              <span className="block">{runningSendHints[runningSend]}</span>
-              {t('仅在此电脑生效，不同步到手机。按 {shortcut} 可临时改用「{mode}」。', {
-                shortcut: SEND_KEY_BINDINGS[general.sendKey].alternate,
-                mode: alternateSendMode(runningSend) === 'steer' ? t('引导') : t('排队'),
-              })}
-            </>
+      {(visible('sendKey') || visible('runningSend') || visible('composerShortcuts')) && (
+        <SettingsGroup title={t('消息发送')}>
+          {visible('sendKey') && (
+            <SettingRow {...settingText('sendKey')}>
+              <Select
+                aria-label={settingText('sendKey').title}
+                value={general.sendKey}
+                options={[...SEND_KEY_OPTIONS]}
+                onValueChange={(value) => {
+                  if (isSettingsSendKey(value)) void update({ general: { sendKey: value } })
+                }}
+              />
+            </SettingRow>
           )}
-        >
-          <Segmented
-            ariaLabel={t('运行中发送')}
-            value={runningSend}
-            options={RUNNING_SEND_SETTING_OPTIONS}
-            onChange={setRunningSend}
-          />
-        </SettingRow>
+          {visible('runningSend') && (
+            <SettingRow
+              title={t('运行中发送')}
+              description={(
+                <>
+                  <span className="block">{runningSendHints[runningSend]}</span>
+                  {t('仅在此电脑生效，不同步到手机。按 {shortcut} 可临时改用「{mode}」。', {
+                    shortcut: SEND_KEY_BINDINGS[general.sendKey].alternate,
+                    mode: alternateSendMode(runningSend) === 'steer' ? t('引导') : t('排队'),
+                  })}
+                </>
+              )}
+            >
+              <Segmented
+                ariaLabel={t('运行中发送')}
+                value={runningSend}
+                options={RUNNING_SEND_SETTING_OPTIONS}
+                onChange={setRunningSend}
+              />
+            </SettingRow>
+          )}
+          {visible('composerShortcuts') && <ComposerShortcutsSetting />}
+        </SettingsGroup>
       )}
 
-      {visible('composerShortcuts') && <ComposerShortcutsSetting />}
-
-      {visible('autoArchiveDays') && (
-        <SettingRow {...settingText('autoArchiveDays')}>
-          <Select
-            aria-label={settingText('autoArchiveDays').title}
-            value={String(general.autoArchiveDays)}
-            options={archiveOptions}
-            onValueChange={(value) => {
-              const days = Number(value)
-              if (isAutoArchiveDays(days)) void update({ general: { autoArchiveDays: days } })
-            }}
-          />
-        </SettingRow>
+      {(visible('autoArchiveDays') || visible('showLater') || visible('laterPresets')) && (
+        <SettingsGroup title={t('对话管理')}>
+          {visible('autoArchiveDays') && (
+            <SettingRow {...settingText('autoArchiveDays')}>
+              <Select
+                aria-label={settingText('autoArchiveDays').title}
+                value={String(general.autoArchiveDays)}
+                options={archiveOptions}
+                onValueChange={(value) => {
+                  const days = Number(value)
+                  if (isAutoArchiveDays(days)) void update({ general: { autoArchiveDays: days } })
+                }}
+              />
+            </SettingRow>
+          )}
+          {visible('showLater') && (
+            <SettingRow {...settingText('showLater')} controlClassName="sm:w-auto">
+              <Switch label={settingText('showLater').title} checked={general.showLater}
+                onChange={(showLater) => void update({ general: { showLater } })} />
+            </SettingRow>
+          )}
+          {visible('laterPresets') && (searching || general.showLater) && (
+            <SettingsDisclosure {...settingText('laterPresets')} forceOpen={searching}
+              summary={laterPresets.map(laterPresetLabel).join(' · ') || t('仅自定义时间')}>
+              <LaterPresetsEditor presets={laterPresets} onChange={(next) => void update({ general: { laterPresets: next } })} />
+            </SettingsDisclosure>
+          )}
+        </SettingsGroup>
       )}
-
     </div>
   )
 }

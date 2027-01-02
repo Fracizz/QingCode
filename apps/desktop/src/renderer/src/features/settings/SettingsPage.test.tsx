@@ -12,7 +12,7 @@ import { SettingsPage } from './SettingsPage'
 import { TranslationSection } from './TranslationSection'
 import { useSettingsDialog } from './dialogState'
 import { readLocalFontFamilies, type LocalFontFamily } from './localFonts'
-import { mergeAppSettings } from './settingsModel'
+import { defaultAppSettings, mergeAppSettings } from './settingsModel'
 import { useSettings } from './settingsStore'
 
 vi.mock('../../lib/backend', async (importOriginal) => ({
@@ -86,6 +86,10 @@ it('无匹配时可进入外观，Esc 从跨分类搜索返回外观并保留输
     await act(() => appearance.click())
     expect(input.value).toBe('')
     expect(appearance.getAttribute('aria-current')).toBe('page')
+    // 字体默认收起，只写是否调整过。搜索时直接展开。
+    expect(host.querySelector('[aria-label="终端字号"]')).toBeNull()
+    expect(host.textContent).toContain('均为默认')
+    await search('终端字号')
     expect(host.querySelector('[aria-label="终端字号"]')).toBeTruthy()
     await search('发送快捷键')
     expect(host.querySelector('h2')?.textContent).toBe('通用')
@@ -129,6 +133,8 @@ it('字体下拉支持异步模糊搜索、键盘选择和恢复默认，终端�
 
   try {
     await act(() => root.render(<SettingsPage />))
+    expect(host.textContent).toContain('已调整 1 处')
+    await act(() => host.querySelector<HTMLButtonElement>('button[aria-label="展开 · 字体与字号"]')!.click())
     const chat = host.querySelector<HTMLButtonElement>('button[aria-label="对话字体"]')!
     expect(chat.textContent).toBe('Previously Installed')
     await press(chat, 'ArrowDown')
@@ -575,6 +581,80 @@ it.each([
     rpc.mockReset()
     useTargets.setState(previousTargets, true)
     setLocale(previousLocale)
+    vi.unstubAllGlobals()
+  }
+})
+
+it('稍后处理开启后才显示时间选项，可增删改并恢复默认，资源刷新间隔随底栏开关收起', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  const previousSettings = useSettings.getState()
+  const previousDialog = useSettingsDialog.getState()
+  useSettings.setState({ load: async () => {}, update: async (patch) => {
+    useSettings.setState((state) => ({ settings: mergeAppSettings(state.settings, patch) }))
+  }, settings: defaultAppSettings() })
+  useSettingsDialog.setState({ open: true, section: 'general' })
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const button = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')]
+    .find((item) => (item.getAttribute('aria-label') ?? item.textContent) === label)
+  const click = (label: string) => act(async () => { button(label)!.click() })
+  const type = (value: string) => act(() => {
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="时长"]')!
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  const names = () => [...host.querySelectorAll('.qn-later-presets li > span:first-child')].map((item) => item.textContent)
+  const saved = () => useSettings.getState().settings.general.laterPresets
+
+  try {
+    await act(() => root.render(<SettingsPage />))
+    expect(button('展开 · 时间选项')).toBeUndefined()
+    await click('稍后处理')
+    expect(host.textContent).toContain('1 小时后 · 今晚 20:00 · 明天 09:00')
+    await click('展开 · 时间选项')
+    expect(names()).toEqual(['1 小时后', '今晚 20:00', '明天 09:00'])
+
+    await click('添加时间选项')
+    await type('45')
+    expect(button('保存')!.disabled).toBe(false)
+    // 60 分钟与已有的 1 小时后相同。
+    await type('60')
+    expect(button('保存')!.disabled).toBe(true)
+    await click('小时后')
+    await type('1')
+    expect(host.textContent).toContain('已有相同的时间选项')
+    expect(button('保存')!.disabled).toBe(true)
+    await type('1.5')
+    expect(host.textContent).toContain('请输入 1 到 720 的整数')
+    await type('3')
+    await click('保存')
+    expect(names()).toEqual(['1 小时后', '3 小时后', '今晚 20:00', '明天 09:00'])
+
+    await click('编辑时间选项 明天 09:00')
+    await click('周一')
+    await click('保存')
+    expect(saved()?.at(-1)).toEqual({ kind: 'at', day: 'monday', time: '09:00' })
+    // Esc 只退出表单，设置页保持打开。
+    await click('添加时间选项')
+    await act(() => host.querySelector('.qn-later-presets form')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(host.querySelector('.qn-later-presets form')).toBeNull()
+    expect(useSettingsDialog.getState().open).toBe(true)
+    for (const name of names()) await click(`删除时间选项 ${name}`)
+    expect(saved()).toEqual([])
+    expect(host.textContent).toContain('没有时间选项')
+    await click('恢复默认选项')
+    expect(saved()).toBeUndefined()
+
+    await click('外观')
+    expect(host.querySelector('[aria-label="资源占用刷新间隔"]')).toBeTruthy()
+    await click('底栏资源占用')
+    expect(host.querySelector('[aria-label="资源占用刷新间隔"]')).toBeNull()
+  } finally {
+    await act(() => root.unmount())
+    host.remove()
+    useSettings.setState(previousSettings, true)
+    useSettingsDialog.setState(previousDialog, true)
     vi.unstubAllGlobals()
   }
 })

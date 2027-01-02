@@ -73,7 +73,8 @@ export function WorkspaceThreadList({ project, threads, searching, selectedKey, 
   const scope = useApp((s) => workspaceToolsKey(s.connections.find(({ id }) => id === desktopId), project.targetId))
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
   const [showLater, setShowLater] = useState(false)
-  const later = searching ? [] : threads.filter((item) => laterAt(tools, item))
+  const laterEnabled = useMobilePreferences((s) => s.showLater)
+  const later = searching || !laterEnabled ? [] : threads.filter((item) => laterAt(tools, item))
   const regular = later.length ? threads.filter((item) => !later.includes(item)) : threads
   const selectedIndex = selectedKey ? regular.findIndex((thread) => workspaceThreadKey(thread) === selectedKey) : -1
   const { shown, remaining, canCollapse } = searching

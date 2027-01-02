@@ -136,9 +136,9 @@ export function SettingsPage({
   const renderSection = (id: SettingsSectionId, visible: (itemId: string) => boolean): ReactNode => {
     switch (id) {
       case 'general':
-        return <GeneralSection visible={visible} />
+        return <GeneralSection visible={visible} searching={searching} />
       case 'appearance':
-        return <AppearanceSection visible={visible} />
+        return <AppearanceSection visible={visible} searching={searching} />
       case 'agents':
         return <AgentSection visible={visible} searching={searching} onCheckAgents={onCheckAgents} />
       case 'translation':

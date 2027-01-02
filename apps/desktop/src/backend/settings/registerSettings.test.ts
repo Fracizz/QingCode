@@ -56,6 +56,7 @@ describe('registerSettingsMethods', () => {
         showTurnDelivery: true,
         showViewedImages: true,
         inlineHtml: true,
+        showLater: false,
         showResourceMetrics: true,
         resourceRefreshSeconds: 5,
         keepAwake: true,

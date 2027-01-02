@@ -1,7 +1,9 @@
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import { Slider as RadixSlider, Switch as RadixSwitch } from 'radix-ui'
+import { ChevronDown, ChevronRight } from 'lucide-react'
 import { t } from '@qn/codex-client'
 import type { Target } from '../../../../shared/backendApi'
+import { Collapse } from '../../components/Collapse'
 import { Select } from '../../components/primitives'
 import { StatusDot } from '../../components/StatusDot'
 import { targetDisplayName } from '../../components/targetName'
@@ -41,6 +43,53 @@ export function SettingRow({
       {/* 控件统一靠右，宽度不足一列的分段、开关和按钮也与下拉框右缘对齐。 */}
       <div className={cn('flex w-full shrink-0 items-center sm:w-[17rem] sm:justify-end', controlClassName)}>{children}</div>
     </div>
+  )
+}
+
+/** 分区内的小组：标题加若干设置行。 */
+export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-6 first:mt-0">
+      <h3 className="mb-1 text-ui-lg font-semibold">{title}</h3>
+      {children}
+    </section>
+  )
+}
+
+/** 默认收起的小组或设置行，summary 说明当前值。forceOpen 供搜索时直接显示命中的设置。 */
+export function SettingsDisclosure({ title, description, summary, forceOpen = false, heading = false, children }: {
+  title: string
+  /** 展开后显示的说明。 */
+  description?: string
+  summary: string
+  forceOpen?: boolean
+  /** 作为小组标题，与 SettingsGroup 同级。 */
+  heading?: boolean
+  children: ReactNode
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const id = useId()
+  const open = forceOpen || expanded
+  const Title = heading ? 'h3' : 'div'
+  return (
+    <section className={heading ? 'mt-6 first:mt-0' : 'qn-setting-row py-3'}>
+      <div className="flex items-center justify-between gap-6">
+        <div className="min-w-0 flex-1">
+          <Title className={cn('text-qn-text', heading ? 'text-ui-lg font-semibold' : 'text-ui-md font-medium')}>{title}</Title>
+          <p className="mt-1 text-ui-sm leading-5 text-qn-muted">{open && description ? description : summary}</p>
+        </div>
+        {!forceOpen && (
+          <button type="button" className="qn-button-subtle flex shrink-0 items-center gap-1.5" aria-expanded={open} aria-controls={id}
+            aria-label={`${open ? t('收起') : t('展开')} · ${title}`} onClick={() => setExpanded(!expanded)}>
+            {open ? t('收起') : t('展开')}
+            {open ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+          </button>
+        )}
+      </div>
+      <Collapse id={id} open={open}>
+        <div className={heading ? 'mt-1' : 'mt-3'}>{children}</div>
+      </Collapse>
+    </section>
   )
 }
 

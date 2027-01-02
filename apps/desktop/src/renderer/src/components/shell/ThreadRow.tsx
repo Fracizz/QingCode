@@ -428,6 +428,8 @@ export const ThreadRow = memo(function ThreadRow({
   const [pickingLater, setPickingLater] = useState(false)
   const scope = toolsKey(null, targetId)
   const tools = useSyncExternalStore(threadTools.subscribe, () => threadTools.get()[scope])
+  const laterEnabled = useSettings((state) => state.settings.general.showLater)
+  const laterPresets = useSettings((state) => state.settings.general.laterPresets)
   const at = laterAt(tools, thread)
   const changeLabel = useThreadChangeLabel(targetId, thread)
   const openThread = useCodex((s) => s.openThread)
@@ -806,7 +808,7 @@ export const ThreadRow = memo(function ThreadRow({
           >
             {unread ? t('标记为已读') : t('标记为未读')}
           </ShortcutItem>
-          {tools && <ContextMenuItem icon={<Clock size={14} />} disabled={!at && (awaitingResponse || status === 'failed')}
+          {laterEnabled && tools && <ContextMenuItem icon={<Clock size={14} />} disabled={!at && (awaitingResponse || status === 'failed')}
             onSelect={() => setPickingLater(true)}>{t('稍后处理')}{at ? ' · ' + new Date(at).toLocaleString() : ''}</ContextMenuItem>}
           <ContextMenuSeparator />
           <ShortcutItem
@@ -887,7 +889,7 @@ export const ThreadRow = memo(function ThreadRow({
       </ContextMenu.Root>
 
       {pickingLater && <Modal title={t('稍后处理')} width="max-w-sm" onClose={() => setPickingLater(false)}>
-        <LaterPicker at={at} onSave={async (time) => {
+        <LaterPicker at={at} presets={laterPresets} onSave={async (time) => {
           const value = await threadRequest('server.req', { targetId, method: 'thread.later.set',
             params: { agent: thread.agent, threadId: thread.id, at: time } })
           threadTools.update(scope, value)

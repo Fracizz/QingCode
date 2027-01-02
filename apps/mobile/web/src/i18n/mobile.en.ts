@@ -759,6 +759,7 @@ export default {
   '一条消息最多 {max} 张图片': 'Up to {max} images per message',
   '有 {count} 张 HEIF 照片无法添加：需要 Android 9 及以上系统': '{count} HEIF photos couldn’t be added. Android 9 or later is required',
   '图片压缩': 'Image compression',
+  '在对话菜单中显示，把对话移入项目的「稍后」分组，到时标为未读。关闭后，分组中的对话回到原位置。': 'Shown in the chat menu. Chats move to the project\'s Later group and are marked unread when due. When off, chats in the group return to their original place.',
   '包括工具返回的截图。关闭后不再读取这些图片，可节省流量。Agent 生成的图片仍会显示。': 'Includes screenshots returned by tools. When off, these images are not loaded, which saves data. Images the agent generates still appear.',
   '高（体积最小）': 'High (smallest)',
   '中（默认）': 'Medium (default)',

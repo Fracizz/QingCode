@@ -1,4 +1,4 @@
-import { AGENT_LABELS, DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, t } from '@qn/codex-client'
+import { AGENT_LABELS, DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, getLocale, isCodexQuotaRefreshMinutes, laterPresetsField, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, sanitizeLaterPresets, t } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, DEFAULT_AGENT_CONVERSATION_MODES, isAgentConversationMode, isAgentInstallSource, type AgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
@@ -56,6 +56,7 @@ export function defaultAppSettings(): AppSettings {
       showTurnDelivery: true,
       showViewedImages: true,
       inlineHtml: true,
+      showLater: false,
       showResourceMetrics: true,
       resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
@@ -143,6 +144,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       showTurnDelivery: general.showTurnDelivery !== false,
       showViewedImages: general.showViewedImages !== false,
       inlineHtml: general.inlineHtml !== false,
+      showLater: general.showLater === true,
+      ...laterPresetsField(general.laterPresets),
       showResourceMetrics: general.showResourceMetrics !== false,
       resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
@@ -203,6 +206,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
   if (typeof general.showViewedImages === 'boolean') nextGeneral.showViewedImages = general.showViewedImages
   if (typeof general.inlineHtml === 'boolean') nextGeneral.inlineHtml = general.inlineHtml
+  if (typeof general.showLater === 'boolean') nextGeneral.showLater = general.showLater
+  // 整份替换。补丁要能写入默认列表来恢复默认，合并后由 sanitizeAppSettings 省略。
+  const laterPresets = sanitizeLaterPresets(general.laterPresets)
+  if (laterPresets) nextGeneral.laterPresets = laterPresets
   if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
   if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
@@ -444,8 +451,8 @@ export type SettingsSection = {
 }
 
 const ALL_SETTINGS_SECTIONS: ReadonlyArray<SettingsSection> = ([
-  { id: 'general', label: t('通用'), description: t('语言、消息发送与对话归档'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
-  { id: 'appearance', label: t('外观'), description: t('主题、界面密度、布局与字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
+  { id: 'general', label: t('通用'), description: t('语言、通知、消息发送与对话管理'), keywords: ['通用', 'general'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
+  { id: 'appearance', label: t('外观'), description: t('主题、对话显示、侧栏与底栏、字体'), keywords: ['外观', 'appearance'] }, // i18n-ignore: 双语分类关键词
   { id: 'agents', label: AGENTS_LABEL, description: t('默认权限、安装源，以及各目标的默认 Agent、对话预设与可执行文件'), keywords: ['智能体', 'agent'] }, // i18n-ignore: 搜索关键词，两种语言都要能匹配
   { id: 'translation', label: t('消息翻译（beta）'), description: t('为每台目标机配置消息、对话标题和智能体回复的翻译。'), keywords: ['翻译', '智能体回复使用翻译', '回复翻译方式', '手动翻译', '按需翻译', '标题翻译', 'title', 'translation', 'agent replies', 'opencode'] }, // i18n-ignore: bilingual search
   { id: 'terminal', label: t('终端'), description: t('快捷键栏、各目标在终端中打开的 Agent、终端预热与空闲休眠'), keywords: ['终端', 'terminal'] }, // i18n-ignore: 搜索关键词，两种语言都能匹配
@@ -526,6 +533,20 @@ const ALL_SETTING_ITEMS: readonly SettingItem[] = [
     title: t('自动归档不活跃的对话'),
     description: t('本机目标连接就绪时，定期归档超过所选天数未更新的对话，保留置顶和正在使用的对话。'),
     keywords: ['归档', '对话管理', '聊天', '本机', 'archive', '自动归档不活跃的对话', 'auto-archive inactive sessions', 'chat', 'local'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'showLater',
+    section: 'general',
+    title: t('稍后处理'),
+    description: t('在对话菜单中显示「稍后处理」，把对话移入项目的「稍后」分组，到时标为未读。关闭后，分组中的对话回到原位置。'),
+    keywords: ['稍后', '稍后处理', '提醒', '对话管理', 'later', 'snooze', 'remind', 'reminder'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
+  },
+  {
+    id: 'laterPresets',
+    section: 'general',
+    title: t('时间选项'),
+    description: t('「稍后处理」菜单中的时间，按先后排列。星期几指今天之后最近的一天。'),
+    keywords: ['稍后', '稍后处理', '提醒', '自定义时间', 'later', 'snooze', 'remind', 'presets', 'time options'], // i18n-ignore: 搜索关键词，两种语言都要能匹配
   },
   {
     id: 'theme',

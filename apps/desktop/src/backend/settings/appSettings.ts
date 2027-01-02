@@ -1,4 +1,4 @@
-import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch } from '@qn/codex-client'
+import { DEFAULT_CODEX_QUOTA_REFRESH_MINUTES, isCodexQuotaRefreshMinutes, laterPresetsField, mergeHiddenModels, readGlobalAccessModes, sanitizeAgentPresets, sanitizeGlobalAccessModesPatch, sanitizeHiddenModels, sanitizeHiddenModelsPatch, sanitizeLaterPresets } from '@qn/codex-client'
 import { AGENT_CAPABILITIES, DEFAULT_AGENT_CONVERSATION_MODES, isAgentConversationMode, isAgentInstallSource } from '@qn/protocol'
 import type {
   AgentPrefs,
@@ -60,6 +60,7 @@ export function defaultAppSettings(): AppSettings {
       showTurnDelivery: true,
       showViewedImages: true,
       inlineHtml: true,
+      showLater: false,
       showResourceMetrics: true,
       resourceRefreshSeconds: DEFAULT_RESOURCE_REFRESH_SECONDS,
       keepAwake: true,
@@ -151,6 +152,8 @@ export function sanitizeAppSettings(raw: unknown): AppSettings {
       showTurnDelivery: general.showTurnDelivery !== false,
       showViewedImages: general.showViewedImages !== false,
       inlineHtml: general.inlineHtml !== false,
+      showLater: general.showLater === true,
+      ...laterPresetsField(general.laterPresets),
       showResourceMetrics: general.showResourceMetrics !== false,
       resourceRefreshSeconds: isResourceRefreshSeconds(general.resourceRefreshSeconds) ? general.resourceRefreshSeconds : defaults.general.resourceRefreshSeconds,
       keepAwake: general.keepAwake !== false,
@@ -209,6 +212,10 @@ export function sanitizeSettingsPatch(raw: unknown): AppSettingsPatch {
   if (typeof general.showTurnDelivery === 'boolean') nextGeneral.showTurnDelivery = general.showTurnDelivery
   if (typeof general.showViewedImages === 'boolean') nextGeneral.showViewedImages = general.showViewedImages
   if (typeof general.inlineHtml === 'boolean') nextGeneral.inlineHtml = general.inlineHtml
+  if (typeof general.showLater === 'boolean') nextGeneral.showLater = general.showLater
+  // 整份替换。补丁要能写入默认列表来恢复默认，合并后由 sanitizeAppSettings 省略。
+  const laterPresets = sanitizeLaterPresets(general.laterPresets)
+  if (laterPresets) nextGeneral.laterPresets = laterPresets
   if (typeof general.showResourceMetrics === 'boolean') nextGeneral.showResourceMetrics = general.showResourceMetrics
   if (isResourceRefreshSeconds(general.resourceRefreshSeconds)) nextGeneral.resourceRefreshSeconds = general.resourceRefreshSeconds
   if (typeof general.keepAwake === 'boolean') nextGeneral.keepAwake = general.keepAwake
