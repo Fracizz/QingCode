@@ -1,11 +1,5 @@
 // 键为中文原文，值为英文。
 export default {
-  '在回复中显示网页': 'Show web pages in replies',
-  'Agent 可以用图表、示意图或可操作的原型说明内容，直接显示在回复里。页面不能联网。每个对话会多用约 200 token 告诉 Agent 这项功能，生成页面另计。关闭后只显示链接。': 'Agents can explain things with charts, diagrams or interactive mockups shown directly in the reply. Pages have no network access. Each chat uses about 200 extra tokens to tell the agent about this, plus the tokens for any page it writes. When off, replies show a link instead.',
-  '页面超过 2 MiB，请在文件面板中查看': 'This page is larger than 2 MiB. Open it in the file panel.',
-  '无法读取页面文件': 'Could not read the page file',
-  '页面加载超时': 'The page took too long to load',
-  '在文件面板中打开': 'Open in file panel',
   '标题保持原语言': 'Keep titles in the original language',
   '新对话的首条消息经过翻译时，自动标题会译回原文语言。手动命名不受影响。': 'When the first message in a new chat is translated, automatic titles are translated back into its original language. Manual titles stay unchanged.',
   '适用智能体': 'Enabled agents',
@@ -351,6 +345,7 @@ export default {
   '{reason}，只显示记录到的部分改动': '{reason}. Showing only the edits that were recorded.',
   '与 HEAD 对比': 'Compare with HEAD',
   '文件不存在': 'File not found',
+  '文件已被删除或移动，下面是上次读取的内容': 'The file was deleted or moved. Showing the last loaded content',
   '会话目录中没有该文件，已打开同一仓库另一个工作区中的文件：{path}':
     'Not found in the conversation folder. Opened the file from another worktree of the same repository: {path}',
   '没有权限读取该文件': 'No permission to read this file',
