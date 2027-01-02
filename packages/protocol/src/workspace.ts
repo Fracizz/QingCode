@@ -200,6 +200,17 @@ export type GitDiffStat = { path: string; added: number | null; removed: number 
 
 export type ManagedGitWorktree = { id: string; root: string; cwd: string; branch: string; projectCwd?: string }
 
+/** What removing a managed worktree would touch. Older servers do not have this check. */
+export type WorktreeCleanupCheck = {
+  /** Uncommitted or untracked files exist. Removal is always refused. */
+  changed: boolean
+  /** Ignored files and directories that would be deleted, relative to the worktree, possibly cut short. */
+  ignored: string[]
+  ignoredTotal: number
+  /** Pass back as `discardIgnored`. It stops matching when the set of ignored files changes. */
+  confirmation: string
+}
+
 /** 迁移数据包的分块与总量上限，两端一致。 */
 export const HANDOFF_CHUNK_BYTES = 512 * 1024
 export const HANDOFF_MAX_BYTES = 200 * 1024 * 1024
@@ -265,7 +276,9 @@ export interface WorkspaceMethods {
   /** 文件不在当前工作区时，到同一仓库的其他工作区找相对路径相同的文件；找不到时 path 为 null */
   'git.worktree.locate': { params: { path: string }; result: { path: string; root: string } | { path: null } }
   'git.worktree.create': { params: { cwd: string; id: string; base?: string }; result: ManagedGitWorktree }
-  'git.worktree.remove': { params: { cwd: string; id: string }; result: Record<string, never> }
+  'git.worktree.cleanupCheck': { params: { cwd: string; id: string }; result: WorktreeCleanupCheck }
+  /** Refuses when any local file is left. `discardIgnored` allows deleting exactly the ignored files that were confirmed. */
+  'git.worktree.remove': { params: { cwd: string; id: string; discardIgnored?: string }; result: Record<string, never> }
   /** 跨目标迁移代码：目标上报已有提交，源据此生成增量包，客户端分块中转后在目标的新工作区还原 */
   'git.handoff.refs': { params: { cwd: string }; result: { commits: string[] } }
   'git.handoff.export': { params: { cwd: string; id: string; have: string[] }; result: GitHandoffPackage }

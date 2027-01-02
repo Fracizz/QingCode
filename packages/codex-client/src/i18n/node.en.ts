@@ -1036,6 +1036,8 @@ export default {
   '迁移标识无效': 'Invalid transfer ID',
   '迁移数据位置无效': 'Invalid transfer offset',
   'Git 提交标识无效': 'Invalid Git commit ID',
+  '被忽略的文件已变化，请重新确认后再清理': 'The ignored files have changed. Review them again before removing the worktree.',
+  '无法移走被忽略的文件，请关闭占用它们的程序并检查权限后重试': 'Could not move the ignored files. Close programs using them, check permissions and try again.',
   '迁移数据无效': 'Invalid transfer data',
   '未提交的文件过多，请先提交或清理后再迁移': 'Too many uncommitted files. Commit or clean them up before moving.',
   '未提交的改动超过 200 MB，请先提交或清理后再迁移': 'Uncommitted changes exceed 200 MB. Commit or clean them up before moving.',

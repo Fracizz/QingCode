@@ -64,6 +64,7 @@
 | [T78](tasks/T78-server-session-upgrade.md) | Keep chat available during Server updates | Implemented, pending installed Windows, SSH and mobile acceptance |
 | [T79](tasks/T79-message-translation.md) | Node-local translation of outgoing messages, automatic titles and final agent replies with original-text history | MVP on feature branch, pending real provider and device acceptance |
 | [T80](tasks/T80-desktop-draft-persistence.md) | Keep unsent desktop drafts across restarts | Implemented, pending acceptance in the installed Windows app |
+| [T81](tasks/T81-worktree-setup-and-cleanup.md) | Setup commands for new worktrees, and cleanup of worktrees that contain ignored files | Implemented, pending Windows and Linux SSH acceptance |
 | 应用内更新 | Windows 与 Android 检查 GitHub 和已配置的发布镜像，显示双语升级说明，下载并验证平台安装包 | 待发布源与覆盖安装实机验收 |
 | 多平台发布 | `next-v` 标签触发 Windows x64、Android、Linux x64、macOS Apple Silicon 与 Intel 构建，并附 Linux x64 与 arm64 的 Hub 部署包。双语说明须包含 [Android 与电脑版兼容性声明](release-notes/README.md)。正式版先生成草稿，维护者可从本地验证并上传插件后公开 | 待 GitHub Actions 全平台出包、草稿发布及安装验收 |
 

@@ -160,6 +160,17 @@ describe('按系统解析任务', () => {
 })
 
 describe('新建 / 复制 / 删除', () => {
+  it('keeps the worktree setup flag through editing, and drops it from copies and when turned off', () => {
+    const config: RunConfig = { ...createConfig([]), runOnWorktreeCreate: true }
+    const parsed = parseRunConfigFile(serializeRunConfigFile({ configs: [config] }))
+    if (!parsed.ok) throw new Error(parsed.error)
+    const draft = configToDraft(parsed.file.configs[0]!)
+    const write = (value: RunConfig) => serializeRunConfigFile({ configs: [value] })
+    expect(write(draftToConfig(draft))).toContain('"runOnWorktreeCreate": true')
+    expect(write(draftToConfig({ ...draft, runOnWorktreeCreate: false }))).not.toContain('runOnWorktreeCreate')
+    expect(write(duplicateConfig([config], config))).not.toContain('runOnWorktreeCreate')
+  })
+
   it('名称去重、复制换新 id', () => {
     const a = createConfig([])
     expect(a.name).toBe('新配置')

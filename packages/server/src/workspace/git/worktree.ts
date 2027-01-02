@@ -1,11 +1,13 @@
 import { LandedReader } from './landed'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { ManagedGitWorktree } from '@qn/protocol'
+import type { ManagedGitWorktree, WorktreeCleanupCheck } from '@qn/protocol'
 import { WorkspaceError, type WorkspaceHandlers } from '../registry'
 import { gitRoot, runGit } from './run'
 
 type RecordOnDisk = Omit<ManagedGitWorktree, 'projectCwd'> & { commonDir: string; base: string; targetRef?: string; relativeProject?: string }
+const IGNORED_SHOWN = 50
 const WORKTREE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 const exists = (name: string) => fs.access(name).then(() => true, () => false)
@@ -15,10 +17,23 @@ async function commonGitDir(cwd: string): Promise<string> {
   return fs.realpath(result.stdout.trim())
 }
 
+async function localFiles(worktree: string) {
+  const status = await runGit(worktree, ['status', '--porcelain', '-z', '--untracked-files=all', '--ignored=matching'], { readOnly: true })
+  const entries = status.stdout.split('\0').filter(Boolean)
+  const ignored = entries.filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3).replace(/\/$/, '')).sort()
+  return {
+    // A cut-off listing cannot prove that nothing else is there.
+    changed: status.truncated || ignored.length !== entries.length,
+    ignored,
+    confirmation: createHash('sha256').update(ignored.join('\0')).digest('hex'),
+  }
+}
+
 export function createWorktreeHandlers(stateDir: string, busy: () => boolean, removed?: (root: string) => Promise<void>): WorkspaceHandlers {
   const landed = new LandedReader(stateDir)
   const directory = path.join(stateDir, 'worktrees')
   const metadataDir = path.join(stateDir, 'worktree-metadata')
+  const trashDir = path.join(stateDir, 'worktree-trash')
   const writing = new Set<string>()
   const metadata = (id: string) => path.join(metadataDir, `${id}.json`)
   const checkout = (id: string) => path.join(directory, id)
@@ -72,6 +87,39 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
     if (writing.has(id)) throw new WorkspaceError('conflict', '独立工作区正在更新，请稍后重试')
     writing.add(id)
     try { return await action() } finally { writing.delete(id) }
+  }
+
+  /**
+   * Moves confirmed files aside before removal and returns how to put them back. Renaming is quick for a large
+   * node_modules and fails as a whole while a file is in use. It also keeps `git worktree remove` from walking
+   * Windows junctions inside these directories.
+   */
+  async function setAside(record: RecordOnDisk, files: string[]): Promise<() => Promise<void>> {
+    const trash = path.join(trashDir, record.id)
+    await fs.rm(trash, { recursive: true, force: true })
+    await fs.mkdir(trash, { recursive: true, mode: 0o700 })
+    const moved: [from: string, to: string][] = []
+    // Best effort: the worktree may already be partly gone when Git itself failed.
+    const restore = async () => { for (const [from, to] of moved.reverse()) await fs.rename(to, from).catch(() => undefined) }
+    try {
+      for (const [index, file] of files.entries()) {
+        const from = path.join(record.cwd, file)
+        const to = path.join(trash, String(index))
+        await fs.rename(from, to)
+        moved.push([from, to])
+      }
+    } catch {
+      await restore()
+      throw new WorkspaceError('conflict', '无法移走被忽略的文件，请关闭占用它们的程序并检查权限后重试')
+    }
+    return restore
+  }
+
+  /** Deletes set-aside files in the background, including any left by a daemon that stopped midway. */
+  async function emptyTrash(id: string): Promise<void> {
+    for (const name of await fs.readdir(trashDir).catch(() => [])) {
+      if (name === id || !writing.has(name)) await fs.rm(path.join(trashDir, name), { recursive: true, force: true, maxRetries: 3 })
+    }
   }
 
   async function managed(cwd: string, id: unknown) {
@@ -148,6 +196,12 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
         return publicRecord(record)
       })
     },
+    'git.worktree.cleanupCheck': async (params): Promise<WorktreeCleanupCheck> => {
+      const record = await managed(validate(params), params.id)
+      if (!record) throw new WorkspaceError('permission', '独立工作区路径已变化')
+      const { changed, ignored, confirmation } = await localFiles(record.cwd)
+      return { changed, ignored: ignored.slice(0, IGNORED_SHOWN), ignoredTotal: ignored.length, confirmation }
+    },
     'git.worktree.remove': async (params) => {
       const cwd = validate(params)
       const id = validateId(params.id)
@@ -161,10 +215,23 @@ export function createWorktreeHandlers(stateDir: string, busy: () => boolean, re
           return {}
         }
         if (!await matches(record)) throw new WorkspaceError('permission', '独立工作区路径已变化')
-        const status = await runGit(record.cwd, ['status', '--porcelain', '--untracked-files=all', '--ignored=matching'], { readOnly: true })
-        if (status.stdout !== '' || status.truncated) throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
+        const local = await localFiles(record.cwd)
+        const discard = params.discardIgnored !== undefined
+        if (local.changed || (local.ignored.length > 0 && !discard)) {
+          throw new WorkspaceError('not_empty', '独立工作区有未保存或被忽略的文件，请先处理')
+        }
+        if (discard && params.discardIgnored !== local.confirmation) {
+          throw new WorkspaceError('conflict', '被忽略的文件已变化，请重新确认后再清理')
+        }
         if (busy()) throw new WorkspaceError('conflict', '此目标仍有任务或终端在运行，请结束后再清理独立工作区')
-        await runGit(cwd, ['worktree', 'remove', '--', record.cwd], { timeoutMs: 25_000 })
+        const restore = local.ignored.length > 0 ? await setAside(record, local.ignored) : null
+        try {
+          await runGit(cwd, ['worktree', 'remove', '--', record.cwd], { timeoutMs: 25_000 })
+        } catch (error) {
+          await restore?.()
+          throw error
+        }
+        if (restore) void emptyTrash(id).catch(() => undefined)
         await removed?.(record.cwd)
         await fs.unlink(metadata(id))
         return {}

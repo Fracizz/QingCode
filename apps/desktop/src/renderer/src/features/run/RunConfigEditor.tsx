@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
 import { t, translateMessage } from '@qn/codex-client'
 import { FormField } from '../../components/FormField'
-import { ErrorNote, IconButton, Modal } from '../../components/ui'
+import { Checkbox, ErrorNote, IconButton, Modal } from '../../components/ui'
 import { Select } from '../../components/primitives'
 import {
   OS_LABEL,
@@ -80,7 +80,7 @@ export function RunConfigEditor({
   return (
     <Modal
       title={isNew ? t('新建运行配置') : t('编辑运行配置')}
-      description={t('保存到项目的 .qingcode/run.json；只有点击启动才会执行命令。')}
+      description={t('保存到项目的 .qingcode/run.json；只有点击启动，或在创建独立工作区时选择运行，才会执行命令。')}
       width="max-w-2xl"
       onClose={onClose}
       footer={
@@ -134,6 +134,15 @@ export function RunConfigEditor({
             onRemove={() => removeTask(index)}
           />
         ))}
+
+        <div>
+          <Checkbox checked={draft.runOnWorktreeCreate} onChange={(runOnWorktreeCreate) => setDraft((d) => ({ ...d, runOnWorktreeCreate }))}>
+            {t('用于初始化独立工作区')}
+          </Checkbox>
+          <p className="mt-1 pl-6 text-ui-sm leading-5 text-qn-dim">
+            {t('创建独立工作区时可一并运行，适合安装依赖。原项目路径在环境变量 QN_PROJECT_ROOT 中，可用来复制 .env 等本地文件。')}
+          </p>
+        </div>
 
         {touched && errors.length > 1 && (
           <ul className="list-disc pl-5 text-ui-sm leading-5 text-qn-danger">

@@ -116,6 +116,7 @@ export type {
   GitBranch,
   GitHandoffPackage,
   ManagedGitWorktree,
+  WorktreeCleanupCheck,
   GitRemoteAddress,
   GitCommit,
   GitCommitRef,

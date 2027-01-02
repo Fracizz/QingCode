@@ -38,6 +38,8 @@ export type RunConfig = {
   id: string
   name: string
   restoreWithProjectSession?: boolean
+  /** Offered when a worktree is created from this project, to install dependencies or copy local files. */
+  runOnWorktreeCreate?: boolean
   tasks: RunTask[]
   extra?: Record<string, unknown>
   /** 解析不了的任务原样保留，写回时附在末尾 */
@@ -54,7 +56,7 @@ export type RunConfigFile = {
 export type ParseResult = { ok: true; file: RunConfigFile } | { ok: false; error: string }
 
 const TASK_KEYS = new Set(['id', 'name', 'type', 'target', 'cwd', 'env', 'os'])
-const CONFIG_KEYS = new Set(['id', 'name', 'restoreWithProjectSession', 'tasks'])
+const CONFIG_KEYS = new Set(['id', 'name', 'restoreWithProjectSession', 'runOnWorktreeCreate', 'tasks'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -132,6 +134,7 @@ export function parseConfig(value: unknown): RunConfig | null {
   }
   const config: RunConfig = { id: value.id, name: value.name, tasks }
   if (value.restoreWithProjectSession === true) config.restoreWithProjectSession = true
+  if (value.runOnWorktreeCreate === true) config.runOnWorktreeCreate = true
   const extra = pickExtra(value, CONFIG_KEYS)
   if (extra) config.extra = extra
   if (rawTasks.length > 0) config.rawTasks = rawTasks
@@ -181,6 +184,7 @@ export function serializeConfig(config: RunConfig): Record<string, unknown> {
     name: config.name,
     // 旧版 CLI 总是写出该字段，保持一致便于 diff。
     restoreWithProjectSession: config.restoreWithProjectSession === true,
+    ...(config.runOnWorktreeCreate ? { runOnWorktreeCreate: true } : {}),
     tasks: [...config.tasks.map(serializeTask), ...(config.rawTasks ?? [])],
     ...config.extra,
   }
@@ -322,6 +326,8 @@ export function uniqueName(existing: RunConfig[], base: string): string {
 export function duplicateConfig(existing: RunConfig[], config: RunConfig): RunConfig {
   return {
     ...structuredClone(config),
+    // Two copies would both run in every new worktree.
+    runOnWorktreeCreate: undefined,
     id: newId(),
     name: uniqueName(existing, t('{name} 副本', { name: config.name })),
     tasks: config.tasks.map((task) => ({ ...structuredClone(task), id: newId() })),
@@ -359,6 +365,7 @@ export type TaskDraft = {
 export type ConfigDraft = {
   id: string
   name: string
+  runOnWorktreeCreate: boolean
   tasks: TaskDraft[]
   base: RunConfig
 }
@@ -426,11 +433,12 @@ export function draftToTask(draft: TaskDraft): RunTask {
 }
 
 export function configToDraft(config: RunConfig): ConfigDraft {
-  return { id: config.id, name: config.name, tasks: config.tasks.map(taskToDraft), base: config }
+  return { id: config.id, name: config.name, runOnWorktreeCreate: config.runOnWorktreeCreate === true,
+    tasks: config.tasks.map(taskToDraft), base: config }
 }
 
 export function draftToConfig(draft: ConfigDraft): RunConfig {
-  return { ...draft.base, id: draft.id, name: draft.name.trim(), tasks: draft.tasks.map(draftToTask) }
+  return { ...draft.base, id: draft.id, name: draft.name.trim(), runOnWorktreeCreate: draft.runOnWorktreeCreate || undefined, tasks: draft.tasks.map(draftToTask) }
 }
 
 export function emptyTaskDraft(): TaskDraft {
