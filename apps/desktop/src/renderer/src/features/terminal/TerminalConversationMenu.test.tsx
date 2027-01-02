@@ -61,7 +61,7 @@ it('终端聊天可切换聊天宽度，侧聊不提供入口', async () => {
   try {
     const options = await open(true)
     expect(document.querySelector('[role="menu"]')?.textContent).toContain('新建终端')
-    expect(options.map((node) => [node.textContent, node.getAttribute('aria-checked')])).toEqual([['默认', 'true'], ['宽屏', 'false']])
+    expect(options.map((node) => [node.textContent, node.getAttribute('aria-checked')])).toEqual([['默认', 'true'], ['宽屏', 'false'], ['全屏', 'false']])
     await act(() => options[1]!.click())
     expect(useUi.getState().chatWidth).toBe('wide')
     expect(await open(false)).toEqual([])

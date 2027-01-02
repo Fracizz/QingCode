@@ -69,8 +69,9 @@ describe('parseLayoutPrefs', () => {
     })
   })
 
-  it('读取已保存的宽屏偏好', () => {
+  it('读取已保存的宽屏和全屏偏好', () => {
     expect(parseLayoutPrefs('{"chatWidth":"wide"}')).toEqual({ ...DEFAULT_LAYOUT, chatWidth: 'wide' })
+    expect(parseLayoutPrefs('{"chatWidth":"full"}')).toEqual({ ...DEFAULT_LAYOUT, chatWidth: 'full' })
     expect(parseLayoutPrefs('{"turnDeliveryCollapsed":true}')).toEqual({ ...DEFAULT_LAYOUT, turnDeliveryCollapsed: true })
   })
 

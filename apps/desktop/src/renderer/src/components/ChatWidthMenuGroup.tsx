@@ -6,6 +6,7 @@ import { MenuGroup, MenuItem, MenuLabel, MenuSeparator } from './primitives'
 const CHAT_WIDTH_OPTIONS = [
   { value: 'default', label: t('默认') },
   { value: 'wide', label: t('宽屏') },
+  { value: 'full', label: t('全屏') },
 ] as const
 
 /** 主聊与终端聊天「对话操作」菜单共用的宽度选项，自带上方分隔线。 */

@@ -458,6 +458,7 @@ export default {
   '恢复中…': 'Restoring…',
   '恢复': 'Restore',
   '宽屏': 'Wide',
+  '全屏': 'Full width',
   '未命名对话': 'Untitled chat',
   '新对话': 'New chat',
   '在侧栏定位当前对话': 'Locate this chat in the sidebar',

@@ -31,11 +31,12 @@ export function sideChatLayout(preferredWidth: number, availableWidth: number) {
   return { docked, ...panelWidthLayout(preferredWidth, SIDE_CHAT_MIN_WIDTH, max) }
 }
 
-export type ChatWidth = 'default' | 'wide'
+export type ChatWidth = 'default' | 'wide' | 'full'
 
 export const CHAT_CONTENT_WIDTH_CLASS: Record<ChatWidth, string> = {
   default: 'max-w-3xl',
   wide: 'max-w-6xl',
+  full: 'max-w-none',
 }
 export const SIDE_CHAT_CONTENT_PADDING_CLASS = 'px-6 @max-[28rem]:px-4'
 
@@ -78,7 +79,7 @@ export function parseLayoutPrefs(raw: string | null | undefined): LayoutPrefs {
         typeof value.sidebarWidth === 'number' ? value.sidebarWidth : SIDEBAR_DEFAULT_WIDTH,
       ),
       sidebarCollapsed: value.sidebarCollapsed === true,
-      chatWidth: value.chatWidth === 'wide' ? 'wide' : DEFAULT_LAYOUT.chatWidth,
+      chatWidth: value.chatWidth === 'wide' || value.chatWidth === 'full' ? value.chatWidth : DEFAULT_LAYOUT.chatWidth,
       turnDeliveryCollapsed: value.turnDeliveryCollapsed === true,
       composerHeight: parseComposerHeight(value.composerHeight),
       sideComposerHeight: parseComposerHeight(value.sideComposerHeight),
