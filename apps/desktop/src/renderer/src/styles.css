@@ -498,24 +498,19 @@ button:disabled {
     outline-offset: 2px;
   }
 
-  /* 快捷标签在输入框外，常驻浅底，不悬停也能看出可点。 */
+  /* 快捷标签和输入框内的选择按钮共用常驻浅底。 */
   .qn-composer-chip {
     border-radius: var(--radius-md);
     background: var(--color-qn-composer-control);
   }
 
-  /* Pickers inside the composer stay unfilled until hovered or open; icon, text and chevron identify them. */
   .qn-composer-control {
-    background: transparent;
+    background: var(--color-qn-composer-control);
     color: var(--color-qn-text);
   }
 
-  /* Without a resting fill the first picker's icon should line up with the input text, so cancel the button's padding. */
-  .qn-composer-tools > .qn-composer-control:first-child {
-    margin-inline-start: calc(var(--spacing) * -2);
-  }
-
   .qn-composer-control:disabled {
+    background: color-mix(in srgb, var(--color-qn-composer-control) 70%, var(--color-qn-composer));
     color: color-mix(in srgb, var(--color-qn-text) 25%, var(--color-qn-muted));
   }
 
@@ -530,11 +525,7 @@ button:disabled {
     outline-offset: 1px;
   }
 
-  .qn-composer-control:enabled:hover {
-    background: var(--color-qn-composer-control);
-  }
-
-  .qn-composer-chip:enabled:hover {
+  :is(.qn-composer-control, .qn-composer-chip):enabled:hover {
     background: color-mix(in srgb, var(--color-qn-composer-control), var(--color-qn-fg) 4%);
   }
 
